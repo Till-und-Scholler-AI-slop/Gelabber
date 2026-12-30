@@ -514,10 +514,7 @@ export async function startLocalVideo(
       // The same for a Live: only a cancel needs no word.
       logVoice("warn", "capture", {
         track: kind,
-        detail:
-          error instanceof Error
-            ? `${error.name}: ${error.message}`
-            : String(error),
+        detail: String(error),
       });
       voice.deps?.onError?.(new Error(translate(texts, "video.screenFailed")));
     }

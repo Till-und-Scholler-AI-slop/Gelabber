@@ -376,9 +376,9 @@ export function kinoRects(
 
 /** A dialog has the keys; the workspace's drawers are dialogs too, but
  * open beside the page, not over it. */
-export function modalOpen(): boolean {
+export function modalOpen(doc?: Document): boolean {
   try {
-    return document.querySelector("dialog:modal") !== null;
+    return (doc ?? document).querySelector("dialog:modal") !== null;
   } catch {
     return false;
   }

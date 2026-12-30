@@ -1,17 +1,18 @@
-//! "Frühere Bilder" under the picture in "Profil" (GEL-332): the uploads
-//! the picture had before, newest first. A click on one makes it the
-//! picture again, "Entfernen" deletes it. Only their owner sees them.
+//! "Frühere Bilder" in the menu of the profile's picture (GEL-332): the
+//! uploads it had before, newest first. A click on one makes it the picture
+//! again; the button at its corner deletes it. Only their owner sees them.
 
 use egui::{Id, Rect, Sense, Stroke, Ui, pos2, vec2};
-use gelabber_client::RecentAvatar;
-use gelabber_i18n::{common, settings as texts};
+use gelabber_client::{RecentAvatar, User};
+use gelabber_i18n::settings as texts;
 use uuid::Uuid;
 
 use super::controls;
 use crate::app::AppCtx;
+use crate::icons::Icon;
 use crate::text;
-use crate::theme::{Theme, control};
-use crate::widgets::{Avatar, AvatarSize, Button};
+use crate::theme::{Theme, space};
+use crate::widgets::{Avatar, AvatarSize, IconButton};
 
 /// What was clicked.
 pub enum Pick {
@@ -19,112 +20,90 @@ pub enum Pick {
     Remove(Uuid),
 }
 
-const CELL: f32 = 88.0;
-const GAP: f32 = 8.0;
-const PICTURE: f32 = 48.0;
+const PICTURE: f32 = 44.0;
+const REMOVE: f32 = 20.0;
+const GAP: f32 = space::S3;
 
-/// The heading, one cell per picture (the picture, "Entfernen" under it)
-/// and the line that only you see them. `busy`: a write runs, nothing
-/// takes clicks; `choosing`: the picture being made the current one.
-#[allow(clippy::too_many_arguments)]
-pub fn section(
+/// The heading and the pictures in rows as wide as `ui`; `chosen` is marked.
+pub fn show(
     ui: &mut Ui,
     app: &mut AppCtx,
     list: &[RecentAvatar],
-    user: Uuid,
-    name: &str,
-    busy: bool,
-    choosing: Option<Uuid>,
-    width: f32,
+    user: &User,
+    chosen: Option<Uuid>,
 ) -> Option<Pick> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    controls::read_paragraph(
+    let width = ui.available_width();
+    let left = ui.cursor().min.x + space::S2;
+    controls::place(
         ui,
-        "gelabber-recent-avatars",
-        egui::Role::Label,
-        texts::profile_recent(),
-        text::UI,
-        c.text,
-        width,
+        egui::UiBuilder::new().max_rect(
+            ui.available_rect_before_wrap()
+                .translate(vec2(space::S2, 0.0)),
+        ),
+        |ui| {
+            controls::read_paragraph(
+                ui,
+                "gelabber-recent-avatars",
+                egui::Role::Label,
+                texts::profile_recent(),
+                text::META,
+                c.muted,
+                width,
+            )
+        },
     );
-    ui.add_space(8.0);
-    let cols = ((width + GAP) / (CELL + GAP)).floor().max(1.0) as usize;
-    let cell_h = PICTURE + 6.0 + control::SM;
-    let top = ui.cursor().min;
+    ui.add_space(text::META.line_px() + space::S2);
+    let cols = ((width - space::S2 + GAP) / (PICTURE + GAP))
+        .floor()
+        .max(1.0) as usize;
+    let top = ui.cursor().min.y;
     let mut pick = None;
     for (i, avatar) in list.iter().enumerate() {
         let (col, row) = ((i % cols) as f32, (i / cols) as f32);
-        let cell = Rect::from_min_size(
-            pos2(top.x + col * (CELL + GAP), top.y + row * (cell_h + GAP)),
-            vec2(CELL, cell_h),
-        );
         let picture = Rect::from_min_size(
-            pos2(cell.center().x - PICTURE / 2.0, cell.top()),
+            pos2(left + col * (PICTURE + GAP), top + row * (PICTURE + GAP)),
             vec2(PICTURE, PICTURE),
         );
-        let sense = if busy { Sense::hover() } else { Sense::click() };
-        let response = ui.interact(
-            picture,
-            Id::unique(("gelabber-recent-avatar", avatar.file)),
-            sense,
-        );
-        crate::widgets::announce(
-            &response,
-            egui::Role::Button,
-            &texts::profile_recent_use(i + 1),
-        );
-        Avatar::new(Some(user), name)
+        let id = Id::unique(("gelabber-recent-avatar", avatar.file));
+        let response = ui.interact(picture, id, Sense::click());
+        let name = texts::profile_recent_use(i + 1);
+        crate::widgets::announce(&response, egui::Role::Button, &name);
+        Avatar::new(Some(user.id), &user.name)
             .image(Some(&avatar.url), app.images)
             .size(AvatarSize::Px(PICTURE as u16))
             .paint(ui, picture);
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring(ui.painter(), picture, PICTURE / 2.0, &theme);
-        } else if choosing == Some(avatar.file) || (response.hovered() && !busy) {
-            let ring = Stroke::new(2.0, c.accent);
+        } else if chosen == Some(avatar.file) || response.hovered() {
+            let ring = Stroke::new(2.0, c.text);
             ui.painter()
                 .circle_stroke(picture.center(), PICTURE / 2.0 + 2.0, ring);
         }
-        if response.hovered() && !busy {
+        if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if response.clicked() {
             pick = Some(Pick::Use(avatar.file));
         }
-        let remove = Rect::from_min_size(
-            pos2(cell.left(), picture.bottom() + 6.0),
-            vec2(CELL, control::SM),
+        let corner = Rect::from_min_size(
+            pos2(picture.right() - REMOVE + 4.0, picture.top() - 4.0),
+            vec2(REMOVE, REMOVE),
         );
+        ui.painter()
+            .circle_filled(corner.center(), REMOVE / 2.0, c.elevated);
         let label = texts::profile_recent_remove(i + 1);
-        let removed = ui
-            .put(
-                remove,
-                Button::new(common::remove())
-                    .small()
-                    .ghost()
-                    .name(&label)
-                    .width(CELL)
-                    .disabled(busy),
-            )
-            .clicked();
-        if removed && !busy {
+        let remove = IconButton::new(Icon::Close, &label)
+            .size(REMOVE)
+            .icon_size(12.0)
+            .at(corner);
+        if ui.add(remove).clicked() {
             pick = Some(Pick::Remove(avatar.file));
         }
     }
     let rows = list.len().div_ceil(cols) as f32;
-    ui.advance_cursor_after_rect(Rect::from_min_size(
-        top,
-        vec2(width, rows * cell_h + (rows - 1.0).max(0.0) * GAP),
-    ));
-    ui.add_space(6.0);
-    controls::read_paragraph(
-        ui,
-        "gelabber-recent-avatars-hint",
-        egui::Role::Label,
-        texts::profile_recent_hint(),
-        controls::HINT,
-        c.muted,
-        width,
-    );
+    let height = rows * PICTURE + (rows - 1.0).max(0.0) * GAP + space::S1;
+    ui.allocate_exact_size(vec2(width, height), Sense::hover());
     pick
 }

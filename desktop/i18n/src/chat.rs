@@ -209,6 +209,7 @@ crate::strings! {
     format_code = "Code" | "Code";
     format_quote = "Zitat" | "Quote";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
+    composer_more = "Mehr" | "More";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_gif_with_files = "Ein GIF geht nicht zusammen mit Dateien." | "A GIF can’t go together with files.";
     composer_files_with_gif = "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF."
@@ -218,7 +219,7 @@ crate::strings! {
     composer_take_back_blocked = "Sende oder entferne zuerst, was hier angehängt ist."
         | "Send or remove what is attached here first.";
     composer_remove_gif = "GIF entfernen" | "Remove GIF";
-    composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";
+    composer_gifs_off = "Dein Betreiber hat GIFs ausgeschaltet." | "Your operator has switched GIFs off.";
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 

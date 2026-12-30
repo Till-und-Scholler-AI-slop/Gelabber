@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::Key;
 use egui::accesskit::Role;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use gelabber_i18n::shell as texts;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, wait_for_path, wait_for_text,
-    wait_until_idle, workspace,
+    FakeApi, HOME, Reply, focused_label, launcher, wait_for, wait_for_label, wait_for_path,
+    wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -92,7 +92,8 @@ fn enter_on_a_person_opens_their_dm() {
 /// Enter on a setting opens its area at the section, also when that is the
 /// address already open.
 #[test]
-fn enter_on_a_setting_opens_its_section() {
+fn enter_on_a_setting_opens_it() {
+    const OUTPUT: &str = "Lautsprecher";
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
     let _config = TempConfig::new("switcher-setting");
     let api = FakeApi::start(true, |method, path, _| workspace(method, path));
@@ -105,25 +106,27 @@ fn enter_on_a_setting_opens_its_section() {
             h.query_by_role(Role::ListBoxOption).is_some_and(|row| {
                 row.accesskit_node()
                     .label()
-                    .is_some_and(|label| label.contains("Ausgabe"))
+                    .is_some_and(|label| label.contains(OUTPUT))
             })
         });
         h.key_press(Key::Enter);
-        wait_for(&mut h, "the section with the focus", |h| {
+        wait_for(&mut h, "the setting with the focus", |h| {
             h.query_by_label(texts::switcher_title()).is_none()
-                && h.query_by_role_and_label(Role::Heading, "Ausgabe")
-                    .is_some_and(|heading| heading.accesskit_node().is_focused())
+                && focused_label(h).as_deref() == Some(OUTPUT)
         });
         let app = h.state_mut().app().expect("the app");
-        assert_eq!(app.nav().location().path, "/settings/audio");
+        assert_eq!(app.nav().location().path, "/settings/media");
         assert_eq!(app.nav().location().fragment, "output");
-        // On to the controls under the heading.
+        // On to the row's control.
         wait_until_idle(&mut h);
         h.key_press(Key::Tab);
         h.run_steps(2);
-        assert!(
-            h.query_by_role_and_label(Role::Heading, "Ausgabe")
-                .is_some_and(|heading| !heading.accesskit_node().is_focused())
+        let by = By::new().predicate(|n| n.is_focused());
+        assert_eq!(
+            h.get(by).accesskit_node().role(),
+            Role::ComboBox,
+            "{:?}",
+            focused_label(&h)
         );
     }
 }

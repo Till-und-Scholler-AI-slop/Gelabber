@@ -222,7 +222,7 @@ impl Look {
                 color = c.muted;
             } else if styles.has(Styles::UNIT) {
                 style = style.weight(600.0);
-                color = c.accent_text;
+                color = c.text;
             }
             let mut format = style.format(color);
             if styles.has(Styles::CODE) {
@@ -285,7 +285,7 @@ impl Look {
                 touches(unit.start, before, |u| u.end),
                 touches(unit.end, self.units.get(i + 1), |u| u.start),
             ];
-            boxes(unit, pads, 4.0, tint(c.accent, 46));
+            boxes(unit, pads, 4.0, c.selected);
         }
         Shape::Vec(shapes)
     }
@@ -402,7 +402,7 @@ mod tests {
     /// height: the caret does not jump while a mark is typed.
     #[test]
     fn formatting_changes_neither_the_size_nor_the_line() {
-        let base = TextStyle::new(14.5, 400.0, 1.5);
+        let base = crate::text::BODY;
         let theme = Theme::dark();
         let look = Look::new("a **b**\n# c\n`d`", &[], false);
         let job = look.job(&theme, base, 100.0);

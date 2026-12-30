@@ -20,19 +20,10 @@ crate::strings! {
     /// After the name a webhook's message goes by (GEL-337).
     webhook = "Webhook" | "Webhook";
 
-    /// The badges of a profile card (GEL-106): name, what it means on a
-    /// card, and in the settings how one gets it.
-    badge_title = "Abzeichen" | "Badges";
-    badge_hint = "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf."
-        | "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.";
     badge_operator = "Betreiber" | "Operator";
-    badge_operator_meaning = "Betreibt diese Instanz." | "Runs this instance.";
-    badge_operator_how = "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten."
-        | "For operators of this instance who turn it on under “Operations”.";
+    badge_operator_meaning = "Betreibt Gelabber für euch." | "Runs Gelabber for you.";
     badge_owner = "Server-Inhaber" | "Server owner";
     badge_owner_meaning = "Inhaber dieses Servers." | "Owner of this server.";
-    badge_owner_how = "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden."
-        | "For the owner of a server, in profiles opened from there.";
 
     profile_own = "Dein Profil" | "Your profile";
     profile_server = "Server" | "Server";
@@ -62,8 +53,6 @@ crate::strings! {
     moderation_ban = "Sperren" | "Ban";
     moderation_kick_message = "Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich."
         | "They can rejoin with a new invite link.";
-    moderation_ban_message = "Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink."
-        | "They can’t rejoin, not even with an invite link.";
     /// The kick and ban questions' field; the reason shows in the audit
     /// log (GEL-140).
     moderation_reason_label = "Grund (optional)" | "Reason (optional)";
@@ -162,20 +151,6 @@ pub fn badge_age_meaning(years: u64) -> String {
     }
 }
 
-/// How one gets it, in the settings.
-pub fn badge_age_how(years: u64) -> String {
-    match get() {
-        Locale::De => format!(
-            "Für Konten, die mindestens {years} {} alt sind.",
-            plural(years, "Jahr", "Jahre")
-        ),
-        Locale::En => format!(
-            "For accounts at least {years} {} old.",
-            plural(years, "year", "years")
-        ),
-    }
-}
-
 /// "Live in {channel}".
 pub fn row_live_in(channel: &str) -> String {
     match get() {
@@ -261,5 +236,13 @@ pub fn row_in_channel(channel: &str) -> String {
     match get() {
         Locale::De => format!("In {channel}"),
         Locale::En => format!("In {channel}"),
+    }
+}
+
+/// Under the ban's question.
+pub fn moderation_ban_message(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} kann nicht wieder beitreten."),
+        Locale::En => format!("{name} can’t join again."),
     }
 }

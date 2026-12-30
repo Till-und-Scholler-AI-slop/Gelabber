@@ -197,42 +197,43 @@ fn the_smallest_window_keeps_the_settings_controls_whole() {
     assert!(last.bottom() < next.top(), "{last:?} {next:?}");
 }
 
-/// A voice channel at 320 points: the buttons beside "Beitreten" go under
-/// it.
+/// A voice channel at 320 points: "Beitreten" and the buttons beside it fit
+/// in the window, apart from each other.
 #[test]
 fn the_smallest_window_keeps_the_voice_buttons_whole() {
     let _config = TempConfig::new("narrow-voice");
     let route = format!("/s/{HOME}/c/{WOHNZIMMER}");
     let (_api, h) = app(&route, "200", 480.0, 1200.0);
     assert!(close(width(&h), 320.0));
+    let mut left = 0.0;
     for label in [
-        voice::room_test_microphone(),
+        voice::room_join(),
+        voice::controls_mute(),
         voice_settings::quick_call_settings(),
     ] {
         let r = rect(&h, label);
+        assert!(r.left() >= left, "{label} {r:?} overlaps the one before");
         assert!(r.right() <= 320.0, "{label} {r:?} is cut off");
+        left = r.right();
     }
 }
 
-/// Server settings at 640 points: the anchor row scrolls to the link the
-/// keyboard reaches.
+/// Server settings at 640 × 400 points: the list of pages is higher than the
+/// window and scrolls to the link the keyboard reaches.
 #[test]
-fn the_anchor_row_brings_a_link_into_view() {
-    let _config = TempConfig::new("narrow-anchors");
+fn the_page_list_brings_a_link_into_view() {
+    let _config = TempConfig::new("narrow-page-list");
     let (_api, mut h) = app(&format!("/s/{HOME}/settings"), "200", 1280.0, 800.0);
-    let last = h
-        .query_all(By::new().role(Role::Link))
-        .map(|n| {
-            (
-                n.accesskit_node().label().unwrap_or_default(),
-                bounds(&h, &n),
-            )
-        })
-        .max_by(|a, b| a.1.right().total_cmp(&b.1.right()))
-        .expect("anchors");
-    assert!(last.1.right() > 640.0, "the row fits: {last:?}");
-    h.get_by_label(&last.0).focus();
+    let height = h.ctx.content_rect().height();
+    let last = gelabber_i18n::server_settings::page_handover();
+    let link = |h: &H| bounds(h, &h.get_by_role_and_label(Role::Link, last));
+    assert!(link(&h).bottom() > height, "the list fits: {:?}", link(&h));
+    h.get_by_role_and_label(Role::Link, last).focus();
     h.run_steps(4);
-    let r = rect(&h, &last.0);
-    assert!(r.right() <= 640.0, "{} {r:?} is out of view", last.0);
+    wait_until_idle(&mut h);
+    let r = link(&h);
+    assert!(
+        r.top() > 0.0 && r.bottom() <= height,
+        "{r:?} is out of view"
+    );
 }

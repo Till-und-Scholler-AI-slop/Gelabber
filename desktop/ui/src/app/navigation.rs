@@ -362,6 +362,17 @@ impl Nav {
         }
     }
 
+    /// This entry opened something over the page before it, or over the
+    /// start page: it is taken back, and no way leads forward to it.
+    pub fn step_aside(&mut self) {
+        let before = (self.back.len() > self.before_sign_in)
+            .then(|| self.back.pop())
+            .flatten();
+        self.current = before.unwrap_or_else(|| Location::parse("/"));
+        self.changed = true;
+        self.unsaved = Unsaved::default();
+    }
+
     /// Back one entry; false when there is none.
     pub fn back(&mut self) -> bool {
         if self.back.last().is_some_and(|to| self.leaves_page(to)) && self.hold(Leaving::Back) {
@@ -420,7 +431,6 @@ impl Nav {
                         | Route::Whiteboard(_)
                         | Route::Dms
                         | Route::Friends
-                        | Route::DmRequests
                         | Route::OperatorMessages
                         | Route::Dm(_)
                         | Route::Discover(_)

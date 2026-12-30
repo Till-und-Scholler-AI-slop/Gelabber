@@ -1,5 +1,5 @@
-//! Sicherheit → "Angemeldet als" (account/EmailRow.tsx, GEL-273): the
-//! address masked until "Anzeigen", and "E-Mail ändern" with its dialog.
+//! Sicherheit → "E-Mail" (account/EmailRow.tsx, GEL-273): the
+//! address masked until "Anzeigen", and "Ändern" with its dialog.
 //! With account mail a link goes to the new address, which the web page
 //! `/confirm-email` confirms; the app has no page for it. Without, the
 //! dialog shows the new address in full once more before it sends, since
@@ -9,7 +9,7 @@ use egui::{Sense, Ui, vec2};
 use gelabber_client::{EmailChange, SignInMethods, User, mask_email};
 use gelabber_i18n::{auth, common, settings as texts};
 
-use super::controls;
+use super::controls::{self, RowButton};
 use super::sign_in::{
     Request, confirm_flow, dialog_error, reauth_note, sign_in_provider, signed_in_afresh,
 };
@@ -20,7 +20,7 @@ use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal, TextField};
+use crate::widgets::{Button, ButtonVariant, Modal, TextField};
 
 /// The gap of the dialog's column.
 const GAP: f32 = 20.0;
@@ -97,9 +97,9 @@ fn tagged(ui: &mut Ui, template: &str, email: &str, width: Option<f32>) -> egui:
     response
 }
 
-/// "Angemeldet als l•••@example.test", "Anzeigen" and "E-Mail ändern".
-/// `methods`: the account's sign-in methods once known. True when they
-/// have to be read again (a recovery code was used).
+/// "E-Mail" with the address, masked until "Anzeigen", and "Ändern" once
+/// the account's sign-in `methods` are known. True when they have to be read
+/// again (a recovery code was used).
 pub(super) fn line(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -112,33 +112,21 @@ pub(super) fn line(
     } else {
         mask_email(&user.email)
     };
-    let offered = methods.is_some();
-    let mut toggle = false;
-    let mut change = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        tagged(ui, texts::security_signed_in_as(), &address, None);
-        let label = if row.shown {
-            texts::security_email_hide()
-        } else {
-            texts::security_email_show()
-        };
-        let shown = ui.add(Button::new(label).small().ghost());
-        // `aria-pressed`, as the password field's eye.
-        shown
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, row.shown, label));
-        toggle = shown.clicked();
-        if offered {
-            // In line with the buttons of the rows below.
-            let button = Button::new(texts::security_email_change()).small();
-            let rest = ui.available_width() - button.natural_width(ui);
-            ui.add_space(rest.max(0.0));
-            change = ui.add(button).clicked();
-        }
-    });
-    if toggle {
+    let label = if row.shown {
+        texts::security_email_hide()
+    } else {
+        texts::security_email_show()
+    };
+    let mut buttons = vec![RowButton::new(label).variant(ButtonVariant::Ghost)];
+    if methods.is_some() {
+        buttons.push(RowButton::new(texts::security_sign_in_password_change()));
+    }
+    let title = texts::security_email_label();
+    let clicked = controls::action_row_buttons(ui, title, &[], &address, None, &buttons);
+    if clicked == Some(0) {
         row.shown = !row.shown;
     }
+    let change = clicked == Some(1);
     if change && row.dialog.is_none() {
         row.dialog = Some(Dialog {
             code: StepUpCode::new(methods),
@@ -242,16 +230,11 @@ fn show_dialog(
                         ui.add_space(GAP);
                         dialog_error(ui, &d.errors);
                         let mut sure = false;
-                        ui.allocate_ui_with_layout(
-                            vec2(ui.available_width(), 36.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                let submit = Button::new(texts::security_email_submit());
-                                sure = ui.add(submit.primary().pending(pending)).clicked();
-                                back = ui.add(Button::new(common::back()).ghost()).clicked();
-                            },
-                        );
+                        crate::widgets::modal::footer(ui, |ui| {
+                            let submit = Button::new(texts::security_email_submit());
+                            sure = ui.add(submit.primary().pending(pending)).clicked();
+                            back = ui.add(Button::new(common::back()).ghost()).clicked();
+                        });
                         return (false, sure);
                     }
                     Step::Form => {
@@ -300,13 +283,10 @@ fn show_dialog(
                 ui.add_space(4.0);
                 let width = ui.available_width();
                 tagged(ui, template, email, Some(width));
-                ui.add_space(GAP);
                 let mut close = false;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| close = ui.add(Button::new(common::close()).primary()).clicked(),
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    close = ui.add(Button::new(common::close()).primary()).clicked()
+                });
                 (close, false)
             },
             None,
@@ -374,14 +354,14 @@ fn submit_step(app: &AppCtx, d: &mut Dialog, has_password: bool, mail: bool) {
 mod tests {
     use std::sync::Arc;
 
-    use egui::accesskit::{Role, Toggled};
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
     use parking_lot::Mutex;
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, Reply, click_last, click_role, launcher, launcher_with, lena, password_only,
-        wait_for_label, wait_for_text, wait_until, workspace,
+        FakeApi, Reply, click_last, click_node, click_role, id_of, launcher, launcher_with, lena,
+        password_only, wait_for, wait_for_label, wait_for_text, wait_until, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{painted, type_into, wait_for_painted};
@@ -459,42 +439,40 @@ mod tests {
 
     fn security(api: &FakeApi) -> App {
         let mut h = launcher(api, super::super::sign_in::SECURITY_PATH);
-        wait_for_label(&mut h, "Zum Anmelden mit deiner E-Mail-Adresse.");
+        wait_for_label(&mut h, "l•••@example.test");
         h
     }
 
     /// Opens the dialog and fills it in.
     fn change_to(h: &mut App, email: &str) {
-        click_role(h, Role::Button, "E-Mail ändern");
+        // The email's row is above the password's, which is "Ändern" too.
+        wait_for(h, "the button", |h| {
+            h.query_all_by_label("Ändern").next().is_some()
+        });
+        click_node(h, "Ändern", |h| {
+            h.query_all_by_label("Ändern").next().map(id_of)
+        });
         wait_for_label(h, "Neue E-Mail-Adresse");
         type_into(h, "Neue E-Mail-Adresse", email);
         type_into(h, "Aktuelles Passwort", PASSWORD);
     }
 
-    fn toggled(h: &App, label: &str) -> Option<Toggled> {
-        h.get_by_role_and_label(Role::Button, label)
-            .accesskit_node()
-            .toggled()
-    }
-
-    /// The address shows masked; "Anzeigen" shows it in full, announced as
-    /// pressed, until "Verbergen".
+    /// The address shows masked; "Anzeigen" shows it in full until
+    /// "Verbergen".
     #[test]
     fn the_address_is_masked_until_shown() {
         let _config = TempConfig::new("email-masked");
         let (api, _) = server(Instance::Mail, false);
         let mut h = security(&api);
-        h.get_by_label("Angemeldet als l•••@example.test");
+        h.get_by_label("l•••@example.test");
         assert!(!painted(&h, "lena@example.test"));
-        assert_eq!(toggled(&h, "Anzeigen"), Some(Toggled::False));
 
         click_role(&mut h, Role::Button, "Anzeigen");
-        wait_for_label(&mut h, "Angemeldet als lena@example.test");
+        wait_for_label(&mut h, "lena@example.test");
         assert!(painted(&h, "lena@example.test"));
-        assert_eq!(toggled(&h, "Verbergen"), Some(Toggled::True));
 
         click_role(&mut h, Role::Button, "Verbergen");
-        wait_for_label(&mut h, "Angemeldet als l•••@example.test");
+        wait_for_label(&mut h, "l•••@example.test");
         assert!(!painted(&h, "lena@example.test"));
     }
 
@@ -509,7 +487,7 @@ mod tests {
         click_role(&mut h, Role::Button, "Link senden");
         wait_for_text(
             &mut h,
-            "Wir haben einen Link an neu@example.test geschickt. Er gilt 24 Stunden.",
+            "Link an neu@example.test gesendet. Er gilt 24 Stunden.",
         );
         assert_eq!(
             *sent.lock(),
@@ -517,7 +495,7 @@ mod tests {
         );
         // The dialog's button, not its corner's.
         click_last(&mut h, Role::Button, "Schließen");
-        wait_for_label(&mut h, "Angemeldet als l•••@example.test");
+        wait_for_label(&mut h, "l•••@example.test");
         assert!(h.query_by_label("Neue E-Mail-Adresse").is_none());
     }
 
@@ -529,10 +507,10 @@ mod tests {
         let (api, sent) = server(Instance::NoMail, false);
         let client = gelabber_client::Client::new(&api.origin).expect("client");
         let mut h = launcher_with(&api, client.clone(), super::super::sign_in::SECURITY_PATH);
-        wait_for_label(&mut h, "Zum Anmelden mit deiner E-Mail-Adresse.");
+        wait_for_label(&mut h, "l•••@example.test");
         change_to(&mut h, NEW);
         click_role(&mut h, Role::Button, "Weiter");
-        wait_for_text(&mut h, "Dieser Server verschickt keine E-Mails");
+        wait_for_text(&mut h, "Diese Adresse wird nicht bestätigt.");
         h.get_by_label(NEW);
         assert!(sent.lock().is_empty(), "nothing is sent before");
         // "Zurück" keeps what was typed.
@@ -547,7 +525,7 @@ mod tests {
         );
         // The dialog's button, not its corner's.
         click_last(&mut h, Role::Button, "Schließen");
-        wait_for_label(&mut h, "Angemeldet als n•••@example.test");
+        wait_for_label(&mut h, "n•••@example.test");
         let me = client.with_state(|s| s.me().map(|m| m.email.clone()));
         assert_eq!(me.as_deref(), Some(NEW));
     }
@@ -564,10 +542,7 @@ mod tests {
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Code aus der Authenticator-App", "123456");
         click_role(&mut h, Role::Button, "Link senden");
-        wait_for_text(
-            &mut h,
-            "Wir haben einen Link an neu@example.test geschickt.",
-        );
+        wait_for_text(&mut h, "Link an neu@example.test gesendet.");
         assert_eq!(
             sent.lock()[1],
             json!({"email": NEW, "current_password": PASSWORD, "code": "123456"})

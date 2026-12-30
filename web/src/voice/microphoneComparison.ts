@@ -6,7 +6,11 @@ import {
   type ProcessingInfo,
 } from "./audioProcessing.ts";
 import { type MediaSettings } from "./settings.ts";
-import { createSilentTestDetector, signalLevel } from "./silentMic.ts";
+import {
+  createSilentTestDetector,
+  meterPercent,
+  signalLevel,
+} from "./silentMic.ts";
 
 export type ComparisonState = {
   phase: "idle" | "pending" | "active" | "error";
@@ -132,10 +136,7 @@ export function createMicrophoneComparison(
               energy += value * value;
               clipping ||= Math.abs(value) >= 0.99;
             }
-            return Math.min(
-              100,
-              Math.round(Math.sqrt(energy / data.length) * 350),
-            );
+            return meterPercent(Math.sqrt(energy / data.length));
           });
           callbacks.levels({
             before: levels[0]!,

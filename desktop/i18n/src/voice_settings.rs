@@ -5,7 +5,7 @@
 use crate::{Locale, get};
 
 crate::strings! {
-    /// The section at the end of Settings → Audio (#570).
+    /// The page under Settings → Sound & video (#570).
     diagnostics_title = "Diagnose"
         | "Diagnostics";
     input_microphone = "Mikrofon"

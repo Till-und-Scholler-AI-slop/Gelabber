@@ -80,30 +80,31 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: Edit) -> bool {
     };
     let now = app.client.http().server_now();
     let timed_out = timeout::active(&ctx, detail.server.timeout_until, now);
-    let skips = joining && !roles.iter().any(|role| holds(role.id));
     let mut done = false;
     let mut footer = |ui: &mut Ui| {
-        let button = if skips {
-            Button::new(texts::role_choice_skip())
-        } else {
-            Button::new(common::done()).primary()
-        };
-        done = ui.add(button).clicked();
+        done = ui.add(Button::new(common::done()).primary()).clicked();
     };
     let mut flipped = None;
-    let output = Modal::new(("role-choice", server), texts::role_choice_title()).show(
+    let title = if joining {
+        texts::role_choice_joining()
+    } else {
+        texts::role_choice_title()
+    };
+    let output = Modal::new(("role-choice", server), title).show(
         &ctx,
         |ui| {
             let muted = Theme::of(ui.ctx()).c.muted;
             ui.spacing_mut().item_spacing.y = 0.0;
             let note = match timed_out {
-                _ if roles.is_empty() => texts::role_choice_none().to_owned(),
-                Some(end) => timeout::sentence(Hold::Timeout(end), now),
-                None => texts::role_choice_text().to_owned(),
+                _ if roles.is_empty() => Some(texts::role_choice_none().to_owned()),
+                Some(end) => Some(timeout::sentence(Hold::Timeout(end), now)),
+                None => None,
             };
-            let shown = text::label(ui, &note, text::BODY, muted);
-            crate::widgets::announce(&shown, egui::Role::Label, &note);
-            ui.add_space(12.0);
+            if let Some(note) = note {
+                let shown = text::label(ui, &note, text::BODY, muted);
+                crate::widgets::announce(&shown, egui::Role::Label, &note);
+                ui.add_space(12.0);
+            }
             for role in &roles {
                 let on = holds(role.id);
                 if role_row(ui, role, on, timed_out.is_some()) {

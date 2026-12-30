@@ -240,7 +240,7 @@ pub fn paint(
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
         let hovered = enabled && response.hovered();
         let (fill, border) = if mine {
-            (c.selected, mix(c.border, c.accent, 0.6))
+            (c.selected, c.border_strong)
         } else if hovered {
             (c.panel, mix(c.border, c.text, 0.22))
         } else {

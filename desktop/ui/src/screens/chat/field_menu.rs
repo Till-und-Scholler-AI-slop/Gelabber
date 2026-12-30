@@ -99,7 +99,8 @@ pub(super) fn show(ui: &Ui, shown: &Shown) {
         let mut picked = None;
         row_menu::walk(ui, 0, &[0, 1, 2, 3]);
         let popover = Popover::new(("field-menu", field_id), Rect::from_pos(at)).show(ctx, |ui| {
-            let name = ui.interact(ui.max_rect(), data_id.with("name"), Sense::hover());
+            let panel = crate::widgets::popover::panel(ui.ctx());
+            let name = ui.interact(panel, data_id.with("name"), Sense::hover());
             crate::widgets::announce(&name, egui::Role::Menu, common::field_menu());
             ui.spacing_mut().item_spacing.y = 2.0;
             for (i, entry) in ENTRIES.into_iter().enumerate() {

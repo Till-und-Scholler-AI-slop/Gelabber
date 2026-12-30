@@ -237,7 +237,8 @@ const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const id = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= 256;
-const uuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+export const uuid = (v: unknown): v is string =>
+  typeof v === "string" && UUID.test(v);
 const requestId = (v: unknown): v is number =>
   Number.isInteger(v) && Number(v) > 0 && Number(v) <= 0xffffffff;
 const layer = (v: unknown) =>

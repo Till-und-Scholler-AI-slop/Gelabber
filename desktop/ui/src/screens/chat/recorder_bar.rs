@@ -21,8 +21,8 @@ const LEVEL: u32 = 100;
 const LEVELS: usize = 50;
 const WAVE_WIDTH: f32 = 320.0;
 const GAP: f32 = 10.0;
-const TIME: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-const NOTE: TextStyle = TextStyle::new(13.0, 400.0, 1.3);
+const TIME: TextStyle = crate::text::UI;
+const NOTE: TextStyle = crate::text::META;
 
 pub enum BarAction {
     Discard,
@@ -248,8 +248,12 @@ fn send_button(ui: &Ui, rect: Rect, id: egui::Id, ready: bool) -> Response {
     } else {
         theme.accent_fill()
     };
-    fill.map(|c| c.gamma_multiply(fade))
-        .paint(ui.painter(), rect, corner(7.0), Stroke::NONE);
+    fill.map(|c| c.gamma_multiply(fade)).paint(
+        ui.painter(),
+        rect,
+        corner(theme.radius.sm),
+        Stroke::NONE,
+    );
     let ink = c.accent_ink.gamma_multiply(fade);
     icons::paint_centered(ui.painter(), Icon::Send, rect, 17.0, ink);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {

@@ -2,17 +2,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
-import { ApiError } from "../api/client.ts";
 import { useLinkToken } from "../auth/mail.ts";
 import { consentBody, validateAge } from "../auth/consent.ts";
 import { completeNameStep, isDeadToken } from "../auth/nameStep.ts";
-import {
-  NAME_MAX,
-  apiErrorMessage,
-  errorMessage,
-  fieldMessage,
-  validateName,
-} from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
+import { NAME_MAX, fieldMessage, validateName } from "../auth/rules.ts";
 import { oidcPending } from "../auth/session.ts";
 import type { OidcPending } from "../auth/types.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
@@ -54,11 +48,7 @@ export function SignInNamePage() {
         <SignInNameHeading />
         <div className="auth-result">
           <LoadError
-            message={
-              pending.error instanceof ApiError
-                ? apiErrorMessage(pending.error)
-                : errorMessage("internal")
-            }
+            message={errorText(pending.error)}
             pending={pending.isFetching}
             onRetry={() => void pending.refetch()}
           />

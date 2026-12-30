@@ -2,7 +2,7 @@
 //! the tag of a listed server the person belongs to, in its own face and
 //! colour beside a name with a font or a colour.
 
-use egui::{Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Id, Pos2, Rect, Response, Sense, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::ServerTag;
 use uuid::Uuid;
 
@@ -10,9 +10,9 @@ use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 
 /// In a line of a message or the member list: 600 11px / 16px.
-pub const LINE: TextStyle = TextStyle::new(11.0, 600.0, 16.0 / 11.0);
+pub const LINE: TextStyle = crate::text::TIME.weight(600.0);
 /// Beside the profile card's name: 600 12px / 20px.
-pub const CARD: TextStyle = TextStyle::new(12.0, 600.0, 20.0 / 12.0);
+pub const CARD: TextStyle = crate::text::GROUP;
 
 /// The padding and the border left and right.
 const PAD: f32 = 5.0 + 1.0;
@@ -69,7 +69,7 @@ impl Chip {
             } else {
                 egui::Color32::TRANSPARENT
             },
-            Stroke::new(1.0, c.border_strong),
+            crate::widgets::line(ui.ctx(), c.border_strong),
             StrokeKind::Inside,
         );
         let mut x = rect.left() + PAD;

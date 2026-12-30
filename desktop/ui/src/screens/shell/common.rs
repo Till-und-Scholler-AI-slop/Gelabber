@@ -304,7 +304,7 @@ pub fn avatar(
         radius,
         fade(theme.tile(person_tone(id, name))),
     );
-    let style = TextStyle::new(font, 600.0, 1.5);
+    let style = crate::text::glyph(font);
     let block = Block::single(ui, &initials(name), style, fade(theme.c.text));
     block.paint(
         painter,
@@ -341,7 +341,7 @@ pub fn server_icon(
         return;
     }
     fill(painter, rect, theme.radius.sm, tint);
-    let block = Block::single(ui, initials, TextStyle::new(font, 600.0, 1.0), theme.c.text);
+    let block = Block::single(ui, initials, crate::text::glyph(font), theme.c.text);
     block.paint(painter, rect.center() - block.size() / 2.0);
 }
 
@@ -382,22 +382,6 @@ pub fn own_presence(
 /// `filled_rect` with a uniform CSS radius.
 pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, crate::theme::corner(radius), color);
-}
-
-/// `.role-name__dot` (roleDot.css): 8px in the role's colour after a name
-/// the theme cannot colour (GEL-321), with the 1px inset ring in `border`;
-/// nothing for a role without a colour.
-pub fn role_name_dot(
-    painter: &Painter,
-    theme: &Theme,
-    center: Pos2,
-    color: gelabber_client::RoleColor,
-) {
-    let Some(fill) = theme.role_color(color) else {
-        return;
-    };
-    painter.circle_filled(center, 4.0, fill);
-    painter.circle_stroke(center, 3.5, egui::Stroke::new(1.0, theme.c.border));
 }
 
 #[cfg(test)]

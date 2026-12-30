@@ -9,22 +9,17 @@
 // own requests. The account is no member of that server, so only do not
 // disturb holds it back.
 
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef } from "react";
-
-import { serverNow } from "../api/client.ts";
-import {
-  scopeGeneration,
-  stampHolds,
-  useUserId,
-  type ScopeStamp,
-} from "../auth/scope.ts";
 import { person } from "../friends/notices.ts";
 import type { FriendPerson } from "../friends/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { formatDate } from "../i18n/format.ts";
+import {
+  noticeCue,
+  showNoticeNotification,
+  useNoticeBridge,
+  type NoticeContext,
+} from "../messages/accountNotices.ts";
 import {
   hidesContent,
   privacyKey,
@@ -43,15 +38,10 @@ import {
 } from "../messages/notify.ts";
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
-import { useInstallation } from "../pwa/install.ts";
-import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
-import { playMessageSound } from "../voice/callSounds.ts";
-import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
-import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 
 export type JoinNotice = {
@@ -101,19 +91,10 @@ export function declineNotice(frame: AccountFrame): DeclineNotice | null {
   };
 }
 
-type Context = {
-  client: QueryClient;
-  stamp: ScopeStamp;
-  /** The path of the page in front. */
-  pathname: string;
-  serverNow: number;
-  open: (path: string) => void;
-};
-
 /** The popup, the system notification and the cue for new requests. */
 export function announceJoinRequests(
   notice: JoinNotice,
-  context: Context,
+  context: NoticeContext,
 ): void {
   const { client, stamp } = context;
   const server = client
@@ -150,7 +131,10 @@ export function announceJoinRequests(
 }
 
 /** The same for the decline of one's own request. */
-export function announceDecline(notice: DeclineNotice, context: Context): void {
+export function announceDecline(
+  notice: DeclineNotice,
+  context: NoticeContext,
+): void {
   const title = translate(discovery, "declineNotice.title");
   const retry = translate(discovery, "actions.declinedUntil", {
     date: formatDate(notice.retryAt),
@@ -178,7 +162,7 @@ export function announceDecline(notice: DeclineNotice, context: Context): void {
 
 /** Shows a notice where the page and the settings let it show. */
 function present(
-  { client, stamp, pathname, serverNow, open }: Context,
+  { client, stamp, pathname, serverNow, open }: NoticeContext,
   notice: {
     serverId: string;
     /** Where it leads. */
@@ -203,16 +187,11 @@ function present(
     ageMs: 0,
     announcedElsewhere: announcedElsewhere(serverId) !== null,
   });
-  const cue = () => {
-    if (useInstallation.getState().mobile || useVoice.getState().deafened)
-      return;
-    void oneCue(stamp.userId, playMessageSound);
-  };
-  if (decision.sound) cue();
+  if (decision.sound) noticeCue(stamp.userId);
   if (decision.toast)
     useMessageToasts.getState().push({ ...notice.toast, serverId, dm: false });
   if (!decision.desktop) return;
-  void showMessageNotification(
+  showNoticeNotification(
     {
       title: notice.title,
       body: hidesContent(
@@ -228,44 +207,15 @@ function present(
       icon: notice.icon,
     },
     () => open(path),
-  ).then((shown) => {
-    if (shown === "worker" || shown === "page") cue();
-  });
+  );
+}
+
+function announceFrame(frame: AccountFrame, context: NoticeContext): void {
+  const requests = joinNotice(frame);
+  if (requests) announceJoinRequests(requests, context);
+  const decline = declineNotice(frame);
+  if (decline) announceDecline(decline, context);
 }
 
 /** Mounted once in the app shell. */
-export function useJoinNoticeBridge(): void {
-  const client = useQueryClient();
-  const navigate = useNavigate();
-  const userId = useUserId();
-  const generation = scopeGeneration();
-  // Asked when a notice comes: moving to another page needs no new
-  // listener.
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const shown = useRef(pathname);
-  useLayoutEffect(() => {
-    shown.current = pathname;
-  }, [pathname]);
-  useEffect(() => {
-    if (!userId) return;
-    const stamp = { userId, generation };
-    return getGateway().onAccount((frame) => {
-      const requests = joinNotice(frame);
-      const decline = declineNotice(frame);
-      if (!(requests || decline) || !stampHolds(stamp)) return;
-      const context: Context = {
-        client,
-        stamp,
-        pathname: shown.current,
-        serverNow: serverNow(),
-        open: (path) => {
-          if (!stampHolds(stamp)) return;
-          window.focus();
-          void navigate({ to: path });
-        },
-      };
-      if (requests) announceJoinRequests(requests, context);
-      if (decline) announceDecline(decline, context);
-    });
-  }, [client, userId, generation, navigate]);
-}
+export const useJoinNoticeBridge = () => useNoticeBridge(announceFrame);

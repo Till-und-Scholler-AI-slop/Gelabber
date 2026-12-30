@@ -116,15 +116,9 @@ pub fn running(ui: &mut Ui, app: &mut AppCtx, conversation: Uuid, page: Rect) ->
         vec2(width, 32.0),
     );
     let x = rect.left() + PAD.x;
-    icons::paint(
-        ui.painter(),
-        Icon::Phone,
-        pos2(x, mid - 8.0),
-        16.0,
-        c.online_text,
-    );
+    icons::paint(ui.painter(), Icon::Phone, pos2(x, mid - 8.0), 16.0, c.muted);
     let x = x + 16.0 + 8.0;
-    let said = format!("{} · {}", texts::call_running(), texts::call_people(count));
+    let said = texts::place_state(texts::call_running(), &texts::call_people(count));
     let line = common::line(ui, &said, text::UI, c.text, button.left() - 10.0 - x);
     paint_mid(ui.painter(), &line, x, mid);
     let status = ui.interact(

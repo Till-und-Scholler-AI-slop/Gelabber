@@ -5,7 +5,7 @@
 use gelabber_client::{Channel, ChannelKind, NewChannel, ServerDetail};
 use uuid::Uuid;
 
-use super::{dialogs, state};
+use super::{channel_dialog, state};
 use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::layout;
@@ -15,6 +15,36 @@ use crate::widgets::modal;
 /// Characters of a channel's name.
 const NAME_MAX: usize = 100;
 
+/// A channel that is not there yet, as the channel list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub kind: ChannelKind,
+    /// As the server keeps it; empty until something is typed.
+    pub name: String,
+    pub category: Option<Uuid>,
+    pub private: bool,
+}
+
+/// The channel being created in `detail`: that of the open dialog, or the
+/// one on its way until the list has it.
+pub(super) fn draft(ctx: &egui::Context, detail: &ServerDetail) -> Option<Draft> {
+    let server = detail.server.id;
+    channel_dialog::open_draft(ctx, server).or_else(|| {
+        state::with(ctx, |s| {
+            let creating = s.creating_channel.as_ref()?;
+            let draft = creating.draft.clone()?;
+            (creating.server == server && !draft.landed(detail)).then_some(draft)
+        })
+    })
+}
+
+impl Draft {
+    /// The list has a channel like this one.
+    pub(super) fn landed(&self, detail: &ServerDetail) -> bool {
+        name_in_use(&self.name, self.kind, &detail.channels, None)
+    }
+}
+
 /// A channel on its way to the server.
 pub struct Creating {
     server: Uuid,
@@ -22,6 +52,7 @@ pub struct Creating {
     from: Route,
     /// The pass that drew the dialog last.
     asked_in: u64,
+    draft: Option<Draft>,
     made: Pending<Option<Channel>>,
 }
 
@@ -44,7 +75,7 @@ pub(super) fn name_in_use(
     let name = if kind == ChannelKind::Voice {
         raw.trim().to_lowercase()
     } else {
-        dialogs::slug(raw)
+        channel_dialog::slug(raw)
     };
     !name.is_empty()
         && channels
@@ -71,12 +102,19 @@ pub(super) fn copy_name(source: &Channel, channels: &[Channel]) -> String {
     }
 }
 
-pub(super) fn create(ctx: &egui::Context, app: &AppCtx, server: Uuid, new: NewChannel) {
+pub(super) fn create(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    server: Uuid,
+    new: NewChannel,
+    draft: Option<Draft>,
+) {
     let client = app.client.clone();
     let creating = Creating {
         server,
         from: app.nav.route().clone(),
         asked_in: ctx.cumulative_pass_nr(),
+        draft,
         made: Pending::spawn(app.client, async move {
             client.create_channel(server, new).await
         }),

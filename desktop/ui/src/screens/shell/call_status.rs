@@ -170,19 +170,14 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
                 .char_limit(VOICE_STATUS_MAX)
                 .show(ui);
             let mut submit = field.submitted;
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    submit |= ui
-                        .add(Button::new(common_texts::save()).primary())
-                        .clicked();
-                    done = ui
-                        .add(Button::new(common_texts::cancel()).ghost())
-                        .clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                submit |= ui
+                    .add(Button::new(common_texts::save()).primary())
+                    .clicked();
+                done = ui
+                    .add(Button::new(common_texts::cancel()).ghost())
+                    .clicked();
+            });
             if submit {
                 app.client
                     .set_voice_status(edit.server, edit.channel, &edit.text);

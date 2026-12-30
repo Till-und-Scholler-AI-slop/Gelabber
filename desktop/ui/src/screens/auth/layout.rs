@@ -10,31 +10,28 @@ use egui::{
 };
 
 use gelabber_client::{Http, LegalPageKind, PublicPages};
-use gelabber_i18n::{Locale, auth, language};
+use gelabber_i18n::{Locale, app as texts, auth, language};
 
 use crate::app::{AppCtx, SessionStatus};
 use crate::app_icon;
+use crate::icons::Icon;
 use crate::images;
 use crate::screens::settings::prefs;
 use crate::text::{self, Block, Rich, TextStyle};
-use crate::theme::{Theme, corner, space};
+use crate::theme::{Theme, corner, motion as times, space};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Link, external, link};
+use crate::widgets::{Link, external, link, menu, motion};
 
 /// `.lr-auth-card h1`: `--lr-type-page`, letter-spacing −0.03em.
-pub const HEADING: TextStyle = text::PAGE.tracking(-0.03);
-/// `.auth-brand`: 700 20px/1.2, −0.02em.
-const BRAND: TextStyle = TextStyle::new(20.0, 700.0, 1.2).tracking(-0.02);
-
-/// `.auth-legal`: `--lr-type-meta` at 13px.
-const LEGAL: TextStyle = text::META.size(13.0);
+pub const HEADING: TextStyle = text::PAGE;
 
 /// The page: artwork, brand and a card whose content `card` lays out in a
 /// 318px column (the card's padding is 32px, its border 1px), and under
 /// it the links to the legal pages the instance published and the
-/// language switch. Signed out the switch changes this device's language
-/// (and a new account takes it); signed in, as on an invite or a mailed
-/// link, the account's, like the "Sprache" setting.
+/// language menu. Signed out the menu changes this device's language (and
+/// a new account takes it), and beside it is the way to another address;
+/// signed in, as on a mailed link, it changes the account's, like the
+/// "Sprache" setting.
 pub fn frame(ui: &mut Ui, app: &mut AppCtx, id: &str, card: impl FnOnce(&mut Ui, &mut AppCtx)) {
     // Decoded only where it shows.
     let artwork = wide(ui.ctx()).then(|| bundled_artwork(ui.ctx())).flatten();
@@ -43,25 +40,48 @@ pub fn frame(ui: &mut Ui, app: &mut AppCtx, id: &str, card: impl FnOnce(&mut Ui,
         .as_ref()
         .map(|pages| legal_links(pages, app.client.http()))
         .unwrap_or_default();
-    let response = page(ui, id, artwork.as_ref(), true, &legal, |ui| card(ui, app));
+    let signed_in = matches!(app.session.status, SessionStatus::Authenticated(_));
+    let around = Around {
+        brand_link: true,
+        change_address: !signed_in,
+        legal: &legal,
+    };
+    let response = page(ui, id, artwork.as_ref(), around, |ui| card(ui, app));
     if response.brand {
         app.nav.navigate("/");
     }
+    if response.change_address {
+        crate::setup::switch_server(ui.ctx());
+    }
     if let Some(locale) = response.language {
-        if matches!(app.session.status, SessionStatus::Authenticated(_)) {
-            crate::screens::settings::appearance::choose_language(ui.ctx(), app.client, locale);
+        if signed_in {
+            crate::screens::settings::locale::choose_language(ui.ctx(), app.client, locale);
         } else {
             prefs::show_locale(ui.ctx(), locale);
         }
     }
 }
 
+/// What stands around the card.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Around<'a> {
+    /// The brand is a link to "/".
+    pub brand_link: bool,
+    /// "Adresse wechseln" beside the language.
+    pub change_address: bool,
+    /// The published pages (label, absolute URL), opened in the browser.
+    pub legal: &'a [(&'a str, String)],
+}
+
 /// What was clicked around the card.
 #[derive(Debug, Default)]
 pub struct PageResponse {
-    /// The brand, a link to "/" (only with `brand_link`).
+    /// The brand (only with [`Around::brand_link`]).
     pub brand: bool,
-    /// A language in the switch under the card, other than the shown one.
+    /// "Adresse wechseln" (only with [`Around::change_address`]).
+    pub change_address: bool,
+    /// A language chosen in the menu under the card, other than the shown
+    /// one.
     pub language: Option<Locale>,
 }
 
@@ -83,6 +103,14 @@ pub fn legal_links(pages: &PublicPages, http: &Http) -> Vec<(&'static str, Strin
         .collect()
 }
 
+/// The address of a published legal page, in the interface's language
+/// where the page has one.
+pub fn legal_page(app: &AppCtx, kind: LegalPageKind) -> Option<String> {
+    let pages = app.public_pages.as_ref()?;
+    let (_, page) = pages.legal.iter().find(|(k, _)| *k == kind)?;
+    Some(app.client.http().url(page.path(gelabber_i18n::get())?))
+}
+
 /// Whether the window is wide enough for the artwork (auth.css `@media
 /// (min-width: 800px)`).
 pub fn wide(ctx: &egui::Context) -> bool {
@@ -102,33 +130,71 @@ pub fn bundled_artwork(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     images::bundled_async(ctx, "community-banner", BUNDLED_ARTWORK)
 }
 
-/// [`frame`] without an app: `artwork` behind it on wide screens, the
-/// brand a link only with `brand_link`, and under the card `legal`
-/// (label, absolute URL), opened in the browser, then the language switch.
-/// The caller acts on what was clicked.
+/// The sizes of the page: the full ones, and tighter ones where the form
+/// would not fit a window of `height` otherwise. A very low window has no
+/// room for the brand either.
+struct Room {
+    /// Above the column and below it.
+    outer: f32,
+    /// Between the brand, the card and the links.
+    gap: f32,
+    /// Inside the card, without its border.
+    card: f32,
+    brand: bool,
+}
+
+impl Room {
+    fn of(height: f32) -> Self {
+        if height >= 800.0 {
+            Self {
+                outer: space::S8,
+                gap: space::S6,
+                card: space::S8,
+                brand: true,
+            }
+        } else {
+            Self {
+                outer: space::S4,
+                gap: space::S4,
+                card: space::S6,
+                brand: height >= 420.0,
+            }
+        }
+    }
+}
+
+/// The measured column of a page: the brand, the card and the links.
+#[derive(Clone, Copy)]
+struct Column {
+    height: f32,
+    card: f32,
+}
+
+/// [`frame`] without an app: `artwork` behind it on wide screens, and
+/// `around` the card what the page offers besides it. The caller acts on
+/// what was clicked.
 pub fn page(
     ui: &mut Ui,
     id: &str,
     artwork: Option<&egui::TextureHandle>,
-    brand_link: bool,
-    legal: &[(&str, String)],
+    around: Around<'_>,
     card: impl FnOnce(&mut Ui),
 ) -> PageResponse {
     let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let c = theme.c;
     let screen = ctx.content_rect();
     if wide(&ctx) {
         backdrop(ui, artwork, screen);
     }
 
     let height_id = Id::unique(("gelabber-auth-column", id));
-    let column_h: f32 = ctx.data(|d| d.get_temp(height_id)).unwrap_or(0.0);
+    let known: Option<Column> = ctx.data(|d| d.get_temp(height_id));
+    let column_h = known.map_or(0.0, |column| column.height);
     let padding_x = space::S4;
     let width = (screen.width() - 2.0 * padding_x).min(384.0);
     // `.auth-layout`'s `min-height: 100dvh`, then the call bar's room
     // below it (`#app-content`'s padding).
-    let layout_h = (column_h + 2.0 * space::S8).max(screen.height());
+    let room = Room::of(screen.height());
+    let layout_h = (column_h + 2.0 * room.outer).max(screen.height());
     let page_h = layout_h + crate::screens::media_space(&ctx);
     let mut response = PageResponse::default();
 
@@ -138,75 +204,88 @@ pub fn page(
         .show(ui, |ui| {
             let (page, _) =
                 ui.allocate_exact_size(Vec2::new(screen.width(), page_h), Sense::hover());
-            let top =
-                page.top() + space::S8 + ((layout_h - 2.0 * space::S8 - column_h) / 2.0).max(0.0);
+            let place = ((layout_h - 2.0 * room.outer - column_h) / 2.0).max(0.0);
+            // Another card, or more in it: the column glides to its new
+            // height. The contents are laid out for the end.
+            let mut shown = Rect::from_min_size(pos2(0.0, place), Vec2::new(width, column_h));
+            if known.is_some() {
+                shown = motion::moved_rect(&ctx, "gelabber-auth-column", shown, times::PANEL);
+            }
+            let to_go = shown.height() - column_h;
+            let top = page.top() + room.outer + shown.top();
             let left = page.left() + (page.width() - width) / 2.0;
 
-            // Brand: the icon and "Gelabber", centred, linking to "/".
-            let brand_text = Block::single(ui, "Gelabber", BRAND, c.text);
-            let brand_w = 40.0 + 10.0 + brand_text.width();
-            let brand = Rect::from_min_size(
-                pos2(left + (width - brand_w) / 2.0, top),
-                Vec2::new(brand_w, 40.0),
-            );
-            let icon_rect = Rect::from_min_size(brand.min, Vec2::splat(40.0));
-            app_icon::paint(ui, icon_rect, corner(theme.radius.md));
-            brand_text.paint(
-                ui.painter(),
-                pos2(
-                    brand.left() + 50.0,
-                    brand.center().y - brand_text.height() / 2.0,
-                ),
-            );
-            if brand_link {
-                let brand_response =
-                    Link::interact(ui, brand, Id::unique("gelabber-auth-brand"), "Gelabber");
-                response.brand = brand_response.clicked();
+            let mut y = top;
+            if room.brand {
+                let brand = brand_row(ui, pos2(left, top), width);
+                if around.brand_link {
+                    let id = Id::unique("gelabber-auth-brand");
+                    response.brand = Link::interact(ui, brand, id, "Gelabber").clicked();
+                }
+                y = brand.bottom() + room.gap;
             }
-
-            let card_rect = card_box(ui, pos2(left, brand.bottom() + space::S6), width, card);
-            // `.auth-column`'s gap above the links and the switch.
-            let meta_top = card_rect.bottom() + space::S6;
-            let (meta_h, language) = meta_row(ui, legal, left, meta_top, width);
-            response.language = language;
-            let measured = 40.0 + space::S6 + card_rect.height() + space::S6 + meta_h;
+            let end = known.filter(|_| to_go != 0.0).map(|c| c.card + to_go);
+            let (card_rect, card_h) = card_box(ui, pos2(left, y), width, room.card, end, card);
+            let meta_top = card_rect.bottom() + room.gap;
+            let meta_h = meta_row(ui, around, pos2(left, meta_top), width, &mut response);
+            let measured = y + card_h + room.gap + meta_h - top;
             // Half a pixel, as the modal's: the 1/64 px layout units round
             // by where the column starts, so a column centred by its own
             // height can measure 1/32 px apart every other frame.
             if (measured - column_h).abs() > 0.5 {
-                ctx.data_mut(|d| d.insert_temp(height_id, measured));
+                let column = Column {
+                    height: measured,
+                    card: card_h,
+                };
+                ctx.data_mut(|d| d.insert_temp(height_id, column));
                 ctx.request_discard("auth column height"); // i18n-ok
             }
         });
     response
 }
 
-/// `.auth-meta` from `top`: the legal links, then the language switch
-/// ("Deutsch · English", as one piece), in centred lines that wrap within
-/// `width`, 4px between lines and 18px between pieces. The links are muted
-/// and underlined, the text colour on hover; the switch marks the shown
-/// language in the text colour. Its height, and the language clicked.
+/// The icon and "Gelabber", centred over a column of `width`.
+fn brand_row(ui: &mut Ui, min: Pos2, width: f32) -> Rect {
+    let theme = Theme::of(ui.ctx());
+    let text = Block::single(ui, "Gelabber", HEADING, theme.c.text);
+    let size = Vec2::new(40.0 + 10.0 + text.width(), 40.0);
+    let brand = Rect::from_min_size(pos2(min.x + (width - size.x) / 2.0, min.y), size);
+    let icon = Rect::from_min_size(brand.min, Vec2::splat(40.0));
+    app_icon::paint(ui, icon, corner(theme.radius.sm));
+    let at = pos2(brand.left() + 50.0, brand.center().y - text.height() / 2.0);
+    text.paint(ui.painter(), at);
+    brand
+}
+
+/// The height of a link or button under the card.
+const META_ROW: f32 = 28.0;
+
+/// Under the card from `min`: the legal links, the way to another address
+/// and the language menu, in centred lines that wrap within `width`. They
+/// are muted, the links underlined, in the text colour on hover. Returns
+/// its height.
 fn meta_row(
     ui: &mut Ui,
-    legal: &[(&str, String)],
-    left: f32,
-    top: f32,
+    around: Around<'_>,
+    min: Pos2,
     width: f32,
-) -> (f32, Option<Locale>) {
+    response: &mut PageResponse,
+) -> f32 {
     const GAP_X: f32 = 18.0;
-    const GAP_Y: f32 = space::S1;
     let theme = Theme::of(ui.ctx());
-    let blocks: Vec<Block> = legal
+    let legal = around.legal;
+    let single = |ui: &Ui, label: &str| Block::single(ui, label, text::META, theme.c.muted).width();
+    // Each legal link opens the browser: its mark after it (GEL-270).
+    let mut widths: Vec<f32> = legal
         .iter()
-        .map(|(label, _)| Block::single(ui, label, LEGAL, theme.c.muted))
+        .map(|(label, _)| single(ui, label) + external::ROOM)
         .collect();
-    let switch_w = language_switch_width(ui);
-    // Each link opens the browser: its mark after it (GEL-270).
-    let widths: Vec<f32> = blocks
-        .iter()
-        .map(|b| b.width() + external::ROOM)
-        .chain([switch_w])
-        .collect();
+    let address = around.change_address.then(|| {
+        widths.push(single(ui, texts::setup_title_switch()));
+        widths.len() - 1
+    });
+    let language = language::option(gelabber_i18n::get());
+    widths.push(single(ui, language) + LANGUAGE_MARK);
     // Flex wrap: as many pieces per line as fit.
     let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
     let mut line_w = 0.0;
@@ -225,110 +304,100 @@ fn meta_row(
             line_w = w;
         }
     }
-    let line_h = LEGAL.line_px();
-    let height = lines.len() as f32 * line_h + (lines.len() - 1) as f32 * GAP_Y;
+    let height = lines.len() as f32 * META_ROW;
     // `<nav aria-label="Rechtliches">` around the links.
     if !legal.is_empty() {
-        let row = Rect::from_min_size(pos2(left, top), Vec2::new(width, height));
+        let row = Rect::from_min_size(min, Vec2::new(width, height));
         let nav = ui.interact(row, Id::unique("gelabber-auth-legal"), Sense::hover());
         crate::widgets::announce(&nav, egui::Role::Navigation, auth::legal_label());
     }
-    let mut picked = None;
     for (n, line) in lines.iter().enumerate() {
         let w = line.iter().map(|&i| widths[i]).sum::<f32>() + (line.len() - 1) as f32 * GAP_X;
-        let mut x = left + (width - w) / 2.0;
-        let y = top + n as f32 * (line_h + GAP_Y);
+        let mut x = min.x + (width - w) / 2.0;
+        let y = min.y + n as f32 * META_ROW;
         for &i in line {
-            let Some((label, url)) = legal.get(i) else {
-                picked = language_switch(ui, pos2(x, y));
-                continue;
-            };
-            let rect = Rect::from_min_size(pos2(x, y), Vec2::new(widths[i], line_h));
-            let response = Link::interact(ui, rect, Id::unique(("gelabber-auth-legal", i)), label);
-            let color = if response.hovered() {
-                theme.c.text
-            } else {
-                theme.c.muted
-            };
-            let text = Block::single(ui, label, LEGAL, color);
-            text.paint(ui.painter(), rect.min);
-            let text_right = rect.left() + text.width();
-            link::underline(ui.painter(), LEGAL, y, rect.left(), text_right, color);
-            let mid_y = rect.center().y;
-            external::mark(ui.painter(), &response, rect.right(), mid_y, theme.c.muted);
-            if response.clicked() {
-                crate::platform::open_link(ui.ctx(), url);
-            }
+            let rect = Rect::from_min_size(pos2(x, y), Vec2::new(widths[i], META_ROW));
             x += widths[i] + GAP_X;
+            if let Some((label, url)) = legal.get(i) {
+                let id = Id::unique(("gelabber-auth-legal", i));
+                let link = meta_link(ui, rect, id, label);
+                let mid_y = rect.center().y;
+                external::mark(ui.painter(), &link, rect.right(), mid_y, theme.c.muted);
+                if link.clicked() {
+                    crate::platform::open_link(ui.ctx(), url);
+                }
+            } else if address == Some(i) {
+                let id = Id::unique("gelabber-auth-address");
+                let link = meta_link(ui, rect, id, texts::setup_title_switch());
+                response.change_address |= link.clicked();
+            } else {
+                response.language = language_menu(ui, rect, language);
+            }
         }
     }
-    (height, picked)
+    height
 }
 
-/// `.auth-language`'s gap: around the dot between the two names.
-const SWITCH_GAP: f32 = 6.0;
-
-/// The width of [`language_switch`].
-fn language_switch_width(ui: &Ui) -> f32 {
-    let theme = Theme::of(ui.ctx());
-    let names: f32 = Locale::ALL
-        .iter()
-        .map(|&l| Block::single(ui, language::option(l), LEGAL, theme.c.muted).width())
-        .sum();
-    let dot = Block::single(ui, "·", LEGAL, theme.c.muted).width();
-    names + dot + 2.0 * SWITCH_GAP * (Locale::ALL.len() - 1) as f32
+/// A muted link in `rect`, its text on the line's middle.
+fn meta_link(ui: &mut Ui, rect: Rect, id: Id, label: &str) -> egui::Response {
+    let c = Theme::of(ui.ctx()).c;
+    let response = Link::interact(ui, rect, id, label);
+    let color = if response.hovered() { c.text } else { c.muted };
+    let text = Block::single(ui, label, text::META, color);
+    let top = rect.center().y - text.height() / 2.0;
+    text.paint(ui.painter(), pos2(rect.left(), top));
+    link::underline(
+        ui.painter(),
+        text::META,
+        top,
+        rect.left(),
+        rect.left() + text.width(),
+        color,
+    );
+    response
 }
 
-/// "Deutsch · English" from `min`, each language named in its own: the
-/// shown one in the text colour, the other a muted underlined button (the
-/// web's `<button aria-pressed>` in `role="group"`). The language clicked,
-/// unless it is the shown one.
-fn language_switch(ui: &mut Ui, min: Pos2) -> Option<Locale> {
+/// The chevron after the language, with its gap.
+const LANGUAGE_MARK: f32 = 18.0;
+
+/// The shown language in `rect`, a button that opens the menu with all of
+/// them, each named in its own. The language chosen, unless it is the
+/// shown one.
+fn language_menu(ui: &mut Ui, rect: Rect, shown: &str) -> Option<Locale> {
     let theme = Theme::of(ui.ctx());
-    let shown = gelabber_i18n::get();
-    let line_h = LEGAL.line_px();
-    let group = Rect::from_min_size(min, Vec2::new(language_switch_width(ui), line_h));
-    let response = ui.interact(group, Id::unique("gelabber-auth-language"), Sense::hover());
-    crate::widgets::announce(&response, egui::Role::Group, language::section_title());
-    let mut x = min.x;
-    let mut picked = None;
-    for (i, &locale) in Locale::ALL.iter().enumerate() {
-        if i > 0 {
-            let dot = Block::single(ui, "·", LEGAL, theme.c.muted);
-            dot.paint(ui.painter(), pos2(x + SWITCH_GAP, min.y));
-            x += 2.0 * SWITCH_GAP + dot.width();
-        }
-        let name = language::option(locale);
-        let on = locale == shown;
-        let block_w = Block::single(ui, name, LEGAL, theme.c.muted).width();
-        let rect = Rect::from_min_size(pos2(x, min.y), Vec2::new(block_w, line_h));
-        let response = ui.interact(
-            rect,
-            Id::unique(("gelabber-auth-language", i)),
-            Sense::click(),
-        );
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
-        if !on && response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring(ui.painter(), rect, 0.0, &theme);
-        }
-        let color = if on || response.hovered() {
-            theme.c.text
-        } else {
-            theme.c.muted
-        };
-        Block::single(ui, name, LEGAL, color).paint(ui.painter(), rect.min);
-        if !on {
-            link::underline(ui.painter(), LEGAL, min.y, rect.left(), rect.right(), color);
-            if response.clicked() {
+    let button = ui.interact(rect, Id::unique("gelabber-auth-language"), Sense::click());
+    button.widget_info(|| {
+        let name = format!("{}: {shown}", language::section_title());
+        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+    });
+    if button.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if button.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
+    }
+    let color = if button.hovered() {
+        theme.c.text
+    } else {
+        theme.c.muted
+    };
+    let text = Block::single(ui, shown, text::META, color);
+    let mid = rect.center().y;
+    text.paint(ui.painter(), pos2(rect.left(), mid - text.height() / 2.0));
+    let mark = pos2(rect.left() + text.width() + 4.0, mid - 7.0);
+    crate::icons::paint(ui.painter(), Icon::Chevron, mark, 14.0, color);
+    let picked = menu(ui, &button, |ui| {
+        let mut picked = None;
+        for locale in Locale::ALL {
+            let name = language::option(locale);
+            let mark = (name == shown).then_some(Icon::Check);
+            if menu::entry(ui, mark, name).clicked() {
                 picked = Some(locale);
             }
         }
-        x += block_w;
-    }
-    picked
+        picked
+    });
+    picked.filter(|locale| language::option(*locale) != shown)
 }
 
 /// `.lr-auth-card` with its top-left at `min`: the panel box (painted
@@ -340,37 +409,50 @@ pub fn card_at(
     width: f32,
     content: impl FnOnce(&mut Ui, &mut AppCtx),
 ) -> Rect {
-    card_box(ui, min, width, |ui| content(ui, app))
+    card_box(ui, min, width, space::S8, None, |ui| content(ui, app)).0
 }
 
-/// [`card_at`] without an app.
-fn card_box(ui: &mut Ui, min: Pos2, width: f32, content: impl FnOnce(&mut Ui)) -> Rect {
+/// [`card_at`] without an app, its content `pad` from the border. On the way
+/// to another height it is `height` tall and cuts its content there. Its box,
+/// and the height its content asks for.
+fn card_box(
+    ui: &mut Ui,
+    min: Pos2,
+    width: f32,
+    pad: f32,
+    height: Option<f32>,
+    content: impl FnOnce(&mut Ui),
+) -> (Rect, f32) {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
     let background = ui.painter().add(Shape::Noop);
     let inner = Rect::from_min_size(
-        min + Vec2::splat(1.0 + space::S8),
-        Vec2::new(width - 2.0 - 2.0 * space::S8, f32::INFINITY),
+        min + Vec2::splat(1.0 + pad),
+        Vec2::new(width - 2.0 - 2.0 * pad, f32::INFINITY),
     );
     let content_h = ui
         .scope_builder(UiBuilder::new().max_rect(inner), |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
+            if let Some(height) = height {
+                ui.shrink_clip_rect(Rect::from_min_size(min, Vec2::new(width, height)));
+            }
             content(ui);
             ui.min_rect().height()
         })
         .inner;
-    let rect = Rect::from_min_size(min, Vec2::new(width, content_h + 2.0 + 2.0 * space::S8));
+    let full = content_h + 2.0 + 2.0 * pad;
+    let rect = Rect::from_min_size(min, Vec2::new(width, height.unwrap_or(full)));
     ui.painter().set(
         background,
         RectShape::new(
             crate::widgets::snap(&ctx, rect),
             corner(theme.radius.lg),
             theme.c.panel,
-            Stroke::new(1.0, theme.c.border),
+            crate::widgets::line(&ctx, theme.c.border),
             StrokeKind::Inside,
         ),
     );
-    rect
+    (rect, full)
 }
 
 /// `.auth-layout::before/::after`: the artwork with `cover` at opacity
@@ -424,45 +506,21 @@ pub fn heading(ui: &mut Ui, title: &str) {
     show_block(ui, &block);
 }
 
-/// A heading that takes focus on mount (`useFocusOnMount`, tabindex -1):
-/// its outline is off, but the global focus rule's page-coloured 2px
-/// shadow shows around the block until the user moves on.
+/// A heading that holds the focus when its page opens, so a screen reader
+/// says it and the next Tab is the card's first control. Nothing of it
+/// shows.
 pub fn focused_heading(ui: &mut Ui, title: &str) {
-    let ctx = ui.ctx().clone();
-    let id = egui::Id::unique(("gelabber-focused-heading", title));
-    let mount = crate::widgets::field::mounted(&ctx, id.with("mount"));
-    if mount {
-        ctx.data_mut(|d| d.insert_temp(id, true));
+    let id = Id::unique(("gelabber-focused-heading", title));
+    let mount = crate::widgets::field::mounted(ui.ctx(), id.with("mount"));
+    if let Some(anchor) = crate::app::focus_anchor(ui, id.with("focus"), ui.cursor().min, mount) {
+        crate::widgets::announce(&anchor, egui::Role::Heading, title);
     }
-    // It holds the focus, so the next Tab is the card's first control.
-    crate::app::focus_anchor(ui, id.with("focus"), ui.cursor().min, mount);
-    // A click or a key takes the focus elsewhere, as in the browser.
-    if ctx.input(|i| {
-        i.pointer.any_pressed()
-            || i.events
-                .iter()
-                .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
-    }) {
-        ctx.data_mut(|d| d.insert_temp(id, false));
-    }
-    let theme = Theme::of(&ctx);
-    let block = Block::wrapped(ui, title, HEADING, theme.c.text, ui.available_width());
-    let top = ui.cursor().min;
-    show_block(ui, &block);
-    if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
-        let rect = Rect::from_min_size(top, Vec2::new(ui.available_width(), block.height()));
-        ui.painter().rect_stroke(
-            rect.expand(1.0),
-            egui::CornerRadius::ZERO,
-            egui::Stroke::new(2.0, theme.c.bg),
-            egui::StrokeKind::Middle,
-        );
-    }
+    heading(ui, title);
 }
 
-/// An `.auth-link` in `.auth-actions`: the card's 16px, not the footer's 14.
+/// An `.auth-link` in `.auth-actions`.
 pub fn action_link(ui: &mut Ui, label: &str) -> bool {
-    let style = text::TextStyle::new(16.0, 500.0, 1.5);
+    let style = text::BODY.weight(500.0);
     let (row, _) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), style.line_px()),
         Sense::hover(),
@@ -502,7 +560,7 @@ pub fn lead_with_link(ui: &mut Ui, sentence: &str, link_label: &str) -> bool {
     let link_style = text::BODY.weight(500.0);
     let rich = Rich::new(text::BODY)
         .push(&format!("{sentence} "), text::BODY, theme.c.muted)
-        .push(link_label, link_style, theme.c.accent_text)
+        .push(link_label, link_style, theme.c.text)
         .wrap(ui.available_width());
     let block = rich.layout(ui);
     let top_left = ui.cursor().min;
@@ -519,19 +577,8 @@ pub fn paragraph_link(
     style: TextStyle,
     label: &str,
 ) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let Some(rect) = block.section_rect(top_left, index) else {
-        return false;
-    };
-    link::underline(
-        ui.painter(),
-        style,
-        rect.top(),
-        rect.left(),
-        rect.right(),
-        theme.c.accent_text,
-    );
-    Link::interact(ui, rect, Id::unique(("gelabber-auth-link", label)), label).clicked()
+    let id = Id::unique(("gelabber-auth-link", label));
+    Link::in_text(ui, block, top_left, index, style, id, label).is_some_and(|link| link.clicked())
 }
 
 /// A paragraph in the card at the cursor, its height in layout units.
@@ -541,16 +588,51 @@ pub fn show_block(ui: &mut Ui, block: &Block) {
     block.paint(ui.painter(), rect.min);
 }
 
-/// The link of `.auth-recovery`, 13px under a form.
+/// A lead read out as it appears: why the page shows.
+pub fn notice_lead(ui: &mut Ui, notice: &str) {
+    let response = lead_block(ui, notice);
+    crate::widgets::announce(&response, egui::Role::Status, notice);
+}
+
+/// A small link under a form.
 pub fn recovery_link(ui: &mut Ui, label: &str) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let style = text::META.size(13.0);
-    let block = text::Rich::new(style)
-        .push(label, style.weight(500.0), theme.c.accent_text)
-        .layout(ui);
-    let top_left = ui.cursor().min;
-    show_block(ui, &block);
-    paragraph_link(ui, &block, top_left, 0, style.weight(500.0), label)
+    small_links(ui, &[label]).is_some()
+}
+
+/// Small links under a form: on one line, the first left and the last
+/// right, or under each other where they do not fit. The one clicked.
+pub fn small_links(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
+    const ROW: f32 = 28.0;
+    let style = text::META.weight(500.0);
+    let width = ui.available_width();
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|label| Block::single(ui, label, style, Color32::WHITE).width())
+        .collect();
+    let gaps = labels.len().saturating_sub(1) as f32;
+    let used: f32 = widths.iter().sum();
+    let one_line = used + gaps * space::S4 <= width;
+    let rows = if one_line { 1 } else { labels.len() };
+    let (area, _) = ui.allocate_exact_size(Vec2::new(width, ROW * rows as f32), Sense::hover());
+    let gap = if one_line && gaps > 0.0 {
+        (width - used) / gaps
+    } else {
+        0.0
+    };
+    let mut at = area.min;
+    let mut clicked = None;
+    for (i, (label, w)) in labels.iter().zip(widths).enumerate() {
+        let rect = Rect::from_min_size(at, Vec2::new(w, ROW));
+        if ui.put(rect, Link::new(label).style(style)).clicked() {
+            clicked = Some(i);
+        }
+        at = if one_line {
+            pos2(rect.right() + gap, at.y)
+        } else {
+            pos2(at.x, rect.bottom())
+        };
+    }
+    clicked
 }
 
 /// A standalone link on its own line (`.auth-link self-start`).
@@ -583,9 +665,9 @@ pub fn links_line(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
 /// being checked.
 pub fn placeholder(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
     let screen = ctx.content_rect();
-    let word = Block::single(ui, "Gelabber", BRAND, theme.c.text);
+    let theme = Theme::of(ui.ctx());
+    let word = Block::single(ui, "Gelabber", HEADING, theme.c.text);
     let status = Block::single(ui, auth::layout_connecting(), text::UI, theme.c.muted);
     let total = 48.0 + 12.0 + word.height() + 12.0 + status.height();
     let top = screen.center().y - total / 2.0;
@@ -642,7 +724,10 @@ fn google_mark(ctx: &egui::Context, size: f32) -> Option<egui::TextureHandle> {
 /// `.auth-provider--google`: 500 14px/20px, letter-spacing 0.25px, in
 /// Google's own colours (its font is not bundled; the app's stands in, as
 /// on the web).
-const GOOGLE_LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0).tracking(0.25 / 14.0);
+const GOOGLE_LABEL: TextStyle = text::BODY
+    .weight(500.0)
+    .line_height(20.0 / 14.0)
+    .tracking(0.25 / 14.0);
 
 /// What a provider button does, which its label says: "Über Google
 /// anmelden" on /login, "Über Google registrieren" on /register.
@@ -737,13 +822,13 @@ pub fn provider_button(
         box_rect,
         corner(theme.radius.sm),
         faded(fill),
-        Stroke::new(1.0, faded(border)),
+        crate::widgets::line(ui.ctx(), faded(border)),
         StrokeKind::Inside,
     );
     let style = if google {
         GOOGLE_LABEL
     } else {
-        text::UI.size(14.0).weight(600.0)
+        text::BODY.weight(600.0)
     };
     let block = Block::single(ui, label, style, faded(ink));
     // `gap: 10px` for Google's mark, the button's 8px otherwise.
@@ -772,7 +857,7 @@ pub fn provider_button(
             .next()
             .map(|ch| ch.to_uppercase().collect())
             .unwrap_or_default();
-        let letter = Block::single(ui, &initial, TextStyle::new(11.0, 700.0, 1.0), faded(ink));
+        let letter = Block::single(ui, &initial, text::glyph(11.0), faded(ink));
         letter.paint(painter, mark.center() - letter.size() / 2.0);
     }
     block.paint(
@@ -809,4 +894,60 @@ pub fn divider(ui: &mut Ui) {
     };
     line(rect.left(), left - space::S3);
     line(left + block.width() + space::S3, rect.right());
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Sense, vec2};
+    use egui_kittest::Harness;
+
+    use super::{Around, Theme, page};
+
+    /// Where the card's content starts on a page whose card holds a box of
+    /// the given height.
+    fn card(reduced: bool) -> Harness<'static, (f32, f32)> {
+        let mut harness = Harness::builder()
+            .with_size(vec2(480.0, 900.0))
+            .with_step_dt(0.03)
+            .with_context_setup(|ctx| {
+                crate::fonts::install(ctx);
+                crate::theme::set(ctx, Theme::dark());
+            })
+            .build_ui_state(
+                move |ui, (height, top): &mut (f32, f32)| {
+                    crate::platform::motion::set_system(ui.ctx(), Some(reduced));
+                    let id = format!("card-{height}");
+                    page(ui, &id, None, Around::default(), |ui| {
+                        *top = ui.cursor().top();
+                        ui.allocate_exact_size(vec2(100.0, *height), Sense::hover());
+                    });
+                },
+                (100.0, 0.0),
+            );
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn a_taller_card_glides_to_its_place() {
+        let mut harness = card(false);
+        let start = harness.state().1;
+        harness.state_mut().0 = 300.0;
+        harness.run_steps(2);
+        let middle = harness.state().1;
+        harness.run_steps(12);
+        let end = harness.state().1;
+        assert!((start - end - 100.0).abs() < 1.0, "{start} to {end}");
+        assert!(end < middle && middle < start, "{middle} on its way");
+    }
+
+    #[test]
+    fn under_reduced_motion_the_card_is_there_at_once() {
+        let mut harness = card(true);
+        harness.state_mut().0 = 300.0;
+        harness.step();
+        let first = harness.state().1;
+        harness.run_steps(12);
+        assert_eq!(harness.state().1, first);
+    }
 }

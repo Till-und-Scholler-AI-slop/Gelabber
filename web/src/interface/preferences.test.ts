@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   drawnScale,
@@ -6,9 +6,37 @@ import {
   parsePreferences,
   scaleFactor,
   UI_SCALES,
+  useInterfacePreferences,
 } from "./preferences.ts";
 
 describe("interface preferences", () => {
+  it("stores every choice, also those made before the last one", () => {
+    const setItem = vi.fn<(key: string, value: string) => void>();
+    vi.stubGlobal("localStorage", { setItem });
+    const { patch } = useInterfacePreferences.getState();
+    const chosen = {
+      appIcon: "dark",
+      defaultReaction: "🎉",
+      density: "compact",
+      dmPreview: false,
+      emoticons: true,
+      hdrLimit: true,
+      messageDisplay: "compact",
+      messageScale: "125",
+      motion: "reduce",
+      participantNames: true,
+      saturation: "50",
+      spoilers: "always",
+      uiScale: "200",
+      uploadSaver: true,
+    } as const;
+    for (const [key, value] of Object.entries(chosen)) patch({ [key]: value });
+    expect(useInterfacePreferences.getState()).toMatchObject(chosen);
+    expect(JSON.parse(setItem.mock.lastCall![1])).toEqual(chosen);
+    vi.unstubAllGlobals();
+    patch(parsePreferences(null));
+  });
+
   it("keeps the compact text size unless another one was chosen", () => {
     expect(parsePreferences(null).uiScale).toBe("compact");
     expect(parsePreferences({ emoticons: false }).uiScale).toBe("compact");

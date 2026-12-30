@@ -79,7 +79,8 @@ pub struct HeaderOut {
     pub peer_clicked: bool,
     /// "Anrufen" (GEL-322).
     pub call_clicked: bool,
-    pub bell_clicked: bool,
+    /// Where the bell is, once it was clicked.
+    pub bell_clicked: Option<Rect>,
     pub pins_clicked: bool,
     /// The button of the details, or the conversation's name.
     pub details_clicked: bool,
@@ -189,7 +190,7 @@ pub fn show(
         search_wide: None,
         peer_clicked: false,
         call_clicked: false,
-        bell_clicked: false,
+        bell_clicked: None,
         pins_clicked: false,
         details_clicked: false,
         close_clicked: false,
@@ -621,11 +622,11 @@ pub fn show(
         field,
         corner(f.radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused {
-        crate::widgets::field_focus_ring(ui.painter(), field, f.radius, border);
+        crate::widgets::field_focus_ring(ui.painter(), field, f.radius, &theme, false);
     }
     let pad = if narrow { 8.0 } else { 11.0 };
     icons::paint(
@@ -805,7 +806,7 @@ fn finish(
         };
         let bell = header_icon(ui, r, icon, 16.0, false, title, id.with("bell"));
         bell.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, bell_name));
-        out.bell_clicked = bell.clicked();
+        out.bell_clicked = bell.clicked().then_some(r);
     }
     if let Some(r) = close_rect {
         let label = texts::voice_chat_close();

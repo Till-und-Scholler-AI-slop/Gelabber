@@ -15,7 +15,7 @@ pub enum BadgeTone {
     Danger,
 }
 
-/// An uppercase caps tag: min-height 20, padding 0 6, radius xs.
+/// A tag: min-height 20, padding 0 6, radius xs.
 #[must_use]
 pub struct Badge<'a> {
     label: &'a str,
@@ -56,8 +56,7 @@ impl Widget for Badge<'_> {
             BadgeTone::Warning => (over(under, c.warning, 0.16), c.text),
             BadgeTone::Danger => (over(under, c.danger_bg, 0.18), c.danger),
         };
-        let label = self.label.to_uppercase();
-        let block = Block::single(ui, &label, text::CAPS, color);
+        let block = Block::single(ui, self.label, text::TIME.weight(500.0), color);
         let size = Vec2::new(block.width() + 12.0, 20.0);
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
         if ui.is_rect_visible(rect) {
@@ -73,7 +72,7 @@ impl Widget for Badge<'_> {
 }
 
 /// The unread count pill in the accent, as unread marks are: min 18×18,
-/// padding 0 5, 700 11px/1, `99+` above 99, with an optional `0 0 0 2px`
+/// padding 0 5, `99+` above 99, with an optional `0 0 0 2px`
 /// ring in the surface colour.
 pub fn count_badge(
     painter: &Painter,
@@ -91,7 +90,7 @@ pub fn count_width(ui: &Ui, count: u32) -> f32 {
 }
 
 fn label_block(ui: &Ui, label: &str) -> Block {
-    let style = text::TextStyle::new(11.0, 700.0, 1.0);
+    let style = text::TIME.weight(600.0).line_height(1.0);
     Block::single(ui, label, style, Theme::of(ui.ctx()).c.accent_ink)
 }
 
@@ -141,14 +140,14 @@ fn label_badge(
     if let Some(ring) = ring {
         painter.rect_stroke(
             rect.expand(1.0),
-            corner(10.0),
+            corner(theme.radius.full),
             Stroke::new(2.0, ring),
             StrokeKind::Middle,
         );
     }
     theme
         .accent_fill()
-        .paint(painter, rect, corner(9.0), Stroke::NONE);
+        .paint(painter, rect, corner(theme.radius.full), Stroke::NONE);
     block.paint(
         painter,
         Pos2::new(

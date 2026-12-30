@@ -180,7 +180,7 @@ without notifications; the settings page then shows the browser texts.
   pages of `links::IN_APP` that `Route::parse` reads, as for links in
   messages): on the current instance at once; for another host the app
   asks "Zu <host> wechseln?" and then checks `https://<host>` like an address
-  entered in the setup ("Instanz wechseln …"), with the way back. Other links
+  entered in the setup ("Adresse wechseln …"), with the way back. Other links
   change nothing and say "Diesen Link kann Gelabber nicht öffnen." A link
   only opens a page: an invite still waits for "Beitreten". A start by a link
   reads no `--server`, since the link is someone else's text.
@@ -278,13 +278,14 @@ A call does not hold the update (GEL-290; the Tauri app's call lock is
 gone): the restart keeps the call intent, and the new version joins the
 call again. "Später" hides the notice for the version until the next start; the update stays in reach: a dot on the
 avatar and "Update installieren (x.y.z)" or "Update herunterladen (x.y.z)"
-in the user menu, above "Instanz wechseln …" (not for pacman's update).
+in the user menu, above "Adresse wechseln …" (not for pacman's update).
 
 Settings › App holds the switch for the automatic check, "Nach Updates
 suchen" and the state ("Installiert: x. Verfügbar: y."), for every install,
 with what the update found offers ("Update installieren" in the Windows
-setup, "Update herunterladen", or pacman's line). The setup screen shows the state
-and "Update installieren" only where the app installs itself; installing
+setup, "Update herunterladen", or pacman's line). The setup screen shows them
+only where the app installs itself, and only once an update is ready or a
+connection failed, which an old app may be the reason for; installing
 from there needs no server (the download runs on a thread of its own).
 There the card shows the install, so the notice does not.
 

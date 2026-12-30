@@ -427,27 +427,22 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                 form_error(ui, &draft.errors);
                 let confirmed = draft.ask(ui, text.id);
                 let mut submit = field.submitted || confirmed;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let pending = if draft.sending.is_some() {
-                            Some(texts::new_submitting())
-                        } else {
-                            // The post would go out without them.
-                            (!draft.files.loading.is_empty()).then_some(common::loading())
-                        };
-                        let button = Button::new(texts::new_submit()).primary().pending(pending);
-                        let pressed = ui.add(button).clicked();
-                        if field.submitted && !pressed {
-                            // Enter asks: "Senden" shows that Enter answers.
-                            crate::widgets::set_keyboard_focus(ui.ctx(), true);
-                        }
-                        submit |= pressed;
-                        done = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    let pending = if draft.sending.is_some() {
+                        Some(texts::new_submitting())
+                    } else {
+                        // The post would go out without them.
+                        (!draft.files.loading.is_empty()).then_some(common::loading())
+                    };
+                    let button = Button::new(texts::new_submit()).primary().pending(pending);
+                    let pressed = ui.add(button).clicked();
+                    if field.submitted && !pressed {
+                        // Enter asks: "Senden" shows that Enter answers.
+                        crate::widgets::set_keyboard_focus(ui.ctx(), true);
+                    }
+                    submit |= pressed;
+                    done = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 let ready = draft.sending.is_none() && draft.files.loading.is_empty();
                 if submit && ready && draft.errors.cooldown() == 0 {
                     draft.submit(app, &forum, &text, confirmed);

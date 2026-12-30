@@ -24,7 +24,7 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDate, formatDateTime } from "../i18n/format.ts";
 import {
   createBot,
   deleteBot,
@@ -222,10 +222,7 @@ function BotRow({
           {" · "}
           {bot.last_used_at
             ? t("bots.used", {
-                date: formatDate(bot.last_used_at, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                }),
+                date: formatDateTime(bot.last_used_at),
               })
             : t("bots.unused")}
         </span>

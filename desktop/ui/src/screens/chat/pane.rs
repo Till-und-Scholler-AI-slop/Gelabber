@@ -76,7 +76,7 @@ pub enum Start {
 /// A post's title over its first message, beside the forum's icon.
 fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::wrapped(ui, title, text::TITLE, c.text, width)
+    Block::wrapped(ui, title, text::PAGE, c.text, width)
 }
 
 /// A line under the start's first one, as "Dieser Kanal ist für …"
@@ -1003,7 +1003,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         fold_runs(&mut items, input.state, &pane.unfolded);
     }
 
-    let width = rect.width();
+    // Clear of a floating Live over the list's right side.
+    let width = rect.width() - crate::screens::voice::floating::covers_right(ui.ctx(), rect);
     let start_h = input.start.height(ui, width - 2.0 * input.pad_x);
     // Heights: cached per row, recomputed when the row changed.
     let mut heights = Vec::with_capacity(items.len());
@@ -1569,7 +1570,12 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     // With older history still to come, the list is not empty.
     if items.is_empty()
         && !has_more
-        && let Some(action) = paint_empty(&mut child, rect, start_h, input)
+        && let Some(action) = paint_empty(
+            &mut child,
+            rect.with_max_x(rect.left() + width),
+            start_h,
+            input,
+        )
     {
         actions.push(action);
     }
@@ -1801,7 +1807,7 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
                 (Icon::Hash, texts::list_start_of_channel())
             };
             icons::paint(ui.painter(), icon, pos2(x, y + 2.5), 20.0, c.muted);
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             label
         }
         Start::Dm {
@@ -1817,12 +1823,12 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
                 20.0,
             );
             y += 64.0 + 8.0 + 4.0;
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x, y));
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x, y));
             texts::list_start_of_dm()
         }
         Start::Group { name } => {
             icons::paint(ui.painter(), Icon::Users, pos2(x, y + 2.5), 20.0, c.muted);
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             gelabber_i18n::dms::group_start()
         }
         Start::Post { title, tags } => {
@@ -1927,15 +1933,16 @@ fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
 fn paint_empty(ui: &mut Ui, rect: Rect, start_h: f32, input: &ListInput) -> Option<ListAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let note = Block::single(
+    let style = text::UI.weight(400.0);
+    let wrap = rect.width() - 2.0 * input.pad_x;
+    let note = Block::new(
         ui,
-        texts::list_empty(),
-        TextStyle::new(13.0, 400.0, 1.5),
-        c.muted,
+        text::job(texts::list_empty(), style, c.muted, Some(wrap)),
+        style,
     );
     let bottom = rect.bottom() - 16.0;
     let note_top = bottom - note.height();
-    note.paint(ui.painter(), pos2(rect.left() + 20.0, note_top));
+    note.paint(ui.painter(), pos2(rect.left() + input.pad_x, note_top));
     let at = pos2(rect.left(), note_top - start_h);
     paint_start(ui, at, rect.width(), input)
 }

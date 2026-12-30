@@ -876,13 +876,7 @@ pub fn show_in_app(ctx: &egui::Context) {
         .show(
             ctx,
             |ui| {
-                let reason = crate::screens::settings::controls::hint(ui, no_dialog());
-                let reason = ui.interact(
-                    reason,
-                    egui::Id::unique("gelabber-file-picker-reason"),
-                    egui::Sense::hover(),
-                );
-                crate::widgets::announce(&reason, egui::Role::Label, no_dialog());
+                crate::screens::settings::controls::hint(ui, no_dialog());
                 ui.add_space(12.0);
                 let mut act = folder_row(ui, &folder);
                 ui.add_space(8.0);
@@ -995,8 +989,8 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
         ui.allocate_exact_size(egui::vec2(ui.available_width(), LIST), egui::Sense::hover());
     ui.painter().rect_stroke(
         rect,
-        crate::theme::corner(7.0),
-        egui::Stroke::new(1.0, c.border),
+        crate::theme::corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.border),
         egui::StrokeKind::Inside,
     );
     let inner = rect.shrink(1.0);
@@ -1009,13 +1003,7 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
     if let Some(note) = note {
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(inner.shrink2(egui::vec2(12.0, 10.0))));
-        let shown = crate::screens::settings::controls::hint(&mut child, note);
-        let shown = child.interact(
-            shown,
-            egui::Id::unique("gelabber-file-picker-note"),
-            egui::Sense::hover(),
-        );
-        crate::widgets::announce(&shown, egui::Role::Label, note);
+        crate::screens::settings::controls::hint(&mut child, note);
         return None;
     }
     let Listing::Read(entries) = listing else {
@@ -1060,7 +1048,7 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response
     };
     let row = rect.shrink2(egui::vec2(4.0, 1.0));
     ui.painter()
-        .rect_filled(row, crate::theme::corner(5.0), fill);
+        .rect_filled(row, crate::theme::corner(theme.radius.sm), fill);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring_edge(ui.painter(), row, 5.0, &theme);
     }

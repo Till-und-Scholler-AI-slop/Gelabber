@@ -30,7 +30,7 @@ pub(crate) mod forward;
 mod gif;
 mod header;
 mod hold;
-mod invite_card;
+pub(crate) mod invite_card;
 mod link_text;
 pub(crate) use header::members_toggle;
 mod list_keys;
@@ -114,6 +114,8 @@ use row::RowAction;
 
 /// `TYPING_BAR_PX` (ws/live.ts).
 const TYPING_BAR: f32 = 28.0;
+/// The bar in a closed conversation, in the composer's place.
+const CLOSED_BAR: f32 = 76.0;
 
 #[derive(Default)]
 struct ChatState {
@@ -397,11 +399,12 @@ pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, Unsent>) {
 /// What the chat asks the rest of the app to open: dialogs it does not own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatRequest {
-    /// The header's bell (`NotificationSettingsDialog`).
+    /// The header's bell, drawn in `bell`.
     Notifications {
         channel: Uuid,
         server: Option<Uuid>,
         name: String,
+        bell: Rect,
     },
     /// The DM header's person or someone who reacted there
     /// (`UserProfileDialog`).
@@ -510,6 +513,8 @@ struct Conversation {
     /// back writing here, where one would write otherwise: the composer
     /// says it.
     held: Option<String>,
+    /// It is the rules, which the composer leads to.
+    rules: bool,
     /// A preview of the server as a role runs (GEL-110): nothing is sent
     /// or changed, and the messages take no actions.
     preview: bool,
@@ -623,7 +628,7 @@ impl Closed {
     /// How tall what stands in the composer's place is.
     fn height(&self) -> f32 {
         match self {
-            Self::Blocked(_) | Self::PeerDeleted => crate::screens::shell::friends::BAR_HEIGHT,
+            Self::Blocked(_) | Self::PeerDeleted => CLOSED_BAR,
             Self::Post { .. } => 48.0 + composer::BOTTOM,
             Self::Forum => 0.0,
         }
@@ -912,7 +917,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if head.call_clicked {
         session::call(ui.ctx(), app, channel);
     }
-    if head.bell_clicked {
+    if let Some(bell) = head.bell_clicked {
         // A post's notifications are its forum's, a voice channel's those
         // of its chat.
         let (channel, name) = match &conv.forum {
@@ -924,6 +929,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             channel,
             server: conv.server,
             name,
+            bell,
         });
     }
     if let (Some(server), Some(post)) = (conv.server, &conv.post) {
@@ -1073,6 +1079,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         can_send: conv.can_send,
         only_roles: conv.only_roles.as_deref(),
         held: conv.held.as_deref(),
+        rules: conv.rules,
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         polls: conv.request.is_none(),
@@ -1131,8 +1138,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let note_h = note.as_ref().map_or(0.0, |(b, _)| b.height() + 8.0);
     let composer_h = if let Some(closed) = &conv.closed {
         closed.height()
-    } else if incoming.is_some() {
-        crate::screens::shell::friends::BAR_HEIGHT
+    } else if let Some(dm) = &incoming {
+        crate::screens::shell::friends::incoming_bar_height(ui, app, dm, page.width())
     } else {
         composer::height(
             ui.ctx(),
@@ -1716,6 +1723,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             ComposerAction::Poll(question) => {
                 composer_state.poll = Some(poll_dialogs::CreatePoll::new(&question));
+            }
+            ComposerAction::ShowRules => {
+                if let Some(server) = conv.server {
+                    crate::screens::shell::rules::open(ui.ctx(), server);
+                }
             }
             ComposerAction::ShowUnsent => {
                 let first = client.with_state(|s| {

@@ -2,7 +2,7 @@
 //! ws/connectionNotice.ts): a pill under the top bar while the gateway is
 //! gone, and a moment after it is back. A quick reconnect stays invisible.
 
-use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Color32, Id, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::GatewayStatus;
 use gelabber_client::gateway::Refusal;
 use gelabber_i18n::shell;
@@ -118,7 +118,7 @@ impl Notices {
 
     /// The pill's opacity: `@starting-style` fades it in over `--lr-dur`.
     pub fn opacity(&self, now: f64) -> f32 {
-        ((now - self.since) as f32 / motion::STANDARD).clamp(0.0, 1.0)
+        ((now - self.since) as f32 / motion::PANEL).clamp(0.0, 1.0)
     }
 
     /// When the next timer runs out, to wake the frame loop for it.
@@ -197,7 +197,7 @@ fn paint(ui: &mut Ui, notice: &Notice, opacity: f32) {
                 rect,
                 corner(theme.radius.full),
                 fade(c.elevated),
-                Stroke::new(1.0, fade(c.border)),
+                crate::widgets::line(ui.ctx(), fade(c.border)),
                 StrokeKind::Inside,
             );
             let x = rect.left() + 13.0;

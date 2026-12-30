@@ -3,6 +3,7 @@
 // The one composer on the page registers its field here, so the shell's key
 // handler can reach it.
 
+import { modalOpen } from "../voice/stage.ts";
 import { typesText } from "./shellShortcuts.ts";
 
 /** What a shortcut opens in the composer: its emoji picker, its GIF search
@@ -64,14 +65,6 @@ export function holdsText(element: Element | null): boolean {
   );
 }
 
-function dialogOpen(doc: Document): boolean {
-  try {
-    return doc.querySelector("dialog:modal") !== null;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Whether opening a conversation may move the keyboard into its composer:
  * with a mouse or keyboard, not on a touch screen, where the on-screen
@@ -81,7 +74,7 @@ function dialogOpen(doc: Document): boolean {
 export function mayFocusOnOpen(target: Window & typeof globalThis): boolean {
   if (target.matchMedia("(pointer: coarse)").matches) return false;
   const doc = target.document;
-  if (dialogOpen(doc)) return false;
+  if (modalOpen(doc)) return false;
   const active = doc.activeElement;
   return !active || active === field || !editable(active);
 }
@@ -93,7 +86,7 @@ export function mayFocusOnOpen(target: Window & typeof globalThis): boolean {
  * their keys.
  */
 export function typesIntoComposer(doc: Document): boolean {
-  if (dialogOpen(doc)) return false;
+  if (modalOpen(doc)) return false;
   const active = doc.activeElement;
   if (!active || active === doc.body || active === doc.documentElement)
     return true;

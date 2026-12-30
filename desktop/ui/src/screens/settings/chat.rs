@@ -6,7 +6,7 @@ use egui::{Ui, vec2};
 use gelabber_client::{TypingStyle, User};
 use gelabber_i18n::{common, settings as texts, shell};
 
-use super::controls::{self, Scope, Status};
+use super::controls::{self, Named, Status};
 use super::prefs::Spoilers;
 use super::{op_pending, prefs, settled};
 use crate::app::AppCtx;
@@ -19,43 +19,42 @@ pub struct State {
     status: Status,
 }
 
-pub fn area(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
+/// The rows after those of the messages themselves.
+pub(super) fn rows(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     if !s.started {
         s.started = true;
         app.client.load_typing_style();
     }
-    writing(ui);
-    typing_style(ui, app, user, s);
-    spoilers(ui);
-}
-
-fn writing(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    controls::group_legend(ui, texts::chat_writing(), Some(Scope::Device));
-    let mut emoticons = prefs::get(&ctx).emoticons;
+    let mut p = prefs::get(&ctx);
+    let before = p.clone();
     controls::switch_row(
         ui,
         "emoticons",
         texts::chat_emoticons(),
-        Some(texts::chat_emoticons_hint()),
-        &mut emoticons,
+        &mut p.emoticons,
         false,
     );
-    prefs::update(&ctx, |p| p.emoticons = emoticons);
-}
-
-fn spoilers(ui: &mut Ui) {
-    let ctx = ui.ctx().clone();
-    ui.add_space(32.0);
-    controls::group_legend(ui, texts::chat_spoilers(), Some(Scope::Device));
-    let current = prefs::get(&ctx).spoilers;
-    let chosen = Spoilers::ALL.iter().position(|choice| *choice == current);
     let labels = Spoilers::ALL.map(Spoilers::label);
-    if let Some(i) = controls::chips(ui, "spoilers", &labels, chosen.unwrap_or(0), 36.0, None) {
-        prefs::update(&ctx, |p| p.spoilers = Spoilers::ALL[i]);
+    let options: Vec<(String, String)> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| (i.to_string(), (*label).to_owned()))
+        .collect();
+    let chosen = Spoilers::ALL
+        .iter()
+        .position(|choice| *choice == p.spoilers);
+    let mut key = chosen.unwrap_or(0).to_string();
+    let named = Named::new(texts::chat_spoilers()).tip(texts::chat_spoilers_hint());
+    if controls::select_row(ui, "spoilers", named, &options, &mut key)
+        && let Some(choice) = key.parse().ok().and_then(|i: usize| Spoilers::ALL.get(i))
+    {
+        p.spoilers = *choice;
     }
-    ui.add_space(10.0);
-    controls::hint(ui, texts::chat_spoilers_hint());
+    if p != before {
+        prefs::update(&ctx, |x| *x = p);
+    }
+    typing_style(ui, app, user, s);
 }
 
 /// "My typing indicator" (TypingStyleSetting.tsx): the style others see
@@ -72,8 +71,6 @@ fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
             Err(_) => s.status.error(ui, common::not_saved()),
         }
     }
-    ui.add_space(32.0);
-    controls::group_legend(ui, texts::chat_typing_style(), Some(Scope::Account));
     let labels = [
         texts::chat_typing_style_dots(),
         texts::chat_typing_style_pulse(),
@@ -81,7 +78,8 @@ fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     ];
     let shown = s.saving.or(known).unwrap_or_default();
     let current = STYLES.iter().position(|style| *style == shown).unwrap_or(0);
-    if let Some(i) = controls::chips(ui, "typing-style", &labels, current, 36.0, None)
+    let name = texts::chat_typing_style();
+    if let Some(i) = controls::chips_row(ui, "typing-style", name, &labels, current)
         && known.is_some()
         && !op_pending(app, "set_typing_style")
     {
@@ -89,22 +87,21 @@ fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
         s.status.clear();
         app.client.set_typing_style(STYLES[i]);
     }
-    ui.add_space(14.0);
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), egui::Sense::hover());
     crate::screens::chat::paint_typing(ui, line, &shell::typing_one(&user.name), Some(shown));
-    ui.add_space(10.0);
-    controls::hint(ui, texts::chat_typing_style_hint());
     let width = ui.available_width();
     s.status.ui(ui, width);
 }
 
 #[cfg(test)]
 mod tests {
+    use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     use super::*;
     use crate::app::testkit::{
-        FakeApi, Reply, click, launcher, wait_for, wait_for_label, workspace,
+        FakeApi, Reply, click, click_role, launcher, wait_for, wait_for_label, wait_until_idle,
+        workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -112,42 +109,30 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
-    /// Off until switched on, and kept on this device.
+    /// GEL-112 and the emoticons: off and on a click until chosen
+    /// otherwise, kept on this device.
     #[test]
-    fn the_emoticon_switch_is_off_until_switched_on() {
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(600.0, 300.0))
-            .build_ui(|ui| {
-                crate::fonts::install(ui.ctx());
-                writing(ui);
-            });
-        harness.run_steps(2);
-        assert!(!prefs::get(&harness.ctx).emoticons);
-        // The row and its knob are both the switch.
-        let mut switches = harness.query_all_by_label(texts::chat_emoticons());
-        switches.next().expect("switch").click();
-        drop(switches);
-        harness.run_steps(2);
-        assert!(prefs::get(&harness.ctx).emoticons);
-    }
-
-    /// GEL-112: on a click until chosen otherwise, kept on this device.
-    #[test]
-    fn spoilers_show_on_a_click_until_chosen_otherwise() {
+    fn emoticons_and_spoilers_are_kept_on_this_device() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let _config = TempConfig::new("spoilers");
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(700.0, 300.0))
-            .build_ui(|ui| {
-                crate::fonts::install(ui.ctx());
-                spoilers(ui);
-            });
-        harness.run_steps(2);
-        assert_eq!(prefs::get(&harness.ctx).spoilers, Spoilers::Click);
-        let moderated = "Auf Servern, die ich moderiere";
-        harness.get_by_label(moderated).click();
-        harness.run_steps(2);
-        assert_eq!(prefs::get(&harness.ctx).spoilers, Spoilers::Moderated);
+        let _config = TempConfig::new("chat-rows");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance#emoticons");
+        wait_for_label(&mut harness, "Spoiler anzeigen");
+        wait_until_idle(&mut harness);
+        let kept = |h: &egui_kittest::Harness<'_, Launcher>| {
+            let p = prefs::get(&h.ctx);
+            (p.emoticons, p.spoilers)
+        };
+        assert_eq!(kept(&harness), (false, Spoilers::Click));
+        click_role(&mut harness, Role::Switch, texts::chat_emoticons());
+        click_role(&mut harness, Role::ComboBox, "Spoiler anzeigen");
+        click_role(
+            &mut harness,
+            Role::ListBoxOption,
+            "Auf Servern, die ich moderiere",
+        );
+        wait_until_idle(&mut harness);
+        assert_eq!(kept(&harness), (true, Spoilers::Moderated));
     }
 
     /// Lena's settings area on a server whose `/me/typing-style` answers
@@ -159,7 +144,7 @@ mod tests {
             "/me/typing-style" => Some(style(method, body)),
             _ => workspace(method, path),
         });
-        let harness = launcher(&api, "/settings/chat");
+        let harness = launcher(&api, "/settings/appearance#typing");
         (api, harness)
     }
 

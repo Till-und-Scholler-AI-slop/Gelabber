@@ -85,7 +85,8 @@ pub fn paint(painter: &Painter, images: &Images, url: &str, place: Rect) {
         ImageState::Ready(texture) => paint_texture(painter, &texture, place),
         ImageState::Failed => {
             let tile = place.shrink(place.height() * 0.1);
-            painter.rect_filled(tile, corner(4.0), Theme::of(ctx).c.hover);
+            let theme = Theme::of(ctx);
+            painter.rect_filled(tile, corner(theme.radius.xs), theme.c.hover);
         }
         ImageState::Loading => {}
     }

@@ -11,13 +11,12 @@ use gelabber_client::{ApiError, AuthProvider, RecoveryCodes, SignInMethods, Totp
 use gelabber_i18n::{app::submit_cooldown, settings as texts};
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use super::controls::{self, RowButton, Status, section_row};
-use super::section::Section;
+use super::controls::{self, RowButton, Status, action_row_buttons};
 use super::sign_in::{
     Request, confirm_flow, dialog_actions, dialog_error, reauth_note, signed_in_afresh,
 };
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, field_message, format_day};
+use crate::rules::{Failure, FormErrors, field_message};
 use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::task::{Pending, poll};
 use crate::text;
@@ -168,11 +167,8 @@ pub(super) fn row(
             texts::security_two_factor_off().to_owned(),
             vec![RowButton::new(texts::security_two_factor_set_up())],
         ),
-        Some(since) => (
-            texts::security_two_factor_on(
-                &format_day(since),
-                two_factor.recovery_codes_left.into(),
-            ),
+        Some(_) => (
+            texts::security_two_factor_on(two_factor.recovery_codes_left.into()),
             vec![
                 RowButton::new(texts::security_two_factor_new_codes()),
                 RowButton::new(texts::security_two_factor_turn_off()),
@@ -180,10 +176,10 @@ pub(super) fn row(
         ),
     };
     let status = row.status.current(ui);
-    let clicked = section_row(
+    let clicked = action_row_buttons(
         ui,
-        Section::TwoFactor,
         texts::security_two_factor(),
+        &[],
         &hint,
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
         &buttons,
@@ -589,17 +585,12 @@ fn codes_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut CodesStep) -> Next {
                         s.saved.store(true, Ordering::Release);
                     }
                 });
-                ui.add_space(GAP);
                 let mut done = false;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        done = ui
-                            .add(Button::new(texts::security_two_factor_codes_done()).primary())
-                            .clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    done = ui
+                        .add(Button::new(texts::security_two_factor_codes_done()).primary())
+                        .clicked();
+                });
                 done
             },
             None,
@@ -615,7 +606,7 @@ fn codes_list(ui: &mut Ui, codes: &[String]) {
     let theme = Theme::of(ui.ctx());
     egui::Frame::new()
         .fill(theme.c.surface)
-        .corner_radius(corner(theme.radius.md))
+        .corner_radius(corner(theme.radius.sm))
         .inner_margin(12.0)
         .show(ui, |ui| {
             let width = ui.available_width();
@@ -859,7 +850,7 @@ mod tests {
 
     fn security(api: &FakeApi) -> App {
         let mut h = launcher(api, super::super::sign_in::SECURITY_PATH);
-        wait_for_label(&mut h, "Zum Anmelden mit deiner E-Mail-Adresse.");
+        wait_for_label(&mut h, "l•••@example.test");
         h
     }
 
@@ -929,7 +920,7 @@ mod tests {
             .expect("copied");
         assert_eq!(copied, codes(0).join("\n"));
         click(&mut h, "Fertig");
-        wait_for_text(&mut h, "Noch 10 Wiederherstellungscodes.");
+        wait_for_text(&mut h, "Noch 10 Wiederherstellungscodes");
         assert!(h.query_by_label("Änderungen verwerfen?").is_none());
     }
 
@@ -973,7 +964,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // In a file now: closing does not ask.
         click(&mut h, "Fertig");
-        wait_for_text(&mut h, "Noch 10 Wiederherstellungscodes.");
+        wait_for_text(&mut h, "Noch 10 Wiederherstellungscodes");
     }
 
     /// Turning it off takes a code too.
@@ -982,7 +973,7 @@ mod tests {
         let _config = TempConfig::new("two-factor-off");
         let (api, _) = server(ON);
         let mut h = security(&api);
-        wait_for_text(&mut h, "Noch 3 Wiederherstellungscodes.");
+        wait_for_text(&mut h, "Noch 3 Wiederherstellungscodes");
         click_role(&mut h, Role::Button, "Abschalten");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Code aus der Authenticator-App", "000000");
@@ -1020,7 +1011,8 @@ mod tests {
         let _config = TempConfig::new("two-factor-step-up");
         let (api, bodies) = server(OFF);
         let mut h = security(&api);
-        click_role(&mut h, Role::Button, "Ändern");
+        // The last one: the email above has one too.
+        click_last_button(&mut h, "Ändern");
         wait_for_label(&mut h, "Neues Passwort");
         assert!(h.query_by_label("Code aus der Authenticator-App").is_none());
         type_into(&mut h, "Aktuelles Passwort", "parity-pass-123");
@@ -1034,17 +1026,17 @@ mod tests {
 
         let (api, bodies) = server(ON);
         let mut h = security(&api);
-        wait_for_text(&mut h, "Noch 3 Wiederherstellungscodes.");
+        wait_for_text(&mut h, "Noch 3 Wiederherstellungscodes");
         // The account's data are at the area's end.
         h.set_size(vec2(1280.0, 1200.0));
-        click_role(&mut h, Role::Button, "Konto löschen");
+        click_role(&mut h, Role::Button, "Löschen");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Passwort", "parity-pass-123");
-        click_last_button(&mut h, "Konto löschen");
+        click_last_button(&mut h, "Löschen");
         wait_for_painted(&mut h, "Code: Angabe fehlt.");
         assert!(bodies.lock().is_empty(), "nothing was sent without it");
         type_into(&mut h, "Code aus der Authenticator-App", "123456");
-        click_last_button(&mut h, "Konto löschen");
+        click_last_button(&mut h, "Löschen");
         wait_for_painted(
             &mut h,
             "Diesen Code hast du schon benutzt. Warte auf den nächsten.",

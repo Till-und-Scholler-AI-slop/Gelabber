@@ -587,7 +587,7 @@ fn notification_entries(
             hint: None,
             entries: notify::MUTES
                 .iter()
-                .map(|(label, _, minutes)| Leaf::Item {
+                .map(|(label, minutes)| Leaf::Item {
                     label: label().to_owned(),
                     icon: None,
                     hint: None,
@@ -627,7 +627,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
             act: Act::Level(None),
         });
     }
-    for (level, label, _) in notify::LEVELS {
+    for (level, label) in notify::LEVELS {
         levels.push(Leaf::Radio {
             label: label().to_owned(),
             checked: if follows.is_some() {
@@ -1229,9 +1229,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let shown = Popover::new(("row-menu", open.owner.key()), open.anchor)
         .also_inside(open.sub.and(open.sub_rect))
         .show(&ctx, |ui| {
-            menu_rect = Some(ui.max_rect().expand(9.0));
+            let panel = popover::panel(ui.ctx());
+            menu_rect = Some(panel);
             // `role="menu"` named by its row.
-            let named = ui.interact(ui.max_rect(), Id::unique("row-menu-name"), Sense::hover());
+            let named = ui.interact(panel, Id::unique("row-menu-name"), Sense::hover());
             crate::widgets::announce(&named, egui::Role::Menu, &menu_label);
             ui.spacing_mut().item_spacing.y = 2.0;
             let mut picked = None;
@@ -1303,13 +1304,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         let sub_shown = Popover::new(("row-submenu", open.owner.key(), index), anchor)
             .beside(menu)
             .takes_focus(false)
-            .scrolls()
             .show(&ctx, |ui| {
-                let named = ui.interact(
-                    open.sub_rect.unwrap_or(anchor),
-                    Id::unique("row-submenu-name"),
-                    Sense::hover(),
-                );
+                let panel = popover::panel(ui.ctx());
+                sub_rect = Some(panel);
+                let named = ui.interact(panel, Id::unique("row-submenu-name"), Sense::hover());
                 if let Some(Entry::Sub { label, .. }) = entries.get(index) {
                     crate::widgets::announce(&named, egui::Role::Menu, label);
                 }
@@ -1323,14 +1321,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     let Some(response) = leaf_row(ui, id, leaf, width) else {
                         continue;
                     };
-                    if response.gained_focus() {
-                        response.scroll_to_me(None);
-                    }
                     if response.clicked() {
                         picked = leaf_act(leaf);
                     }
                 }
-                sub_rect = Some(ui.min_rect().intersect(ui.clip_rect()).expand(9.0));
                 picked
             });
         if focus {

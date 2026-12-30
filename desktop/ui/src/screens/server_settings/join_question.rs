@@ -1,12 +1,13 @@
 //! What a request to join is asked (GEL-150, web pages/JoinQuestionFields.tsx):
-//! the question and whether it needs a message, in the directory's form and
-//! in that of "Neue Mitglieder brauchen eine Freigabe" (GEL-153).
+//! the question and whether it needs a message, on the pages of the
+//! directory and of the invites (GEL-153).
 
 use egui::Ui;
 use gelabber_i18n::server_settings as texts;
 
 use super::description;
 use super::directory::switch;
+use crate::rules::FormErrors;
 use crate::theme::space;
 use crate::widgets::TextField;
 
@@ -31,26 +32,30 @@ pub(super) fn message(code: &str) -> &'static str {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Edited {
     pub prompt: bool,
-    pub required: bool,
+    /// Enter in the question's field.
+    pub submitted: bool,
 }
 
-/// The two fields; `id` parts them where both forms show.
+/// The two fields; `id` parts them where both forms show, and `name` is the
+/// question's in `errors`.
 pub(super) fn fields(
     ui: &mut Ui,
     id: &str,
     prompt: &mut String,
     required: &mut bool,
-    error: Option<&str>,
+    errors: &mut FormErrors,
+    name: &str,
 ) -> Edited {
     let field = TextField::new(format!("{id}-prompt"), prompt)
         .label(texts::directory_prompt())
-        .hint(Some(texts::directory_prompt_hint()))
-        .error(error)
+        .error(errors.field(name))
         .show(ui);
-    ui.add_space(space::S5);
+    super::lead_to(errors, &[name], &field.response);
+    ui.add_space(space::S6);
     let label = texts::directory_message_required();
+    switch(ui, &format!("{id}-message-required"), label, required);
     Edited {
         prompt: field.response.changed(),
-        required: switch(ui, &format!("{id}-message-required"), label, required),
+        submitted: field.submitted,
     }
 }

@@ -1,5 +1,6 @@
 import { translate } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import { meterPercent } from "./silentMic.ts";
 
 export type MicrophoneTestState = {
   phase: "idle" | "pending" | "active" | "error";
@@ -124,9 +125,7 @@ export function createMicrophoneSession(
             (sum, sample) => sum + ((sample - 128) / 128) ** 2,
             0,
           );
-          onLevel(
-            Math.min(100, Math.round(Math.sqrt(energy / values.length) * 350)),
-          );
+          onLevel(meterPercent(Math.sqrt(energy / values.length)));
           lastUpdate = time;
         }
         frame = environment.requestFrame(measure);

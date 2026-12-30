@@ -1587,7 +1587,7 @@ fn paint_failed(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.md), c.panel);
+        .rect_filled(rect, corner(theme.radius.sm), c.panel);
     dashed(ui.painter(), rect, c.border);
     let inner = rect.shrink(12.0 + 1.0);
     let mut name_job = crate::text::job(

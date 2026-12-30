@@ -159,11 +159,12 @@ impl Question {
             self.bar = bar;
             ui.ctx().request_repaint();
         }
-        ui.painter().rect_filled(rect, corner(7.0), c.panel);
+        ui.painter()
+            .rect_filled(rect, corner(theme.radius.sm), c.panel);
         // `inset 3px 0 0`, along the rounded corners.
         ui.painter()
             .with_clip_rect(rect.with_max_x(rect.left() + 3.0))
-            .rect_filled(rect, corner(7.0), c.accent);
+            .rect_filled(rect, corner(theme.radius.sm), c.accent);
         let text_y = if beside {
             rect.center().y - line.height() / 2.0
         } else {

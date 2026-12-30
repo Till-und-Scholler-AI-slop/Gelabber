@@ -18,7 +18,7 @@ import { Input } from "../../components/ui/Input.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate, formatFromNow } from "../../i18n/format.ts";
+import { formatDateTime, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
 import {
@@ -35,7 +35,7 @@ import {
   type InvitationForm,
 } from "../invitationActions.ts";
 import { usePaging } from "../paging.ts";
-import { Pager, RowMenuButton } from "../parts.tsx";
+import { None, Pager, RowMenuButton } from "../parts.tsx";
 import {
   useOperatorInvitations,
   useOperatorOverview,
@@ -391,10 +391,7 @@ export function InvitationTable({
                 {invitation.expires_at ? (
                   <time
                     dateTime={invitation.expires_at}
-                    title={formatDate(invitation.expires_at, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
+                    title={formatDateTime(invitation.expires_at)}
                   >
                     {formatFromNow(invitation.expires_at)}
                   </time>
@@ -431,15 +428,5 @@ export function InvitationTable({
         })}
       </tbody>
     </table>
-  );
-}
-
-function None() {
-  const t = useT(operator);
-  return (
-    <>
-      <span aria-hidden="true">{t("cell.none")}</span>
-      <span className="sr-only">{t("cell.noneLabel")}</span>
-    </>
   );
 }

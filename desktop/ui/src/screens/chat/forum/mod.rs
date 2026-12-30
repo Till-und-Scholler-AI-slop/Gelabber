@@ -167,6 +167,13 @@ pub(super) fn show(
                             )
                         };
                         said(ui, "read-only", &note, controls::HINT);
+                        let rules = conv.server.filter(|_| conv.rules);
+                        let label = gelabber_i18n::servers::rules_label();
+                        if let Some(server) = rules
+                            && ui.add(Button::new(label).small()).clicked()
+                        {
+                            crate::screens::shell::rules::open(ui.ctx(), server);
+                        }
                     }
                     if !forum.tags.is_empty()
                         && let Some(tags) =
@@ -267,7 +274,7 @@ fn tools(ui: &mut Ui, page: &Page, listed: bool, sort: &mut PostSort) -> bool {
     let at = Rect::from_min_size(egui::pos2(left, chips_top), vec2(chips, 32.0));
     let mut child = ui.new_child(UiBuilder::new().max_rect(at));
     let id = ("gelabber-post-sort", page.forum.id);
-    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, 32.0, None) {
+    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, 32.0) {
         *sort = SORTS[chosen];
     }
     let named = ui.interact(at, egui::Id::unique(id).with("group"), Sense::hover());

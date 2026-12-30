@@ -11,16 +11,15 @@
 
 use std::collections::HashMap;
 
-use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{
     ApiError, AuthProvider, OidcPurpose, OidcStart, SessionResponse, SignIn, SignInMethods,
     SignInProvider,
 };
 use gelabber_i18n::{common, settings as texts};
 
-use super::controls::{self, Confirm, RowButton, Status, action_row, section_row};
+use super::controls::{self, Confirm, RowButton, Status, action_row};
 use super::passkeys::{self, PasskeysRow};
-use super::section::Section;
 use super::settled;
 use super::two_factor::{self, StepUpCode, TwoFactorRow};
 use crate::app::AppCtx;
@@ -158,6 +157,25 @@ pub struct SignInState {
 }
 
 impl SignInState {
+    /// Reads the methods once a visit and takes the answer.
+    pub(super) fn follow(&mut self, app: &AppCtx) {
+        if !self.started {
+            self.started = true;
+            let location = app.nav.location();
+            self.feedback =
+                Feedback::read(location.query("connected"), location.query("oidc_error"));
+            self.load = load(app);
+        }
+        match poll(&mut self.load) {
+            Some(Ok(methods)) => {
+                self.methods = Some(methods);
+                self.load_failed = false;
+            }
+            Some(Err(_)) => self.load_failed = true,
+            None => {}
+        }
+    }
+
     /// Reads the methods again: a change used up a recovery code.
     pub(super) fn reload(&mut self, app: &AppCtx) {
         self.load = load(app);
@@ -181,67 +199,17 @@ fn load(app: &AppCtx) -> Request<SignInMethods> {
     }))
 }
 
-/// `SignInSection`: the title, then the rows once the methods are known,
-/// a load error with "Erneut versuchen", or two skeleton rows.
-pub fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState) {
-    let theme = Theme::of(ui.ctx());
-    if !s.started {
-        s.started = true;
-        let location = app.nav.location();
-        s.feedback = Feedback::read(location.query("connected"), location.query("oidc_error"));
-        s.load = load(app);
-    }
-    if let Some(result) = poll(&mut s.load) {
-        match result {
-            Ok(methods) => {
-                s.methods = Some(methods);
-                s.load_failed = false;
-            }
-            Err(_) => s.load_failed = true,
-        }
-    }
-    // `.settings-action-section`: margin-top 24; the title 4px over the list.
-    ui.add_space(24.0);
-    let top = ui.cursor().min;
-    controls::paint(
-        ui,
-        top,
-        texts::security_sign_in_title(),
-        text::TITLE_SM,
-        theme.c.text,
-    );
-    let (title, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), text::TITLE_SM.line_px()),
-        Sense::hover(),
-    );
-    let heading = ui.interact(title, ui.scope_id().with("sign-in-heading"), Sense::hover());
-    crate::widgets::announce(
-        &heading,
-        egui::Role::Heading,
-        texts::security_sign_in_title(),
-    );
-    ui.add_space(4.0);
+/// A row for each way to sign in, a load error with "Erneut versuchen", or
+/// two skeleton rows.
+pub fn rows(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState) {
     let Some(methods) = s.methods.clone() else {
-        if s.load_failed || s.load.is_none() {
-            let pending = s.load.is_some();
-            if crate::widgets::load_error(ui, texts::security_sign_in_load_failed(), pending)
-                && !pending
-            {
-                s.load = load(app);
-            }
-        } else {
-            crate::widgets::skeleton::rows(ui, 2);
+        let failed = s.load_failed || s.load.is_none();
+        let words = texts::security_sign_in_load_failed();
+        if controls::loading(ui, words, failed, s.load.is_some(), 2) {
+            s.load = load(app);
         }
         return;
     };
-    let width = ui.available_width();
-    crate::widgets::rule_h(
-        ui.painter(),
-        theme.c.border,
-        ui.cursor().min.x..=ui.cursor().min.x + width,
-        ui.cursor().min.y,
-    );
-    ui.add_space(1.0);
     password_row(ui, app, s, &methods);
     let error_rows = if s.feedback.oidc_error.is_some() {
         oidc_error_rows(&methods)
@@ -377,14 +345,10 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
     }
 
     let provider = sign_in_provider(methods);
-    let none = provider
-        .as_ref()
-        .map(|p| texts::security_sign_in_password_none(&p.name));
     let hint = if methods.password {
-        texts::security_sign_in_password_hint()
+        ""
     } else {
-        none.as_deref()
-            .unwrap_or(texts::security_sign_in_password_unset())
+        texts::security_sign_in_password_none()
     };
     let label = if methods.password {
         texts::security_sign_in_password_change()
@@ -392,15 +356,14 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
         texts::security_sign_in_password_set()
     };
     let status = row.status.current(ui);
-    let clicked = section_row(
+    let clicked = action_row(
         ui,
-        Section::Password,
         texts::security_sign_in_password(),
         hint,
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
-        &[RowButton::new(label)],
+        Some(RowButton::new(label)),
     );
-    if clicked.is_some() {
+    if clicked {
         row.status.clear();
         row.code = StepUpCode::new(Some(methods));
         row.open = true;
@@ -417,17 +380,8 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
 /// The dialog's actions: "Abbrechen" and the submit button in its own
 /// variant, right-aligned.
 pub(super) fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
-    let mut out = (false, false);
-    ui.allocate_ui_with_layout(
-        Vec2::new(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            out.1 = ui.add(submit).clicked();
-            out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-        },
-    );
-    out
+    let pressed = crate::widgets::modal::buttons(ui, submit, None);
+    (pressed.cancel.clicked(), pressed.main.clicked())
 }
 
 pub(super) fn dialog_error(ui: &mut Ui, errors: &FormErrors) {
@@ -611,7 +565,7 @@ pub(super) fn reauth_note(
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     crate::widgets::announce(&response, egui::Role::Alert, message);
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.md), c.surface);
+        .rect_filled(rect, corner(theme.radius.sm), c.surface);
     block.paint(ui.painter(), pos2(rect.left() + 12.0, rect.top() + 10.0));
     let Some(label) = button_label else {
         return false;
@@ -651,23 +605,6 @@ struct ConnectDialog {
     current: String,
     errors: FormErrors,
     flow: Option<Flow>,
-}
-
-/// When a provider was connected, as the web's `formatDate` writes it.
-fn connected_since(at: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::{Datelike, Timelike};
-    let at = at.with_timezone(&chrono::Local);
-    gelabber_i18n::intl::format_date(
-        &gelabber_i18n::intl::DateTime {
-            year: at.year(),
-            month: at.month(),
-            day: at.day(),
-            weekday: at.weekday().num_days_from_monday(),
-            hour: at.hour(),
-            minute: at.minute(),
-        },
-        gelabber_i18n::intl::DateStyle::Long,
-    )
 }
 
 fn disconnect_key(id: &str) -> String {
@@ -745,10 +682,7 @@ fn provider_row(
     }
 
     let hint = match &provider.connected {
-        Some(connection) => texts::security_sign_in_provider_connected(
-            &connection.email,
-            &connected_since(connection.since),
-        ),
+        Some(connection) => texts::security_sign_in_provider_connected(&connection.email),
         None => texts::security_sign_in_provider_not_connected().to_owned(),
     };
     let flow_label = row.flow.as_ref().map(Flow::label);
@@ -844,7 +778,7 @@ fn connect_dialog(
 ) -> bool {
     let ctx = ui.ctx().clone();
     let title = texts::security_sign_in_connect_title(&provider.name);
-    let lead = texts::security_sign_in_connect_lead(&provider.name);
+    let lead = texts::security_sign_in_connect_lead();
     let submit_label = texts::security_sign_in_connect_submit(&provider.name);
     let pending = dialog.flow.as_ref().map(Flow::label);
     let output = Modal::new(("connect-provider", &provider.id), &title)
@@ -855,7 +789,7 @@ fn connect_dialog(
                 let theme = Theme::of(ui.ctx());
                 controls::paragraph(
                     ui,
-                    &lead,
+                    lead,
                     controls::HINT,
                     theme.c.muted,
                     ui.available_width(),

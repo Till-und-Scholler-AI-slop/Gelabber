@@ -42,7 +42,7 @@ pub fn settings(p: &Prefs) -> CallSettings {
         call_sounds: p.call_sounds,
         call_sound_volume: p.call_sound_volume,
         call_sound_groups: p.call_sound_groups,
-        message_sound: p.message_sound,
+        message_sound: p.sound_kinds.any(),
         // Without a key push-to-talk keeps the microphone closed, as on the web.
         push_to_talk: p.voice_input == "ptt",
         ptt_release_delay_ms: p.ptt_release_delay.max(0.0).round() as u64,

@@ -862,7 +862,7 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
     // The sidebar first, in its own colours if the theme has some.
     let c = &t.sidebars.as_deref().unwrap_or(&t).c;
     let painter = ui.painter().with_clip_rect(rect.intersect(clip));
-    let radius = if small { 0.0 } else { t.radius.md };
+    let radius = if small { 0.0 } else { t.radius.sm };
     t.page_fill()
         .paint(&painter, rect, corner(radius), Stroke::NONE);
     let inner = if small { rect } else { rect.shrink(1.0) };
@@ -998,7 +998,7 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
             pos2(x, y),
             vec2(ab.width() + 2.0 * apad, ava.line_px() + 2.0 * apad),
         );
-        clip.rect_filled(abox, corner(t.radius.md), c.surface);
+        clip.rect_filled(abox, corner(t.radius.sm), c.surface);
         ab.paint(&clip, pos2(x + apad, y + apad));
         let tx = abox.right() + f(8.0, 4.0);
         let nb = Block::single(ui, name, msg.weight(700.0), c.text);
@@ -1438,11 +1438,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     } else {
         texts::device_off().into()
     };
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "device-theme",
-        texts::device_label(),
-        Some(&what),
+        controls::Named::new(texts::device_label()).hint(what.as_str()),
         &mut here,
         false,
     ) {
@@ -1453,11 +1452,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         s.notice.clear();
     }
     let mut on = doc.use_server_accents;
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "server-accents",
-        texts::server_accents_label(),
-        Some(texts::server_accents_hint()),
+        controls::Named::new(texts::server_accents_label()).hint(texts::server_accents_hint()),
         &mut on,
         blocked,
     ) {
@@ -1480,7 +1478,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     ];
     let order = [Filter::All, Filter::Light, Filter::Dark, Filter::Own];
     let current = order.iter().position(|f| *f == s.filter).unwrap_or(0);
-    if let Some(i) = controls::chips(ui, "theme-filter", &filters, current, 32.0, None) {
+    if let Some(i) = controls::chips(ui, "theme-filter", &filters, current, 32.0) {
         s.filter = order[i];
     }
     ui.add_space(16.0);
@@ -1526,11 +1524,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         let fill = eased(&ctx, wid, response.hovered(), c.panel, c.hover);
         let painter = ui.painter();
         if response.has_focus() && keyboard_focus(&ctx) {
-            focus_ring(painter, rect, theme.radius.md, &theme);
+            focus_ring(painter, rect, theme.radius.sm, &theme);
         }
         painter.rect(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             fill,
             Stroke::NONE,
             StrokeKind::Inside,
@@ -1557,14 +1555,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         let border = if is_sel { c.accent } else { c.border_strong };
         painter.rect_stroke(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
         if is_sel {
             painter.rect_stroke(
                 rect.shrink(1.0),
-                corner(theme.radius.md - 1.0),
+                corner(theme.radius.sm - 1.0),
                 Stroke::new(1.0, c.accent),
                 StrokeKind::Inside,
             );
@@ -2186,7 +2184,13 @@ fn gradient_fields(
     let mut on = gradient.is_some();
     let hint = flat.then(texts::gradient_high_contrast);
     let id = ("theme-gradient", area as usize);
-    if controls::switch_row_open(ui, id, label, hint, &mut on, flat) {
+    if controls::switch_row(
+        ui,
+        id,
+        controls::Named::new(label).hint(hint),
+        &mut on,
+        flat,
+    ) {
         gradient = on.then(|| {
             let first = theme::first_gradient(&def.colors, area);
             ThemeGradient {
@@ -2322,11 +2326,10 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     color_grid(ui, s, &mut draft, 0..OWN_SIDEBARS);
     ui.add_space(4.0);
     let mut own = draft.colors.sidebar_text.is_some();
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "theme-sidebars",
         texts::editor_sidebars(),
-        None,
         &mut own,
         false,
     ) {

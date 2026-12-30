@@ -15,10 +15,9 @@ import {
   savePendingRedirect,
   takePendingRedirect,
 } from "../auth/redirect.ts";
+import { errorText } from "../auth/errorText.ts";
 import {
   PASSWORD_MIN,
-  apiErrorMessage,
-  errorMessage,
   fieldMessage,
   oidcErrorMessage,
   validateName,
@@ -324,10 +323,7 @@ export function MailSent({
   const showError = (error: unknown) =>
     show({
       tone: "error",
-      message:
-        error instanceof ApiError
-          ? apiErrorMessage(error)
-          : errorMessage("internal"),
+      message: errorText(error),
     });
 
   // The variable says whether "Ich habe bestätigt" was pressed, so a

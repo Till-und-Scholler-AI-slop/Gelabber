@@ -9,13 +9,11 @@ use gelabber_i18n::server_settings as texts;
 use uuid::Uuid;
 
 use super::panel::group_label;
-use crate::app::AppCtx;
 use crate::screens::settings::controls;
 use crate::screens::shell::channel_sidebar::channel_order;
 use crate::screens::shell::common::channel_tag;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, ButtonVariant};
 
 /// The role editor's three lists, in the channel sidebar's order.
 #[derive(Debug, PartialEq)]
@@ -75,9 +73,9 @@ fn names(channels: &[Channel]) -> String {
         .join(", ")
 }
 
-/// The three lists of `role` (`None`: "Alle Mitglieder") and "Als diese
-/// Rolle ansehen", which starts the preview.
-pub(super) fn reach(ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail, role: Option<Uuid>) {
+/// The three lists of `role` (`None`: "Alle Mitglieder", which no channel
+/// names in the other two).
+pub(super) fn reach(ui: &mut Ui, detail: &ServerDetail, role: Option<Uuid>) {
     let theme = Theme::of(ui.ctx());
     let reach = role_reach(detail, role);
     for (label, list) in [
@@ -91,7 +89,10 @@ pub(super) fn reach(ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail, role: 
         ),
         (texts::roles_reach_writes(), &reach.writes),
         (texts::roles_reach_speaks(), &reach.speaks),
-    ] {
+    ]
+    .into_iter()
+    .take(if role.is_some() { 3 } else { 1 })
+    {
         group_label(ui, label);
         let line = if list.is_empty() {
             texts::roles_reach_none().to_owned()
@@ -106,18 +107,8 @@ pub(super) fn reach(ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail, role: 
             Sense::hover(),
         );
         crate::widgets::announce(&read, egui::Role::Label, &line);
-        ui.add_space(12.0);
+        ui.add_space(crate::theme::space::S6);
     }
-    let preview = ui.add(
-        Button::new(texts::roles_preview())
-            .small()
-            .variant(ButtonVariant::Outline),
-    );
-    // Starting already shows a member's settings, without the forms.
-    if preview.clicked() && !app.nav.holds_preview(detail.server.id, role) {
-        crate::screens::shell::preview::start(ui.ctx(), app, detail.server.id, role);
-    }
-    ui.add_space(16.0);
 }
 
 #[cfg(test)]

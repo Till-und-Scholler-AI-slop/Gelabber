@@ -31,8 +31,8 @@ use crate::screens::shell::row_menu::{self, RowLook};
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::Popover;
 use crate::widgets::tooltip::{Side, Tooltip};
+use crate::widgets::{Button, Popover};
 
 /// `CONTENT_MAX` (messages/rules.ts).
 pub(crate) const CONTENT_MAX: i64 = 2000;
@@ -295,6 +295,8 @@ pub struct ComposerInput<'a> {
     /// Without `can_send` because of one's own timeout (GEL-113) or
     /// waiting period (GEL-157): the note, which says until when.
     pub held: Option<&'a str>,
+    /// `held` is the rules: "Regeln" beside it opens them.
+    pub rules: bool,
     /// Without `can_send` only because a preview of the server as a role
     /// runs (GEL-110): the role writes here, and the note says nothing is
     /// sent.
@@ -426,6 +428,8 @@ impl ReplyCheck {
 
 /// What the composer asks for.
 pub enum ComposerAction {
+    /// The server's rules, which hold back writing.
+    ShowRules,
     Send {
         text: String,
         reply: Option<gelabber_client::ReplyTo>,
@@ -541,11 +545,20 @@ fn attaches(input: &ComposerInput) -> bool {
     input.can_send_files || input.polls
 }
 
+/// In a narrower pane, as beside a small stage, the draft gets the room of
+/// the GIF and the send button: both are in the menu of the "+".
+const NARROW: f32 = 340.0;
+
 /// The draft's width in a pane `width` wide: the row less the buttons
 /// beside it (attach, emoji, GIF, microphone, send; 34px and a 2px gap
 /// each).
 fn draft_width(state: &ComposerState, input: &ComposerInput, width: f32) -> f32 {
     let row = width - 32.0 - 12.0;
+    if width < NARROW {
+        // The "+" and the emoji.
+        let buttons = 2 + usize::from(input.offers_voice(state));
+        return row - buttons as f32 * 36.0;
+    }
     let buttons = 2
         + usize::from(attaches(input))
         + usize::from(input.gifs != Gifs::Unknown)
@@ -735,7 +748,7 @@ pub(super) fn covered(ctx: &egui::Context) -> bool {
 /// into the composer, which is not focused. Only while nothing has the
 /// keyboard and no dialog, overlay or menu is open, and only when every key
 /// types text (`typesText`) and reaches the composer untouched: a key that
-/// the shell, Kino or a row used first stays theirs. While the window
+/// the shell or a row used first stays theirs. While the window
 /// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
 /// stays out, and nothing is typed while it is held: the composer taking
 /// the keyboard would close the microphone mid-sentence.
@@ -870,6 +883,16 @@ pub fn show(
             Sense::hover(),
         );
         crate::widgets::announce(&read, egui::Role::Label, &note);
+        if input.rules {
+            let label = gelabber_i18n::servers::rules_label();
+            let button = || Button::new(label).small();
+            let width = button().natural_width(ui);
+            let center = pos2(r.right() - 6.0 - width / 2.0, r.center().y);
+            let at = Rect::from_center_size(center, vec2(width, 32.0));
+            if ui.put(at, button()).clicked() {
+                actions.push(ComposerAction::ShowRules);
+            }
+        }
         return actions;
     }
     let left = area.left() + 16.0;
@@ -990,11 +1013,11 @@ pub fn show(
         field,
         corner(radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused && !drop_target {
-        crate::widgets::field_focus_ring(ui.painter(), field, radius, border);
+        crate::widgets::field_focus_ring(ui.painter(), field, radius, &theme, false);
     }
     // `anchor-name: --lr-composer` (the whole composer, the pane wide): the
     // toasts sit above it, 16px in from the pane's edge.
@@ -1230,39 +1253,6 @@ pub fn show(
     if tool == Some(Tool::Attach) && input.can_send_files {
         choose_files(ui.ctx(), state);
     }
-    let mut x = row.left();
-    if attaches(input) {
-        let r = Rect::from_min_size(pos2(x, foot), Vec2::splat(34.0));
-        if attach_button(ui, state, input, r, edit_id.with("attach")) {
-            actions.push(ComposerAction::Poll(String::new()));
-        }
-        x += 36.0;
-    }
-    let mut rx = row.right();
-    let schedule_rect = input.schedules.map(|now| {
-        let r = Rect::from_min_size(pos2(rx - SCHEDULE_WIDTH, foot), vec2(SCHEDULE_WIDTH, 34.0));
-        rx -= SCHEDULE_WIDTH + 2.0;
-        (r, now)
-    });
-    let send_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
-    rx -= 36.0;
-    let voice_rect = input.offers_voice(state).then(|| {
-        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
-        rx -= 36.0;
-        r
-    });
-    let gif_rect = (input.gifs != Gifs::Unknown).then(|| {
-        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
-        rx -= 36.0;
-        r
-    });
-    let emoji_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
-    rx -= 36.0;
-    let text_rect = Rect::from_min_max(pos2(x, row.top()), pos2(rx, row.bottom()));
-
-    // Keys before the field sees them: Enter sends (inside an open code
-    // block it breaks the line), ↑ edits my last one, Esc drops the reply.
-    let ctx = ui.ctx().clone();
     let blocked = |state: &ComposerState, plan: &Plan| match plan {
         _ if state.schedule.running() => true,
         Plan::Send(wire) => {
@@ -1277,6 +1267,91 @@ pub fn show(
         | Plan::React(_)
         | Plan::Unknown => false,
     };
+    // Why the GIF search does not open now.
+    let no_gifs = if input.gifs == Gifs::Off {
+        Some(texts::composer_gifs_off())
+    } else if !state.files.is_empty() {
+        Some(texts::composer_gif_with_files())
+    } else {
+        None
+    };
+    let narrow = pane.width() < NARROW;
+    let mut x = row.left();
+    let mut from_menu = None;
+    if narrow || attaches(input) {
+        let r = Rect::from_min_size(pos2(x, foot), Vec2::splat(34.0));
+        let mut entries = Vec::new();
+        if input.can_send_files {
+            entries.push(Entry::new(Added::File));
+        }
+        if input.polls {
+            entries.push(Entry::new(Added::Poll));
+        }
+        if narrow {
+            let planned = plan(ui.ctx(), state, input);
+            let off = blocked(state, &planned);
+            if input.gifs != Gifs::Unknown {
+                entries.push(Entry {
+                    off: no_gifs.is_some(),
+                    why: no_gifs,
+                    ..Entry::new(Added::Gif)
+                });
+            }
+            if input.schedules.is_some() {
+                let gif = state.gif.is_some();
+                entries.push(Entry {
+                    off: off || gif || !matches!(planned, Plan::Send(_)),
+                    why: gif.then(texts::schedule_no_gif),
+                    ..Entry::new(Added::Later)
+                });
+            }
+            entries.push(Entry {
+                off,
+                ..Entry::new(Added::Send)
+            });
+        }
+        from_menu = attach_button(ui, state, &entries, narrow, r, edit_id.with("attach"));
+        match from_menu {
+            Some(Added::File) => choose_files(ui.ctx(), state),
+            Some(Added::Poll) => actions.push(ComposerAction::Poll(String::new())),
+            Some(Added::Later) => {
+                state.schedule.open_menu();
+                ui.ctx().request_repaint();
+            }
+            Some(Added::Send) => submit = true,
+            Some(Added::Gif) | None => {}
+        }
+        x += 36.0;
+    }
+    let plus_rect = Rect::from_min_size(pos2(row.left(), foot), Vec2::splat(34.0));
+    let mut rx = row.right();
+    let schedule_rect = input.schedules.filter(|_| !narrow).map(|now| {
+        let r = Rect::from_min_size(pos2(rx - SCHEDULE_WIDTH, foot), vec2(SCHEDULE_WIDTH, 34.0));
+        rx -= SCHEDULE_WIDTH + 2.0;
+        (r, now)
+    });
+    let send_rect = (!narrow).then(|| {
+        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
+        rx -= 36.0;
+        r
+    });
+    let voice_rect = input.offers_voice(state).then(|| {
+        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
+        rx -= 36.0;
+        r
+    });
+    let gif_rect = (!narrow && input.gifs != Gifs::Unknown).then(|| {
+        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
+        rx -= 36.0;
+        r
+    });
+    let emoji_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
+    rx -= 36.0;
+    let text_rect = Rect::from_min_max(pos2(x, row.top()), pos2(rx, row.bottom()));
+
+    // Keys before the field sees them: Enter sends (inside an open code
+    // block it breaks the line), ↑ edits my last one, Esc drops the reply.
+    let ctx = ui.ctx().clone();
     if focused {
         let caret = egui::TextEdit::load_state(ui.ctx(), edit_id)
             .and_then(|s| s.cursor.char_range())
@@ -1432,14 +1507,7 @@ pub fn show(
         state.gif_open = false;
     }
     if let Some(r) = gif_rect {
-        let blocked = if input.gifs == Gifs::Off {
-            Some(texts::composer_gifs_off())
-        } else if !state.files.is_empty() {
-            Some(texts::composer_gif_with_files())
-        } else {
-            None
-        };
-        let on = blocked.is_none();
+        let on = no_gifs.is_none();
         // Off, still in the focus order, so the reason can be read.
         let sense = if on {
             Sense::click()
@@ -1467,7 +1535,7 @@ pub fn show(
             },
         );
         label.paint(ui.painter(), r.center() - label.size() / 2.0);
-        if let Some(reason) = blocked {
+        if let Some(reason) = no_gifs {
             resp.ctx
                 .accesskit_node_builder(resp.id, |node| node.set_description(reason));
             Tooltip::new(reason).on_hover_or_focus(&resp, Side::Above);
@@ -1477,10 +1545,14 @@ pub fn show(
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
         }
-        if on && (resp.clicked() || tool == Some(Tool::Gif)) {
-            state.gif_open = true;
-            state.emoji_open = false;
+        if on && resp.clicked() {
+            from_menu = Some(Added::Gif);
         }
+    }
+    let gifs = input.gifs != Gifs::Unknown && no_gifs.is_none();
+    if gifs && (from_menu == Some(Added::Gif) || tool == Some(Tool::Gif)) {
+        state.gif_open = true;
+        state.emoji_open = false;
     }
     if let Some(r) = voice_rect
         && recorder_bar::record_button(ui, r, edit_id, input.in_call)
@@ -1492,56 +1564,24 @@ pub fn show(
     // Send: accent, or quiet while there is nothing to send.
     let planned = plan(&ctx, state, input);
     let off = blocked(state, &planned);
-    let resp = ui.interact(
-        send_rect,
-        edit_id.with("send"),
-        if off { Sense::hover() } else { Sense::click() },
-    );
-    if off {
-        icons::paint_centered(
-            ui.painter(),
-            Icon::Send,
-            send_rect,
-            17.0,
-            c.muted.gamma_multiply(0.55),
-        );
-    } else {
-        let pressed = resp.is_pointer_button_down_on();
-        let fill = if resp.hovered() {
-            theme
-                .accent_fill()
-                .map(|c| crate::theme::brightness(c, 1.08))
-        } else {
-            theme.accent_fill()
-        };
-        let r = if pressed {
-            Rect::from_center_size(send_rect.center(), send_rect.size() * 0.97)
-        } else {
-            send_rect
-        };
-        fill.paint(ui.painter(), r, corner(7.0), Stroke::NONE);
-        icons::paint_centered(ui.painter(), Icon::Send, r, 17.0, c.accent_ink);
-        if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
-        }
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-    }
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, !off, texts::composer_send())
-    });
-    Tooltip::new(texts::composer_send()).on_hover(&resp, Side::Above);
-    if resp.clicked() {
-        submit = true;
-    }
+    let send = send_rect.map(|r| (r, send_button(ui, r, edit_id.with("send"), off)));
+    let sent = send.as_ref().is_some_and(|(_, send)| send.clicked());
+    submit |= sent;
     // Only a message can wait, not what a command does.
     let message = match &planned {
         Plan::Send(text) if !off => Some(text),
         _ => None,
     };
-    let picked = schedule_rect.and_then(|(rect, now)| {
-        super::schedule::controls(ui, state, rect, &resp, message.is_none(), now)
+    let picked = input.schedules.and_then(|now| {
+        let off = message.is_none();
+        match (schedule_rect, &send) {
+            (Some((rect, _)), Some((_, send))) => {
+                super::schedule::controls(ui, state, rect, send, off, now)
+            }
+            // The menu that opened it is still drawn in this frame.
+            _ if from_menu == Some(Added::Later) => None,
+            _ => super::schedule::from_menu(ui, state, plus_rect, off, now),
+        }
     });
     let at = picked.or(confirmed.flatten());
     // What is sent is the draft after the field took this frame's typing:
@@ -1557,7 +1597,7 @@ pub fn show(
         });
     if let Some(reach) = reach {
         state.asked = Some(Question::new(state.draft.clone(), reach, at));
-        if submit && !resp.clicked() {
+        if submit && !sent {
             // Enter asked: "Senden" shows that Enter answers.
             crate::widgets::set_keyboard_focus(ui.ctx(), true);
         }
@@ -1983,65 +2023,150 @@ pub(super) fn chips_height(rows: usize) -> f32 {
     rows * 56.0 + (rows - 1.0) * 8.0
 }
 
-/// The paperclip (`AttachPicker`): a menu with "Datei" and "Umfrage" where
-/// there are polls, else the file dialog at once. True when a poll was
+/// What the paperclip's menu, or the "+" of a narrow pane, puts in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Added {
+    File,
+    Poll,
+    Gif,
+    Later,
+    Send,
+}
+
+/// A row of that menu.
+struct Entry {
+    what: Added,
+    off: bool,
+    /// Why it is off, in a line under it.
+    why: Option<&'static str>,
+}
+
+impl Entry {
+    fn new(what: Added) -> Self {
+        Self {
+            what,
+            off: false,
+            why: None,
+        }
+    }
+
+    fn look(&self) -> RowLook<'static> {
+        let (icon, label) = match self.what {
+            Added::File => (Icon::Paperclip, polls::attach_file()),
+            Added::Poll => (Icon::Poll, polls::poll()),
+            Added::Gif => (Icon::Image, texts::composer_send_gif()),
+            Added::Later => (Icon::Clock, texts::schedule_open()),
+            Added::Send => (Icon::Send, texts::composer_send()),
+        };
+        RowLook {
+            label,
+            icon: Some(icon),
+            hint: self.why,
+            disabled: self.off,
+            ..RowLook::default()
+        }
+    }
+}
+
+/// The paperclip (`AttachPicker`), or the "+" of a narrow pane: a menu with
+/// `entries`, or for a file alone the file dialog at once. Returns what was
 /// picked.
 fn attach_button(
     ui: &mut Ui,
     state: &mut ComposerState,
-    input: &ComposerInput,
+    entries: &[Entry],
+    narrow: bool,
     rect: Rect,
     id: egui::Id,
-) -> bool {
-    let label = if input.polls {
-        polls::attach()
-    } else {
-        texts::composer_attach_file()
+) -> Option<Added> {
+    let menu = narrow || entries.iter().any(|e| e.what != Added::File);
+    let (icon, label) = match (narrow, menu) {
+        (true, _) => (Icon::Plus, texts::composer_more()),
+        (false, true) => (Icon::Paperclip, polls::attach()),
+        (false, false) => (Icon::Paperclip, texts::composer_attach_file()),
     };
-    let clicked = composer_icon(ui, rect, Icon::Paperclip, label, id);
-    let mut file = clicked && !input.polls;
-    let mut poll = false;
-    if clicked && input.polls {
+    let clicked = composer_icon(ui, rect, icon, label, id);
+    if !menu {
+        state.attach_open = false;
+        return clicked.then_some(Added::File);
+    }
+    if clicked {
         state.attach_open = !state.attach_open;
     }
-    state.attach_open &= input.polls;
-    if state.attach_open {
-        let entries: &[(Icon, &str)] = &[
-            (Icon::Paperclip, polls::attach_file()),
-            (Icon::Poll, polls::poll()),
-        ][usize::from(!input.can_send_files)..];
-        row_menu::walk(ui, 0, if entries.len() > 1 { &[0, 1] } else { &[0] });
-        let popover = Popover::new(id, rect).above().show(ui.ctx(), |ui| {
-            let name = ui.interact(ui.max_rect(), id.with("menu"), Sense::hover());
-            crate::widgets::announce(&name, egui::Role::Menu, label);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for (i, (icon, label)) in entries.iter().enumerate() {
-                let look = RowLook {
-                    label,
-                    icon: Some(*icon),
-                    ..RowLook::default()
-                };
-                if row_menu::row(ui, row_menu::item_id(0, i), look, ATTACH_ROW).clicked() {
-                    match icon {
-                        Icon::Poll => poll = true,
-                        _ => file = true,
-                    }
-                }
+    if !state.attach_open {
+        return None;
+    }
+    let on: Vec<usize> = (0..entries.len()).filter(|i| !entries[*i].off).collect();
+    row_menu::walk(ui, 0, &on);
+    let mut picked = None;
+    let popover = Popover::new(id, rect).above().show(ui.ctx(), |ui| {
+        let name = ui.interact(ui.max_rect(), id.with("menu"), Sense::hover());
+        crate::widgets::announce(&name, egui::Role::Menu, label);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, entry) in entries.iter().enumerate() {
+            let row = row_menu::row(ui, row_menu::item_id(0, i), entry.look(), ATTACH_ROW);
+            if row.clicked() && !entry.off {
+                picked = Some(entry.what);
             }
-        });
-        let escaped = popover.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-        state.attach_open = popover.is_some() && !file && !poll;
-        if escaped || file {
-            ui.memory_mut(|m| m.request_focus(id));
         }
-        if poll {
-            crate::widgets::opener::opened_from(ui.ctx(), id);
+    });
+    let escaped = popover.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    state.attach_open = popover.is_some() && picked.is_none();
+    if escaped || matches!(picked, Some(Added::File | Added::Send)) {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    if picked == Some(Added::Poll) {
+        crate::widgets::opener::opened_from(ui.ctx(), id);
+    }
+    picked
+}
+
+/// The arrow that sends: the accent's, or quiet while there is nothing to
+/// send (`off`).
+fn send_button(ui: &Ui, send_rect: Rect, id: egui::Id, off: bool) -> egui::Response {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let resp = ui.interact(
+        send_rect,
+        id,
+        if off { Sense::hover() } else { Sense::click() },
+    );
+    if off {
+        icons::paint_centered(
+            ui.painter(),
+            Icon::Send,
+            send_rect,
+            17.0,
+            c.muted.gamma_multiply(0.55),
+        );
+    } else {
+        let pressed = resp.is_pointer_button_down_on();
+        let fill = if resp.hovered() {
+            theme
+                .accent_fill()
+                .map(|c| crate::theme::brightness(c, 1.08))
+        } else {
+            theme.accent_fill()
+        };
+        let r = if pressed {
+            Rect::from_center_size(send_rect.center(), send_rect.size() * 0.97)
+        } else {
+            send_rect
+        };
+        fill.paint(ui.painter(), r, corner(7.0), Stroke::NONE);
+        icons::paint_centered(ui.painter(), Icon::Send, r, 17.0, c.accent_ink);
+        if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     }
-    if file {
-        choose_files(ui.ctx(), state);
-    }
-    poll
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, !off, texts::composer_send())
+    });
+    Tooltip::new(texts::composer_send()).on_hover(&resp, Side::Above);
+    resp
 }
 
 /// The file dialog, once at a time.
@@ -2119,6 +2244,7 @@ mod tests {
                     can_send: true,
                     only_roles: None,
                     held: None,
+                    rules: false,
                     preview: false,
                     can_send_files,
                     polls: false,
@@ -2171,7 +2297,7 @@ mod tests {
         assert!(gif.accesskit_node().is_disabled());
         assert_eq!(
             gif.accesskit_node().description().as_deref(),
-            Some("GIFs sind auf dieser Instanz ausgeschaltet.")
+            Some("Dein Betreiber hat GIFs ausgeschaltet.")
         );
         gif.click();
         harness.run_steps(2);
@@ -2190,6 +2316,71 @@ mod tests {
         let mut harness = composer_gifs(&state, Gifs::Unknown);
         harness.run_steps(2);
         assert!(harness.query_by_label("GIF senden").is_none());
+    }
+
+    /// Beside a small stage the draft gets the room of the GIF and the send
+    /// button: the "+" has both, and what it has works as the buttons do.
+    #[test]
+    fn a_narrow_pane_has_the_gif_and_the_arrow_in_its_plus() {
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let sent = std::cell::Cell::new(0);
+        let run = |width: f32| {
+            let (state, sent) = (&state, &sent);
+            // The harness keeps 8 px free around the pane.
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width + 16.0, 400.0))
+                .build_ui(move |ui| {
+                    crate::fonts::install(ui.ctx());
+                    crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                    let input = ComposerInput {
+                        gifs: Gifs::On,
+                        can_send_files: true,
+                        schedules: Some(chrono::Utc::now()),
+                        ..input_for(&[], 400.0)
+                    };
+                    let pane = ui.max_rect();
+                    let actions = show(ui, pane, &mut state.borrow_mut(), &input);
+                    let send = |a: &&ComposerAction| matches!(a, ComposerAction::Send { .. });
+                    sent.set(sent.get() + actions.iter().filter(send).count());
+                });
+            harness.run_steps(3);
+            harness
+        };
+        let wide = run(NARROW);
+        assert!(wide.query_by_label("Mehr").is_none());
+        wide.get_by_label("Senden");
+        drop(wide);
+
+        let mut h = run(320.0);
+        for gone in ["Senden", "GIF senden", "Planen…"] {
+            assert!(h.query_by_label(gone).is_none(), "{gone}");
+        }
+        let pick = |h: &mut egui_kittest::Harness<'_>, entry: &str| {
+            h.get_by_label("Mehr").click();
+            h.run_steps(3);
+            h.get_by_label(entry).click();
+            h.run_steps(3);
+        };
+        pick(&mut h, "GIF senden");
+        assert!(state.borrow().gif_open);
+        state.borrow_mut().gif_open = false;
+        h.run_steps(2);
+        // Nothing to send yet.
+        h.get_by_label("Mehr").click();
+        h.run_steps(3);
+        assert!(h.get_by_label("Senden").accesskit_node().is_disabled());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        state.borrow_mut().draft = "Hallo".into();
+        h.run_steps(2);
+        pick(&mut h, "Planen…");
+        h.get_by_label("Datum und Uhrzeit wählen…");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert_eq!(sent.get(), 0);
+        pick(&mut h, "Senden");
+        assert_eq!(sent.get(), 1);
+        assert_eq!(state.borrow().draft, "");
     }
 
     /// GEL-210: the shell's keys open what the buttons open, and nothing
@@ -2602,6 +2793,7 @@ mod tests {
                     can_send: true,
                     only_roles: None,
                     held: None,
+                    rules: false,
                     preview: false,
                     can_send_files: true,
                     polls: false,
@@ -3246,6 +3438,7 @@ mod tests {
             can_send: true,
             only_roles: None,
             held: None,
+            rules: false,
             preview: false,
             can_send_files: true,
             polls: false,
@@ -4135,7 +4328,7 @@ mod tests {
 
     /// The composer beside another text field (`other`, while it is
     /// shown), under a dialog while `covered` holds; before the composer
-    /// a part of the page takes the key `taken` (as Kino takes K).
+    /// a part of the page takes the key `taken` (as the stage takes F).
     struct Beside<'a> {
         state: &'a std::cell::RefCell<ComposerState>,
         other: &'a std::cell::RefCell<Option<String>>,
@@ -4284,7 +4477,7 @@ mod tests {
     }
 
     /// GEL-483: nothing moves under a dialog or out of another field, and
-    /// a key the page used first (Kino's K) stays there.
+    /// a key the page used first (the stage's F) stays there.
     #[test]
     fn a_dialog_another_field_or_a_used_key_keeps_the_letter() {
         let members: Vec<Member> = Vec::new();

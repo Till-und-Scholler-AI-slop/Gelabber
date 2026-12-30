@@ -1,4 +1,4 @@
-//! "Beitrittsanfragen" in the server settings (web pages/JoinRequests.tsx):
+//! "Beitrittsanfragen" on the page of what is open (web pages/JoinRequests.tsx):
 //! the requests that wait, which the owner and `moderate_members` answer,
 //! ask back about (GEL-146) or ban (GEL-121), and the history of the last
 //! 30 days. The number that waits follows `jq` (`State::join_requests`).
@@ -14,6 +14,7 @@ use gelabber_i18n::{members as moderation, server_settings as texts};
 use uuid::Uuid;
 
 use super::Load;
+use super::rows::{Closing, list_top, more_menu};
 use crate::app::AppCtx;
 use crate::rules::{Failure, failure_message};
 use crate::screens::chat::time::format_from_now;
@@ -21,15 +22,19 @@ use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::shell::overlays::{self, confirm::Moderation};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control, corner};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Avatar, Button, ButtonVariant, InlineStatus};
+use crate::widgets::{Avatar, Button, InlineStatus};
 
 const AVATAR: f32 = 32.0;
 const GAP: f32 = 12.0;
 /// How narrow a row's name and message get before its buttons go under
 /// them.
 const TEXT_MIN: f32 = 180.0;
+/// A row whose message takes one line.
+const ROW: f32 = 57.0;
+/// From how many requests on "Alle ablehnen" saves work.
+const MANY: usize = 3;
 const DECLINE_ALL: &str = "requests-decline-all";
 
 /// What a moderator does with a request.
@@ -129,12 +134,19 @@ pub(super) struct JoinRequests {
     /// Whose conversation opens once the server made it.
     asking: Option<Uuid>,
     status: Status,
+    /// The rows of answered requests, closing.
+    closing: Closing,
     /// When the section opened: "vor 2 Stunden" needs no live clock.
     opened_at: Option<DateTime<Utc>>,
 }
 
 impl JoinRequests {
-    /// The open requests for the anchor's badge, when there are any.
+    /// Whether the queue was read, or could not be.
+    pub(super) fn answered(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// The open requests for the page's badge, when there are any.
     pub(super) fn pending(&self) -> Option<u64> {
         self.count.filter(|n| *n > 0).map(|n| n as u64)
     }
@@ -270,6 +282,11 @@ impl JoinRequests {
                 .error(ui, failure_message(&Failure::from_api(e), Utc::now()));
         } else if let Some(Ok(list)) = &mut self.open {
             // Off the list before the buttons come back.
+            if let Answer::One(user, _) = &answer
+                && let Some(index) = list.iter().position(|r| r.user_id == *user)
+            {
+                self.closing.closed(ui.ctx(), index, ROW);
+            }
             list.retain(|r| match &answer {
                 Answer::One(user, _) => r.user_id != *user,
                 Answer::All(users) => !users.contains(&r.user_id),
@@ -295,7 +312,7 @@ impl JoinRequests {
         }
         match self.view {
             View::Open => self.open_requests(ui, app, server),
-            View::History => self.answered(ui, app, server),
+            View::History => self.decided(ui, app, server),
         }
     }
 
@@ -318,7 +335,7 @@ impl JoinRequests {
         let left = row.left() + block.width() + GAP;
         let chips = Rect::from_min_max(pos2(left, row.top()), row.max);
         let picked = controls::place(ui, UiBuilder::new().max_rect(chips), |ui| {
-            controls::chips(ui, "join-requests-view", &labels, chosen, 32.0, None)
+            controls::chips(ui, "join-requests-view", &labels, chosen, 32.0)
         });
         if let Some(i) = picked {
             self.view = views[i];
@@ -347,9 +364,10 @@ impl JoinRequests {
             Some(Ok(list)) => list.clone(),
         };
         let now = self.opened_at.unwrap_or_else(Utc::now);
-        super::list_top(ui);
+        list_top(ui);
         let busy = self.answer.as_ref().map(|(answer, _)| answer.clone());
-        for request in &list {
+        for (index, request) in list.iter().enumerate() {
+            self.closing.space(ui, index);
             match request_row(ui, app, request, now, busy.as_ref()) {
                 Some(Pressed::Reply(reply)) => self.reply(ui, app, server, request, reply),
                 Some(Pressed::Ask) => self.ask_back(app, request.user_id),
@@ -357,12 +375,15 @@ impl JoinRequests {
                 None => {}
             }
         }
+        self.closing.space(ui, list.len());
+        if list.len() < MANY {
+            return;
+        }
         ui.add_space(16.0);
         let label = texts::join_requests_decline_all();
         let declining = matches!(busy, Some(Answer::All(_)));
         let button = Button::new(label)
             .small()
-            .variant(ButtonVariant::DangerOutline)
             .disabled(busy.is_some())
             .pending(declining.then_some(label));
         if ui.add(button).clicked() {
@@ -397,7 +418,7 @@ impl JoinRequests {
                     Confirm::moderation(
                         &format!("request-ban:{user}"),
                         moderation::moderation_ban_title(&request.name),
-                        Some(moderation::moderation_ban_message()),
+                        Some(&moderation::moderation_ban_message(&request.name)),
                         moderation::moderation_ban(),
                         Moderation::ban(),
                     ),
@@ -408,7 +429,7 @@ impl JoinRequests {
 
     /// "Verlauf": who was let in or turned away in the last 30 days, and by
     /// whom.
-    fn answered(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid) {
+    fn decided(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid) {
         let history = &mut self.history;
         let loading = history.load.is_some();
         let Some(pages) = &history.pages else {
@@ -424,9 +445,7 @@ impl JoinRequests {
             controls::hint(ui, texts::join_requests_history_empty());
             return;
         }
-        controls::hint(ui, texts::join_requests_history_hint());
-        ui.add_space(10.0);
-        super::list_top(ui);
+        list_top(ui);
         let now = self.opened_at.unwrap_or_else(Utc::now);
         for entry in &pages.entries {
             answered_row(ui, app, entry, now);
@@ -448,7 +467,7 @@ impl JoinRequests {
     }
 }
 
-/// One request: the person, "Kai · vor 2 Stunden" and the message, which
+/// One request: the person, the time and the message, which
 /// open the profile, then the buttons, under them where the row is narrow.
 fn request_row(
     ui: &mut Ui,
@@ -466,21 +485,23 @@ fn request_row(
             .small()
             .disabled(busy.is_some())
             .pending(pending.then_some(label));
-        let button = match reply {
-            Reply::Accept => button.primary(),
-            Reply::Decline => button,
-            Reply::Ban => button.variant(ButtonVariant::DangerOutline),
+        let button = if reply == Reply::Accept {
+            button.primary()
+        } else {
+            button
         };
         (button, Pressed::Reply(reply))
     };
-    let ask = Button::new(texts::join_requests_ask()).small();
     let buttons = [
         answer(texts::join_requests_accept(), Reply::Accept),
         answer(texts::join_requests_decline(), Reply::Decline),
-        (ask, Pressed::Ask),
-        answer(moderation::moderation_ban(), Reply::Ban),
     ];
-    let widths: Vec<f32> = buttons.iter().map(|(b, _)| b.natural_width(ui)).collect();
+    // The two, then "…" with the rest.
+    let widths: Vec<f32> = buttons
+        .iter()
+        .map(|(b, _)| b.natural_width(ui))
+        .chain([control::SM])
+        .collect();
     let buttons_w = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
 
     let top = ui.cursor().min;
@@ -500,7 +521,7 @@ fn request_row(
     let when = format_from_now(request.created_at.min(now), now);
     let muted = text::UI.weight(400.0);
     let name = Block::single(ui, &request.name, text::UI, c.text);
-    let when = Block::single(ui, &format!(" · {when}"), muted, c.muted);
+    let when = Block::single(ui, &when, controls::HINT, c.muted);
     let source = via
         .as_ref()
         .map(|via| Block::wrapped(ui, via, muted, c.muted, text_w));
@@ -548,9 +569,9 @@ fn request_row(
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter()
-            .rect_filled(shown, corner(theme.radius.md), c.hover);
+            .rect_filled(shown, corner(theme.radius.sm), c.hover);
     }
-    crate::screens::shell::common::focus_visible(ui, &response, shown, theme.radius.md);
+    crate::screens::shell::common::focus_visible(ui, &response, shown, theme.radius.sm);
     if response.clicked() {
         pressed = Some(Pressed::Profile);
     }
@@ -566,14 +587,24 @@ fn request_row(
         .painter()
         .with_clip_rect(person.intersect(ui.clip_rect()));
     name.paint(&line, pos2(x, y));
-    when.paint(&line, pos2(x + name.width(), y));
+    let baseline = y + (name.height() - when.height()) / 2.0;
+    when.paint(&line, pos2(x + name.width() + 8.0, baseline));
     let mut line_top = y + name_h + 2.0;
     for block in below_name.into_iter().flatten() {
         block.paint(ui.painter(), pos2(x, line_top));
         line_top += block.height() + 2.0;
     }
+    let more = places[buttons.len()];
+    let label = texts::more_actions_for(&request.name);
+    let rest = [
+        (texts::join_requests_ask(), Pressed::Ask),
+        (moderation::moderation_ban(), Pressed::Reply(Reply::Ban)),
+    ];
+    if let Some(action) = more_menu(ui, ("join-request", user), more, &label, &rest) {
+        pressed = Some(action);
+    }
     for ((button, action), place) in buttons.into_iter().zip(places) {
-        let response = ui.put(place, button.width(place.width()));
+        let response = controls::put(ui, place, button.width(place.width()));
         // `aria-describedby` the person's name.
         let name = request.name.clone();
         ui.ctx()
@@ -587,7 +618,7 @@ fn request_row(
     pressed
 }
 
-/// One answered request: the person, then "Abgelehnt von Lena · vor 2
+/// One answered request: the person, then "Abgelehnt von Lena, vor 2
 /// Tagen".
 fn answered_row(ui: &mut Ui, app: &AppCtx, entry: &DecidedJoinRequest, now: DateTime<Utc>) {
     let c = Theme::of(ui.ctx()).c;
@@ -598,7 +629,7 @@ fn answered_row(ui: &mut Ui, app: &AppCtx, entry: &DecidedJoinRequest, now: Date
         (JoinDecision::Declined, None) => texts::join_requests_declined().to_owned(),
     };
     let when = format_from_now(entry.decided_at.min(now), now);
-    let outcome = format!("{outcome} · {when}");
+    let outcome = format!("{outcome}, {when}");
     let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 57.0), Sense::hover());
     let read = format!("{}: {outcome}", entry.user.name);
     crate::widgets::announce(&response, egui::Role::Label, &read);

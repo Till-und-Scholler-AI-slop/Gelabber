@@ -198,11 +198,10 @@ impl TagsEdit {
                 self.next_key += 1;
                 self.added = true;
             }
-            controls::switch_row_open(
+            controls::switch_row(
                 ui,
                 "forum-tags-require",
                 texts::tags_require(),
-                None,
                 &mut self.require,
                 false,
             );

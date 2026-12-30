@@ -1,5 +1,5 @@
-//! `.auth-link` and inline links: accent text, weight 500, a 1px
-//! underline 2px under the baseline (`text-underline-offset: 2px`).
+//! Links: the text's own colour, weight 500, and a 1px underline
+//! 2px under the baseline (`text-underline-offset: 2px`).
 
 use egui::{Color32, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, Widget};
 
@@ -9,7 +9,7 @@ use crate::theme::Theme;
 
 /// A text link. Inside running text, lay the sentence out with
 /// [`text::Rich`] and call [`underline`] and [`Link::interact`] on the
-/// link's [`Block::section_rect`].
+/// link's rects, or [`Link::in_text`] for all of it.
 #[must_use]
 pub struct Link<'a> {
     label: &'a str,
@@ -58,6 +58,43 @@ impl<'a> Link<'a> {
         }
         response
     }
+
+    /// Section `index` of a paragraph painted at `top_left`, as a link: the
+    /// underline and the click on each row it runs over, one response and
+    /// one accessible node.
+    pub fn in_text(
+        ui: &mut Ui,
+        block: &Block,
+        top_left: Pos2,
+        index: usize,
+        style: TextStyle,
+        id: egui::Id,
+        label: &str,
+    ) -> Option<Response> {
+        let color = Theme::of(ui.ctx()).c.text;
+        let mut link: Option<Response> = None;
+        for (n, rect) in block.section_rects(top_left, index).into_iter().enumerate() {
+            underline(
+                ui.painter(),
+                style,
+                rect.top(),
+                rect.left(),
+                rect.right(),
+                color,
+            );
+            link = Some(match link {
+                None => Self::interact(ui, rect, id, label),
+                Some(first) => {
+                    let row = ui.interact(rect, id.with(n), Sense::CLICK);
+                    if row.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    first | row
+                }
+            });
+        }
+        link
+    }
 }
 
 /// The underline of a link run whose line box starts at `line_top`.
@@ -82,7 +119,7 @@ pub fn underline(
 impl Widget for Link<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui.ctx());
-        let color = self.color.unwrap_or(theme.c.accent_text);
+        let color = self.color.unwrap_or(theme.c.text);
         let block = Block::single(ui, self.label, self.style, color);
         let mark_w = if self.external {
             super::external::ROOM

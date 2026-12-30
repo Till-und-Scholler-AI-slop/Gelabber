@@ -1,7 +1,7 @@
 // The notes at the landing page's end: where a number or a claim about
 // Discord comes from. NOTES gives each its number, in the page's order.
 
-import { richPieces } from "../../i18n/catalog.ts";
+import { Linked } from "../Linked.tsx";
 import type { LandingTexts } from "../text.ts";
 import { SOURCES } from "./facts.ts";
 
@@ -23,19 +23,6 @@ export function NoteMark({ id }: { id: NoteId }) {
     <sup className="lp-mark">
       <a href={`#note-${id}`}>{number}</a>
     </sup>
-  );
-}
-
-/** A text with one `<link>` in it, as a link to `href`. */
-export function Linked({ text, href }: { text: string; href?: string }) {
-  return richPieces(text).map((piece) =>
-    typeof piece === "string" ? (
-      piece
-    ) : (
-      <a key={piece.text} href={href}>
-        {piece.text}
-      </a>
-    ),
   );
 }
 

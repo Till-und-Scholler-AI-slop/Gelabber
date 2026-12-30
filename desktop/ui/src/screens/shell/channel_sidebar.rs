@@ -17,7 +17,7 @@ use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
 use super::content_notice;
-use super::new_channel;
+use super::new_channel::{self, Draft};
 use super::overlays::notify;
 use super::personal_list::{self, Personal};
 use super::row_menu::{self, Owner};
@@ -27,10 +27,12 @@ use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
+use crate::screens::server_settings::Page;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::layout::ListSizes;
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner, mix, motion};
+use crate::widgets::motion::presence_in;
 use crate::widgets::{
     AvatarFrame, Button, Popover, count_badge, hairline_h, mention_badge, tooltip,
 };
@@ -50,6 +52,8 @@ enum Row {
     Status(Uuid, String),
     Crowd(Crowd),
     Person(Seat),
+    /// The channel being created, and how high its row is by now.
+    Draft(Draft, f32),
 }
 
 /// One person in a voice channel of the list.
@@ -77,6 +81,7 @@ impl Row {
             Row::Empty | Row::Crowd(_) | Row::Person(_) => sizes.person,
             Row::Channel(_) => sizes.row + sizes.row_gap,
             Row::Status(..) => 22.0,
+            Row::Draft(_, height) => *height,
         }
     }
 
@@ -84,7 +89,7 @@ impl Row {
         match self {
             Row::Pinned | Row::Section => SlotKind::Heading,
             Row::Category(category, _) => SlotKind::Row(ListRow::Category(category.id)),
-            Row::Empty | Row::Divider => SlotKind::Empty,
+            Row::Empty | Row::Divider | Row::Draft(..) => SlotKind::Empty,
             Row::Channel(channel) => SlotKind::Row(ListRow::Channel(channel.id)),
             Row::Status(..) | Row::Crowd(_) | Row::Person(_) => SlotKind::People,
         }
@@ -242,7 +247,7 @@ pub fn show(
     let turn = ui.ctx().animate_bool_with_time(
         Id::unique("server-menu-turn"),
         menu_open,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
     );
     if turn > 0.5 {
         icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
@@ -350,14 +355,14 @@ pub fn show(
     let response = common::click(ui, link, Id::unique(("overview-link", server)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, shell::overview()));
     let (fill, color, icon_color) = if overview {
-        (c.selected, c.text, c.accent_text)
+        (c.selected, c.text, c.text)
     } else if response.hovered() {
         (c.hover, c.text, c.text)
     } else {
         (Color32::TRANSPARENT, c.muted, c.muted)
     };
-    common::fill(&painter, link, theme.radius.md, fill);
-    common::focus_visible(ui, &response, link, theme.radius.md);
+    common::fill(&painter, link, theme.radius.sm, fill);
+    common::focus_visible(ui, &response, link, theme.radius.sm);
     icons::paint(
         &painter,
         Icon::Chat,
@@ -379,7 +384,11 @@ pub fn show(
     show_new(ui.ctx(), app, &detail);
     // The list: rows from 2px under the link, padding 0 8 12.
     let personal = Personal::of(ui.ctx(), app, &detail);
-    let (rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);
+    let (mut rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);
+    let draft_shown = draft_shown(ui, &detail);
+    if let Some((draft, t)) = &draft_shown {
+        place_draft(&mut rows, pins, &detail, draft, *t, sizes);
+    }
     let list = Rect::from_min_max(
         pos2(rect.left(), link.bottom() + 2.0),
         pos2(rect.right() - 1.0, rect.bottom()),
@@ -568,6 +577,9 @@ pub fn show(
                     continue;
                 }
                 let opacity = ui.opacity();
+                if let (Row::Draft(..), Some((_, t))) = (row, &draft_shown) {
+                    ui.set_opacity(opacity * t);
+                }
                 if carried.is_some() {
                     ui.set_opacity(opacity * 0.4);
                 }
@@ -642,6 +654,7 @@ pub fn show(
                     Row::Person(seat) => {
                         person_row(ui, app, &theme, slot, &detail, seat);
                     }
+                    Row::Draft(draft, _) => draft_row(ui, &theme, slot, draft, sizes),
                 }
                 ui.set_opacity(opacity);
                 let Some((row, name)) = movable.filter(|_| by_mouse) else {
@@ -807,6 +820,108 @@ fn build_rows(
         }
     }
     (rows, pins)
+}
+
+/// The channel being created and how far its row is there, from 0 to 1. It
+/// goes as it came, unless the channel takes its place.
+fn draft_shown(ui: &Ui, detail: &gelabber_client::ServerDetail) -> Option<(Draft, f32)> {
+    let id = Id::unique(("channel-draft", detail.server.id));
+    let draft = new_channel::draft(ui.ctx(), detail);
+    let last: Option<Draft> = ui.data(|d| d.get_temp(id));
+    let landed = draft.is_none() && last.as_ref().is_some_and(|last| last.landed(detail));
+    let gone = if landed { 0.0 } else { motion::SMALL_EXIT };
+    let t = presence_in(ui.ctx(), id, draft.is_some(), motion::SMALL, gone);
+    if let Some(draft) = &draft {
+        ui.data_mut(|d| d.insert_temp(id, draft.clone()));
+    }
+    draft.or(last.filter(|_| t > 0.0)).map(|draft| (draft, t))
+}
+
+/// Puts the row of `draft` where [`listed`] will have the channel: the last
+/// of its category or of the channels without one.
+fn place_draft(
+    rows: &mut Vec<Row>,
+    pins: usize,
+    detail: &gelabber_client::ServerDetail,
+    draft: &Draft,
+    t: f32,
+    sizes: ListSizes,
+) {
+    let end = |rows: &[Row], from: usize| {
+        rows[from..]
+            .iter()
+            .position(|row| matches!(row, Row::Category(..) | Row::Section))
+            .map_or(rows.len(), |i| from + i)
+    };
+    let voice = draft.kind == ChannelKind::Voice;
+    let home = detail.voice_home().filter(|_| voice);
+    let row = |under: f32| {
+        Row::Draft(
+            draft.clone(),
+            egui::lerp(under..=sizes.row + sizes.row_gap, t),
+        )
+    };
+    let head = draft.category.or(home).and_then(|category| {
+        rows.iter()
+            .position(|row| matches!(row, Row::Category(c, _) if c.id == category))
+    });
+    match head {
+        Some(head) if matches!(rows.get(head + 1), Some(Row::Empty)) => {
+            rows[head + 1] = row(sizes.person);
+        }
+        Some(head) => {
+            let at = end(rows, head + 1);
+            rows.insert(at, row(0.0));
+        }
+        None if voice => {
+            let section = rows.iter().position(|row| matches!(row, Row::Section));
+            let at = match section {
+                Some(section) => end(rows, section + 1),
+                None => {
+                    let at = end(rows, pins);
+                    rows.insert(at, Row::Section);
+                    at + 1
+                }
+            };
+            rows.insert(at, row(0.0));
+        }
+        None => {
+            let at = end(rows, pins);
+            rows.insert(at, row(0.0));
+        }
+    }
+}
+
+/// The row of a channel that is not there yet, kept in view.
+fn draft_row(ui: &Ui, theme: &Theme, slot: Rect, draft: &Draft, sizes: ListSizes) {
+    let c = &theme.c;
+    let row = Rect::from_min_size(slot.min, Vec2::new(slot.width(), sizes.row));
+    ui.scroll_to_rect(row, None);
+    let painter = ui.painter().with_clip_rect(slot.intersect(ui.clip_rect()));
+    common::fill(&painter, row, theme.radius.sm, c.hover);
+    let icon = pos2(row.left() + 10.0, row.center().y - 8.5);
+    icons::paint(
+        &painter,
+        common::channel_icon(draft.kind),
+        icon,
+        17.0,
+        c.muted,
+    );
+    let mut right = row.right() - 13.0;
+    if draft.private {
+        let at = pos2(right - 14.0, row.center().y - 7.0);
+        icons::paint(&painter, Icon::Lock, at, 14.0, c.muted);
+        right -= 24.0;
+    }
+    let (name, color) = match draft.name.as_str() {
+        "" => (servers::channel_draft(), c.muted),
+        name => (name, c.text),
+    };
+    let left = row.left() + 37.0;
+    let block = line(ui, name, text::BODY, color, right - left);
+    paint_mid(&painter, &block, left, row.center().y);
+    let response = ui.interact(slot, Id::unique("channel-draft-row"), egui::Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, name);
 }
 
 /// What the sidebar lists, in order, without the people in the rooms and
@@ -1188,20 +1303,14 @@ fn channel_row(
         Color32::TRANSPARENT
     };
     let painter = ui.painter().clone();
-    common::fill(&painter, row, theme.radius.md, fill);
+    common::fill(&painter, row, theme.radius.sm, fill);
     let mut color = if active || hovered || in_voice {
         c.text
     } else {
         c.muted
     };
     // `.is-in-voice` comes after `.is-active` in index.css.
-    let icon_color = if in_voice {
-        c.online_text
-    } else if active {
-        c.accent_text
-    } else {
-        color
-    };
+    let icon_color = if in_voice { c.text } else { color };
     let unread = badge.count > 0 || badge.dot;
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -1376,7 +1485,7 @@ fn channel_row(
     }
     let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
-    common::focus_visible(ui, &response, row, theme.radius.md);
+    common::focus_visible(ui, &response, row, theme.radius.sm);
     let title: Vec<String> = [
         in_voice.then(|| shell::channel_connected(ch.name())),
         full.then(|| shell::channel_full().to_owned()),
@@ -1401,7 +1510,7 @@ fn channel_row(
         };
         painter.rect(
             actions,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             under,
             Stroke::NONE,
             StrokeKind::Inside,
@@ -1558,7 +1667,7 @@ fn person_row(
     let menu_open = offer.is_some() && row_menu::is_open_for(ui.ctx(), user);
     let lit = ui.rect_contains_pointer(row) || menu_open;
     if lit {
-        common::fill(&painter, row, theme.radius.md, c.hover);
+        common::fill(&painter, row, theme.radius.sm, c.hover);
     }
     let under = if lit { c.hover } else { c.panel };
     let watch = offer.filter(|_| lit || focus_within).map(|label| {
@@ -1620,11 +1729,6 @@ fn person_row(
         if *icon == Icon::Live {
             live_mark = Some(Rect::from_min_size(at, Vec2::splat(*size)));
         }
-        right -= 8.0;
-    }
-    if speaking {
-        right -= SPEAKING_BARS_WIDTH;
-        speaking_bars(ui, &painter, theme, pos2(right, row.center().y));
         right -= 8.0;
     }
     let left = avatar.right() + 8.0;
@@ -1698,42 +1802,6 @@ fn participant_label(
     .join(", ")
 }
 
-/// `.speaking-bars`: three 3px bars, 2px apart.
-const SPEAKING_BARS_WIDTH: f32 = 13.0;
-
-/// `.speaking-bars` (index.css) from `left_mid`, its left edge at mid
-/// height: three 12px level bars beside a speaking name, so speaking is not
-/// told by the green ring alone. Each scales 35 % → 100 % and back over
-/// 0.9s, 0.3s apart; with less motion they rest at 50, 100 and 70 %.
-fn speaking_bars(ui: &Ui, painter: &egui::Painter, theme: &Theme, left_mid: egui::Pos2) {
-    let reduced = crate::theme::motion::reduced(ui.ctx());
-    let time = ui.input(|i| i.time);
-    for (i, rest) in [0.5_f32, 1.0, 0.7].into_iter().enumerate() {
-        let scale = if reduced {
-            rest
-        } else {
-            // `animation-delay: -0.3s × i`, `alternate`, `ease-in-out`.
-            let k = (time + 0.3 * i as f64) / 0.9;
-            let f = k.fract() as f32;
-            let x = if (k.floor() as i64) % 2 == 0 {
-                f
-            } else {
-                1.0 - f
-            };
-            0.35 + 0.65 * x * x * (3.0 - 2.0 * x)
-        };
-        let h = 12.0 * scale;
-        let bar = Rect::from_center_size(
-            pos2(left_mid.x + 1.5 + 5.0 * i as f32, left_mid.y),
-            Vec2::new(3.0, h),
-        );
-        painter.rect_filled(bar, corner(1.5), theme.c.speaking);
-    }
-    if !reduced {
-        ui.ctx().request_repaint();
-    }
-}
-
 /// `.shell-icon-button`: transparent, muted, hover fill and text colour.
 pub fn shell_icon_button(
     ui: &mut Ui,
@@ -1773,10 +1841,10 @@ fn icon_button(
 ) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let response = common::click_stop(ui, rect, id, stop).on_hover_text(label);
-    common::focus_visible(ui, &response, rect, theme.radius.md);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, ink.hover);
+        common::fill(ui.painter(), rect, theme.radius.sm, ink.hover);
         ink.text
     } else {
         ink.muted
@@ -1898,7 +1966,11 @@ fn server_menu(
     if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
     }
-    let width = anchor.width().max(208.0);
+    let widest = items
+        .iter()
+        .map(|(_, label, _)| Block::single(ui, label, text::UI, Color32::WHITE).width())
+        .fold(0.0, f32::max);
+    let width = anchor.width().max(208.0).max(widest + 60.0);
     let picked = Popover::new(("server-menu", server), anchor)
         .min_width(width)
         .show(ui.ctx(), |ui| {
@@ -1984,7 +2056,8 @@ fn server_menu(
                         name: name.to_owned(),
                     },
                 ),
-                _ => app.nav.navigate(&format!("/s/{server}/settings")),
+                _ if can_settings => app.nav.navigate(&format!("/s/{server}/settings")),
+                _ => app.nav.navigate(&Page::Members.href(server)),
             }
         }
     }
@@ -2043,7 +2116,7 @@ fn option_row(ui: &mut Ui, label: &str, width: f32, on: bool) -> egui::Response 
     }
     if on {
         let at = pos2(rect.left() + 10.0, rect.center().y - 8.0);
-        icons::paint(ui.painter(), Icon::Check, at, 16.0, theme.c.accent_text);
+        icons::paint(ui.painter(), Icon::Check, at, 16.0, theme.c.text);
     }
     paint_mid(ui.painter(), &block, rect.left() + 36.0, rect.center().y);
     response
@@ -2088,7 +2161,7 @@ pub fn placeholder(
                     ),
                     Vec2::new(rect.width() - 1.0 - 36.0, 22.0),
                 );
-                painter.rect_filled(bar, corner(theme.radius.md), c.surface.gamma_multiply(k));
+                painter.rect_filled(bar, corner(theme.radius.sm), c.surface.gamma_multiply(k));
             }
         }
         Some(message) => {
@@ -2539,8 +2612,8 @@ mod tests {
         };
         use crate::platform::paths::testing::TempConfig;
 
-        const OPEN: &str = "In Entdecken gelistet · Beitritt offen";
-        const REQUEST: &str = "In Entdecken gelistet · Beitritt auf Anfrage";
+        const OPEN: &str = "In Entdecken, Beitritt offen";
+        const REQUEST: &str = "In Entdecken, Beitritt auf Anfrage";
         let _config = TempConfig::new("server-menu-listed");
         let mode = std::sync::Arc::new(Mutex::new(json!("open")));
         let answer = std::sync::Arc::clone(&mode);
@@ -3541,21 +3614,32 @@ mod tests {
                                 server["needs_rules"] = serde_json::json!(true);
                             }
                         }
-                        server => server["needs_rules"] = serde_json::json!(true),
+                        server => {
+                            server["needs_rules"] = serde_json::json!(true);
+                            server["rules"] = serde_json::json!({
+                                "text": "Seid nett.", "required": true, "version": 1
+                            });
+                        }
                     }
                 }
                 Some(reply)
             });
             let mut h = open(&api);
+            let accept = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+                h.query_by_role_and_label(egui::accesskit::Role::Button, "Akzeptieren")
+                    .is_some()
+            };
+            // Closed once, they no longer open by themselves.
+            click_role(&mut h, egui::accesskit::Role::Button, "Später");
+            wait_for(&mut h, "the rules closed", |h| !accept(h));
+            wait_until_idle(&mut h);
+            // That click is no part of the double click that follows.
+            h.run_steps(60);
             let at = row(&h).center();
             press_at(&mut h, at);
             press_at(&mut h, at);
-            // The notice over the server says it as well.
-            wait_for(&mut h, "the refusal", |h| {
-                h.query_all_by_label("Akzeptiere die Regeln, um mitzumachen.")
-                    .count()
-                    == 2
-            });
+            // The rules open, the only thing between the user and the call.
+            wait_for(&mut h, "the rules", |h| accept(h));
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }

@@ -2,7 +2,8 @@
 // provider: search goes through the API and so do the GIF bytes.
 
 import { ApiError, api } from "../api/client.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
+import { errorMessage } from "../auth/rules.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { asGif, type Gif } from "../messages/types.ts";
@@ -132,12 +133,7 @@ function namedFailure(error: unknown): string | null {
 export function favouriteFailure(error: unknown): string {
   if (error instanceof ApiError && error.code === "not_found")
     return translate(chat, "send.gifGone");
-  return (
-    namedFailure(error) ??
-    (error instanceof ApiError
-      ? apiErrorMessage(error)
-      : errorMessage("internal"))
-  );
+  return namedFailure(error) ?? errorText(error);
 }
 
 /** The picker's status line. */

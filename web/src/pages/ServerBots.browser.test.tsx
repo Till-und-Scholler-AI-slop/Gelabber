@@ -13,6 +13,7 @@ vi.mock("../servers/clipboard.ts", () => ({ copyText: sent.copy }));
 import { ApiError } from "../api/client.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { Toasts } from "../components/Toasts.tsx";
+import { formatDate } from "../i18n/format.ts";
 import type { Bot, Member, ServerDetail } from "../servers/types.ts";
 import { BotList } from "./ServerBots.tsx";
 import { signIn } from "../auth/session.testing.ts";
@@ -166,6 +167,20 @@ describe("the bots of a server (GEL-292)", () => {
     await button("Löschen").click();
     await expect
       .element(page.getByText("Dieser Server hat noch keine Bots."))
+      .toBeVisible();
+  });
+
+  it("says when a bot's token was last used", async () => {
+    const last_used_at = "2026-12-20T09:30:00Z";
+    bots = [{ ...bot("b1", "Wetter"), last_used_at }];
+    await show([ada, member("b1", "Wetter", { bot: true })]);
+    await expect
+      .element(
+        page.getByText(
+          `Token zuletzt benutzt: ${formatDate(last_used_at, { dateStyle: "medium", timeStyle: "short" })}`,
+          { exact: false },
+        ),
+      )
       .toBeVisible();
   });
 

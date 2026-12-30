@@ -12,6 +12,7 @@ const DAY = 24 * 3_600_000;
 const fixture = vi.hoisted(() => ({
   own: [] as Invite[],
   create: vi.fn(),
+  createError: null as Error | null,
   revoke: vi.fn(),
   friends: [] as Friend[],
   members: [] as string[],
@@ -66,8 +67,8 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
   useCreateInvite: () => ({
     mutateAsync: fixture.create,
     isPending: false,
-    isError: false,
-    error: null,
+    isError: fixture.createError !== null,
+    error: fixture.createError,
   }),
   useRevokeInvite: () => ({ mutateAsync: fixture.revoke }),
 }));
@@ -122,6 +123,7 @@ const friend = (id: string, name: string, more: Partial<Friend> = {}) => ({
 });
 
 beforeEach(() => {
+  fixture.createError = null;
   fixture.friends = [];
   fixture.members = ["u1"];
   fixture.permissions = [];
@@ -164,7 +166,25 @@ async function openDialog() {
   return { screen, field };
 }
 
+const fault = () =>
+  new ApiError("internal", 500, "", {}, null, {
+    error: "internal",
+    request_id: "0123456789abcdef",
+  });
+const FAULT =
+  "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef";
+
 describe("invite dialog", () => {
+  it("says why there is no link", async () => {
+    fixture.own = [];
+    fixture.createError = fault();
+    fixture.create.mockRejectedValue(fixture.createError);
+    const { screen } = await openDialog();
+    await expect
+      .element(screen.getByText(FAULT, { exact: false }))
+      .toBeInTheDocument();
+  });
+
   it("says what is left of a link from before", async () => {
     const { screen, field } = await openDialog();
     await vi.waitFor(() =>
@@ -346,6 +366,15 @@ describe("friends in the invite dialog (GEL-123)", () => {
     const nonces = fixture.createMessage.mock.calls.map((call) => call[5]);
     expect(nonces[0]).toBeTruthy();
     expect(nonces[1]).toBe(nonces[0]);
+  });
+
+  it("says why no conversation opened for the link", async () => {
+    fixture.friends = [friend("u2", "Jonas")];
+    fixture.openDm.mockRejectedValueOnce(fault());
+    await openDialog();
+    await userEvent.click(sendTo("Jonas"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(FAULT);
+    expect(fixture.createMessage).not.toHaveBeenCalled();
   });
 
   it("keeps a link made here once it was sent, and revokes it otherwise", async () => {

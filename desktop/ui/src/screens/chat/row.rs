@@ -1468,11 +1468,9 @@ pub fn paint(
                 let said = gelabber_i18n::blocks::reply_folded();
                 crate::widgets::announce(&read, egui::Role::Label, said);
                 let label = gelabber_i18n::blocks::folded_show();
-                let link = Block::single(ui, label, REPLY, c.accent_text);
+                let link = Block::single(ui, label, REPLY, c.text);
                 let at = Rect::from_min_size(note.right_top(), link.size());
-                let show = crate::widgets::Link::new(label)
-                    .style(REPLY)
-                    .color(c.accent_text);
+                let show = crate::widgets::Link::new(label).style(REPLY).color(c.text);
                 if ui.put(at, show).clicked() {
                     actions.push(RowAction::ShowReply(msg.id));
                 }
@@ -1571,7 +1569,7 @@ pub fn paint(
             5.0
         };
         let mark = Rect::from_min_size(rect.min + vec2(left, down), Vec2::splat(12.0));
-        icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
+        icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.muted);
         let label = texts::bookmarks_title();
         let response = ui.interact(mark, id.with("saved"), Sense::hover());
         crate::widgets::announce(&response, egui::Role::Image, label);

@@ -1,11 +1,11 @@
 //! The whole egui Style from the active theme, so nothing of egui's own
 //! look shows through: Inter everywhere, the theme's colours on every
-//! widget state, no item spacing (screens lay out like CSS boxes), the
-//! browser's caret, selection and thin scrollbars.
+//! widget state, no item spacing (screens lay out like CSS boxes), a thin
+//! caret, thin scrollbars and soft edges where something scrolls.
 
 use egui::style::{
-    CodeVisuals, GridStyle, HandleShape, Interaction, ScrollStyle, Selection, Spacing,
-    TextCursorStyle, WidgetVisuals, Widgets,
+    CodeVisuals, GridStyle, HandleShape, Interaction, ScrollFadeStyle, ScrollStyle, Selection,
+    Spacing, TextCursorStyle, WidgetVisuals, Widgets,
 };
 use egui::{
     Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle as EguiTextStyle, Visuals,
@@ -13,11 +13,6 @@ use egui::{
 };
 
 use crate::theme::{Theme, corner, mix};
-
-/// Chromium's default selection highlight (Linux, both colour schemes),
-/// drawn at 80% under white text: measured on the parity shots'
-/// `text-select` scenes over the dark and the light background.
-const SELECTION: Color32 = Color32::from_rgb(0x00, 0x41, 0xc5);
 
 /// How glyph coverage becomes alpha. Calibrated against Chromium/Skia
 /// (`--disable-lcd-text`, no hinting) on the auth pages.
@@ -32,6 +27,7 @@ fn text_transfer(theme: &Theme) -> egui::epaint::FontColorTransferFunction {
 pub fn apply(ctx: &egui::Context, theme: &Theme) {
     // Message text selects across blocks; what it copies follows the browser.
     crate::selection::install(ctx);
+    crate::widgets::motion::install(ctx);
     crate::screens::shell::top_notices::install(ctx);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
@@ -49,7 +45,7 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
             ),
             (
                 EguiTextStyle::Heading,
-                FontId::new(20.0, FontFamily::Proportional),
+                FontId::new(22.0, FontFamily::Proportional),
             ),
             (
                 EguiTextStyle::Monospace,
@@ -58,7 +54,7 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
         ]
         .into();
         style.wrap_mode = Some(egui::TextWrapMode::Wrap);
-        style.animation_time = crate::theme::motion::STANDARD;
+        style.animation_time = crate::theme::motion::PANEL;
         style.explanation_tooltips = false;
         style.url_in_tooltip = false;
         style.always_scroll_the_only_direction = true;
@@ -101,16 +97,15 @@ fn spacing() -> Spacing {
     }
 }
 
-/// `scrollbar-width: thin`: a rounded 7px thumb in an 11px gutter, hidden
-/// until it is needed, as the overlay scrollbars of Firefox and GTK: it
-/// shows under the pointer while the area scrolls (`scroll_activity`) and
-/// while the pointer is on the bar itself. The gutter stays reserved, so
-/// nothing moves when it shows.
+/// A thin bar over the content while the pointer is on the area, wider and
+/// stronger once it is on the bar. What goes on past an edge runs out over
+/// 16 points there, in the colour of the surface it lies on
+/// (`widgets::scroll`).
 fn scrollbars() -> ScrollStyle {
     ScrollStyle {
         floating: true,
         bar_width: 7.0,
-        floating_width: 7.0,
+        floating_width: 4.0,
         floating_allocated_width: 11.0,
         handle_min_length: 24.0,
         bar_inner_margin: 2.0,
@@ -120,30 +115,29 @@ fn scrollbars() -> ScrollStyle {
         active_background_opacity: 0.0,
         interact_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
-        active_handle_opacity: 0.0,
+        active_handle_opacity: 0.6,
         interact_handle_opacity: 1.0,
+        fade: ScrollFadeStyle {
+            strength: 1.0,
+            size: 16.0,
+        },
         ..ScrollStyle::solid()
     }
 }
 
-/// How long a scrollbar stays after the last scroll, then how long it
-/// fades out (seconds).
-const SCROLLBAR_LINGER: f64 = 1.0;
-const SCROLLBAR_FADE: f64 = 0.3;
-
-/// Once per frame, before the screens: a scroll (wheel or touchpad) shows
-/// the scrollbar of the area under the pointer, which fades out a second
-/// after the last one.
-pub fn scroll_activity(ctx: &egui::Context) {
-    let since = f64::from(ctx.input(|i| i.time_since_last_scroll()));
-    let opacity = (1.0 - (since - SCROLLBAR_LINGER) / SCROLLBAR_FADE).clamp(0.0, 1.0) as f32;
-    if ctx.global_style().spacing.scroll.active_handle_opacity != opacity {
-        ctx.all_styles_mut(|s| s.spacing.scroll.active_handle_opacity = opacity);
-    }
-    if since < SCROLLBAR_LINGER {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(SCROLLBAR_LINGER - since));
-    } else if opacity > 0.0 {
-        ctx.request_repaint();
+/// Behind selected text: the accent at 35 %, under the text's own colour. A
+/// theme whose text would fade on that gets the strongest tint it can read.
+fn selection(theme: &Theme) -> Selection {
+    let c = &theme.c;
+    let tint = |percent: u8| c.accent.gamma_multiply(f32::from(percent) / 100.0);
+    let reads = |percent: &u8| {
+        [c.bg, c.panel]
+            .iter()
+            .all(|under| crate::theme::contrast(c.text, under.blend(tint(*percent))) >= 4.5)
+    };
+    Selection {
+        bg_fill: tint((15..=35).rev().find(reads).unwrap_or(15)),
+        stroke: Stroke::new(1.0, c.text),
     }
 }
 
@@ -189,11 +183,8 @@ pub(crate) fn visuals(theme: &Theme) -> Visuals {
             active: widget(thumb_active, c.focus, c.text, small),
             open: widget(c.selected, c.border_strong, c.text, small),
         },
-        selection: Selection {
-            bg_fill: SELECTION.gamma_multiply(0.8),
-            stroke: Stroke::new(1.0, Color32::WHITE),
-        },
-        hyperlink_color: c.accent_text,
+        selection: selection(theme),
+        hyperlink_color: c.text,
         faint_bg_color: c.surface,
         extreme_bg_color: c.bg,
         text_edit_bg_color: Some(c.bg),
