@@ -2,7 +2,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useBlockedIds } from "../blocks/queries.ts";
-import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { BackIcon, LockIcon } from "../components/Icons.tsx";
 import { MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { notify } from "../components/toasts.ts";
@@ -17,7 +16,8 @@ import type { Channel, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { getGateway } from "../ws/client.ts";
 import { PostMedia } from "./PostMedia.tsx";
-import { PostMenu } from "./PostMenu.tsx";
+import { PostTitleMenu } from "./PostMenu.tsx";
+import { useOnScreen } from "./useOnScreen.ts";
 import { TagChips } from "./TagChips.tsx";
 import type { PostCard } from "./types.ts";
 import { usePostChange } from "./usePostChange.ts";
@@ -75,13 +75,25 @@ export function PostPage({
 }) {
   const t = useT(forums);
   const leave = useLeaveOnceGone(server, post, gone);
-  const { change, follow } = usePostChange(post);
+  const { change } = usePostChange(post);
   const preview = usePreview(server.id) !== null;
   const tags = forum.tags ?? NO_TAGS;
   const name = usePostTitle()(post);
   // A blocked person's files stay folded with their message.
   const blocked = useBlockedIds().has(post.author.id);
   const staged = !blocked && Boolean(post.media?.length);
+  const [headingShown, heading] = useOnScreen();
+  const titled = preview ? (
+    name
+  ) : (
+    <PostTitleMenu
+      name={name}
+      server={server}
+      forum={forum}
+      post={post}
+      onDeleted={leave}
+    />
+  );
   const title = (
     <>
       <div className="lr-channel-title post-title">
@@ -97,17 +109,14 @@ export function PostPage({
             <BackIcon size={18} />
             <span>{forum.name}</span>
           </Link>
-          <span className="post-title__divider" aria-hidden="true">
-            ›{/* i18n-ok */}
-          </span>
-          <h1>
-            <DetailsTitle name={name} />
+          {/* The large title stands at the top of the page: the header has it
+              once that is scrolled away. */}
+          <h1 className={headingShown ? "sr-only" : undefined}>
+            {headingShown ? name : titled}
           </h1>
           {post.closed ? <Badge>{t("card.closed")}</Badge> : null}
         </span>
       </div>
-      <TagChips tags={tags} ids={post.tag_ids} className="post-title__tags" />
-      <LiveHint server={server} variant="pill" />
     </>
   );
   return (
@@ -121,30 +130,7 @@ export function PostPage({
           {staged ? <PostMedia post={post} /> : null}
         </>
       }
-      actions={
-        <>
-          {preview ? null : (
-            <>
-              <Button
-                size="sm"
-                className="post-follow"
-                variant={post.following ? "ghost" : "secondary"}
-                title={t("post.followHint")}
-                onClick={() => void follow(!post.following)}
-              >
-                {t(post.following ? "post.following" : "post.follow")}
-              </Button>
-              <PostMenu
-                server={server}
-                forum={forum}
-                post={post}
-                onDeleted={leave}
-              />
-            </>
-          )}
-          <MemberPanelToggle />
-        </>
-      }
+      actions={<MemberPanelToggle />}
       post={{
         id: post.id,
         title: name,
@@ -153,7 +139,7 @@ export function PostPage({
         searchLabel: t("post.here"),
         begin: (
           <div className="lr-history-start">
-            <h2>{name}</h2>
+            <h2 ref={heading}>{titled}</h2>
             <TagChips tags={tags} ids={post.tag_ids} />
           </div>
         ),

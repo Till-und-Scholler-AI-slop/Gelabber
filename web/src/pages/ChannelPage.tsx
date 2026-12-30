@@ -10,7 +10,7 @@ import { ContentNotice } from "../components/ContentNotice.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { ChannelTopicLine } from "../components/ChannelTopic.tsx";
-import { DetailsTitle } from "../components/DetailsTitle.tsx";
+import { ConversationName } from "../components/ConversationName.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { InServer } from "../people/InServer.tsx";
@@ -150,7 +150,7 @@ export function ChannelPage() {
       <span className="lr-channel-title-name">
         <ChannelIcon kind={channel.kind} size={18} />
         <h1>
-          <DetailsTitle name={channel.name} />
+          <ConversationName name={channel.name} />
         </h1>
         {channel.limited ? (
           <span

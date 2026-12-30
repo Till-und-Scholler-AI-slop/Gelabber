@@ -102,18 +102,14 @@ export const diagnostics = defineCatalog(
     "trace.ago": "vor {seconds} s",
     "trace.now": "jetzt",
     "ui.label": "Sprachdiagnose",
-    "ui.downloadTitle":
-      "Speichert die Messwerte als JSON-Datei, etwa für einen Fehlerbericht.",
+    "ui.downloadTitle": "Als JSON-Datei speichern",
     "ui.download": "Diagnose herunterladen",
-    "tip.text":
-      "Viel Verlust beim Senden? Der Sparmodus begrenzt deinen Upload.",
+    "tip.text": "Viel Verlust? Sparmodus einschalten.",
     "tip.action": "Zum Sparmodus",
     "flows.title": "Übertragung",
     "flows.lastMeasurement": "letzte Messung",
-    "flows.waiting":
-      "Noch nichts gemessen. Die ersten Werte kommen nach zwei Sekunden.",
-    "flows.idle":
-      "Keine laufende Messung. Werte gibt es, sobald du in einem Anruf bist.",
+    "flows.waiting": "Wird gemessen …",
+    "flows.idle": "Erst im Anruf verfügbar.",
     "flows.track": "Spur",
     "flows.codec": "Codec",
     "flows.bitrate": "Bitrate",
@@ -321,16 +317,14 @@ export const diagnostics = defineCatalog(
     "trace.ago": "{seconds} s ago",
     "trace.now": "now",
     "ui.label": "Voice diagnostics",
-    "ui.downloadTitle":
-      "Saves the measurements as a JSON file, for example for a bug report.",
+    "ui.downloadTitle": "Save as a JSON file",
     "ui.download": "Download diagnostics",
-    "tip.text": "Losing a lot when sending? Data saver limits your upload.",
+    "tip.text": "Losing a lot? Turn on data saver.",
     "tip.action": "Go to data saver",
     "flows.title": "Transmission",
     "flows.lastMeasurement": "last measurement",
-    "flows.waiting":
-      "Nothing measured yet. The first values arrive after two seconds.",
-    "flows.idle": "Not measuring. Values appear once you’re in a call.",
+    "flows.waiting": "Measuring…",
+    "flows.idle": "Only available in a call.",
     "flows.track": "Track",
     "flows.codec": "Codec",
     "flows.bitrate": "Bitrate",

@@ -20,7 +20,7 @@ import { useSession } from "../auth/store.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import type { SharedAttachment, SharedLink } from "../messages/sharedLists.ts";
 import type { Message } from "../messages/types.ts";
-import { DetailsTitle } from "./DetailsTitle.tsx";
+import { ConversationName } from "./ConversationName.tsx";
 import "./chat.css";
 import { signIn } from "../auth/session.testing.ts";
 import { fakeRead } from "../messages/readState.testing.ts";
@@ -127,7 +127,7 @@ function show({ dm = false } = {}) {
   return renderMessagePane({
     title: (
       <h1>
-        <DetailsTitle name="eins" />
+        <ConversationName name="eins" />
       </h1>
     ),
     channelName: "eins",

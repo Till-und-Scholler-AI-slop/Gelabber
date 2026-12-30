@@ -7,7 +7,7 @@ import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/store.ts";
 import { ChannelTopicDetails, ChannelTopicLine } from "./ChannelTopic.tsx";
-import { DetailsTitle } from "./DetailsTitle.tsx";
+import { ConversationName } from "./ConversationName.tsx";
 import { MessagePane } from "./MessagePane.tsx";
 import "../index.css";
 import "./chat.css";
@@ -64,7 +64,7 @@ function show(width: number, pane = width) {
             title={
               <>
                 <h1>
-                  <DetailsTitle name="allgemein" />
+                  <ConversationName name="allgemein" />
                 </h1>
                 <ChannelTopicLine topic={TOPIC} />
               </>

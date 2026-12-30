@@ -40,7 +40,7 @@ export const members = defineCatalog(
     "badge.hint":
       "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf.",
     "badge.operator": "Betreiber",
-    "badge.operator.meaning": "Betreibt diese Instanz.",
+    "badge.operator.meaning": "Betreibt Gelabber für euch.",
     "badge.operator.how":
       "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
     "badge.owner": "Server-Inhaber",
@@ -150,7 +150,7 @@ export const members = defineCatalog(
     "badge.hint":
       "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.",
     "badge.operator": "Operator",
-    "badge.operator.meaning": "Runs this instance.",
+    "badge.operator.meaning": "Runs Gelabber for you.",
     "badge.operator.how":
       "For operators of this instance who turn it on under “Operations”.",
     "badge.owner": "Server owner",

@@ -189,6 +189,29 @@ export function filtersIn(
   return pieces(text, people).flatMap(({ filter }) => filter ?? []);
 }
 
+/** The field's text in two: the filters that stand, shown as marks, and what
+ * is typed after them. A filter stands once something follows it. */
+export function splitMarks(
+  text: string,
+  people: readonly MentionMember[],
+): { marks: { filter: Filter; text: string }[]; head: string; rest: string } {
+  const marks: { filter: Filter; text: string }[] = [];
+  let rest = "";
+  let from = 0;
+  for (const { start, end, text: written, filter } of pieces(text, people)) {
+    if (!filter || end === text.length) continue;
+    marks.push({ filter, text: written });
+    rest += text.slice(from, start);
+    from = end + 1;
+  }
+  rest += text.slice(from);
+  return {
+    marks,
+    head: marks.map((mark) => `${mark.text} `).join(""),
+    rest,
+  };
+}
+
 /** Whether there is anything to ask the server for. */
 export function looksFor(search: Search): boolean {
   return Boolean(

@@ -5,7 +5,7 @@ import { PlusIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { useMinute } from "../lib/useMinute.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { MenuChoice } from "../components/MenuChoice.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -93,7 +93,15 @@ export function ForumList({
         {empty ? null : (
           <div className="forum-list__tools">
             {create}
-            <ChipGroup
+            {tags.length > 0 ? (
+              <TagToggles
+                tags={tags}
+                ids={filter}
+                onChange={(ids) => choosePostTags(forum.id, ids)}
+                label={t("list.tags")}
+              />
+            ) : null}
+            <MenuChoice
               label={t("list.sort")}
               options={[
                 { value: "activity", label: t("list.sortActivity") },
@@ -111,14 +119,6 @@ export function ForumList({
               : (readOnlyNote ?? tChat("composer.readOnly"))}
           </p>
         )}
-        {tags.length > 0 && !empty ? (
-          <TagToggles
-            tags={tags}
-            ids={filter}
-            onChange={(ids) => choosePostTags(forum.id, ids)}
-            label={t("list.tags")}
-          />
-        ) : null}
         {query.isPending ? (
           <SkeletonRows count={4} avatars />
         ) : query.isError && !query.data ? (

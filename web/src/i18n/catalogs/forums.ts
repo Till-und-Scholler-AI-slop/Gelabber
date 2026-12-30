@@ -14,7 +14,7 @@ export const forums = defineCatalog(
     "list.posts": "Beiträge",
     "list.empty": "Noch keine Beiträge",
     "list.emptyFiltered": "Keine Beiträge mit diesen Tags",
-    "list.failed": "Die Beiträge konnten nicht geladen werden.",
+    "list.failed": "Beiträge nicht geladen.",
     "list.more": "Weitere Beiträge laden",
     "list.loadingMore": "Lädt…",
     "list.search": "In diesem Forum suchen",
@@ -55,7 +55,7 @@ export const forums = defineCatalog(
     "post.open": "Wieder öffnen",
     "post.deleteTitle": "Beitrag löschen?",
     "post.deleteText":
-      "„{title}“ und alle Antworten werden gelöscht. Das lässt sich nicht rückgängig machen.",
+      "Löscht auch alle Antworten. Lässt sich nicht rückgängig machen.",
     "post.gone": "Der Beitrag „{title}“ wurde gelöscht.",
     "post.saving": "Speichert…",
     "post.notSaved": "Nicht gespeichert.",
@@ -66,8 +66,7 @@ export const forums = defineCatalog(
     "new.textOptional": "Text (optional)",
     "new.textHint":
       "Du kannst den Text auch weglassen, wenn du eine Datei anhängst.",
-    "new.fileHint":
-      "Ein Beitrag braucht mindestens ein Bild, ein Video oder eine andere Datei.",
+    "new.fileHint": "Mindestens eine Datei.",
     "new.tagsRequired": "Wähle mindestens einen Tag.",
     "new.textRequired": "Schreib einen Text oder hänge eine Datei an.",
     "new.fileRequired": "Hänge mindestens eine Datei an.",
@@ -87,11 +86,9 @@ export const forums = defineCatalog(
     "tags.nameRequired": "Gib dem Tag einen Namen.",
     "tags.nameTaken": "Diesen Tag gibt es schon.",
     "tags.notSaved": "Tags nicht gespeichert.",
-    "error.postClosed":
-      "Der Beitrag ist geschlossen. Es gehen keine Antworten mehr.",
-    "error.tagsFull": "Der Kanal hat schon 20 Tags. Lösche zuerst einen.",
-    "error.pinsFull":
-      "In diesem Kanal sind schon 50 Beiträge angepinnt. Pinne zuerst einen ab.",
+    "error.postClosed": "Dieser Beitrag ist geschlossen.",
+    "error.tagsFull": "Höchstens 20 Tags. Lösche zuerst einen.",
+    "error.pinsFull": "Höchstens 50 angepinnt. Pinne zuerst einen ab.",
   },
   {
     "list.new": "New post",
@@ -103,7 +100,7 @@ export const forums = defineCatalog(
     "list.posts": "Posts",
     "list.empty": "No posts yet",
     "list.emptyFiltered": "No posts with these tags",
-    "list.failed": "The posts could not be loaded.",
+    "list.failed": "Posts not loaded.",
     "list.more": "Load more posts",
     "list.loadingMore": "Loading…",
     "list.search": "Search this forum",
@@ -142,8 +139,7 @@ export const forums = defineCatalog(
     "post.closed": "This post is closed.",
     "post.open": "Reopen",
     "post.deleteTitle": "Delete post?",
-    "post.deleteText":
-      "“{title}” and all its replies will be deleted. This can’t be undone.",
+    "post.deleteText": "Deletes all replies too. This can’t be undone.",
     "post.gone": "The post “{title}” was deleted.",
     "post.saving": "Saving…",
     "post.notSaved": "Not saved.",
@@ -153,7 +149,7 @@ export const forums = defineCatalog(
     "new.textLabel": "Text",
     "new.textOptional": "Text (optional)",
     "new.textHint": "You can leave the text out if you attach a file.",
-    "new.fileHint": "A post needs at least one picture, video or other file.",
+    "new.fileHint": "At least one file.",
     "new.tagsRequired": "Choose at least one tag.",
     "new.textRequired": "Write something or attach a file.",
     "new.fileRequired": "Attach at least one file.",
@@ -173,9 +169,8 @@ export const forums = defineCatalog(
     "tags.nameRequired": "Give the tag a name.",
     "tags.nameTaken": "This tag already exists.",
     "tags.notSaved": "Tags not saved.",
-    "error.postClosed": "The post is closed. It takes no more replies.",
-    "error.tagsFull": "The channel already has 20 tags. Delete one first.",
-    "error.pinsFull":
-      "This channel already has 50 pinned posts. Unpin one first.",
+    "error.postClosed": "This post is closed.",
+    "error.tagsFull": "20 tags at most. Delete one first.",
+    "error.pinsFull": "50 pinned at most. Unpin one first.",
   },
 );

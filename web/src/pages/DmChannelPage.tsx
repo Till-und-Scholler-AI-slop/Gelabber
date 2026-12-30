@@ -26,7 +26,7 @@ import { personalStyles } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { PanePersonPlace, type PanePlace } from "../people/panePlace.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
-import { DetailsTitle } from "../components/DetailsTitle.tsx";
+import { ConversationName } from "../components/ConversationName.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import {
   AuthorFrames,
@@ -258,7 +258,7 @@ function DmChat({
                       </button>
                     )}
                     <h1>
-                      <DetailsTitle name={name} />
+                      <ConversationName name={name} />
                     </h1>
                     {peerMenu.menu}
                   </>

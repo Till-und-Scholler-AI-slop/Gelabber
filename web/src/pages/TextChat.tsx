@@ -28,6 +28,8 @@ import { TypingBar } from "../components/TypingBar.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
+import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
@@ -72,6 +74,7 @@ export function TextChat({
     closed: ReactNode;
   };
 }) {
+  const ts = useT(shell);
   const voice = channel.kind === "voice";
   const userId = useUserId();
   const { canWrite, readOnlyNote, preview, writes, acts } = useWriting(
@@ -121,6 +124,21 @@ export function TextChat({
       ? profile
       : null;
   const wideSearch = useServerSearch(server, post?.searchLabel);
+  const menu = useMemo<readonly MenuEntry[]>(
+    () =>
+      acts && can(server, "manage_channels")
+        ? [
+            { kind: "separator" },
+            {
+              kind: "item",
+              label: ts("rowMenu.editChannel"),
+              icon: "pencil",
+              onSelect: () => setEditing(true),
+            },
+          ]
+        : [],
+    [acts, server, ts],
+  );
   const start = (empty: boolean) => (
     <ChannelStartLines
       start={channelStart(server, channel, empty)}
@@ -190,6 +208,7 @@ export function TextChat({
                             serverId: server.id,
                             ...(post && { forum: true }),
                           }}
+                          menu={post ? undefined : menu}
                           start={start}
                           begin={post?.begin}
                           composer={post?.closed}

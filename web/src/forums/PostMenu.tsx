@@ -1,12 +1,11 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { copyLink } from "../components/copyLink.ts";
-import { MoreIcon } from "../components/Icons.tsx";
 import { RowMenu } from "../components/RowMenu.tsx";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { notifyError } from "../components/toasts.ts";
-import { IconButton } from "../components/ui/IconButton.tsx";
+import { NameButton } from "../components/ConversationName.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { forums } from "../i18n/catalogs/forums.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -19,13 +18,15 @@ import { PostTagsDialog, PostTitleDialog } from "./PostDialogs.tsx";
 import type { PostCard } from "./types.ts";
 import { usePostChange } from "./usePostChange.ts";
 
-/** What the reader may do with a post. */
-export function PostMenu({
+/** A post's title, which opens what the reader may do with it. */
+export function PostTitleMenu({
+  name,
   server,
   forum,
   post,
   onDeleted,
 }: {
+  name: string;
   server: ServerDetail;
   forum: Channel;
   post: PostCard;
@@ -34,8 +35,6 @@ export function PostMenu({
   const t = useT(forums);
   const tShell = useT(shell);
   const me = useUserId();
-  const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<"title" | "tags" | null>(null);
   const { change, follow, remove } = usePostChange(post);
   const markManyRead = useMarkManyRead();
@@ -117,21 +116,17 @@ export function PostMenu({
   if (edits.length > 0) entries.push({ kind: "separator" }, ...edits);
   return (
     <>
-      <IconButton
-        ref={button}
-        size="sm"
-        label={t("post.menu")}
-        icon={<MoreIcon size={18} />}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
-      />
-      <RowMenu
-        open={open}
-        onClose={() => setOpen(false)}
-        anchor={button}
-        label={t("post.menu")}
-        entries={entries}
+      <NameButton
+        name={name}
+        menu={(anchor, onClose) => (
+          <RowMenu
+            open
+            onClose={onClose}
+            anchor={anchor}
+            label={t("post.menu")}
+            entries={entries}
+          />
+        )}
       />
       <PostTitleDialog
         post={post}

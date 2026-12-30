@@ -29,7 +29,7 @@ import {
   CloseIcon,
   SpeakerIcon,
 } from "./Icons.tsx";
-import { DetailsTitle } from "./DetailsTitle.tsx";
+import { ConversationName } from "./ConversationName.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -265,7 +265,7 @@ export function VoiceChatTitle({
     <h2 className="voice-chat-title is-named">
       {conversation ? null : <SpeakerIcon size={18} />}
       <span className="voice-chat-title-text voice-chat-title-name">
-        <DetailsTitle name={channelName} />
+        <ConversationName name={channelName} />
       </span>
       <span className="voice-chat-title-text voice-chat-title-chat">
         {t("chat.title")}

@@ -28,8 +28,14 @@ export function usePaneSearch({
   scope: searchScope,
   wide,
   members,
+  open,
+  onOpen,
 }: {
   channelId: string;
+  /** The look-up, which has the field, is open. */
+  open: boolean;
+  /** Opens it: a key or another place asked for the search. */
+  onOpen: () => void;
   /** The conversation and the account: a change of either starts anew. */
   scope: string;
   wide: WideSearch | undefined;
@@ -56,10 +62,6 @@ export function usePaneSearch({
   // The same people in either scope: changing it keeps the filters.
   const people = wide?.members ?? members;
   const field = useRef<HTMLInputElement>(null);
-  const close = useCallback(() => {
-    setText("");
-    field.current?.focus({ preventScroll: true });
-  }, [setText]);
   const write = useCallback(
     (text: string) => {
       setText(text);
@@ -80,17 +82,24 @@ export function usePaneSearch({
             ? "wide"
             : "conversation",
     });
-    if (!asked || !input) return;
+    if (!asked) return;
     event.preventDefault();
-    input.focus();
-    input.select();
+    if (!open) onOpen();
     setAskedWide(asked === "wide");
+    setWanted((n) => n + 1);
   });
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => searchByKey(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // The field takes the focus once the look-up shows it.
+  const [wanted, setWanted] = useState(0);
+  useEffect(() => {
+    if (wanted === 0 || !open) return;
+    field.current?.focus({ preventScroll: true });
+    field.current?.select();
+  }, [wanted, open]);
   // A search asked for elsewhere (GEL-144): the pane opened with it, or is
   // open already. The focus follows once the dialog or menu it was asked
   // from has closed, and only once the pane holds the text: focusing the
@@ -98,9 +107,11 @@ export function usePaneSearch({
   const [taken, setTaken] = useState(() =>
     peekSearchRequest(channelId) === null ? 0 : 1,
   );
+  const openForRequest = useEffectEvent(onOpen);
   useEffect(() => {
     if (taken === 0) return;
     clearSearchRequest(channelId);
+    openForRequest();
     const frame = requestAnimationFrame(() =>
       field.current?.focus({ preventScroll: true }),
     );
@@ -130,7 +141,8 @@ export function usePaneSearch({
     onLeaveEmpty: () => {
       if (!text) setAskedWide(null);
     },
-    close,
+    /** Puts the caret into the field. */
+    focus: () => setWanted((n) => n + 1),
     write,
   };
 }

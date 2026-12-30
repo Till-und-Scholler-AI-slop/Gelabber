@@ -41,50 +41,70 @@
 button.dm-peer-button:hover {
   background: var(--lr-hover);
 }
-/* The conversation search field (#377): typing filters the history in
-   place, Strg/⌘+F focuses it. */
+/* The search field of the look-up: set filters are marks in it. */
 .lr-header-search {
   /* The frame, background and focus come from .ui-field-shell (#561). */
   position: relative;
-  display: inline-flex;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  width: 200px;
-  height: 30px;
-  margin-left: auto;
-  padding: 0 10px;
+  gap: 4px 6px;
+  min-width: 0;
+  min-height: var(--lr-control-md);
+  padding: 3px 10px;
   color: var(--lr-muted);
   font-size: 13px;
   cursor: text;
-  transition:
-    width var(--lr-dur-micro) var(--lr-ease-standard),
-    border-color var(--lr-dur-fast) var(--lr-ease),
-    box-shadow var(--lr-dur-fast) var(--lr-ease);
 }
 .lr-header-search > svg {
   flex-shrink: 0;
 }
 .lr-header-search > input {
-  flex: 1;
-  height: 100%;
+  flex: 1 1 60px;
+  min-width: 60px;
+  height: 28px;
 }
-.lr-header-search:hover,
-.lr-header-search:focus-within,
-.lr-header-search[data-active] {
+.lr-header-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+.lr-search-mark-filter {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 24px;
+  padding-left: 6px;
+  border-radius: var(--lr-radius-small);
+  background: var(--lr-selected);
+  color: var(--lr-text);
+  font-size: 12px;
+}
+.lr-search-mark-filter > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-header-search button {
+  flex-shrink: 0;
+}
+:is(.lr-search-mark-filter > button, .lr-search-clear) {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--lr-radius-small);
+  color: var(--lr-muted);
+}
+:is(.lr-search-mark-filter > button, .lr-search-clear):hover {
   color: var(--lr-text);
 }
-.lr-header-search:focus-within,
-.lr-header-search[data-active] {
-  width: 260px;
-}
-/* What can come next in the field (GEL-141), below it. */
 .lr-search-suggestions {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
+  left: 0;
   z-index: 20;
-  width: min(280px, calc(var(--lr-100vw) - 120px));
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius);
   background: var(--lr-elevated);
@@ -102,14 +122,8 @@ button.dm-peer-button:hover {
   display: flex;
   gap: 4px;
 }
-.lr-search-day [type="submit"] {
-  margin-left: auto;
-}
 
 .lr-message-pane {
-  /* If the keyboard model and call dock leave less than the controls' minimum
-     height, the composer remains reachable inside this conversation pane. */
-  overflow-y: auto;
   background: var(--lr-page, var(--lr-bg));
 }
 .lr-inline-notice {
@@ -3204,10 +3218,8 @@ video.lr-preview-media {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 20px;
+  padding: 4px 20px;
   border-bottom: 1px solid var(--lr-border);
-  background: color-mix(in srgb, var(--lr-live) 9%, var(--lr-bg));
   font-size: 13px;
 }
 /* On a phone a new message's pop-up starts under it (ui.css). */
@@ -3225,6 +3237,9 @@ video.lr-preview-media {
 .lr-live-hint p {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--lr-text);
 }
 .lr-live-hint a {
@@ -3233,8 +3248,7 @@ video.lr-preview-media {
   text-underline-offset: 2px;
 }
 /* Watching is an ordinary step, not an alarm: a neutral button. */
-.lr-live-hint button,
-.lr-live-pill > button {
+.lr-live-hint button {
   flex-shrink: 0;
   padding: 2px 10px;
   border: 1px solid var(--lr-border-strong);
@@ -3245,15 +3259,14 @@ video.lr-preview-media {
   font-weight: 650;
   transition: background-color var(--lr-dur-fast) var(--lr-ease);
 }
-.lr-live-hint button:hover,
-.lr-live-pill > button:hover {
+.lr-live-hint button:hover {
   background: var(--lr-hover);
 }
 .lr-live-badge {
   display: inline-grid;
   place-items: center;
   height: 18px;
-  margin-right: 8px;
+  flex-shrink: 0;
   padding: 0 6px;
   border-radius: 9px;
   background: var(--lr-live);
@@ -3275,18 +3288,6 @@ video.lr-preview-media {
   .lr-channel-header {
     padding-left: 16px;
   }
-  /* An icon until it is used, then wide enough to type into. */
-  .lr-header-search {
-    width: 34px;
-    padding: 0 8px;
-  }
-  .lr-header-search:focus-within,
-  .lr-header-search[data-active] {
-    width: min(55vw, 240px);
-  }
-  .lr-header-search > kbd {
-    display: none;
-  }
   .lr-message-row {
     --lr-message-margin: 16px;
   }
@@ -3303,20 +3304,9 @@ video.lr-preview-media {
 @media (max-height: 500px) {
   /* Keep the draft mounted while search uses the space normally occupied by
      the composer and typing strip on a reduced-height viewport. */
-  .lr-message-pane:has(.lr-search-overlay, .lr-search-pane) > .lr-composer,
-  .lr-message-pane:has(.lr-search-overlay, .lr-search-pane)
-    > [data-testid="typing-bar"] {
+  .lr-message-pane__chat:has(.lr-search-overlay)
+    > :is(.lr-composer, [data-testid="typing-bar"]) {
     display: none;
-  }
-}
-
-/* After the 34px phone size above. */
-@media (pointer: coarse) {
-  @container app (max-width: 800px) {
-    .lr-header-search {
-      width: 40px;
-      height: 40px;
-    }
   }
 }
 
@@ -3496,144 +3486,10 @@ span.lr-reactors-person {
   }
 }
 
-/* Search replaces the history in place. */
-.lr-search {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--lr-page, var(--lr-bg));
-}
-/* One quiet line above the hits, no second search field (#377). */
-.lr-search-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 20px 0;
-  color: var(--lr-muted);
-  font-size: 12px;
-}
-.lr-search-summary > .ui-chip-group:last-child {
-  margin-left: auto;
-}
-/* A filter that is set: its value, and a cross that drops it. */
-.lr-search-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 20px 0;
-  font-size: 12px;
-}
-.lr-search-filters > span {
-  display: inline-flex;
-  max-width: 100%;
-  border: 1px solid var(--lr-border-strong);
-  border-radius: var(--lr-radius-small);
-  color: var(--lr-text);
-}
-.lr-search-filters > span[data-set] {
-  border-color: var(--lr-accent);
-  background: var(--lr-selected);
-}
-.lr-search-filters button {
-  min-width: 0;
-  min-height: 26px;
-  padding: 0 8px;
-  overflow: hidden;
-  border-radius: inherit;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lr-search-filters button + button {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-}
-.lr-search-filters button:hover {
-  background: var(--lr-hover);
-}
-.lr-search-close {
-  margin-left: auto;
-  padding: 4px 8px;
-  border-radius: var(--lr-radius);
-  color: var(--lr-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-.lr-search-close:hover {
-  background: var(--lr-hover);
-  color: var(--lr-text);
-}
-.lr-search-results {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 12px 16px;
-  font-size: 14px;
-}
-.lr-search-results > p,
-.lr-search-results > [role="alert"] {
-  padding: 6px 8px;
-  color: var(--lr-muted);
-}
-.lr-search-hit {
-  display: block;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: var(--lr-radius);
-  text-align: left;
-}
-.lr-search-hit:hover {
-  background: var(--lr-hover);
-}
-.lr-search-hit > p:first-child {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-size: 13px;
-}
-.lr-search-hit time {
-  font-size: 11px;
-  color: var(--lr-muted);
-}
-.lr-search-hit > p:first-child > * {
-  flex-shrink: 0;
-}
-.lr-search-hit > p:first-child > strong,
-.lr-search-hit > p:first-child > .lr-search-place {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lr-search-place {
-  color: var(--lr-muted);
-}
-.lr-search-results .lr-blocked-fold {
-  padding: 10px 12px;
-}
-.lr-search-hit > p:nth-child(2) {
-  margin-top: 2px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--lr-text);
-}
-.lr-search-hit > span {
-  display: inline-block;
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--lr-muted);
-}
-.lr-search-hit:hover > span {
-  color: var(--lr-accent-text);
-}
 .lr-search-files {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 0 12px 10px;
 }
 .lr-attachments.is-small {
   width: 100%;
@@ -3653,56 +3509,11 @@ span.lr-reactors-person {
 .lr-search-files .lr-message-gif img {
   width: auto;
 }
-/* A message of the pin list (GEL-116). */
-.lr-pin {
-  display: grid;
-  gap: 4px;
-  padding: 10px 12px;
-}
-.lr-pin + .lr-pin {
-  border-top: 1px solid var(--lr-border);
-}
-.lr-pin > p:first-child {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-size: 13px;
-}
-.lr-pin strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lr-pin time {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: var(--lr-muted);
-}
-.lr-pin > .lr-composer-attachments {
-  margin: 4px 0 0;
-}
-.lr-pin-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
 /* The searched words, marked like a mention of you. */
 .lr-search-mark {
   border-radius: 3px;
   background: color-mix(in srgb, var(--lr-warning) 30%, transparent);
   color: inherit;
-}
-
-.lr-header-search > kbd {
-  margin-left: auto;
-  padding: 0 5px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-small);
-  font: inherit;
-  font-size: 11px;
-  color: var(--lr-muted);
 }
 
 /* Day and "Neu" dividers inside the history. */
@@ -3755,16 +3566,6 @@ span.lr-reactors-person {
   border-radius: var(--lr-radius);
   color: var(--lr-muted);
 }
-.lr-pins-toggle {
-  position: relative;
-}
-.lr-pins-toggle > .unread-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  margin: 0;
-  box-shadow: 0 0 0 2px var(--lr-bg);
-}
 .lr-header-icon:hover,
 .lr-header-icon.is-on {
   background: var(--lr-hover);
@@ -3785,50 +3586,6 @@ span.lr-reactors-person {
   /* Phones open a direct message's profile from the avatar (GEL-324). */
   .dm-profile-toggle {
     display: none;
-  }
-}
-
-/* Live as a pill in the header on wide screens, a strip on phones. */
-.lr-live-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 30px;
-  margin-left: auto;
-  padding: 0 4px 0 6px;
-  border: 1px solid color-mix(in srgb, var(--lr-live) 45%, var(--lr-border));
-  border-radius: 15px;
-  background: color-mix(in srgb, var(--lr-live) 10%, var(--lr-bg));
-  font-size: 12px;
-  white-space: nowrap;
-}
-.lr-live-pill .lr-live-badge {
-  margin-right: 0;
-}
-.lr-live-pill > a {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--lr-text);
-}
-.lr-live-pill > a:hover {
-  text-decoration: underline;
-}
-.lr-live-pill + .lr-header-search {
-  margin-left: 0;
-}
-@container app (min-width: 801px) {
-  .lr-live-hint {
-    display: none;
-  }
-}
-@container app (max-width: 800px) {
-  .lr-live-pill {
-    display: none;
-  }
-  .lr-live-pill + .lr-header-search {
-    margin-left: auto;
   }
 }
 
@@ -4241,22 +3998,6 @@ button.lr-md-time:hover {
   gap: 6px;
   padding-left: 16px;
 }
-.voice-chat-column.is-column .lr-header-search {
-  width: 34px;
-  padding: 0 8px;
-}
-.voice-chat-column.is-column .lr-header-search:focus-within,
-.voice-chat-column.is-column .lr-header-search[data-active] {
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
-}
-.voice-chat-column.is-column .lr-header-search > kbd,
-.voice-chat-column.is-column
-  .lr-channel-header:has(.lr-header-search:is(:focus-within, [data-active]))
-  .voice-chat-title-text {
-  display: none;
-}
 .voice-chat-column.is-column .lr-message-row {
   --lr-message-margin: 16px;
 }
@@ -4282,7 +4023,7 @@ button.lr-md-time:hover {
     display: grid;
     flex: none;
   }
-  .voice-chat-column.is-panel :is(.voice-chat-close, .notify-bell) {
+  .voice-chat-column.is-panel .voice-chat-close {
     display: none;
   }
 }

@@ -251,22 +251,20 @@ export const voiceSettings = defineCatalog(
       "Ohne Rauschfilter („Aus“) bleibt das Mikrofon unverarbeitet. Die Schwelle ist dann aus.",
     "micTest.title": "Mikrofon testen",
     "micTest.intro": "Prüfe dein Mikrofon und vergleiche die Rauschfilter.",
-    "micTest.stopped":
-      "Test beendet. Mikrofon und Aufnahmen wurden freigegeben.",
+    "micTest.stopped": "Test beendet.",
     "micTest.local":
-      "Der Test läuft lokal, ohne Übertragung. Aufnahmen dauern höchstens acht Sekunden und werden beim Schließen gelöscht.",
+      "Niemand hört mit. Aufnahmen werden beim Schließen gelöscht.",
     "micTest.mutedInCall":
       "Solange der Test läuft, bist du im Anruf stummgeschaltet.",
     "micTest.inputLevel": "Eingangspegel",
     "micTest.processed": "Nach dem Rauschfilter",
     "micTest.processing": "Rauschfilter",
-    "micTest.clipping":
-      "Übersteuerung erkannt. Verringere die Mikrofonverstärkung oder den Gerätepegel.",
+    "micTest.clipping": "Zu laut. Stell die Mikrofonverstärkung niedriger.",
     "micTest.stop": "Test beenden",
     "micTest.start": "Test starten",
     "micTest.stopRecording": "Aufnahme beenden",
-    "micTest.startRecording": "A/B-Aufnahme starten",
-    "micTest.recording": "Lokale Aufnahme läuft (maximal acht Sekunden).",
+    "micTest.startRecording": "Aufnahme starten",
+    "micTest.recording": "Aufnahme läuft, höchstens 8 Sekunden",
     "micTest.comparison": "Lokaler Audiovergleich",
     "micTest.inputClip": "Eingang (einschließlich Browser-Capture)",
     "micTest.deleteClips": "Aufnahmen löschen",
@@ -312,7 +310,7 @@ export const voiceSettings = defineCatalog(
     "quick.micDenied": "Kein Zugriff aufs Mikrofon.",
     "quick.namesAfterPermission":
       "Namen zeigt der Browser erst nach deiner Erlaubnis.",
-    "quick.noKey": "Keine Taste festgelegt. Das Mikrofon bleibt stumm.",
+    "quick.noKey": "Ohne Taste bleibst du stumm.",
     "ptt.onlyHere":
       "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
     "quick.allSettings": "Alle Audioeinstellungen →",
@@ -584,21 +582,19 @@ export const voiceSettings = defineCatalog(
       "With the noise filter off the microphone stays unprocessed. The threshold is off then.",
     "micTest.title": "Test microphone",
     "micTest.intro": "Check your microphone and compare the noise filters.",
-    "micTest.stopped":
-      "Test ended. Microphone and recordings have been released.",
+    "micTest.stopped": "Test ended.",
     "micTest.local":
-      "The test runs locally and sends nothing. Recordings last eight seconds at most and are deleted when you close it.",
+      "Nobody is listening. Recordings are deleted when you close this.",
     "micTest.mutedInCall": "While the test runs, you are muted in the call.",
     "micTest.inputLevel": "Input level",
     "micTest.processed": "After the noise filter",
     "micTest.processing": "Noise filter",
-    "micTest.clipping":
-      "Clipping detected. Lower the microphone gain or the device level.",
+    "micTest.clipping": "Too loud. Lower the microphone gain.",
     "micTest.stop": "Stop test",
     "micTest.start": "Start test",
     "micTest.stopRecording": "Stop recording",
-    "micTest.startRecording": "Start A/B recording",
-    "micTest.recording": "Recording locally (eight seconds at most).",
+    "micTest.startRecording": "Start recording",
+    "micTest.recording": "Recording, 8 seconds at most",
     "micTest.comparison": "Local audio comparison",
     "micTest.inputClip": "Input (including browser capture)",
     "micTest.deleteClips": "Delete recordings",
@@ -643,7 +639,7 @@ export const voiceSettings = defineCatalog(
     "quick.micDenied": "No access to the microphone.",
     "quick.namesAfterPermission":
       "Your browser shows names once you allow access.",
-    "quick.noKey": "No key set. Your microphone stays muted.",
+    "quick.noKey": "Without a key you stay muted.",
     "ptt.onlyHere":
       "This server doesn’t allow voice activity, so only push to talk works here. Your choice applies again on other servers.",
     "quick.allSettings": "All audio settings →",
