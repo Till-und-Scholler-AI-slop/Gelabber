@@ -499,20 +499,7 @@ fn show_row(
 /// `normalise` of quickSwitch.ts: lower case, accents off, without a
 /// leading "#" or "@".
 pub fn normalise(text: &str) -> String {
-    let folded: String = text
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'ä' | 'á' | 'à' | 'â' | 'ã' | 'å' => 'a',
-            'ö' | 'ó' | 'ò' | 'ô' | 'õ' => 'o',
-            'ü' | 'ú' | 'ù' | 'û' => 'u',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ç' => 'c',
-            'ñ' => 'n',
-            other => other,
-        })
-        .collect();
+    let folded = crate::screens::server_settings::roles::fold(text);
     let trimmed = folded
         .strip_prefix('#')
         .or_else(|| folded.strip_prefix('@'))
@@ -635,5 +622,9 @@ mod tests {
         assert_eq!(match_score("agm", "allgemein"), Some(1));
         assert_eq!(match_score("zz", "allgemein"), None);
         assert_eq!(match_score("ub", "Über"), Some(4));
+        // Every accent, also one written as a mark after its letter.
+        assert_eq!(match_score("simon", "Šimon"), Some(4));
+        assert_eq!(match_score("žofie", "Zofie"), Some(4));
+        assert_eq!(match_score("jose", "Jose\u{301}"), Some(4));
     }
 }
