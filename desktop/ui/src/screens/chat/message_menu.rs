@@ -121,8 +121,6 @@ pub(super) fn show(
     // follow (GEL-272).
     let counts = client.with_state(|s| s.post_place(channel).is_none() || s.follows(channel));
     let can_report = !mine && !conv.preview;
-    // To the server's moderators: server channels only (GEL-136).
-    let can_flag = can_report && conv.server.is_some();
     // A former member's account (GEL-121): one whose messages stay
     // after they left or were removed, and who could come back.
     let ban_server = conv.server.filter(|server| {
@@ -152,7 +150,6 @@ pub(super) fn show(
             reactions: !shown.is_empty(),
             text: !message.content.is_empty(),
             report: can_report,
-            flag: can_flag,
             ban: ban_server.is_some(),
             pinned,
             saved,
@@ -277,23 +274,18 @@ pub(super) fn show(
             client.mark_unread(channel, id);
         }
         MenuChoice::Entry(MenuEntry::Report) => {
-            chat.requests.push(super::ChatRequest::Report {
-                message: id,
-                author: message.author.id,
-                name: message.author.shown_name().to_owned(),
-            });
-        }
-        MenuChoice::Entry(MenuEntry::Flag) => {
             let text = if message.content.is_empty() {
                 let names = message.attachments.iter().map(|f| f.shown_name());
                 names.collect::<Vec<_>>().join(", ")
             } else {
-                written(&message, conv)
+                super::markdown::plain_lines(&written(&message, conv)).join(" ")
             };
-            chat.requests.push(super::ChatRequest::Flag {
+            chat.requests.push(super::ChatRequest::Report {
                 message: id,
+                author: message.author.id,
                 name: message.author.shown_name().to_owned(),
-                excerpt: gelabber_client::store::excerpt(&text),
+                excerpt: gelabber_client::store::plain_excerpt(&text),
+                moderated: conv.server.is_some(),
             });
         }
         MenuChoice::Entry(MenuEntry::BanAccount) => {
@@ -772,9 +764,8 @@ pub(super) enum MenuEntry {
     /// For the whole conversation (GEL-116).
     Pin,
     Unpin,
-    /// Someone else's message to the server's moderators (GEL-136).
-    Flag,
-    /// Someone else's message to the operator (GEL-131).
+    /// Someone else's message, to the server's moderators (GEL-136) or the
+    /// operator (GEL-131): the dialog asks which.
     Report,
     /// The account of a former member, for a moderator (GEL-121).
     BanAccount,
@@ -823,7 +814,6 @@ impl MenuEntry {
             Self::ChangeReminder => (Icon::Clock, texts::bookmarks_change_reminder()),
             Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
-            Self::Flag => (Icon::Warning, texts::menu_flag()),
             Self::BanAccount => (Icon::Lock, texts::menu_ban_account()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
@@ -920,7 +910,6 @@ pub(super) struct MenuRights {
     /// The message has text to copy.
     pub text: bool,
     pub report: bool,
-    pub flag: bool,
     pub ban: bool,
     /// Whether the message is pinned; `None` where it cannot be changed.
     pub pinned: Option<bool>,
@@ -962,7 +951,6 @@ pub(super) fn menu_lines(target: &row::MenuTarget, rights: MenuRights) -> Vec<Li
         (rights.reactions, MenuEntry::ViewReactions),
         (rights.pinned == Some(false), MenuEntry::Pin),
         (rights.pinned == Some(true), MenuEntry::Unpin),
-        (rights.flag, MenuEntry::Flag),
         (rights.report, MenuEntry::Report),
         (rights.ban, MenuEntry::BanAccount),
     ]);

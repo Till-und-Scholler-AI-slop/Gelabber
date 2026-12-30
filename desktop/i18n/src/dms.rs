@@ -7,21 +7,17 @@ crate::strings! {
     sidebar_title = "Direktnachrichten" | "Direct messages";
     /// In place of the composer when the other person deleted their
     /// account (GEL-291).
-    composer_peer_deleted = "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben."
-        | "This account was deleted. You can read the conversation but not write here any more.";
+    composer_peer_deleted = "Dieses Konto wurde gelöscht." | "This account was deleted.";
     new_message = "Neue Nachricht" | "New message";
     group_alone = "Nur du" | "Only you";
     new_message_placeholder = "Name suchen" | "Search for a name";
     new_message_continue = "Unterhaltung fortsetzen" | "Continue conversation";
-    new_message_nobody = "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server."
-        | "Nobody here. You can message friends and members of your servers.";
+    new_message_nobody = "Keine Personen." | "Nobody here.";
     new_message_friend_code = "Freundescode eingeben" | "Enter a friend code";
     new_message_discover = "Server entdecken" | "Discover servers";
     open_failed = "Unterhaltung nicht geöffnet." | "Conversation not opened.";
-    conversation_gone = "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde."
-        | "This conversation no longer exists, for example because the other account was deleted.";
-    index_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
-        | "Couldn’t load your direct messages.";
+    conversation_gone = "Diese Unterhaltung gibt es nicht mehr." | "This conversation no longer exists.";
+    index_load_failed = "Direktnachrichten nicht geladen." | "Direct messages not loaded.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";
     index_empty = "Keine Direktnachrichten" | "No direct messages";
 
@@ -30,8 +26,7 @@ crate::strings! {
     operator_official = "Offiziell" | "Official";
     /// After the instance's name: "{instance} (Operator)".
     operator_suffix = "(Operator)" | "(Operator)";
-    operator_note = "Nachrichten deines Betreibers. Antworten geht hier nicht."
-        | "Messages from your operator. You can’t reply here.";
+    operator_note = "Antworten geht hier nicht." | "You can’t reply here.";
     operator_reply_mail = "Per E-Mail antworten" | "Reply by email";
     operator_contact = "Betreiber kontaktieren" | "Contact the operators";
     operator_empty = "Noch keine offiziellen Nachrichten." | "No official messages yet.";
@@ -65,23 +60,21 @@ crate::strings! {
     // a group's header and its row menu.
     new_message_people = "Personen" | "People";
     new_message_write = "Nachricht schreiben" | "Write message";
-    new_message_group_hint = "Mit zwei oder mehr entsteht eine Gruppe."
-        | "Two or more make a group.";
+    new_message_group_hint = "Bis zu neun Freunde." | "Up to nine friends.";
     new_message_limit = "Höchstens neun Personen." | "Nine people at most.";
     group_create = "Gruppe erstellen" | "Create group";
     /// The header's button that opens the group's name and members.
     group_details = "Gruppe: Name und Mitglieder" | "Group: name and members";
     group_name = "Gruppenname (optional)" | "Group name (optional)";
-    group_name_placeholder = "Ohne Namen zeigt die Gruppe ihre Mitglieder." | "Without a name the group shows its members.";
+    group_name_placeholder = "Gruppenname" | "Group name";
     group_rename = "Gruppe umbenennen" | "Rename group";
     group_members = "Mitglieder" | "Members";
     group_add = "Freunde hinzufügen" | "Add friends";
-    group_add_none = "Keine Freunde, die noch nicht in der Gruppe sind." | "No friends who aren't in the group yet.";
+    group_add_none = "Alle deine Freunde sind schon dabei." | "All your friends are already here.";
     group_add_confirm = "Hinzufügen" | "Add";
     group_full = "Eine Gruppe hat höchstens zehn Mitglieder." | "A group has ten members at most.";
     group_leave = "Gruppe verlassen" | "Leave group";
-    group_leave_note = "Du bekommst keine Nachrichten mehr aus der Gruppe. Deine Nachrichten bleiben dort."
-        | "You won't get messages from the group any more. Your messages stay there.";
+    group_leave_note = "Deine Nachrichten bleiben." | "Your messages stay.";
     group_not_left = "Gruppe nicht verlassen." | "Group not left.";
 
     // The peer's profile beside a DM (GEL-324): the header's toggle, its

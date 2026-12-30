@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::controls;
 use crate::app::{AppCtx, Nav};
 use crate::icons::Icon;
+use crate::screens::layout;
 use crate::widgets::IconButton;
 
 /// `.settings-close`: 36px, 12px from the page's right edge, centred in the
@@ -26,12 +27,14 @@ pub(crate) fn button(ui: &mut Ui, page: Rect) -> bool {
 }
 
 /// Whether an Esc press of this frame is the settings page's, and consumes
-/// it: a question, a dialog, a popover, "Taste festlegen" and a theme tried
-/// on have it first.
+/// it: a question, a dialog, a popover, "Taste festlegen", a theme tried on
+/// and a whole profile beside the page have it first.
 /// To close settings, ask at the end of the page's frame: an area that used
 /// the key keeps it.
 pub(crate) fn escape(ctx: &egui::Context) -> bool {
+    let person = matches!(layout::asked(ctx), Some(layout::Right::Person { .. }));
     esc_is_free(ctx)
+        && !person
         && !super::themes::escape_preview(ctx)
         // `consume_key` would take Shift+Esc too.
         && ctx.input_mut(|i| {

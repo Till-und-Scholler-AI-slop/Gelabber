@@ -130,7 +130,9 @@ fn a_forums_tags_are_saved_with_its_dialog() {
     let removed = wrote(&board, &format!("DELETE /forum-tags/{}", tag_id(2)));
     assert_eq!(removed, Some(Value::Null));
     // The filter over the posts follows.
-    wait_for_label(&mut harness, "🎧 Ton");
+    wait_for(&mut harness, "the new name", |h| {
+        h.query_by_role_and_label(Role::Button, "🎧 Ton").is_some()
+    });
     assert!(harness.query_by_label("Regeln").is_none());
 }
 

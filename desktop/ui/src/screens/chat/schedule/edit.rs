@@ -62,8 +62,13 @@ impl Edit {
         self.draft != self.before
     }
 
-    /// The dialog for a time to insert (GEL-338), in the place of the list;
-    /// false without one.
+    /// The dialog for a time to insert is open.
+    pub fn asks_time(&self) -> bool {
+        self.ui.time.is_some()
+    }
+
+    /// The dialog for a time to insert (GEL-338), over the list; false
+    /// without one.
     pub fn ask_time(&mut self, ctx: &egui::Context) -> bool {
         let Some(dialog) = &mut self.ui.time else {
             return false;
@@ -129,6 +134,7 @@ impl Edit {
                 autofocus: std::mem::take(&mut self.focus),
                 ui: &mut self.ui,
                 enter: Enter::Saves,
+                bare: None,
             },
             drawn,
         );

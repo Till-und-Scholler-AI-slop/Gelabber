@@ -1,9 +1,8 @@
 //! The conversation header (chat.css `.lr-channel-header`,
-//! MessagePane.tsx, ChannelPage.tsx, DmChannelPage.tsx): the title, the
-//! search field with its Strg F hint, the details and the member toggle,
-//! or in a DM the call, the details and the profile's.
+//! MessagePane.tsx, ChannelPage.tsx, DmChannelPage.tsx): the title, then
+//! calling, looking up and the member toggle, or in a DM the profile's.
 
-use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::ChannelKind;
 use gelabber_i18n::{chat as texts, forums};
 use uuid::Uuid;
@@ -12,7 +11,6 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::layout;
 use crate::screens::shell::common::channel_icon;
-use crate::screens::shell::overlays::shortcut_sheet::{self, Row};
 use crate::screens::shell::row_menu;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -21,7 +19,6 @@ use crate::widgets::{Avatar, Badge, Presence, eased};
 
 pub const HEIGHT: f32 = 52.0;
 const TITLE: TextStyle = crate::text::TITLE_SM;
-const SEARCH: TextStyle = crate::text::UI;
 
 pub enum Title<'a> {
     Channel {
@@ -51,10 +48,9 @@ pub enum Title<'a> {
     VoiceChat {
         /// The channel, for the bell.
         name: &'a str,
-        /// Beside the stage: no room for the channel list's button, the
-        /// search is a button that opens over the name, and the stage's
-        /// header closes the chat. In the stage's place it has its own
-        /// close button.
+        /// Beside the stage: no room for the channel list's button, and the
+        /// stage's header closes the chat. In the stage's place it has its
+        /// own close button.
         column: bool,
         /// A server's, with a member list; not a conversation's (GEL-322).
         members: bool,
@@ -64,19 +60,17 @@ pub enum Title<'a> {
         name: &'a str,
         forum: &'a str,
         closed: bool,
+        /// How far the title stands here: the page has it large at its top.
+        shown: f32,
     },
 }
 
+#[derive(Default)]
 pub struct HeaderOut {
-    pub search_changed: bool,
-    pub search_focused: bool,
-    /// The scope a shortcut asked for: the whole server or all DMs, or the
-    /// open conversation alone.
-    pub search_wide: Option<bool>,
     pub peer_clicked: bool,
     /// "Anrufen" (GEL-322).
     pub call_clicked: bool,
-    pub details_clicked: bool,
+    pub lookup_clicked: bool,
     /// The close button of a voice channel's chat.
     pub close_clicked: bool,
     /// The way back from a post.
@@ -84,12 +78,10 @@ pub struct HeaderOut {
     /// The conversation's name, which opens its menu, and whether it was
     /// pressed.
     pub name: Option<(Rect, bool)>,
-    /// Where the title ends and the search field starts, and the middle
-    /// line: room for the topic between them.
+    /// Where the title ends and the buttons start, and the middle line:
+    /// room for the topic between them.
     pub title_right: f32,
-    pub search_left: f32,
-    /// The search field's frame.
-    pub search_rect: Rect,
+    pub buttons_left: f32,
     pub mid: f32,
 }
 
@@ -102,11 +94,11 @@ pub enum Toggle {
     Profile,
 }
 
-/// The buttons of what was sent in a conversation.
+/// The buttons for the whole conversation.
 #[derive(Clone, Copy)]
-pub struct Sent {
-    /// What was shared here is listed now (GEL-148).
-    pub details: bool,
+pub struct Buttons {
+    /// The look-up is open.
+    pub lookup: bool,
     /// Someone pinned a message since the pins were last looked at
     /// (GEL-116).
     pub unseen_pins: bool,
@@ -114,12 +106,12 @@ pub struct Sent {
     pub call: bool,
 }
 
-pub fn details_id(channel: uuid::Uuid) -> egui::Id {
-    search_id(channel).with("details")
+pub fn lookup_id(channel: uuid::Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-header-lookup", channel))
 }
 
 fn call_id(channel: uuid::Uuid) -> egui::Id {
-    search_id(channel).with("call")
+    lookup_id(channel).with("call")
 }
 
 /// The conversation's name, which opens its menu.
@@ -127,12 +119,8 @@ pub fn name_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-header-name", channel))
 }
 
-pub fn search_id(channel: uuid::Uuid) -> egui::Id {
-    egui::Id::unique(("gelabber-header-search", channel))
-}
-
 /// The arrow after the name, with its gap.
-const CHEVRON: f32 = 4.0 + 16.0;
+pub const CHEVRON: f32 = 4.0 + 16.0;
 /// The lock after the name of a limited channel, with its gap.
 const LOCK_ROOM: f32 = 10.0 + 14.0;
 /// With less room than this the name is left out, rather than run under
@@ -142,8 +130,8 @@ const NAME_FLOOR: f32 = 24.0;
 /// the smallest window at 150 % keeps them all beside the channel list's
 /// button.
 const TIGHT_BELOW: f32 = 300.0;
-/// Narrower, a post's title keeps the room and the search is a button; and
-/// narrower still, the forum's name is left to the forum (forums.css).
+/// Narrower, a post's title keeps the room from its tags; and narrower
+/// still, the forum's name is left to the forum (forums.css).
 pub const POST_ROOMY: f32 = 900.0;
 const POST_TIGHT: f32 = 600.0;
 const BACK: TextStyle = crate::text::BODY;
@@ -171,17 +159,14 @@ pub fn plain(ui: &Ui, page: Rect, name: &str, kind: ChannelKind) {
     name.paint(ui.painter(), pos2(left, mid - TITLE.line_px() / 2.0));
 }
 
-/// Draws the header at the top of `page`. A forum has no messages of its
-/// own, so nothing `sent`.
-#[allow(clippy::too_many_arguments)]
+/// Draws the header at the top of `page`.
 pub fn show(
     ui: &mut Ui,
     page: Rect,
     channel: uuid::Uuid,
     title: Title,
     toggle: Option<Toggle>,
-    sent: Option<Sent>,
-    search: &mut String,
+    buttons: Buttons,
     images: &Images,
 ) -> HeaderOut {
     let theme = Theme::of(ui.ctx());
@@ -189,19 +174,9 @@ pub fn show(
     let rect = Rect::from_min_size(page.min, vec2(page.width(), HEIGHT));
     let mid = strip(ui, page);
     let mut out = HeaderOut {
-        search_changed: false,
-        search_focused: false,
-        search_wide: None,
-        peer_clicked: false,
-        call_clicked: false,
-        details_clicked: false,
-        close_clicked: false,
-        back_clicked: false,
-        name: None,
         title_right: rect.left(),
-        search_left: rect.right(),
-        search_rect: Rect::NOTHING,
         mid,
+        ..HeaderOut::default()
     };
     // A chat beside the stage is as narrow as a phone
     // (`.voice-chat-column.is-column`): gap 6, the title at 16.
@@ -214,7 +189,7 @@ pub fn show(
     };
     // Right side, from the end: the member or profile toggle, the chat's close
     // button where it covers the stage (the stage's member toggle goes
-    // with the stage, so the chat has one too), the details, the search.
+    // with the stage, so the chat has one too), the look-up, the call.
     let mut right = rect.right() - 12.0;
     let mut take = |width: f32| {
         let r = Rect::from_min_size(pos2(right - width, mid - 16.0), vec2(width, 32.0));
@@ -234,27 +209,20 @@ pub fn show(
         .then_some(Toggle::Members))
         .map(|toggle| (toggle, take(32.0)));
     let close = close.then(|| take(32.0));
-    let sent = sent.map(|sent| (sent, take(32.0)));
-    let call = sent.filter(|(sent, _)| sent.call).map(|_| take(32.0));
+    let lookup = take(32.0);
+    let call = buttons.call.then(|| take(32.0));
     let ends = Ends {
         call,
-        sent,
+        lookup,
         close,
         toggle,
     };
+    out.buttons_left = right + gap;
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
-    // The search of the narrow column: a button, open over the name while
-    // it is focused or filled.
-    let id = search_id(channel);
-    let focused = ui.memory(|m| m.has_focus(id));
-    let wide = focused || !search.is_empty();
     let back = match title {
-        Title::Post { forum, .. } => {
-            let roomy = rect.width() >= if wide { POST_ROOMY } else { POST_TIGHT };
-            Some(Back::new(ui, forum, roomy))
-        }
+        Title::Post { forum, .. } => Some(Back::new(ui, forum, rect.width() >= POST_TIGHT)),
         _ => None,
     };
     let closed_badge = match title {
@@ -273,31 +241,8 @@ pub fn show(
     };
     let icon_left = rect.left() + lead + 20.0;
     let name_left = icon_left + icon + gap_after;
-    // The page can be too narrow for the name and the field, over the stage
-    // beside the member list also for the whole name and "Chat": the search
-    // is the column's button then, as the web's at that width (`chat.css`,
-    // max-width 800).
     let chat = Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted);
-    let (name, beside) = match title {
-        Title::VoiceChat { column: true, .. } => (texts::voice_chat_title(), 0.0),
-        Title::VoiceChat { name, .. } => (name, 8.0 + chat.width()),
-        Title::Channel { name, limited, .. } => (name, if limited { LOCK_ROOM } else { 0.0 }),
-        Title::Post { name, .. } => (name, closed_badge),
-        Title::Dm { name, .. } | Title::Group { name, .. } => (name, 0.0),
-    };
-    // The name comes first: only where all of it is shown is there a field.
-    let name_need = Block::single(ui, name, TITLE, c.text).width() + beside + CHEVRON;
-    let narrow = column
-        || matches!(title, Title::Post { .. }) && rect.width() < POST_ROOMY
-        || name_left + name_need + 10.0 > right - 200.0;
-    // Narrow, the open search covers the name.
-    let covered = narrow && wide;
-    // The name's room beside the field in use, or beside its button.
-    let name_room = if narrow {
-        right - 34.0 - 10.0 - name_left - CHEVRON
-    } else {
-        name_need - CHEVRON
-    };
+    let name_room = right - name_left - CHEVRON;
     let name_block = |name: &str, room: f32| {
         let mut job = crate::text::job(name, TITLE, c.text, Some(room));
         job.wrap.max_rows = 1;
@@ -314,8 +259,8 @@ pub fn show(
         Title::VoiceChat { .. } => Some(Icon::ChatLines),
         Title::Dm { .. } | Title::Group { .. } | Title::Post { .. } => None,
     };
-    // The glyph only where it stays clear of the search's button.
-    let glyph = glyph.filter(|_| !narrow || icon_left + icon + gap <= right - 34.0);
+    // The glyph only where it stays clear of the buttons.
+    let glyph = glyph.filter(|_| icon_left + icon <= right);
     if let Some(glyph) = glyph {
         icons::paint(
             ui.painter(),
@@ -327,7 +272,7 @@ pub fn show(
     }
     match title {
         Title::Channel { name, limited, .. }
-            if !covered && name_room - if limited { LOCK_ROOM } else { 0.0 } >= NAME_FLOOR =>
+            if name_room - if limited { LOCK_ROOM } else { 0.0 } >= NAME_FLOOR =>
         {
             // `.lr-channel-title-lock` keeps its 14 and the 10 gap.
             let lock_room = if limited { LOCK_ROOM } else { 0.0 };
@@ -354,7 +299,7 @@ pub fn show(
             presence,
             deleted,
         } => {
-            let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
+            let block = (name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
             // The name opens the menu, the avatar alone the profile.
             let button = Rect::from_min_size(
                 pos2(icon_left - 6.0, mid - 20.0),
@@ -409,7 +354,7 @@ pub fn show(
             }
         }
         Title::Group { name, faces, count } => {
-            let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
+            let block = (name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
             // As a DM's: the name opens the menu, the avatars the
             // group's own dialog.
             let button = Rect::from_min_size(
@@ -472,7 +417,7 @@ pub fn show(
             name,
             column: false,
             ..
-        } if !covered && name_room - 8.0 - chat.width() >= NAME_FLOOR => {
+        } if name_room - 8.0 - chat.width() >= NAME_FLOOR => {
             let block = name_block(name, name_room - 8.0 - chat.width());
             block.paint(ui.painter(), pos2(name_left, name_top));
             name_shown = Some((name, block.width()));
@@ -500,16 +445,22 @@ pub fn show(
                 )
             });
         }
-        Title::VoiceChat { column: true, .. } if !covered => {
+        Title::VoiceChat { column: true, .. } => {
             let title = texts::voice_chat_title();
             let block = Block::single(ui, title, TITLE, c.text);
             block.paint(ui.painter(), pos2(name_left, name_top));
             out.title_right = name_left + block.width();
             name_shown = Some((title, block.width()));
         }
-        Title::Post { name, closed, .. } if !covered && name_room - closed_badge >= NAME_FLOOR => {
+        Title::Post {
+            name,
+            closed,
+            shown,
+            ..
+        } if shown > 0.0 && name_room - closed_badge >= NAME_FLOOR => {
             let block = name_block(name, name_room - closed_badge);
-            block.paint(ui.painter(), pos2(name_left, name_top));
+            let ink = c.text.gamma_multiply(shown);
+            block.paint_tinted(ui.painter(), pos2(name_left, name_top), Some(ink));
             out.title_right = name_left + block.width();
             name_shown = Some((name, block.width()));
             if closed {
@@ -524,7 +475,11 @@ pub fn show(
         Title::Channel { .. } | Title::VoiceChat { .. } | Title::Post { .. } => {}
     }
     if let Some(back) = &back {
-        out.back_clicked = back.show(ui, pos2(icon_left, mid), channel);
+        let titled = match title {
+            Title::Post { shown, .. } => shown,
+            _ => 1.0,
+        };
+        out.back_clicked = back.show(ui, pos2(icon_left, mid), channel, titled);
     }
     if let Some((name, _)) = name_shown {
         let end = out.title_right + CHEVRON;
@@ -532,221 +487,41 @@ pub fn show(
             pos2(name_left - 6.0, mid - 16.0),
             pos2(end + 4.0, mid + 16.0),
         );
-        out.name = Some((rect, name_button(ui, rect, name, channel).clicked()));
+        let arrow = pos2(end - 16.0, mid - 8.0);
+        let button = name_button(ui, rect, arrow, name, name_id(channel));
+        out.name = Some((rect, button.clicked()));
         out.title_right = end;
     }
 
-    // The search field: 200 wide, 260 while focused or filled. Where it is
-    // narrow 34, and up to the title's icon while in use.
-    let width = if narrow {
-        if wide {
-            right - (icon_left + icon + gap)
-        } else {
-            34.0
-        }
-    } else {
-        let open = 260f32.min(right - 10.0 - out.title_right);
-        ui.ctx().animate_value_with_time(
-            id.with("width"),
-            if wide { open } else { 200.0 },
-            crate::theme::motion::time(ui.ctx(), 0.1),
-        )
-    };
-    let closed = narrow && !wide;
-    let field = Rect::from_min_size(pos2(right - width, mid - 15.0), vec2(width, 30.0));
-    out.search_left = field.left();
-    out.search_rect = field;
-    // Clicking the frame focuses the input; Tab reaches only the input.
-    let field_resp = ui.interact(field, id.with("box"), Sense::CLICK);
-    let hot = field_resp.hovered() || focused || !search.is_empty();
-    // `.ui-field-shell` (#561): the field tokens, the flush ring in focus.
-    let f = theme.field;
-    let border = if focused { f.border_focus } else { f.border };
-    ui.painter().rect(
-        field,
-        corner(f.radius),
-        f.bg,
-        crate::widgets::line(ui.ctx(), border),
-        StrokeKind::Inside,
-    );
-    if focused {
-        crate::widgets::field_focus_ring(ui.painter(), field, f.radius, &theme, false);
-    }
-    let pad = if narrow { 8.0 } else { 11.0 };
-    icons::paint(
-        ui.painter(),
-        Icon::Search,
-        pos2(field.left() + pad, mid - 8.0),
-        16.0,
-        if hot { c.text } else { c.muted },
-    );
-    let kbd = Block::single(
-        ui,
-        texts::header_search_shortcut(),
-        crate::text::TIME,
-        c.muted,
-    );
-    let kbd_rect = Rect::from_min_size(
-        pos2(field.right() - 11.0 - kbd.width() - 12.0, mid - 9.25),
-        vec2(kbd.width() + 12.0, 18.5),
-    );
-    let input_left = field.left() + pad + 16.0 + 8.0;
-    // Chromium's search input while it is focused and holds text shows its
-    // clear control. The input has no box of its own: the frame is the one
-    // surface (#561).
-    let filled = focused && !search.is_empty();
-    let clear = Rect::from_center_size(pos2(field.right() - 18.5, mid - 0.5), vec2(14.0, 14.0));
-    let input_right = if search.is_empty() && !narrow {
-        kbd_rect.left()
-    } else if filled {
-        clear.left() - 4.0
-    } else {
-        field.right() - 11.0
-    };
-    if filled {
-        let ink = if theme.is_dark() {
-            Color32::WHITE
-        } else {
-            Color32::from_gray(0x55)
-        };
-        let center = clear.center();
-        for (a, b) in [(-1.0, -1.0), (-1.0, 1.0)] {
-            ui.painter().line_segment(
-                [
-                    center + vec2(3.6 * a, 3.6 * b),
-                    center - vec2(3.6 * a, 3.6 * b),
-                ],
-                Stroke::new(2.2, ink),
-            );
-        }
-        // `::-webkit-search-cancel-button`: not in the accessibility tree.
-        let hit = ui.interact(clear, id.with("clear"), Sense::CLICK);
-        if hit.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
-        }
-        if hit.clicked() {
-            search.clear();
-            out.search_changed = true;
-            ui.memory_mut(|m| m.request_focus(id));
-        }
-    }
-    let input = Rect::from_min_max(
-        pos2(input_left, field.top() + 1.0),
-        pos2(input_right, field.bottom() - 1.0),
-    );
-    // `consume_key` ignores an extra Umschalt, so the Umschalt chord goes first.
-    out.search_wide = ui.input_mut(|i| {
-        if shortcut_sheet::take(i, Row::SearchWide) {
-            Some(true)
-        } else {
-            shortcut_sheet::take(i, Row::Search).then_some(false)
-        }
-    });
-    if out.search_wide.is_some() {
-        ui.memory_mut(|m| m.request_focus(id));
-    }
-    let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(id));
-    if had_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        // Not also "mark as read"; egui already let go of the field.
-        if !search.is_empty() {
-            search.clear();
-            out.search_changed = true;
-            ui.memory_mut(|m| m.request_focus(id));
-        }
-    }
-    if field_resp.clicked() {
-        ui.memory_mut(|m| m.request_focus(id));
-    }
-    if closed {
-        // The button stands for the field, as the web's icon-wide label.
-        field_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, texts::pane_search_placeholder())
-        });
-        if field_resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
-        return finish(ui, out, channel, ends);
-    }
-    let color = c.text;
-    let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
-        let mut job = crate::text::job(buf.as_str(), SEARCH, color, None);
-        job.keep_trailing_whitespace = true;
-        ui.fonts_mut(|f| f.layout_job(job))
-    };
-    let edit = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(input), |ui| {
-            egui::TextEdit::singleline(search)
-                .id(id)
-                .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                    left: 0,
-                    right: 0,
-                    top: 4,
-                    bottom: 4,
-                }))
-                .desired_width(input.width())
-                .min_size(input.size())
-                .char_limit(200)
-                .layouter(&mut layouter)
-                .show(ui)
-        })
-        .inner;
-    // The web names the field by its aria-label "Suchen".
-    let edit_response = edit
-        .response
-        .response
-        .clone()
-        .accessible_name(texts::pane_search_placeholder());
-    out.search_changed |= edit_response.changed();
-    out.search_focused = edit_response.has_focus();
-    if search.is_empty() {
-        let hint = Block::single(ui, texts::pane_search_placeholder(), SEARCH, c.subtle);
-        hint.paint(ui.painter(), pos2(input_left, mid - SEARCH.line_px() / 2.0));
-    }
-    // The key hint has no room in the narrow field (`> kbd`).
-    if search.is_empty() && !narrow {
-        ui.painter().rect(
-            kbd_rect,
-            corner(theme.radius.xs),
-            Color32::TRANSPARENT,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        );
-        kbd.paint(
-            ui.painter(),
-            pos2(kbd_rect.left() + 6.0, kbd_rect.top() + 1.0),
-        );
-    }
-    if field_resp.hovered() || edit.response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-    }
-    Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
-
-    finish(ui, out, channel, ends)
+    finish(ui, out, channel, buttons, ends)
 }
 
 /// The buttons at the end (`.lr-header-icon`) and their places, from left to
 /// right.
 struct Ends {
     call: Option<Rect>,
-    sent: Option<(Sent, Rect)>,
+    lookup: Rect,
     /// The close button of a voice channel's chat.
     close: Option<Rect>,
     toggle: Option<(Toggle, Rect)>,
 }
 
-/// Draws them last, so Tab goes from the name over the search to them.
-fn finish(ui: &mut Ui, mut out: HeaderOut, channel: uuid::Uuid, ends: Ends) -> HeaderOut {
-    let id = search_id(channel);
+/// Draws them last, so Tab goes from the name to them.
+fn finish(
+    ui: &mut Ui,
+    mut out: HeaderOut,
+    channel: uuid::Uuid,
+    buttons: Buttons,
+    ends: Ends,
+) -> HeaderOut {
+    let id = lookup_id(channel);
     if let Some(r) = ends.call {
         let label = gelabber_i18n::voice::call_start();
         let button = header_icon(ui, r, Icon::Phone, 16.0, false, label, call_id(channel));
         button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         out.call_clicked = button.clicked();
     }
-    if let Some((sent, r)) = ends.sent {
-        out.details_clicked = details_button(ui, r, sent, details_id(channel)).clicked();
-    }
+    out.lookup_clicked = lookup_button(ui, ends.lookup, buttons, id).clicked();
     if let Some(r) = ends.close {
         let label = texts::voice_chat_close();
         let button = header_icon(ui, r, Icon::Close, 18.0, false, label, close_id());
@@ -798,7 +573,8 @@ impl Back {
     }
 
     /// From `left`, the middle of its left side; whether it was pressed.
-    fn show(&self, ui: &Ui, left: egui::Pos2, channel: Uuid) -> bool {
+    /// `titled`: how much of the title after it shows, and so of the "›".
+    fn show(&self, ui: &Ui, left: egui::Pos2, channel: Uuid, titled: f32) -> bool {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let rect = Rect::from_min_size(left, vec2(self.width(), 0.0))
@@ -823,7 +599,8 @@ impl Back {
             let at = pos2(left.x + Self::ICON + Self::PAD, top);
             name.paint_tinted(ui.painter(), at, Some(color));
             let after = pos2(left.x + self.width() + Self::PAD + 2.0, top);
-            self.divider.paint(ui.painter(), after);
+            let ink = c.muted.gamma_multiply(titled);
+            self.divider.paint_tinted(ui.painter(), after, Some(ink));
         }
         Tooltip::new(&self.label).on_hover(&response, Side::Below);
         response.clicked()
@@ -873,11 +650,16 @@ fn profile_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) {
 }
 
 /// The conversation's name with the arrow behind it: everything that
-/// belongs to the conversation is in its menu.
-fn name_button(ui: &Ui, rect: Rect, name: &str, channel: uuid::Uuid) -> egui::Response {
+/// belongs to the conversation is in its menu. `arrow`: its top left.
+pub fn name_button(
+    ui: &Ui,
+    rect: Rect,
+    arrow: egui::Pos2,
+    name: &str,
+    id: egui::Id,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let id = name_id(channel);
     let open = row_menu::is_open_from(ui.ctx(), id);
     let response = ui
         .interact(rect, id, Sense::click())
@@ -887,36 +669,32 @@ fn name_button(ui: &Ui, rect: Rect, name: &str, channel: uuid::Uuid) -> egui::Re
         .accesskit_node_builder(id, |node| node.set_expanded(open));
     let lit = open || response.hovered();
     let ink = eased(ui.ctx(), id.with("arrow"), lit, c.muted, c.text);
-    icons::paint(
-        ui.painter(),
-        Icon::Chevron,
-        pos2(rect.right() - 4.0 - 16.0, rect.center().y - 8.0),
-        16.0,
-        ink,
-    );
+    icons::paint(ui.painter(), Icon::Chevron, arrow, 16.0, ink);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     response
 }
 
-/// Everything sent here (GEL-148), with a dot while a pin is new.
-fn details_button(ui: &mut Ui, rect: Rect, sent: Sent, id: egui::Id) -> egui::Response {
+/// What the conversation holds (GEL-148), with a dot while a pin is new.
+fn lookup_button(ui: &mut Ui, rect: Rect, buttons: Buttons, id: egui::Id) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
-    let label = if sent.unseen_pins {
+    let label = if buttons.unseen_pins {
         texts::details_title_new()
     } else {
         texts::details_title()
     };
-    let button = header_icon(ui, rect, Icon::Info, 18.0, sent.details, label, id);
-    if sent.unseen_pins {
+    let tip = format!("{label} ({})", texts::header_search_shortcut());
+    let button = header_icon(ui, rect, Icon::Search, 18.0, buttons.lookup, &tip, id);
+    if buttons.unseen_pins {
         // `.unread-dot`, 2 in from the corner, with a ring of the page's fill.
         let center = rect.right_top() + vec2(-6.0, 6.0);
         ui.painter().circle_filled(center, 6.0, c.bg);
         ui.painter().circle_filled(center, 4.0, c.accent);
     }
-    button
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sent.details, label));
+    button.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, buttons.lookup, label)
+    });
     button
 }
 

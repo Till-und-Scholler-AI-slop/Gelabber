@@ -1,8 +1,8 @@
-//! "Geplante Nachrichten" (GEL-96): every message of the account that is
+//! "Geplant" in the inbox (GEL-96): every message of the account that is
 //! still to go out or could not, over all conversations, to send now,
 //! change, move or delete.
 
-use egui::{Color32, Event, Key, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Event, Id, Key, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
     ApiError, Attachment, ChannelKind, OpState, Permission, Scheduled, ScheduledChange,
     ScheduledFailure, ScheduledTarget, State, Timestamp,
@@ -11,32 +11,38 @@ use gelabber_i18n::servers::starter_name;
 use gelabber_i18n::{auth, blocks, chat as texts, common as words, forums};
 use uuid::Uuid;
 
+use super::inbox::Act;
 use super::{ConfirmAction, Question, ask};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::images::Images;
 use crate::screens::chat::mentions::{self, Channels, Member};
+use crate::screens::chat::schedule::AskTime;
 use crate::screens::chat::schedule::edit::{Asked, Edit, Names};
-use crate::screens::chat::schedule::when::{self, Outcome, TimeDialog};
-use crate::screens::chat::{markdown, time};
+use crate::screens::chat::schedule::when::{Outcome, Purpose};
+use crate::screens::chat::small_row::{self, Rows, Stop};
+use crate::screens::chat::{lookup, markdown, time};
 use crate::screens::shell::common;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, Link, Modal, ModalWidth, hairline_h};
 
-pub(super) const TEXT_ROWS: usize = 4;
+const TEXT_ROWS: usize = 4;
+/// The sign before a row, and what it is apart from the text.
+const SIGN: f32 = 24.0;
+const GAP: f32 = space::S2;
 
 #[derive(Default)]
-pub struct ScheduledDialog {
-    opened: bool,
+pub(super) struct Tab {
     editing: Option<Edit>,
-    /// The message getting another time; its dialog takes the list's place.
+    /// Its height, and whether it changed just now: then all of it comes
+    /// into view, in the frame after too, once the list has the new height.
+    reveal: Option<(f32, bool)>,
+    /// The message getting another time.
     moving: Option<Move>,
 }
 
 struct Move {
     id: Uuid,
-    dialog: TimeDialog,
+    asking: AskTime,
     saving: bool,
 }
 
@@ -96,7 +102,7 @@ impl Row {
 fn file_name(file: &Attachment) -> String {
     let name = file.shown_name();
     if file.spoiler {
-        format!("{name} · {}", gelabber_i18n::chat::attachment_spoiler())
+        format!("{name}, {}", texts::attachment_spoiler())
     } else {
         name
     }
@@ -175,7 +181,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
                 }
             };
             Place {
-                name: format!("{name} · {server_name}"),
+                name: format!("{name}, {server_name}"),
                 path,
                 names: Names {
                     members: detail.map(mentions::server_members).unwrap_or_default(),
@@ -247,175 +253,91 @@ fn place(s: &State, m: &Scheduled) -> Place {
     }
 }
 
-enum Act {
-    Open(String),
-    Retry,
-    SendNow(Uuid),
-    Edit(Uuid),
-    CancelEdit,
-    SaveEdit { id: Uuid, text: String },
-    Move(Uuid),
-    Delete(Uuid),
+#[derive(Clone, Copy)]
+enum Does {
+    SendNow,
+    Edit,
+    Move,
+    Delete,
 }
 
-pub fn show(ui: &mut Ui, app: &mut AppCtx, dialog: &mut ScheduledDialog) -> bool {
-    let ctx = ui.ctx().clone();
-    let now = app.client.http().server_now();
-    if !dialog.opened {
-        dialog.opened = true;
-        open(app);
+impl Tab {
+    /// A menu or a dialog of its own is open.
+    pub fn asking(&self) -> bool {
+        self.moving.is_some() || self.editing.as_ref().is_some_and(Edit::asks_time)
     }
-    let (rows, load) = app.client.with_state(|s| {
-        let channels = mentions::known_channels(s);
-        let rows = s.scheduled.as_ref().map(|list| {
-            let mut all: Vec<&Scheduled> = list.messages.iter().collect();
-            all.sort_by_key(|m| (m.failure.is_none(), m.send_at));
-            all.into_iter()
-                .map(|m| Row::of(s, m, &channels, now))
-                .collect::<Vec<_>>()
-        });
-        (rows, s.op("scheduled").cloned())
-    });
-    dialog.settle(rows.as_deref().unwrap_or_default());
-    if let Some(moving) = &mut dialog.moving {
-        let row = rows.iter().flatten().find(|r| r.id == moving.id);
-        let refused = row.and_then(Row::error);
-        match when::show(
-            &ctx,
-            &mut moving.dialog,
-            now,
-            moving.saving,
-            refused.as_deref(),
-        ) {
+
+    /// An editor holds text that is not saved.
+    pub fn dirty(&self) -> bool {
+        self.editing.as_ref().is_some_and(Edit::dirty)
+    }
+
+    /// The Esc of this frame, while an editor is open: it is for that one.
+    pub fn take_escape(&self, ctx: &egui::Context) -> Option<Event> {
+        (self.editing.is_some() && !self.asking())
+            .then(|| take_escape(ctx))
+            .flatten()
+    }
+
+    /// Asks for another time, or for one to write into a text, over the
+    /// list.
+    pub fn ask(&mut self, ui: &Ui, app: &AppCtx) {
+        if let Some(edit) = &mut self.editing
+            && edit.ask_time(ui.ctx())
+        {
+            return;
+        }
+        let Some(moving) = &mut self.moving else {
+            return;
+        };
+        let now = app.client.http().server_now();
+        let op = app.client.with_state(|s| s.op(&op_key(moving.id)).cloned());
+        let refused = match &op {
+            Some(OpState::Failed(error)) => refusal(error),
+            _ => None,
+        };
+        match moving
+            .asking
+            .show(ui, now, moving.saving, refused.as_deref())
+        {
             Outcome::Open => {}
-            Outcome::Close => dialog.moving = None,
+            Outcome::Close => self.moving = None,
             Outcome::Pick(at) => {
                 moving.saving = true;
                 app.client
                     .change_scheduled(moving.id, ScheduledChange::Time(at));
             }
         }
-        return true;
     }
 
-    if let Some(edit) = &mut dialog.editing
-        && edit.ask_time(&ctx)
-    {
-        return true;
-    }
-
-    // An open editor's Esc is its own: the dialog would close with it.
-    let held = dialog
-        .editing
-        .is_some()
-        .then(|| take_escape(&ctx))
-        .flatten();
-    let dirty = dialog.editing.as_ref().is_some_and(Edit::dirty);
-    let mut act = None;
-    let output = Modal::new("scheduled", texts::schedule_title())
-        .width(ModalWidth::Large)
-        .dirty(dirty)
-        .show(
-            &ctx,
-            |ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                if let Some(escape) = held {
-                    ui.input_mut(|i| i.events.push(escape));
-                }
-                let pending = matches!(load, Some(OpState::Pending));
-                if matches!(load, Some(OpState::Failed(_))) || (rows.is_none() && !pending) {
-                    if crate::widgets::load_error(ui, blocks::area_load_failed(), false) {
-                        act = Some(Act::Retry);
-                    }
-                    ui.add_space(space::S4);
-                }
-                match rows.as_deref() {
-                    None if pending => muted(ui, words::loading()),
-                    None => {}
-                    Some([]) => muted(ui, texts::schedule_empty()),
-                    Some(rows) => {
-                        for (i, row) in rows.iter().enumerate() {
-                            if i > 0 {
-                                rule(ui);
-                            }
-                            let edit = dialog.editing.as_mut().filter(|e| e.id == row.id);
-                            show_row(ui, app.images, row, edit, &mut act);
-                        }
-                    }
-                }
-            },
-            None,
-        );
-    match act {
-        Some(Act::Open(path)) => {
-            app.nav.navigate(&path);
-            return false;
-        }
-        Some(Act::Retry) => app.client.load_scheduled(),
-        Some(Act::SendNow(id)) => app.client.change_scheduled(id, ScheduledChange::SendNow),
-        Some(Act::Edit(id)) => {
+    /// Forgets what an earlier opening could not do, and asks for the servers
+    /// whose names the texts may hold.
+    pub fn open(&self, app: &AppCtx) {
+        let (failed, missing) = app.client.with_state(|s| {
+            let all = || s.scheduled.iter().flat_map(|list| &list.messages);
+            let failed: Vec<Uuid> = all()
+                .filter(|m| matches!(s.op(&op_key(m.id)), Some(OpState::Failed(_))))
+                .map(|m| m.id)
+                .collect();
+            let mut missing: Vec<Uuid> = all()
+                .filter_map(|m| match m.target {
+                    ScheduledTarget::Channel { server_id, .. } => server_id,
+                    _ => None,
+                })
+                .filter(|id| s.detail(*id).is_none())
+                .collect();
+            missing.sort_unstable();
+            missing.dedup();
+            (failed, missing)
+        });
+        for id in failed {
             app.client.clear_op(op_key(id));
-            dialog.editing = rows
-                .iter()
-                .flatten()
-                .find(|r| r.id == id)
-                .map(|r| Edit::new(id, &r.content, !r.files.is_empty(), &r.names));
         }
-        Some(Act::CancelEdit) => dialog.editing = None,
-        Some(Act::SaveEdit { id, text }) => {
-            app.client.change_scheduled(id, ScheduledChange::Text(text));
+        for id in missing {
+            app.client.refresh_server(id);
         }
-        Some(Act::Move(id)) => {
-            app.client.clear_op(op_key(id));
-            dialog.moving = rows.iter().flatten().find(|r| r.id == id).map(|row| Move {
-                id,
-                dialog: TimeDialog::moving(row.send_at, now),
-                saving: false,
-            });
-        }
-        Some(Act::Delete(id)) => ask(
-            &ctx,
-            Question::danger(
-                texts::schedule_delete_title(),
-                Some(texts::schedule_delete_message()),
-                words::delete(),
-                ConfirmAction::DeleteScheduled { id },
-            ),
-        ),
-        None => {}
     }
-    !output.close_requested
-}
 
-/// Forgets what an earlier opening could not do, and asks for the servers
-/// whose names the texts may hold.
-fn open(app: &AppCtx) {
-    let (failed, missing) = app.client.with_state(|s| {
-        let all = || s.scheduled.iter().flat_map(|list| &list.messages);
-        let failed: Vec<Uuid> = all()
-            .filter(|m| matches!(s.op(&op_key(m.id)), Some(OpState::Failed(_))))
-            .map(|m| m.id)
-            .collect();
-        let mut missing: Vec<Uuid> = all()
-            .filter_map(|m| match m.target {
-                ScheduledTarget::Channel { server_id, .. } => server_id,
-                _ => None,
-            })
-            .filter(|id| s.detail(*id).is_none())
-            .collect();
-        missing.sort_unstable();
-        missing.dedup();
-        (failed, missing)
-    });
-    for id in failed {
-        app.client.clear_op(op_key(id));
-    }
-    for id in missing {
-        app.client.refresh_server(id);
-    }
-}
-
-impl ScheduledDialog {
     /// Ends an edit or a move that is saved, or whose message is gone.
     fn settle(&mut self, rows: &[Row]) {
         let goes_on = |id: Uuid, saving: &mut bool| {
@@ -431,6 +353,97 @@ impl ScheduledDialog {
             .take_if(|edit| !goes_on(edit.id, &mut edit.saving));
         self.moving
             .take_if(|moving| !goes_on(moving.id, &mut moving.saving));
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, app: &AppCtx, rows: &mut Rows, act: &mut Option<Act>) {
+        let now = app.client.http().server_now();
+        let (list, load) = app.client.with_state(|s| {
+            let channels = mentions::known_channels(s);
+            let list = s.scheduled.as_ref().map(|list| {
+                let mut all: Vec<&Scheduled> = list.messages.iter().collect();
+                all.sort_by_key(|m| (m.failure.is_none(), m.send_at));
+                all.into_iter()
+                    .map(|m| Row::of(s, m, &channels, now))
+                    .collect::<Vec<_>>()
+            });
+            (list, s.op("scheduled").cloned())
+        });
+        self.settle(list.as_deref().unwrap_or_default());
+        let pending = matches!(load, Some(OpState::Pending));
+        let failed = matches!(load, Some(OpState::Failed(_))) || (list.is_none() && !pending);
+        if failed && lookup::reload(ui, blocks::area_load_failed()) {
+            app.client.load_scheduled();
+        }
+        let Some(list) = list else {
+            if pending {
+                lookup::loading(ui, Id::unique("inbox-scheduled"));
+            }
+            return;
+        };
+        if list.is_empty() {
+            lookup::note(ui, texts::schedule_empty());
+        }
+        for row in &list {
+            let id = row.id;
+            if let Some(edit) = self.editing.as_mut().filter(|e| e.id == id) {
+                let top = ui.cursor().top();
+                let asked = show_edit(ui, app, row, edit);
+                let height = ui.cursor().top() - top;
+                let last = self.reveal;
+                let changed = last.is_none_or(|(before, _)| before != height);
+                self.reveal = Some((height, changed));
+                if changed || last.is_some_and(|(_, just)| just) {
+                    let rows = ui.available_rect_before_wrap().x_range();
+                    // Clear of the shade over what scrolls on.
+                    let below = ui.spacing().scroll.fade.size;
+                    let drawn = Rect::from_x_y_ranges(rows, top..=top + height + below);
+                    ui.scroll_to_rect(drawn, None);
+                    ui.ctx().request_repaint();
+                }
+                match asked {
+                    Some(Asked::Save(text)) => {
+                        app.client.change_scheduled(id, ScheduledChange::Text(text));
+                    }
+                    Some(Asked::Cancel) => self.editing = None,
+                    None => {}
+                }
+                continue;
+            }
+            match show_row(ui, rows, row) {
+                Some(Does::SendNow) => app.client.change_scheduled(id, ScheduledChange::SendNow),
+                Some(Does::Edit) => {
+                    app.client.clear_op(op_key(id));
+                    let files = !row.files.is_empty();
+                    self.editing = Some(Edit::new(id, &row.content, files, &row.names));
+                    self.reveal = None;
+                }
+                Some(Does::Move) => {
+                    app.client.clear_op(op_key(id));
+                    let anchor = crate::widgets::opener::place(ui.ctx());
+                    self.moving = Some(Move {
+                        id,
+                        asking: AskTime::new(Purpose::Move, anchor, Some(row.send_at)),
+                        saving: false,
+                    });
+                }
+                Some(Does::Delete) => ask(
+                    ui.ctx(),
+                    Question::danger(
+                        texts::schedule_delete_title(),
+                        Some(texts::schedule_delete_message()),
+                        words::delete(),
+                        ConfirmAction::DeleteScheduled { id },
+                    ),
+                ),
+                None => {}
+            }
+        }
+        if let Some(stop) = rows.pressed
+            && let Some(row) = list.iter().find(|row| row.id == stop.message)
+            && let Some(path) = &row.path
+        {
+            *act = Some(Act::Open(path.clone()));
+        }
     }
 }
 
@@ -450,145 +463,136 @@ fn take_escape(ctx: &egui::Context) -> Option<Event> {
     })
 }
 
-pub(super) fn muted(ui: &mut Ui, words: &str) {
-    let color = Theme::of(ui.ctx()).c.muted;
-    let width = ui.available_width();
-    say(
-        ui,
-        &Block::wrapped(ui, words, text::BODY, color, width),
-        words,
-    );
+/// Where a message goes, and when.
+struct Head {
+    target: Block,
+    when: Block,
 }
 
-/// Paints `block`, which a screen reader reads as `words`.
-pub(super) fn say(ui: &mut Ui, block: &Block, words: &str) {
-    let size = vec2(ui.available_width(), block.height());
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    block.paint(ui.painter(), rect.min);
-    crate::widgets::announce(&response, egui::Role::Label, words);
-}
-
-pub(super) fn rule(ui: &mut Ui) {
-    let theme = Theme::of(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 25.0), Sense::hover());
-    hairline_h(ui.painter(), &theme, rect.x_range(), rect.center().y);
-}
-
-fn show_row(
-    ui: &mut Ui,
-    images: &Images,
-    row: &Row,
-    edit: Option<&mut Edit>,
-    act: &mut Option<Act>,
-) {
-    let c = Theme::of(ui.ctx()).c;
-    let width = ui.available_width();
-    head(ui, row, act);
-    if row.reply {
-        ui.add_space(space::S1);
-        with_icon(ui, Icon::Reply, texts::schedule_is_reply(), c.muted);
+impl Head {
+    fn of(ui: &Ui, row: &Row, width: f32) -> Self {
+        let c = Theme::of(ui.ctx()).c;
+        let when = common::line(ui, &row.when, text::TIME, c.muted, width * 0.6);
+        let room = width - when.width() - GAP;
+        let target = common::line(ui, &row.target, text::UI.weight(600.0), c.text, room);
+        Self { target, when }
     }
-    let editing = edit.is_some();
-    if let Some(edit) = edit {
-        ui.add_space(space::S2);
-        match edit.show(ui, images, &row.names) {
-            Some(Asked::Save(text)) => *act = Some(Act::SaveEdit { id: row.id, text }),
-            Some(Asked::Cancel) => *act = Some(Act::CancelEdit),
-            None => {}
-        }
-    } else if !row.content.is_empty() {
-        ui.add_space(space::S1);
+
+    fn paint(&self, ui: &Ui, at: egui::Pos2) {
+        self.target.paint(ui.painter(), at);
+        let mid = at.y + self.target.height() / 2.0;
+        let left = at.x + self.target.width() + GAP;
+        self.when
+            .paint(ui.painter(), pos2(left, mid - self.when.height() / 2.0));
+    }
+}
+
+fn paint_sign(ui: &Ui, row: &Row, at: egui::Pos2) {
+    let c = Theme::of(ui.ctx()).c;
+    let (icon, color) = match row.failure {
+        Some(_) => (Icon::Warning, c.danger),
+        None => (Icon::Clock, c.muted),
+    };
+    let sign = Rect::from_min_size(at, Vec2::splat(SIGN));
+    icons::paint_centered(ui.painter(), icon, sign, icons::MD, color);
+}
+
+fn show_row(ui: &mut Ui, rows: &mut Rows, row: &Row) -> Option<Does> {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width() - 2.0 * space::S3 - SIGN - GAP;
+    let head = Head::of(ui, row, width);
+    let mut lines: Vec<(Option<Icon>, Block)> = Vec::new();
+    let small = |icon, words: &str| {
+        let block = common::line(ui, words, text::META, c.muted, width - 18.0);
+        (Some(icon), block)
+    };
+    if row.reply {
+        lines.push(small(Icon::Reply, texts::schedule_is_reply()));
+    }
+    if !row.content.is_empty() {
         let mut job = text::job(&row.text, text::BODY, c.text, Some(width));
         job.wrap.max_rows = TEXT_ROWS;
-        let block = Block::new(ui, job, text::BODY);
-        say(ui, &block, &row.text);
+        lines.push((None, Block::new(ui, job, text::BODY)));
     }
     if !row.files.is_empty() {
-        ui.add_space(space::S1);
-        with_icon(ui, Icon::Paperclip, &row.files.join(", "), c.muted);
+        lines.push(small(Icon::Paperclip, &row.files.join(", ")));
     }
-    if let Some(failure) = row.failure {
-        ui.add_space(space::S1);
-        danger(ui, &texts::schedule_failed(failure));
+    let failure = row.failure.map(texts::schedule_failed);
+    let wrong: Vec<String> = failure.into_iter().chain(row.error()).collect();
+    for words in &wrong {
+        let block = Block::wrapped(ui, words, text::META, c.danger, width);
+        lines.push((None, block));
     }
-    if let Some(error) = row.error() {
-        ui.add_space(space::S1);
-        danger(ui, &error);
+    let height = head.target.height() + lines.iter().map(|(_, b)| b.height() + 2.0).sum::<f32>();
+    let mut label = format!("{}, {}: {}", row.target, row.when, row.text);
+    for words in &wrong {
+        label = format!("{label} {words}");
     }
-    if editing {
-        return;
-    }
-    ui.add_space(space::S2);
-    super::row(ui, 32.0, 4.0, |ui| {
-        let off = row.busy();
-        let mut button = |button: Button, make: fn(Uuid) -> Act| {
-            if ui.add(button.small().disabled(off)).clicked() {
-                *act = Some(make(row.id));
-            }
-        };
-        if row.sendable {
-            button(Button::new(texts::schedule_send_now()), Act::SendNow);
+    let stop = Stop {
+        list: Uuid::nil(),
+        channel: Uuid::nil(),
+        message: row.id,
+    };
+    let plate = small_row::plate(ui, rows, stop, height, &label)?;
+    paint_sign(ui, row, plate.at.min);
+    let x = plate.at.left() + SIGN + GAP;
+    let mut y = plate.at.top();
+    head.paint(ui, pos2(x, y));
+    y += head.target.height();
+    for (icon, block) in &lines {
+        y += 2.0;
+        let mut left = x;
+        if let Some(icon) = icon {
+            let at = pos2(x, y + (block.height() - icons::SM) / 2.0);
+            icons::paint(ui.painter(), *icon, at, icons::SM, c.muted);
+            left += 18.0;
         }
-        button(Button::new(texts::row_edit()).ghost(), Act::Edit);
-        button(Button::new(texts::schedule_reschedule()).ghost(), Act::Move);
-        button(Button::new(words::delete()).ghost(), Act::Delete);
-    });
+        block.paint(ui.painter(), pos2(left, y));
+        y += block.height();
+    }
+    let mut does = vec![Does::Edit, Does::Move, Does::Delete];
+    let mut actions = vec![
+        (Icon::Pencil, texts::row_edit()),
+        (Icon::Clock, texts::schedule_reschedule()),
+        (Icon::Trash, words::delete()),
+    ];
+    if row.sendable {
+        does.insert(0, Does::SendNow);
+        actions.insert(0, (Icon::Send, texts::schedule_send_now()));
+    }
+    plate
+        .actions(ui, rows, &actions, row.busy())
+        .map(|n| does[n])
 }
 
-/// The conversation, a link while it opens, and when the message goes out.
-fn head(ui: &mut Ui, row: &Row, act: &mut Option<Act>) {
+/// The row while its text is changed: a field in the text's place.
+fn show_edit(ui: &mut Ui, app: &AppCtx, row: &Row, edit: &mut Edit) -> Option<Asked> {
     let c = Theme::of(ui.ctx()).c;
-    let width = ui.available_width();
-    let style = text::UI.weight(700.0);
-    let when = common::line(ui, &row.when, text::META, c.muted, width * 0.6);
-    let room = width - when.width() - 18.0 - 12.0;
-    let target = common::line(ui, &row.target, style, c.text, room);
-    let height = target.height().max(when.height());
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let name = Rect::from_min_size(rect.min, target.size());
-    target.paint(ui.painter(), name.min);
-    let id = egui::Id::unique(("scheduled-target", row.id));
-    if let Some(path) = &row.path {
-        let link = Link::interact(ui, name, id, &row.target);
-        if link.hovered() {
-            let (left, right) = (name.left(), name.right());
-            crate::widgets::link::underline(ui.painter(), style, name.top(), left, right, c.text);
+    let margin = egui::Margin {
+        left: (space::S3 + SIGN + GAP) as i8,
+        right: space::S3 as i8,
+        top: space::S2 as i8,
+        bottom: space::S2 as i8,
+    };
+    let top = ui.cursor().min + vec2(space::S3, space::S2);
+    paint_sign(ui, row, top);
+    let framed = egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+        let width = ui.available_width();
+        let head = Head::of(ui, row, width);
+        let size = vec2(width, head.target.height() + space::S1);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        head.paint(ui, rect.min);
+        let label = format!("{}, {}", row.target, row.when);
+        crate::widgets::announce(&response, egui::Role::Label, &label);
+        let asked = edit.show(ui, app.images, &row.names);
+        if let Some(error) = row.error() {
+            ui.add_space(space::S1);
+            let block = Block::wrapped(ui, &error, text::META, c.danger, width);
+            let (at, response) = ui.allocate_exact_size(block.size(), Sense::hover());
+            block.paint(ui.painter(), at.min);
+            crate::widgets::announce(&response, egui::Role::Alert, &error);
         }
-        if link.clicked() {
-            *act = Some(Act::Open(path.clone()));
-        }
-    } else {
-        let response = ui.interact(name, id, Sense::hover());
-        crate::widgets::announce(&response, egui::Role::Label, &row.target);
-    }
-    let at = pos2(
-        rect.right() - when.width(),
-        rect.center().y - when.height() / 2.0,
-    );
-    when.paint(ui.painter(), at);
-    let clock = pos2(at.x - 18.0, rect.center().y - 6.5);
-    icons::paint(ui.painter(), Icon::Clock, clock, 13.0, c.muted);
-    let response = ui.interact(
-        Rect::from_min_size(at, when.size()),
-        id.with("when"),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&response, egui::Role::Label, &row.when);
-}
-
-pub(super) fn with_icon(ui: &mut Ui, icon: Icon, words: &str, color: Color32) {
-    let width = ui.available_width();
-    let block = common::line(ui, words, text::META, color, width - 18.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
-    let at = pos2(rect.left(), rect.center().y - 6.5);
-    icons::paint(ui.painter(), icon, at, 13.0, color);
-    block.paint(ui.painter(), pos2(rect.left() + 18.0, rect.top()));
-    crate::widgets::announce(&response, egui::Role::Label, words);
-}
-
-pub(super) fn danger(ui: &mut Ui, words: &str) {
-    const STYLE: TextStyle = text::GROUP;
-    let color = Theme::of(ui.ctx()).c.danger;
-    let width = ui.available_width();
-    say(ui, &Block::wrapped(ui, words, STYLE, color, width), words);
+        asked
+    });
+    framed.inner
 }

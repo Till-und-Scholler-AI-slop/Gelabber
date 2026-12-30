@@ -1,7 +1,7 @@
 //! The profile column beside a DM (GEL-324): the header's "Profilspalte"
 //! shows the peer's profile where a server has its member list, kept for
-//! every DM; a window without room for it opens it over the page for now,
-//! and the avatar opens the dialog there.
+//! every DM; a window without room for it shows it in the page's place for
+//! now, and the avatar opens the person's card.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -16,6 +16,7 @@ use crate::app::testkit::{
     wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::shell::overlays::person_card::testing::{entries, more};
 use crate::setup::Launcher;
 
 type Harness<'a> = egui_kittest::Harness<'a, Launcher>;
@@ -130,15 +131,8 @@ fn stored(h: &Harness<'_>) -> Value {
     serde_json::to_value(crate::screens::layout::sidebars(&h.ctx)).expect("json")
 }
 
-/// The buttons labelled `label` right of `x`: in the column, not in the
-/// conversation's start, which offers some of them too.
-fn buttons_right_of(h: &Harness<'_>, x: f32, label: &str) -> usize {
-    h.query_all_by_role_and_label(Role::Button, label)
-        .filter(|n| n.rect().left() >= x)
-        .count()
-}
-
-fn dialog(h: &Harness<'_>, name: &str) -> bool {
+/// Whether the card of `name` shows.
+fn card(h: &Harness<'_>, name: &str) -> bool {
     h.query_by_role_and_label(Role::Heading, &format!("Profil von {name}"))
         .is_some()
 }
@@ -167,15 +161,16 @@ fn the_profile_column_opens_beside_the_messages_and_is_kept() {
     let message = harness.get_by_label("Hallo").rect();
     assert!(heading.left() > message.right(), "{heading:?} {message:?}");
     assert!(heading.left() >= 1280.0 - 248.0 - 1.0, "{heading:?}");
-    for action in ["Freund hinzufügen", "Blockieren", "Melden"] {
-        assert_eq!(
-            buttons_right_of(&harness, heading.left(), action),
-            1,
-            "{action}"
-        );
-    }
     // No "Schließen": the toggle closes it.
-    assert_eq!(buttons_right_of(&harness, 0.0, "Schließen"), 0);
+    let close = harness.query_by_role_and_label(Role::Button, "Schließen");
+    assert!(close.is_none());
+    more(&mut harness);
+    let offered = entries(&harness);
+    for action in ["Freund hinzufügen", "Blockieren", "Melden"] {
+        assert!(offered.iter().any(|e| e == action), "{offered:?}");
+    }
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the menu to close", |h| entries(h).is_empty());
 
     click_role(&mut harness, Role::Link, "Kai");
     wait_for(&mut harness, "Kai's username", |h| {
@@ -203,7 +198,7 @@ fn the_member_lists_key_toggles_the_profile_column() {
 }
 
 /// With the column open the avatar takes the focus into it instead of
-/// opening the dialog: the next Tab reaches the column's first control.
+/// opening the card: the next Tab reaches the column's first control.
 #[test]
 fn the_avatar_moves_the_focus_into_the_open_column() {
     let _config = TempConfig::new("dm-profile-column-avatar");
@@ -216,7 +211,7 @@ fn the_avatar_moves_the_focus_into_the_open_column() {
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "Offline Mia");
     wait_until_idle(&mut harness);
-    assert!(!dialog(&harness, "Mia"));
+    assert!(!card(&harness, "Mia"));
     harness.key_press(Key::Tab);
     harness.run_steps(2);
     assert_eq!(
@@ -240,37 +235,31 @@ fn shared_friends_and_servers_open_from_the_profile() {
                 .is_some()
     };
     click_role(&mut harness, Role::Button, "Offline Kai");
-    wait_for(&mut harness, "what Kai shares, in the dialog", |h| {
-        dialog(h, "Kai") && shares(h)
-    });
+    wait_for(&mut harness, "Kai's card", |h| card(h, "Kai"));
     wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Button, "Mia");
-    wait_for(&mut harness, "Mia's profile in its place", |h| {
-        dialog(h, "Mia") && !dialog(h, "Kai")
-    });
-    harness.key_press(Key::Escape);
-    wait_for(&mut harness, "the dialog closed", |h| !dialog(h, "Mia"));
-
-    click_role(&mut harness, Role::Button, TOGGLE);
+    // The card is short: what they share is in the whole profile.
+    assert!(!shares(&harness));
+    click_role(&mut harness, Role::Button, "Ganzes Profil");
     wait_for(&mut harness, "what Kai shares, in the column", |h| {
         column(h).is_some() && shares(h)
     });
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "Mia");
-    wait_for(&mut harness, "Mia's profile", |h| dialog(h, "Mia"));
+    wait_for(&mut harness, "Mia's card", |h| card(h, "Mia"));
     harness.key_press(Key::Escape);
-    wait_for(&mut harness, "the dialog closed", |h| !dialog(h, "Mia"));
+    wait_for(&mut harness, "the card to close", |h| !card(h, "Mia"));
+    assert!(column(&harness).is_some());
     click_role(&mut harness, Role::Link, "Brettspiele");
     wait_for_path(&mut harness, &format!("/s/{HOME}"));
 }
 
-/// Kai's profile stays open, in the dialog and in the column: a new status
+/// Kai's profile stays open, from his card and from the toggle: a new status
 /// (`pf`) shows with the rest of it still there; once he shows his card only
 /// to friends, the rest goes without opening it again; when it cannot be
 /// read again, it goes too.
 #[test]
 fn an_open_profile_follows_its_owners_changes() {
-    for in_column in [false, true] {
+    for from_card in [true, false] {
         let _config = TempConfig::new("dm-profile-live");
         // What Kai's profile answers: 0 whole, 1 limited, 2 an error.
         let kai = Arc::new(AtomicU8::new(0));
@@ -304,8 +293,14 @@ fn an_open_profile_follows_its_owners_changes() {
                     .is_some()
         };
         let mut harness = open(&api, WITH_KAI);
-        let opener = if in_column { TOGGLE } else { "Offline Kai" };
-        click_role(&mut harness, Role::Button, opener);
+        if from_card {
+            click_role(&mut harness, Role::Button, "Offline Kai");
+            wait_for(&mut harness, "Kai's card", |h| card(h, "Kai"));
+            wait_until_idle(&mut harness);
+            click_role(&mut harness, Role::Button, "Ganzes Profil");
+        } else {
+            click_role(&mut harness, Role::Button, TOGGLE);
+        }
         wait_for(&mut harness, "Kai's whole profile", whole);
         wait_until_idle(&mut harness);
 
@@ -354,35 +349,53 @@ fn a_deleted_peer_has_no_profile_column() {
     assert!(column(&harness).is_none());
 }
 
-/// Between 801 and 1130 the toggle opens the profile over the page for
-/// now, and the avatar still opens the dialog; up to 800 there is no
-/// toggle at all.
+/// Between 801 and 1130 the toggle shows the profile beside the page for
+/// now only; up to 800 the toggle and the avatar's card lead to the profile
+/// in the page's place, with the way back.
 #[test]
-fn a_narrower_window_opens_it_over_the_page_or_not_at_all() {
+fn a_narrower_window_keeps_nothing_and_a_small_one_shows_it_in_the_pages_place() {
     let _config = TempConfig::new("dm-profile-column-narrow");
     let api = api(Arc::default(), false);
     let mut harness = open(&api, WITH_MIA);
     harness.set_size(vec2(1000.0, 800.0));
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, TOGGLE);
-    wait_for(&mut harness, "the drawer", |h| column(h).is_some());
+    wait_for(&mut harness, "the column", |h| column(h).is_some());
     assert_eq!(toggle(&harness), Some(true));
     assert_eq!(stored(&harness).get("dm_profile"), None);
-    click_role(&mut harness, Role::Button, "Offline Mia");
-    wait_for(&mut harness, "the dialog", |h| dialog(h, "Mia"));
-    harness.key_press(Key::Escape);
-    wait_for(&mut harness, "no dialog", |h| !dialog(h, "Mia"));
+    click_role(&mut harness, Role::Button, TOGGLE);
+    wait_for(&mut harness, "no column", |h| column(h).is_none());
 
     harness.set_size(vec2(780.0, 800.0));
     wait_until_idle(&mut harness);
-    assert_eq!(toggle(&harness), None);
-    assert!(column(&harness).is_none());
-    click_role(&mut harness, Role::Button, "Offline Mia");
-    wait_for(&mut harness, "the dialog", |h| dialog(h, "Mia"));
+    assert_eq!(toggle(&harness), Some(false));
+    for (by_toggle, close) in [(false, "Zurück"), (false, "Esc"), (true, "Zurück")] {
+        if by_toggle {
+            click_role(&mut harness, Role::Button, TOGGLE);
+        } else {
+            click_role(&mut harness, Role::Button, "Offline Mia");
+            wait_for(&mut harness, "the card", |h| card(h, "Mia"));
+            wait_until_idle(&mut harness);
+            click_role(&mut harness, Role::Button, "Ganzes Profil");
+        }
+        wait_for(&mut harness, "the view", |h| {
+            column(h).is_some() && h.query_by_label("Hallo").is_none()
+        });
+        wait_until_idle(&mut harness);
+        if close == "Esc" {
+            harness.key_press(Key::Escape);
+        } else {
+            click_role(&mut harness, Role::Button, close);
+        }
+        wait_for(&mut harness, "the page", |h| {
+            column(h).is_none() && h.query_by_label("Hallo").is_some()
+        });
+        wait_until_idle(&mut harness);
+    }
 }
 
 /// A profile that failed to load shows what the DM knows and "Erneut
-/// versuchen", in the column as in the dialog, which asks again.
+/// versuchen", which asks again; the card shows what it knows.
 #[test]
 fn a_failed_profile_offers_to_try_again() {
     let _config = TempConfig::new("dm-profile-column-retry");
@@ -390,11 +403,13 @@ fn a_failed_profile_offers_to_try_again() {
     let api = api(failing.clone(), false);
     let mut harness = open(&api, WITH_MIA);
     click_role(&mut harness, Role::Button, "Offline Mia");
-    wait_for(&mut harness, "the dialog", |h| dialog(h, "Mia"));
-    wait_for_label(&mut harness, "Erneut versuchen");
-    harness.get_by_role_and_label(Role::Button, "Melden");
+    wait_for(&mut harness, "the card", |h| card(h, "Mia"));
+    more(&mut harness);
+    assert!(entries(&harness).iter().any(|e| e == "Melden"));
     harness.key_press(Key::Escape);
-    wait_for(&mut harness, "no dialog", |h| !dialog(h, "Mia"));
+    wait_for(&mut harness, "the menu to close", |h| entries(h).is_empty());
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "no card", |h| !card(h, "Mia"));
 
     click_role(&mut harness, Role::Button, TOGGLE);
     wait_for_label(&mut harness, "Erneut versuchen");

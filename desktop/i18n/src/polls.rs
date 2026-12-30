@@ -15,7 +15,7 @@ crate::strings! {
     question = "Frage" | "Question";
     /// Names an answer in a refusal of the server's.
     answers = "Antwort" | "Answer";
-    answer_count = "Eine Umfrage braucht 2 bis 10 Antworten." | "A poll needs 2 to 10 answers.";
+    answer_count = "2 bis 10 Antworten." | "2 to 10 answers.";
     add_answer = "Antwort hinzufügen" | "Add answer";
     allow_multiple = "Mehrere Antworten erlauben" | "Allow multiple answers";
     duration = "Dauer" | "Duration";
@@ -33,10 +33,9 @@ crate::strings! {
     winner = "Gewonnen" | "Winner";
     end = "Umfrage beenden" | "End poll";
     end_title = "Umfrage beenden?" | "End poll?";
-    end_message = "Danach kann niemand mehr abstimmen." | "After that, nobody can vote.";
     vote_failed = "Deine Stimme wurde nicht gespeichert." | "Your vote was not saved.";
     end_failed = "Die Umfrage wurde nicht beendet." | "The poll was not ended.";
-    voters_failed = "Die Stimmen konnten nicht geladen werden." | "Couldn’t load the votes.";
+    voters_failed = "Stimmen nicht geladen." | "Votes not loaded.";
     has_ended = "Diese Umfrage ist beendet." | "This poll has ended.";
 
     show_poll = "Umfrage ansehen" | "Show poll";

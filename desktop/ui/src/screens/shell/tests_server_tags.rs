@@ -16,6 +16,7 @@ use crate::app::testkit::{
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::route::Route;
+use crate::screens::shell::overlays::person_card::testing::whole;
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 /// Writes with their bodies.
@@ -148,15 +149,16 @@ fn a_members_tag_opens_the_listing_and_the_name_the_profile() {
     press_at(&mut harness, name + vec2(10.0, 0.0));
     wait_for_label(&mut harness, "@jonas");
     assert!(!shows(&harness, CARD));
-    // The message's tag is under the dialog; the card's comes last.
-    wait_for(&mut harness, "the card's tag", |h| {
+    // The message has the tag too; the whole profile's comes last.
+    whole(&mut harness);
+    wait_for(&mut harness, "the profile's tag", |h| {
         h.query_all_by_label(TAG).count() == 2
     });
     click_node(&mut harness, TAG, |h| {
         h.query_all_by_label(TAG).last().map(id_of)
     });
     wait_for_label(&mut harness, "Filmclub");
-    assert!(shows(&harness, CARD) && !shows(&harness, "@jonas"));
+    assert!(shows(&harness, CARD));
 }
 
 /// Escape closes the request dialog and leaves the card, whose button says
