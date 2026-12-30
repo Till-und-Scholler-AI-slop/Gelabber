@@ -18,7 +18,7 @@ it.each([
     { userId: "u1", generation: 1 },
     {
       onAccount: () => off.account,
-      onReady: () => off.ready,
+      onCaughtUp: () => off.ready,
       onResync: () => off.resync,
     },
   );

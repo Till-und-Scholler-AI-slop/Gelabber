@@ -303,14 +303,14 @@ async function catchUp(): Promise<void> {
 /** Follows the changes of the account's other devices. A `th` sent while the
  * socket was down reached nobody here, so a reconnect reads the themes again. */
 export function followThemes(
-  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+  gateway: Pick<Gateway, "onAccount" | "onCaughtUp" | "onResync">,
 ): () => void {
   const refresh = () => void syncThemes();
   const off = [
     gateway.onAccount((frame) => {
       if (frame.op === "th") void themesAnnounced(frame.n);
     }),
-    gateway.onReady(refresh),
+    gateway.onCaughtUp(refresh),
     gateway.onResync(refresh),
   ];
   return () => {

@@ -329,6 +329,8 @@ export function attachReadRecovery(
       clearTimeout(maxTimer);
       maxTimer = undefined;
       if (!active || !stampHolds(stamp)) return;
+      // What came until now is read with the rest once that is over.
+      if (gateway.catchingUp) return;
       const pending = all ? [undefined] : [...channels];
       const read = whole ? "all" : [...channels];
       all = whole = false;
@@ -454,7 +456,7 @@ export function attachReadRecovery(
     gateway.onEvent((event) =>
       refresh(event.c, !leavesUnreadAlone(event, stamp.userId)),
     ),
-    gateway.onReady(() => refresh()),
+    gateway.onCaughtUp(() => refresh()),
     gateway.onGap(() => refresh()),
     gateway.onResync(() => refresh()),
     gateway.onDm(() => refresh()),

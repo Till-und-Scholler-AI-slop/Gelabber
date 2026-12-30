@@ -75,6 +75,8 @@ const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
+/** How long the reads after a reconnect wait for the subscribes' answers. */
+export const CATCH_UP_LIMIT_MS = 5_000;
 
 /** The gateway's address. */
 export function gatewayUrl(): string {
@@ -144,6 +146,10 @@ export class Gateway {
   private sigListeners = new Set<(event: SigEvent) => void>();
   private errListeners = new Set<(err: ErrFrame) => void>();
   private readyListeners = new Set<() => void>();
+  /** After a reconnect: the topics the server has not answered yet. */
+  private unanswered: Set<string> | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
+  private caughtUpListeners = new Set<() => void>();
   private sessionEndedListeners = new Set<(reason: string) => void>();
   private gapListeners = new Set<(gap: Topic) => void>();
   private presenceListeners = new Set<(frame: PresenceFrame) => void>();
@@ -327,6 +333,27 @@ export class Gateway {
   }
 
   /**
+   * The moment to read again what a lost socket may have missed. After a
+   * reconnect that is once the server answered every subscribe: everyone
+   * reconnects at once to a restarted server, and reads sent beside the
+   * subscribes hold back the live messages (GEL-1026). Such a read is newer
+   * than the subscribes, so it misses nothing between the two. An answer that
+   * never comes holds it up for at most `CATCH_UP_LIMIT_MS`, over all sockets
+   * since the first one opened.
+   */
+  onCaughtUp(listener: () => void): () => void {
+    this.caughtUpListeners.add(listener);
+    return () => {
+      this.caughtUpListeners.delete(listener);
+    };
+  }
+
+  /** `onCaughtUp` is still to come for a socket that opened. */
+  get catchingUp(): boolean {
+    return this.unanswered !== null;
+  }
+
+  /**
    * The first acknowledgement of a topic subscribed without a cursor. Its
    * head may count an event a history read in flight did not see yet, and
    * nothing replays it, so that history is worth reading again.
@@ -506,6 +533,7 @@ export class Gateway {
     if (typeof window !== "undefined")
       window.removeEventListener("online", this.onOnline);
     this.clearTimers();
+    this.endCatchUp();
     const socket = this.socket;
     this.unbindSocket();
     this.socket = null;
@@ -559,6 +587,8 @@ export class Gateway {
       }
     }
     this.desired = next;
+    for (const key of this.unanswered ?? [])
+      if (!next.has(key)) this.answered(key);
   }
 
   private open(): void {
@@ -625,6 +655,8 @@ export class Gateway {
       const frame = decode(event.data);
       if (frame) {
         this.onFrame(frame);
+        if (live() && (frame.op === "ok" || (frame.op === "err" && frame.s)))
+          this.answered(topicKey({ s: frame.s!, c: frame.c }));
       }
     };
     const onClose = (event: SocketEvent) => {
@@ -672,9 +704,31 @@ export class Gateway {
   private connected(): void {
     this.connections++;
     this.setStatus("open");
+    const waits = this.reconnected && this.desired.size > 0;
+    if (waits) {
+      this.unanswered = new Set(this.desired.keys());
+      this.catchUpTimer ??= setTimeout(this.caughtUp, CATCH_UP_LIMIT_MS);
+    }
     for (const listener of this.readyListeners) {
       listener();
     }
+    if (!waits) this.caughtUp();
+  }
+
+  private answered(key: string): void {
+    if (this.unanswered?.delete(key) && this.unanswered.size === 0)
+      this.caughtUp();
+  }
+
+  private readonly caughtUp = (): void => {
+    this.endCatchUp();
+    for (const listener of this.caughtUpListeners) listener();
+  };
+
+  private endCatchUp(): void {
+    this.unanswered = null;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
   }
 
   /**

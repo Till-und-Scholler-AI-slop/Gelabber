@@ -228,7 +228,7 @@ export function usePresenceModeBridge(userId: string | null): void {
       confirm(state, latest);
       apply(userId, state);
     });
-    const offReady = gateway.onReady(load);
+    const offCaughtUp = gateway.onCaughtUp(load);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = (state: ModeState) => {
       if (timer) clearTimeout(timer);
@@ -247,7 +247,7 @@ export function usePresenceModeBridge(userId: string | null): void {
       alive = false;
       if (timer) clearTimeout(timer);
       offAccount();
-      offReady();
+      offCaughtUp();
       offStore();
     };
   }, [userId]);
