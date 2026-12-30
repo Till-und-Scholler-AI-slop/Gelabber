@@ -3,40 +3,18 @@
 //! search in one conversation is in `chat_workflows.rs`, `blocks.rs` and
 //! `messages.rs`.
 
-use crate::common;
+use crate::common::{self, join, ok, person as register, post_for_id as post};
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::AppState;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
 
-async fn register(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-/// Sends what has to succeed and returns the answer.
-async fn ok(client: &mut Client, method: Method, path: &str, body: Option<Value>) -> Value {
-    let res = client.send(method.clone(), path, body).await;
-    assert!(res.status.is_success(), "{method} {path}: {}", res.body);
-    res.body
-}
-
 fn id(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
-}
-
-async fn post(client: &mut Client, channel: &str, text: &str) -> String {
-    let path = format!("/api/channels/{channel}/messages");
-    id(&ok(client, Method::POST, &path, Some(json!({"content": text}))).await)
 }
 
 async fn channel(owner: &mut Client, server: &str, body: Value) -> String {
@@ -63,19 +41,6 @@ async fn server(ada: &mut Client, bob: &mut Client) -> (String, String) {
     let server = id(&server);
     join(ada, bob, &server).await;
     (server, text)
-}
-
-async fn join(owner: &mut Client, guest: &mut Client, server: &str) {
-    let path = format!("/api/servers/{server}/invites");
-    let invite = ok(owner, Method::POST, &path, Some(json!({}))).await;
-    let code = invite["code"].as_str().unwrap();
-    ok(
-        guest,
-        Method::POST,
-        &format!("/api/invites/{code}/join"),
-        None,
-    )
-    .await;
 }
 
 async fn dm(client: &mut Client, with: &Client) -> String {

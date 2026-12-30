@@ -1,7 +1,7 @@
 //! Text-channel messages: write, own edit/delete, rights, and
 //! channel-local cursor/time paging (issue #5).
 
-use crate::common;
+use crate::common::{self, create_server, join, text_channel_id, two_users};
 
 use std::time::Duration;
 
@@ -14,66 +14,11 @@ use uuid::Uuid;
 
 use common::Client;
 
-async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut owner = Client::new(pool.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::new(pool);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
 async fn server_with_member(owner: &mut Client, member: &mut Client) -> Value {
     let server = create_server(owner, "Team").await;
     let id = server["id"].as_str().unwrap();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let res = member
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(owner, member, &id).await;
     server
-}
-
-fn text_channel_id(server: &Value) -> String {
-    server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
 }
 
 async fn post_message(client: &mut Client, channel_id: &str, content: &str) -> Value {
@@ -788,7 +733,6 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
 async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
-    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
     let channel_id = text_channel_id(&server);
     let channel: Uuid = channel_id.parse().unwrap();
     let posted = post_message(&mut owner, &channel_id, "https://example.org/").await;
@@ -824,29 +768,8 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
     let removal = removal.await.unwrap();
     assert_eq!(removal.status, StatusCode::NO_CONTENT, "{}", removal.body);
 
-    let state = common::state(pool.clone());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            delivery::deliver_pending(&state).await.unwrap();
-            let queued: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
-                    .bind(channel)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            if queued == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("outbox delivered");
-    let edit = state
-        .gateway
-        .load_log(Topic::of(server_id, Some(channel)))
+    let edit = delivered_events(&pool, &server, &channel_id)
         .await
-        .unwrap()
         .into_iter()
         .filter(|event| event.t == EventKind::E && event.i == Some(message))
         .max_by_key(|event| event.r)
@@ -863,7 +786,6 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
 async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
-    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
     let channel_id = text_channel_id(&server);
     let channel: Uuid = channel_id.parse().unwrap();
     let files = ["a.txt", "b.txt"];
@@ -903,13 +825,8 @@ async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool:
     let previews = previews.await.unwrap();
     assert_eq!(previews.status, StatusCode::NO_CONTENT, "{}", previews.body);
 
-    let state = common::state(pool.clone());
-    drain_outbox(&state, &pool, channel).await;
-    let edits: Vec<_> = state
-        .gateway
-        .load_log(Topic::of(server_id, Some(channel)))
+    let edits: Vec<_> = delivered_events(&pool, &server, &channel_id)
         .await
-        .unwrap()
         .into_iter()
         .filter(|event| event.t == EventKind::E && event.i == Some(message))
         .map(|event| event.d.expect("delta"))
@@ -918,27 +835,6 @@ async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool:
     for edit in &edits {
         assert_eq!(file_names(edit), ["b.txt"], "{edit}");
     }
-}
-
-/// Delivers what waits for `channel`.
-async fn drain_outbox(state: &gelabber_api::AppState, pool: &PgPool, channel: Uuid) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            delivery::deliver_pending(state).await.unwrap();
-            let queued: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
-                    .bind(channel)
-                    .fetch_one(pool)
-                    .await
-                    .unwrap();
-            if queued == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("outbox delivered");
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -1198,7 +1094,6 @@ async fn dead_id_cursor_still_pages_with_time_bound(pool: PgPool) {
 async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
-    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
     let channel_id = text_channel_id(&server);
     let channel: Uuid = channel_id.parse().unwrap();
     let posted = post_message(&mut member, &channel_id, "einmal weg").await;
@@ -1231,29 +1126,8 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
 
     // The winner's own delivery attempt can find the channel still locked
     // by the loser; drain the outbox before reading the replay log.
-    let state = common::state(pool.clone());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            delivery::deliver_pending(&state).await.unwrap();
-            let queued: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
-                    .bind(channel)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            if queued == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("outbox delivered");
-    let deletes = state
-        .gateway
-        .load_log(Topic::of(server_id, Some(channel)))
+    let deletes = delivered_events(&pool, &server, &channel_id)
         .await
-        .unwrap()
         .into_iter()
         .filter(|event| event.t == EventKind::D && event.i == Some(message))
         // The delete also rewrites the message's earlier entries into copies
