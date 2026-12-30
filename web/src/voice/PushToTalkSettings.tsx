@@ -12,18 +12,9 @@ import { SettingRow, Slider } from "./settingsLayout.tsx";
 import { useVoicePolicy } from "./voicePolicy.ts";
 
 const MODES = {
-  activity: {
-    label: "ptt.activity",
-    hint: "ptt.activityHint",
-  },
-  ptt: {
-    label: "ptt.ptt",
-    hint: "ptt.pttHint",
-  },
-} as const satisfies Record<
-  VoiceInputMode,
-  { label: keyof typeof voiceSettings.de; hint: keyof typeof voiceSettings.de }
->;
+  activity: "ptt.activity",
+  ptt: "ptt.ptt",
+} as const satisfies Record<VoiceInputMode, keyof typeof voiceSettings.de>;
 
 export function PushToTalkSettings() {
   const t = useT(voiceSettings);
@@ -42,12 +33,11 @@ export function PushToTalkSettings() {
           label={t("ptt.modeLabel")}
           options={(Object.keys(MODES) as VoiceInputMode[]).map((mode) => ({
             value: mode,
-            label: t(MODES[mode].label),
+            label: t(MODES[mode]),
           }))}
           value={voiceInput}
           onChange={(mode) => patch({ voiceInput: mode })}
         />
-        <p className="media-hint">{t(MODES[voiceInput].hint)}</p>
         {!policy.voiceActivity ? (
           <p role="status" className="media-hint">
             {t("ptt.onlyHere")}

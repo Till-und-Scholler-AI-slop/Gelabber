@@ -83,7 +83,7 @@ export function SettingRow({
   );
 }
 
-/** A switch on the right of its explanation; the row's name labels it. */
+/** A switch on the right, with a hint before it; the row's name labels it. */
 export function SwitchLine({
   id,
   checked,
@@ -95,18 +95,20 @@ export function SwitchLine({
   checked: boolean;
   onChange: (value: boolean) => void;
   disabled?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="media-switch-line">
-      <p id={`${id}-hint`} className="media-hint">
-        {children}
-      </p>
+      {children ? (
+        <p id={`${id}-hint`} className="media-hint">
+          {children}
+        </p>
+      ) : null}
       <Switch
         id={id}
         checked={checked}
         disabled={disabled}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={children ? `${id}-hint` : undefined}
         onChange={(event) => onChange(event.target.checked)}
       />
     </div>

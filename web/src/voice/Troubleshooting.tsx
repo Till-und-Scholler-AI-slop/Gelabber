@@ -52,6 +52,7 @@ function VideoEncoding() {
   const t = useT(voiceSettings);
   const software = useMediaSettings((s) => s.videoEncoder === "software");
   const patch = useMediaSettings((s) => s.patch);
+  const pictureStats = useMediaSettings((s) => s.pictureStats);
   const sendable = sendableCodecs();
   const stored = useMediaSettings((s) => s.preferredCodec);
   const chosen: PreferredCodec = sendable.includes(stored) ? stored : "auto";
@@ -99,6 +100,13 @@ function VideoEncoding() {
             {t("trouble.codecNotAllowed", { codec: CODEC_NAMES[chosen] })}
           </p>
         ) : null}
+      </SettingRow>
+      <SettingRow label={t("trouble.pictureStats")} htmlFor="picture-stats">
+        <SwitchLine
+          id="picture-stats"
+          checked={pictureStats}
+          onChange={(on) => patch({ pictureStats: on })}
+        />
       </SettingRow>
     </>
   );

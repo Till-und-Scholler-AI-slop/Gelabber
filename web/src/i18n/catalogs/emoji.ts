@@ -23,7 +23,7 @@ export const emoji = defineCatalog(
     "picker.server": "Emojis dieses Servers",
     "picker.frequent": "Häufig verwendet",
     "picker.loading": "Emoji-Auswahl wird geladen…",
-    "picker.loadFailed": "Die Emoji-Auswahl konnte nicht geladen werden.",
+    "picker.loadFailed": "Emoji nicht geladen.",
   },
   {
     "picker.search": "Search emoji",
@@ -43,6 +43,6 @@ export const emoji = defineCatalog(
     "picker.server": "This server’s emoji",
     "picker.frequent": "Frequently used",
     "picker.loading": "Loading emoji picker…",
-    "picker.loadFailed": "Couldn’t load the emoji picker.",
+    "picker.loadFailed": "Emoji not loaded.",
   },
 );

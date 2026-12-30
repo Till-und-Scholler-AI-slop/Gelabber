@@ -14,9 +14,8 @@ export const chat = defineCatalog(
     "pane.readNotSaved": "Lesestatus nicht gespeichert.",
     // A conversation from this device, before the server answered (GEL-339).
     "pane.savedCopy":
-      "Gespeicherte Nachrichten. Schreiben kannst du, sobald sie aktualisiert sind.",
-    "pane.savedCopyOffline":
-      "Offline – gespeicherte Nachrichten. Schreiben kannst du, sobald du wieder verbunden bist.",
+      "Gespeicherte Nachrichten, sie werden gerade aktualisiert.",
+    "pane.savedCopyOffline": "Offline. Das sind gespeicherte Nachrichten.",
     "pane.unreadSince": "seit {when}",
     "pane.jump": "Springen",
     "pane.markRead": "Als gelesen markieren",
@@ -28,8 +27,8 @@ export const chat = defineCatalog(
       other: "{n} neue Nachrichten",
     },
     "list.label": "Nachrichten",
-    "list.failed": "Nachrichten konnten nicht geladen werden.",
-    "list.olderFailed": "Ältere Nachrichten konnten nicht geladen werden.",
+    "list.failed": "Nachrichten nicht geladen.",
+    "list.olderFailed": "Ältere Nachrichten nicht geladen.",
     "list.reload": "Erneut laden",
     "list.loadingOlder": "Ältere Nachrichten…",
     "list.newDividerLabel": "Neue Nachrichten",
@@ -83,7 +82,7 @@ export const chat = defineCatalog(
     "leave.open": "Link öffnen",
     "inviteCard.open": "Öffnen",
     "inviteCard.invalid": "Einladung ungültig",
-    "inviteCard.loadFailed": "Die Einladung konnte nicht geladen werden.",
+    "inviteCard.loadFailed": "Einladung nicht geladen.",
     "row.editHint": "Enter speichert, Esc bricht ab",
     "row.editFailed": "Änderung nicht gespeichert.",
     "row.fileRemoved": "Wird beim Speichern entfernt",
@@ -253,8 +252,7 @@ export const chat = defineCatalog(
     "textCommand.noReactions": "Du kannst hier nicht reagieren.",
 
     // Sending.
-    "send.running":
-      "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden.",
+    "send.running": "Wird schon gesendet.",
     "send.wrongChannel": "Falscher Kanal für den Sendeversuch.",
     "send.presignFailed": "Dateifreigabe fehlgeschlagen.",
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
@@ -272,8 +270,7 @@ export const chat = defineCatalog(
       "Upload-Limit erreicht. Versuch es später noch mal.",
     "send.uploadRateLimitedWait":
       "Upload-Limit erreicht. Versuch es um {time} noch mal.",
-    "send.quotaExceededAt":
-      "Tageslimit für Uploads erreicht. Es wird um {time} zurückgesetzt.",
+    "send.quotaExceededAt": "Tageslimit für Uploads erreicht, neu ab {time}.",
     "send.rateLimitedWait": {
       one: "Zu viele Nachrichten. Versuch es in {count} Sekunde noch mal.",
       other: "Zu viele Nachrichten. Versuch es in {count} Sekunden noch mal.",
@@ -374,7 +371,7 @@ export const chat = defineCatalog(
     "attachment.uploading": "Wird hochgeladen…",
     "attachment.waiting": "Wartet",
     "attachment.enlargeLabel": "{name} vergrößern",
-    "attachment.imageFailed": "Bild konnte nicht geladen werden.",
+    "attachment.imageFailed": "Bild nicht geladen.",
     "attachment.reload": "Erneut laden",
     "attachment.previewFailed": "Vorschau nicht verfügbar.",
     "attachment.previewLoading": "Vorschau wird geladen…",
@@ -411,15 +408,14 @@ export const chat = defineCatalog(
     "image.share": "Teilen…",
     "image.shareLoading": "Bild wird geladen…",
     "image.shareAgain": "Zum Teilen noch einmal tippen",
-    "image.shareFailed": "Das Bild konnte nicht geteilt werden.",
+    "image.shareFailed": "Bild nicht geteilt.",
     "altText.badge": "ALT",
     "altText.show": "Alt-Text anzeigen",
     "altText.add": "Alt-Text hinzufügen",
     "altText.edit": "Alt-Text bearbeiten",
     "altText.title": "Bild beschreiben",
     "altText.label": "Alt-Text für {name}",
-    "altText.hint":
-      "Für alle, die das Bild nicht sehen können, etwa mit Screenreader.",
+    "altText.hint": "Für Menschen mit Screenreader.",
     "altText.count": "{count} / {max}",
     "altText.tooLong": "Höchstens {max} Zeichen.",
     "altText.saving": "Wird gespeichert …",
@@ -464,7 +460,7 @@ export const chat = defineCatalog(
     "poll.endFailed": "Die Umfrage wurde nicht beendet.",
     "poll.voteFailed": "Deine Stimme wurde nicht gespeichert.",
     "poll.votersTitle": "Stimmen für „{answer}“",
-    "poll.votersFailed": "Die Stimmen konnten nicht geladen werden.",
+    "poll.votersFailed": "Stimmen nicht geladen.",
     "poll.votersBlocked": {
       one: "Blockierte Person",
       other: "{count} blockierte Personen",
@@ -623,13 +619,12 @@ export const chat = defineCatalog(
     "gif.unstar": "Aus Favoriten entfernen",
     "gif.loading": "GIFs werden geladen …",
     "gif.rateLimited":
-      "Zu viele GIF-Anfragen. Bitte in {seconds} s noch einmal versuchen.",
-    "gif.quota":
-      "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte in {wait} noch einmal versuchen.",
+      "Zu viele GIF-Anfragen. Versuche es in {seconds} s noch einmal.",
+    "gif.quota": "Keine GIFs mehr übrig. Versuche es in {wait} noch einmal.",
     "gif.waitSeconds": "{seconds} s",
     "gif.waitMinutes": "{minutes} Min.",
-    "gif.failed": "GIFs konnten nicht geladen werden.",
-    "gif.moreFailed": "Weitere GIFs konnten nicht geladen werden.",
+    "gif.failed": "GIFs nicht geladen.",
+    "gif.moreFailed": "Weitere GIFs nicht geladen.",
     "gif.none": "Keine GIFs gefunden.",
     "gif.found": {
       one: "{count} GIF zu „{query}“",
@@ -682,8 +677,7 @@ export const chat = defineCatalog(
 
     // Pinned messages (GEL-116).
     "pins.questionTitle": "Nachricht anpinnen?",
-    "pins.question":
-      "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“.",
+    "pins.question": "Alle finden sie dann unter „Angepinnt“.",
     "pins.pin": "Anpinnen",
     "pins.unpin": "Abpinnen",
     "pins.failed": "Angepinnte Nachrichten nicht geladen.",
@@ -711,7 +705,7 @@ export const chat = defineCatalog(
     "context.failed": "Nachricht nicht geladen.",
     "context.foundLabel": "Gefundene Nachricht von {name}",
     "context.loadingNewer": "Neuere Nachrichten…",
-    "context.newerFailed": "Neuere Nachrichten konnten nicht geladen werden.",
+    "context.newerFailed": "Neuere Nachrichten nicht geladen.",
 
     // Message toasts and notifications.
     "toast.newCount": "{where} · {count} neu",
@@ -734,19 +728,16 @@ export const chat = defineCatalog(
     "notify.newCount": "{count} neue Nachrichten",
     "notify.file": "Datei",
     "permission.granted": "Browser-Benachrichtigungen sind erlaubt.",
-    "permission.default":
-      "Der Browser benötigt noch deine Erlaubnis für Benachrichtigungen.",
-    "permission.insecure":
-      "Benachrichtigungen gibt es nur, wenn Gelabber über HTTPS geöffnet ist.",
+    "permission.default": "Der Browser braucht noch deine Erlaubnis.",
+    "permission.insecure": "Benachrichtigungen brauchen HTTPS.",
     "permission.blocked": "Vom Browser blockiert.",
     "permission.denied":
-      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
+      "Erlaube Benachrichtigungen in den Website-Einstellungen.",
     "permission.deniedPhone":
-      "Erlaube Benachrichtigungen in den Website-Einstellungen des Browsers, für die installierte App in ihren App-Einstellungen. Danach geht der Schalter wieder.",
+      "Erlaube Benachrichtigungen in den Website- oder App-Einstellungen.",
     "permission.iosBrowser":
-      "Auf iPhone und iPad gibt es Benachrichtigungen nur in der installierten App. Füge Gelabber über „Teilen“ zum Home-Bildschirm hinzu und öffne es von dort.",
-    "permission.unsupported":
-      "Dieser Browser unterstützt hier keine Desktop-Benachrichtigungen.",
+      "Nur in der installierten App: „Teilen“, dann „Zum Home-Bildschirm“.",
+    "permission.unsupported": "Dieser Browser zeigt keine Benachrichtigungen.",
   },
   {
     "pane.searchPlaceholder": "Search",
@@ -754,9 +745,8 @@ export const chat = defineCatalog(
     "pane.searchLabelServer": "Search this server",
     "pane.searchLabelDms": "Search all direct messages",
     "pane.readNotSaved": "Read status not saved.",
-    "pane.savedCopy": "Saved messages. You can write once they are up to date.",
-    "pane.savedCopyOffline":
-      "Offline – showing saved messages. You can write once you are connected again.",
+    "pane.savedCopy": "Saved messages, they are being updated.",
+    "pane.savedCopyOffline": "Offline. These are saved messages.",
     "pane.unreadSince": "since {when}",
     "pane.jump": "Jump",
     "pane.markRead": "Mark as read",
@@ -767,8 +757,8 @@ export const chat = defineCatalog(
       other: "{n} new messages",
     },
     "list.label": "Messages",
-    "list.failed": "Couldn’t load messages.",
-    "list.olderFailed": "Couldn’t load older messages.",
+    "list.failed": "Messages not loaded.",
+    "list.olderFailed": "Earlier messages not loaded.",
     "list.reload": "Reload",
     "list.loadingOlder": "Older messages…",
     "list.newDividerLabel": "New messages",
@@ -820,7 +810,7 @@ export const chat = defineCatalog(
     "leave.open": "Open link",
     "inviteCard.open": "Open",
     "inviteCard.invalid": "Invalid invite",
-    "inviteCard.loadFailed": "Couldn’t load the invite.",
+    "inviteCard.loadFailed": "Invite not loaded.",
     "row.editHint": "Enter saves, Esc cancels",
     "row.editFailed": "Change not saved.",
     "row.fileRemoved": "Removed when you save",
@@ -962,7 +952,7 @@ export const chat = defineCatalog(
     "textCommand.noMessage": "There is no message to react to yet.",
     "textCommand.noReactions": "You can't react here.",
 
-    "send.running": "This send is already running or no longer exists.",
+    "send.running": "Already being sent.",
     "send.wrongChannel": "Wrong channel for this send.",
     "send.presignFailed": "Preparing the upload failed.",
     "send.uploadFailed": "File upload failed.",
@@ -978,7 +968,7 @@ export const chat = defineCatalog(
     "send.rateLimited": "Too many messages. Wait a moment.",
     "send.uploadRateLimited": "Upload limit reached. Try again later.",
     "send.uploadRateLimitedWait": "Upload limit reached. Try again at {time}.",
-    "send.quotaExceededAt": "Daily upload limit reached. It resets at {time}.",
+    "send.quotaExceededAt": "Daily upload limit reached, resets at {time}.",
     "send.rateLimitedWait": {
       one: "Too many messages. Try again in {count} second.",
       other: "Too many messages. Try again in {count} seconds.",
@@ -1069,7 +1059,7 @@ export const chat = defineCatalog(
     "attachment.uploading": "Uploading…",
     "attachment.waiting": "Waiting",
     "attachment.enlargeLabel": "Enlarge {name}",
-    "attachment.imageFailed": "Couldn’t load the image.",
+    "attachment.imageFailed": "Image not loaded.",
     "attachment.reload": "Reload",
     "attachment.previewFailed": "Preview not available.",
     "attachment.previewLoading": "Loading preview…",
@@ -1104,15 +1094,14 @@ export const chat = defineCatalog(
     "image.share": "Share…",
     "image.shareLoading": "Loading the image…",
     "image.shareAgain": "Tap again to share",
-    "image.shareFailed": "Could not share the image.",
+    "image.shareFailed": "Image not shared.",
     "altText.badge": "ALT",
     "altText.show": "Show alt text",
     "altText.add": "Add alt text",
     "altText.edit": "Edit alt text",
     "altText.title": "Describe this picture",
     "altText.label": "Alt text for {name}",
-    "altText.hint":
-      "For everyone who can’t see the picture, for example with a screen reader.",
+    "altText.hint": "For people who use a screen reader.",
     "altText.count": "{count} / {max}",
     "altText.tooLong": "At most {max} characters.",
     "altText.saving": "Saving …",
@@ -1156,7 +1145,7 @@ export const chat = defineCatalog(
     "poll.endFailed": "The poll was not ended.",
     "poll.voteFailed": "Your vote was not saved.",
     "poll.votersTitle": "Votes for “{answer}”",
-    "poll.votersFailed": "Couldn’t load the votes.",
+    "poll.votersFailed": "Votes not loaded.",
     "poll.votersBlocked": {
       one: "Blocked person",
       other: "{count} blocked people",
@@ -1302,12 +1291,11 @@ export const chat = defineCatalog(
     "gif.unstar": "Remove from favourites",
     "gif.loading": "Loading GIFs…",
     "gif.rateLimited": "Too many GIF requests. Try again in {seconds} s.",
-    "gif.quota":
-      "This server has used up its GIF quota for now. Try again in {wait}.",
+    "gif.quota": "No GIFs left. Try again in {wait}.",
     "gif.waitSeconds": "{seconds} s",
     "gif.waitMinutes": "{minutes} min",
-    "gif.failed": "Couldn’t load GIFs.",
-    "gif.moreFailed": "Couldn’t load more GIFs.",
+    "gif.failed": "GIFs not loaded.",
+    "gif.moreFailed": "More GIFs not loaded.",
     "gif.none": "No GIFs found.",
     "gif.found": {
       one: "{count} GIF for “{query}”",
@@ -1359,8 +1347,7 @@ export const chat = defineCatalog(
 
     // Pinned messages (GEL-116).
     "pins.questionTitle": "Pin message?",
-    "pins.question":
-      "Everyone in this conversation then finds it under “Pinned messages”.",
+    "pins.question": "Everyone then finds it under “Pinned”.",
     "pins.pin": "Pin",
     "pins.unpin": "Unpin",
     "pins.failed": "Pinned messages not loaded.",
@@ -1388,7 +1375,7 @@ export const chat = defineCatalog(
     "context.failed": "Message not loaded.",
     "context.foundLabel": "Found message from {name}",
     "context.loadingNewer": "Newer messages…",
-    "context.newerFailed": "Couldn’t load newer messages.",
+    "context.newerFailed": "Newer messages not loaded.",
 
     "toast.newCount": "{where} · {count} new",
     "toast.mentionedYou": "mentioned you",
@@ -1410,18 +1397,14 @@ export const chat = defineCatalog(
     "notify.newCount": "{count} new messages",
     "notify.file": "File",
     "permission.granted": "Browser notifications are allowed.",
-    "permission.default":
-      "Your browser still needs your permission for notifications.",
-    "permission.insecure":
-      "Notifications only work when Gelabber is opened over HTTPS.",
+    "permission.default": "The browser still needs your permission.",
+    "permission.insecure": "Notifications need HTTPS.",
     "permission.blocked": "Blocked by the browser.",
-    "permission.denied":
-      "Click the icon to the left of the address bar and allow notifications. The switch works again after that.",
+    "permission.denied": "Allow notifications in the site settings.",
     "permission.deniedPhone":
-      "Allow notifications in the browser’s site settings, or for the installed app in its app settings. The switch works again after that.",
+      "Allow notifications in the site or app settings.",
     "permission.iosBrowser":
-      "On iPhone and iPad, notifications only work in the installed app. Add Gelabber to your Home Screen via “Share” and open it from there.",
-    "permission.unsupported":
-      "This browser doesn’t support desktop notifications here.",
+      "Only in the installed app: “Share”, then “Add to Home Screen”.",
+    "permission.unsupported": "This browser doesn’t show notifications.",
   },
 );

@@ -1,7 +1,7 @@
-// The figures the connection views draw from the diagnostics samples: the
-// ping of the last samples, and the flows grouped the way people think of
-// them (everyone's voice in one row, a camera's layers in one row). Shared
-// by the call bar's connection popover and the diagnostics tab.
+// What the connection views draw from the diagnostics samples: the verdict,
+// and the flows grouped the way people think of them (everyone's voice in
+// one row, a camera's layers in one row). Shared by the call bar's
+// connection popover and the diagnostics.
 
 import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
@@ -10,25 +10,13 @@ import {
   SOURCE_LABEL,
   callQuality,
   sumKnown,
+  useVoiceDiagnostics,
   worst,
+  type CallQuality,
   type ConnectionRole,
   type ConnectionSnapshot,
-  type DiagnosticSample,
   type FlowStats,
 } from "./diagnostics.ts";
-
-/** The ping of the last `count` samples, oldest first, padded with null at
- * the start until that many were taken; null also where a sample measured
- * none. */
-export function pingHistory(
-  samples: readonly DiagnosticSample[],
-  count: number,
-): (number | null)[] {
-  const recent = samples
-    .slice(-count)
-    .map((sample) => callQuality(sample.voice)?.rttMs ?? null);
-  return [...Array<null>(count - recent.length).fill(null), ...recent];
-}
 
 export type QualityTone = "good" | "weak" | "bad";
 
@@ -37,15 +25,38 @@ function tone(value: number, limits: readonly number[]): QualityTone {
   return value >= bad! ? "bad" : value >= weak! ? "weak" : "good";
 }
 
-/** The call bar's colours for a ping: weak and bad where the quality drops
+/** The colour of an audio loss, 0–1: weak and bad where the quality drops
  * to two bars and one bar. */
-export function pingTone(ms: number): QualityTone {
-  return tone(ms, CALL_QUALITY_LIMITS.rttMs);
-}
-
-/** The same for audio loss, 0–1. */
 export function lossTone(ratio: number): QualityTone {
   return tone(ratio, CALL_QUALITY_LIMITS.loss);
+}
+
+/** How the call's connection does, in one of a few plain sentences. */
+export type ConnectionVerdict = "measuring" | "good" | "loss" | "delay";
+
+export const VERDICT_TEXT = {
+  measuring: "flows.waiting",
+  good: "verdict.good",
+  loss: "verdict.loss",
+  delay: "verdict.delay",
+} as const;
+
+/** From two bars down something is worth saying: sound that goes missing
+ * before sound that comes late. */
+export function connectionVerdict(
+  quality: CallQuality | null,
+): ConnectionVerdict {
+  if (!quality) return "measuring";
+  if (quality.level > 2) return "good";
+  return quality.loss !== null && lossTone(quality.loss) !== "good"
+    ? "loss"
+    : "delay";
+}
+
+export function useConnectionVerdict(): ConnectionVerdict {
+  const sample = useVoiceDiagnostics((state) => state.latest?.voice ?? null);
+  const measuring = useVoiceDiagnostics((state) => state.polling.voice);
+  return connectionVerdict(measuring ? callQuality(sample) : null);
 }
 
 export type FlowGroup = {

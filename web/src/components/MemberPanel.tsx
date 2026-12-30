@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -101,9 +102,12 @@ export function MemberPanelToggle({ count }: { count?: number }) {
 export function MemberPanel({
   server,
   channel,
+  action,
 }: {
   server: ServerDetail;
   channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">;
+  /** Beside the count, such as the way to get people into the call. */
+  action?: ReactNode;
 }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
@@ -205,7 +209,10 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            {server.saved ? null : <p>{members.length}</p>}
+            <span>
+              {server.saved ? null : <p>{members.length}</p>}
+              {action}
+            </span>
           </header>
           {limited ? (
             <p className="member-panel-access">

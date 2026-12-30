@@ -10,7 +10,6 @@ import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { CALL_SOUND_GROUPS, soundsOf } from "./callSoundGroups.ts";
 import { previewCallSound } from "./callSounds.ts";
-import { canChooseSpeaker } from "./capabilities.ts";
 import { useMediaSettings } from "./settings.ts";
 import { SettingRow, Slider, SwitchLine } from "./settingsLayout.tsx";
 
@@ -25,9 +24,7 @@ export function CallSoundSettings() {
         id="call-sounds"
         checked={settings.callSounds}
         onChange={(callSounds) => settings.patch({ callSounds })}
-      >
-        {t("output.callSoundsHint")}
-      </SwitchLine>
+      />
       <div className="media-field">
         <label htmlFor="call-sound-volume">{t("output.callSoundVolume")}</label>
         <Slider
@@ -41,11 +38,6 @@ export function CallSoundSettings() {
           })}
           disabled={!settings.callSounds}
           onChange={(callSoundVolume) => settings.patch({ callSoundVolume })}
-          hint={
-            canChooseSpeaker()
-              ? t("output.callSoundVolumeSpeakerHint")
-              : t("output.callSoundVolumeHint")
-          }
         />
       </div>
       {CALL_SOUND_GROUPS.map((group) => (

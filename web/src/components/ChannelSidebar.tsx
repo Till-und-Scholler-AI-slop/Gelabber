@@ -1467,21 +1467,8 @@ export function ParticipantRowView({
       <span className="sidebar-participant-name">
         {shown({ id: member.user_id, name: member.name }).name}
       </span>
-      {/* The avatar ring alone is colour: the bars say it in shape, and
-          in words for screen readers. A speaker icon would read as "in
-          the channel", as in the member list. */}
       {speaking ? (
-        <span
-          className="sidebar-participant-speaking"
-          title={t("participant.speaking")}
-        >
-          <span className="speaking-bars" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          <span className="sr-only">{t("participant.speaking")}</span>
-        </span>
+        <span className="sr-only">{t("participant.speaking")}</span>
       ) : null}
       {live ? (
         <span

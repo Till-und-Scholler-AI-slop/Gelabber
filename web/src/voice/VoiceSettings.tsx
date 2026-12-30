@@ -52,14 +52,13 @@ import {
 
 import {
   AUDIO_PROCESSING,
-  AUDIO_QUALITY,
-  audioBitrate,
   type AudioProcessingMode,
   asCameraBackground,
   CAMERA_BACKGROUNDS,
   type DeviceOption,
   DUCKING_STRENGTHS,
   type DuckingStrength,
+  type ScreenMode,
   type StreamProfileId,
   STREAM_PROFILES,
   VIDEO_SEND_BUDGET,
@@ -97,7 +96,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
   const showVideo = section === "all" || section === "video";
   const settings = useMediaSettings();
   const processing = useAudioProcessing();
-  const audioLimit = audioBitrate(settings);
   const videoLimit = videoSendBudget(settings);
   const [microphoneTest, setMicrophoneTest] = useState(false);
   const { devices, loaded, reveal } = useMediaDevices();
@@ -168,7 +166,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               suffix={percent(Math.round(settings.inputGain * 100))}
               scale={[percent(0), percent(100), percent(200)]}
               onChange={(value) => settings.patch({ inputGain: value / 100 })}
-              hint={t("input.gainHint")}
             />
           </SettingRow>
           <PushToTalkSettings />
@@ -176,25 +173,28 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
           <SettingRow label={t("input.filter")}>
             <div className="media-cards">
               {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
-                (mode) => (
-                  <ChoiceRow
-                    key={mode}
-                    name="audio-processing"
-                    label={t(AUDIO_PROCESSING[mode].label)}
-                    description={t(AUDIO_PROCESSING[mode].hint)}
-                    checked={settings.processingMode === mode}
-                    onChange={() => settings.patch({ processingMode: mode })}
-                    // Standard or Strong clicked again after it fell back:
-                    // try again.
-                    onClick={() => {
-                      if (
-                        isLocalFilter(mode) &&
-                        settings.processingMode === mode
-                      )
-                        retryNoiseFilter();
-                    }}
-                  />
-                ),
+                (mode) => {
+                  const { label, hint } = AUDIO_PROCESSING[mode];
+                  return (
+                    <ChoiceRow
+                      key={mode}
+                      name="audio-processing"
+                      label={t(label)}
+                      description={hint ? t(hint) : undefined}
+                      checked={settings.processingMode === mode}
+                      onChange={() => settings.patch({ processingMode: mode })}
+                      // Standard or Strong clicked again after it fell back:
+                      // try again.
+                      onClick={() => {
+                        if (
+                          isLocalFilter(mode) &&
+                          settings.processingMode === mode
+                        )
+                          retryNoiseFilter();
+                      }}
+                    />
+                  );
+                },
               )}
             </div>
             {mismatch ? (
@@ -203,11 +203,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
                 chosen={settings.processingMode}
                 mismatch={mismatch}
               />
-            ) : (
-              <p role="status" className="media-hint">
-                {processing.message}
-              </p>
-            )}
+            ) : null}
           </SettingRow>
         </SettingsGroup>
       )}
@@ -240,7 +236,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               onChange={(value) =>
                 settings.patch({ outputVolume: playbackSliderVolume(value) })
               }
-              hint={t("output.callsHint")}
             />
           </SettingRow>
           <SettingRow
@@ -260,7 +255,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
                   sourceAudioVolume: playbackSliderVolume(value),
                 })
               }
-              hint={t("output.liveSoundHint")}
             />
             <Toggle
               id="source-audio-muted"
@@ -271,24 +265,21 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               }
             />
           </SettingRow>
-          <SettingRow label={t("output.ducking")} htmlFor="live-ducking">
-            <SwitchLine
-              id="live-ducking"
-              checked={settings.liveDucking}
-              onChange={(liveDucking) => settings.patch({ liveDucking })}
-            >
-              {t("output.duckingHint")}
-            </SwitchLine>
-            <Strip<DuckingStrength>
-              label={t("output.duckingStrength")}
-              options={DUCKING_STRENGTHS.map((value) => ({
-                value,
-                label: t(`output.ducking.${value}`),
-                disabled: !settings.liveDucking,
-              }))}
-              value={settings.liveDuckingStrength}
-              onChange={(liveDuckingStrength) =>
-                settings.patch({ liveDuckingStrength })
+          <SettingRow label={t("output.ducking")}>
+            <Strip<DuckingStrength | "off">
+              label={t("output.ducking")}
+              options={(["off", ...DUCKING_STRENGTHS] as const).map(
+                (value) => ({ value, label: t(`output.ducking.${value}`) }),
+              )}
+              value={
+                settings.liveDucking ? settings.liveDuckingStrength : "off"
+              }
+              onChange={(value) =>
+                settings.patch(
+                  value === "off"
+                    ? { liveDucking: false }
+                    : { liveDucking: true, liveDuckingStrength: value },
+                )
               }
             />
             <Toggle
@@ -344,9 +335,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
                 onChange={(noiseSuppression) =>
                   settings.patch({ noiseSuppression })
                 }
-              >
-                {t("advanced.noiseHint")}
-              </SwitchLine>
+              />
             </SettingRow>
           )}
           {settings.processingMode !== "original" && (
@@ -414,14 +403,11 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
                   label: t(`camera.background.${id}`),
                 }))}
               />
-              {settings.cameraBackground === "off" ? null : (
-                <p
-                  className="media-hint"
-                  role={backgroundProblem ? "status" : undefined}
-                >
-                  {backgroundProblem ?? t("camera.backgroundHint")}
+              {backgroundProblem ? (
+                <p className="media-hint" role="status">
+                  {backgroundProblem}
                 </p>
-              )}
+              ) : null}
             </SettingRow>
           ) : null}
           {showsPreview ? (
@@ -445,9 +431,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               id="camera-preview"
               checked={settings.cameraPreview}
               onChange={(cameraPreview) => settings.patch({ cameraPreview })}
-            >
-              {t("camera.askFirstHint")}
-            </SwitchLine>
+            />
           </SettingRow>
           <SettingRow label={t("quality.label")}>
             <StreamProfileFields
@@ -474,21 +458,18 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               apply={settings.screenProfileApply}
               onChange={(screenProfile) => settings.patch({ screenProfile })}
             />
-            <p className="media-hint">{t("live.qualityHint")}</p>
           </SettingRow>
           {/* The same switch sits in the Live menu of the call controls. */}
-          <SettingRow label={t("live.keepSharp")} htmlFor="screen-keep-sharp">
-            <SwitchLine
-              id="screen-keep-sharp"
-              checked={settings.screenMode === "sharp"}
-              onChange={(on) =>
-                settings.patch({ screenMode: on ? "sharp" : "smooth" })
-              }
-            >
-              {settings.screenMode === "sharp"
-                ? t("live.keepSharpOn")
-                : t("live.keepSharpOff")}
-            </SwitchLine>
+          <SettingRow label={t("live.weak")}>
+            <Strip<ScreenMode>
+              label={t("live.weak")}
+              options={[
+                { value: "sharp", label: t("live.keepSharp") },
+                { value: "smooth", label: t("live.keepSmooth") },
+              ]}
+              value={settings.screenMode}
+              onChange={(screenMode) => settings.patch({ screenMode })}
+            />
           </SettingRow>
           <SettingRow label={t("live.autoWatch")} htmlFor="auto-watch-lives">
             <SwitchLine
@@ -497,6 +478,15 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               onChange={(autoWatchLives) => settings.patch({ autoWatchLives })}
             >
               {t("live.autoWatchHint")}
+            </SwitchLine>
+          </SettingRow>
+          <SettingRow label={t("live.preview")} htmlFor="live-preview">
+            <SwitchLine
+              id="live-preview"
+              checked={settings.livePreview}
+              onChange={(livePreview) => settings.patch({ livePreview })}
+            >
+              {t("live.previewHint")}
             </SwitchLine>
           </SettingRow>
           {/* Only where a Live can carry sound; the same switch sits in
@@ -541,46 +531,30 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
                 settings.patch({ economyMode, quality: "normal" })
               }
             >
-              {settings.economyMode
-                ? t("upload.economyOn", {
-                    voice: audioLimit! / 1000,
-                    video: formatVideoBitrate(videoLimit!),
-                  })
-                : t("upload.economyOff", {
-                    voice: AUDIO_QUALITY.normal.bitrate / 1000,
-                    video: formatVideoBitrate(VIDEO_SEND_BUDGET),
-                  })}
+              {t("upload.economyHint")}
             </SwitchLine>
           </SettingRow>
           <SettingRow label={t("upload.videoLimit")}>
-            <div className="stream-upload-mode">
-              <label>
-                <input
-                  type="radio"
-                  className="ui-check"
-                  name="video-upload-mode"
-                  checked={settings.videoUploadLimit === 0}
-                  onChange={() => settings.patch({ videoUploadLimit: 0 })}
-                />{" "}
-                {settings.economyMode
-                  ? t("upload.economyLimit", {
-                      limit: formatVideoBitrate(VIDEO_SEND_BUDGET),
-                    })
-                  : t("upload.noLimit")}
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  className="ui-check"
-                  name="video-upload-mode"
-                  checked={settings.videoUploadLimit > 0}
-                  onChange={() =>
-                    settings.patch({ videoUploadLimit: 10_000_000 })
-                  }
-                />{" "}
-                {t("upload.customLimit")}
-              </label>
-            </div>
+            <Strip<"none" | "own">
+              label={t("upload.videoLimit")}
+              options={[
+                {
+                  value: "none",
+                  label: settings.economyMode
+                    ? t("upload.economyLimit", {
+                        limit: formatVideoBitrate(VIDEO_SEND_BUDGET),
+                      })
+                    : t("upload.noLimit"),
+                },
+                { value: "own", label: t("upload.customLimit") },
+              ]}
+              value={settings.videoUploadLimit > 0 ? "own" : "none"}
+              onChange={(limit) =>
+                settings.patch({
+                  videoUploadLimit: limit === "own" ? 10_000_000 : 0,
+                })
+              }
+            />
             {settings.videoUploadLimit > 0 && (
               <UploadLimitField
                 limit={settings.videoUploadLimit}
@@ -589,12 +563,8 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
                 }
               />
             )}
-            <p className="media-hint">{t("upload.limitHint")}</p>
           </SettingRow>
         </SettingsGroup>
-      )}
-      {showVideo && (
-        <p className="stream-quality-budget">{t("form.applyNote")}</p>
       )}
       <Troubleshooting video={showVideo} />
       {microphoneTest && (
@@ -686,7 +656,6 @@ function AudioDisclosure({
   title: string;
   children: ReactNode;
 }) {
-  const t = useT(voiceSettings);
   // The summary takes the focus by itself, also with Tab.
   const heading = {
     ...useSettingsSection<HTMLElement>("voice-processing", unfoldDetails),
@@ -694,10 +663,7 @@ function AudioDisclosure({
   };
   return (
     <details className="media-disclosure">
-      <summary {...heading}>
-        {title}
-        <small>{t("advanced.subtitle")}</small>
-      </summary>
+      <summary {...heading}>{title}</summary>
       <div className="media-disclosure-body">{children}</div>
     </details>
   );

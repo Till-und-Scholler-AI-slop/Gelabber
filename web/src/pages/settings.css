@@ -891,34 +891,9 @@
 .settings-area .media-settings-form {
   max-width: var(--settings-measure);
 }
-.settings-area .media-settings-form fieldset {
-  min-width: 0;
-  padding: 18px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-md);
-  background: var(--lr-panel);
-}
-.settings-area .media-settings-form legend {
-  padding-inline: 6px;
-}
 .settings-area .media-settings-form select {
   min-width: 0;
   width: 100%;
-}
-.settings-area .media-settings-form button {
-  min-height: 36px;
-}
-/* Not the primary button: the microphone test opens inside the form, and
-   accent text on its accent "Test starten" hid the label (GEL-18). */
-.settings-area .media-settings-form button:not(.ui-button--primary) {
-  color: var(--lr-accent-text);
-}
-.settings-area .media-settings-form label:has(input[type="checkbox"]) {
-  min-height: 44px;
-  align-items: center;
-}
-.settings-area .media-settings-form label:has(input[type="radio"]) {
-  min-height: 36px;
 }
 .settings-area .pwa-install {
   max-width: 640px;
@@ -935,9 +910,6 @@
   }
   .server-settings-nav {
     padding-inline: 16px;
-  }
-  .settings-area .media-settings-form fieldset {
-    padding: 14px;
   }
   .settings-mode-options,
   .settings-language-options,

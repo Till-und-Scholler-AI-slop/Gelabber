@@ -71,6 +71,7 @@ import { JoinBar } from "./JoinBar.tsx";
 import { OnlinePeople } from "./OnlinePeople.tsx";
 import { Participant, type PersonOnStage } from "./Participant.tsx";
 import { RingDialog } from "./RingDialog.tsx";
+import { useRinging } from "./ringing.ts";
 import { RoomView } from "./RoomView.tsx";
 import { takeSeat } from "./roomSeat.ts";
 import { StageViewMenu } from "./StageViewMenu.tsx";
@@ -177,7 +178,9 @@ export function VoiceRoom({
   } | null>(null);
   const [inviting, setInviting] = useState(false);
   const [settingStatus, setSettingStatus] = useState(false);
-  const [ringing, setRinging] = useState(false);
+  const ringing = useRinging((state) => state.channelId === channelId);
+  const setRinging = (on: boolean) =>
+    useRinging.setState({ channelId: on ? channelId : null });
   const choices = useStageChoices((state) => choicesFor(state, roomKey));
   const { pinned, even } = choices;
   const members = new Map(

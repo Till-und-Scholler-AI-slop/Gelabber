@@ -5,6 +5,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 
 import { Button } from "../components/ui/Button.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
@@ -19,7 +20,7 @@ import {
   GATE_THRESHOLD_MIN,
   useMediaSettings,
 } from "./settings.ts";
-import { SettingRow, Slider, SwitchLine } from "./settingsLayout.tsx";
+import { SettingRow, Slider } from "./settingsLayout.tsx";
 import { useVoice } from "./voiceStore.ts";
 
 /** A report older than this belongs to a gate that stopped. */
@@ -112,26 +113,22 @@ export function InputSensitivity() {
   const db = (value: number) =>
     t("gate.db", { db: formatNumber(Math.round(value)) });
 
-  if (off)
-    return (
-      <SettingRow label={t("gate.title")}>
-        <p className="media-hint media-row-text">
-          {voiceInput === "ptt" ? t("gate.pttOff") : t("gate.originalOff")}
-        </p>
-      </SettingRow>
-    );
+  // With push-to-talk the key decides, and "Aus" leaves the sound alone.
+  if (off) return null;
 
   const live = report && report.mode !== "off" ? report : null;
   const shownThreshold = gateAuto ? (live?.thresholdDb ?? null) : threshold;
   return (
-    <SettingRow label={t("gate.title")} htmlFor="gate-auto">
-      <SwitchLine
-        id="gate-auto"
-        checked={gateAuto}
-        onChange={(value) => patch({ gateAuto: value })}
-      >
-        {t("gate.autoHint")}
-      </SwitchLine>
+    <SettingRow label={t("gate.title")}>
+      <Strip<"auto" | "own">
+        label={t("gate.title")}
+        options={[
+          { value: "auto", label: t("gate.auto") },
+          { value: "own", label: t("gate.own") },
+        ]}
+        value={gateAuto ? "auto" : "own"}
+        onChange={(value) => patch({ gateAuto: value === "auto" })}
+      />
       <div className="media-gate">
         <div
           className="media-gate-meter"
@@ -143,7 +140,7 @@ export function InputSensitivity() {
           aria-valuetext={
             live
               ? `${db(live.levelDb)}, ${t(live.open ? "gate.open" : "gate.closed")}`
-              : t("gate.idle")
+              : undefined
           }
           data-open={live?.open ? "true" : "false"}
           style={
@@ -170,7 +167,7 @@ export function InputSensitivity() {
               }`
             : failed
               ? t("gate.checkFailed")
-              : t("gate.idle")}
+              : null}
         </p>
       </div>
       {!gateAuto && (

@@ -37,16 +37,13 @@ export const members = defineCatalog(
     // The badges of a profile card (GEL-106): name, what it means on a
     // card, and in the settings how one gets it.
     "badge.title": "Abzeichen",
-    "badge.hint":
-      "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf.",
+    "badge.hint": "Sie stehen im Profil unter dem Namen.",
     "badge.operator": "Betreiber",
     "badge.operator.meaning": "Betreibt Gelabber für euch.",
-    "badge.operator.how":
-      "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+    "badge.operator.how": "Für Betreiber dieser Instanz.",
     "badge.owner": "Server-Inhaber",
     "badge.owner.meaning": "Inhaber dieses Servers.",
-    "badge.owner.how":
-      "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden.",
+    "badge.owner.how": "Für den Inhaber eines Servers.",
     "badge.age": { one: "{count} Jahr dabei", other: "{count} Jahre dabei" },
     "badge.age.meaning": {
       one: "Das Konto ist mindestens {count} Jahr alt.",
@@ -60,10 +57,6 @@ export const members = defineCatalog(
     "profile.title": "Profil von {name}",
     "profile.own": "Dein Profil",
     "profile.someone": "Mitglied",
-    "profile.server": "Server",
-    "profile.membership": "Mitgliedschaft",
-    "profile.owner": "Inhaber",
-    "profile.member": "Mitglied",
     "profile.since": "Dabei seit",
     "profile.roles": "Rollen",
     "profile.created": "Konto erstellt",
@@ -77,7 +70,6 @@ export const members = defineCatalog(
     "profile.message": "Nachricht",
     "profile.whole": "Ganzes Profil",
     "profile.more": "Mehr",
-    "profile.opening": "Unterhaltung wird geöffnet…",
     // For moderators: the server's search for what the member wrote (GEL-144).
     "profile.messages": "Nachrichten von {name}",
 
@@ -94,14 +86,13 @@ export const members = defineCatalog(
     "moderation.transfer": "Besitz übertragen",
     "moderation.menuLabel": "Aktionen für {name}",
     "moderation.kickTitle": "{name} vom Server entfernen?",
-    "moderation.kickMessage":
-      "Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich.",
+    "moderation.kickMessage": "Kann mit einer Einladung wieder beitreten.",
     "moderation.banTitle": "{name} sperren?",
     "moderation.banMessage":
-      "Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink.",
+      "Kann auch mit einer Einladung nicht wieder beitreten.",
     "moderation.timeoutTitle": "Auszeit für {name}",
     "moderation.timeoutMessage":
-      "Bis zum Ende kann {name} auf diesem Server nicht schreiben, reagieren oder Sprachkanälen beitreten.",
+      "{name} kann bis zum Ende nicht schreiben, reagieren oder sprechen.",
     "moderation.timeoutLength": "Dauer",
     "moderation.timeout60s": "60 Sekunden",
     "moderation.timeout5m": "5 Minuten",
@@ -149,16 +140,13 @@ export const members = defineCatalog(
     "card.avatar.title": "{name}’s profile picture",
 
     "badge.title": "Badges",
-    "badge.hint":
-      "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.",
+    "badge.hint": "They are under the name in the profile.",
     "badge.operator": "Operator",
     "badge.operator.meaning": "Runs Gelabber for you.",
-    "badge.operator.how":
-      "For operators of this instance who turn it on under “Operations”.",
+    "badge.operator.how": "For operators of this instance.",
     "badge.owner": "Server owner",
     "badge.owner.meaning": "Owner of this server.",
-    "badge.owner.how":
-      "For the owner of a server, in profiles opened from there.",
+    "badge.owner.how": "For the owner of a server.",
     "badge.age": {
       one: "{count}-year account",
       other: "{count}-year account",
@@ -175,10 +163,6 @@ export const members = defineCatalog(
     "profile.title": "{name}’s profile",
     "profile.own": "Your profile",
     "profile.someone": "Member",
-    "profile.server": "Server",
-    "profile.membership": "Membership",
-    "profile.owner": "Owner",
-    "profile.member": "Member",
     "profile.since": "Member since",
     "profile.roles": "Roles",
     "profile.created": "Account created",
@@ -192,7 +176,6 @@ export const members = defineCatalog(
     "profile.message": "Message",
     "profile.whole": "Full profile",
     "profile.more": "More",
-    "profile.opening": "Opening conversation…",
     "profile.messages": "Messages by {name}",
 
     "bot.label": "Bot",
@@ -207,12 +190,12 @@ export const members = defineCatalog(
     "moderation.transfer": "Transfer ownership",
     "moderation.menuLabel": "Actions for {name}",
     "moderation.kickTitle": "Remove {name} from the server?",
-    "moderation.kickMessage": "They can rejoin with a new invite link.",
+    "moderation.kickMessage": "Can join again with an invite.",
     "moderation.banTitle": "Ban {name}?",
-    "moderation.banMessage": "They can’t rejoin, not even with an invite link.",
+    "moderation.banMessage": "Can’t join again, not even with an invite.",
     "moderation.timeoutTitle": "Timeout for {name}",
     "moderation.timeoutMessage":
-      "Until it ends, {name} can’t write, react or join voice channels on this server.",
+      "Until it ends, {name} can’t write, react or speak.",
     "moderation.timeoutLength": "Length",
     "moderation.timeout60s": "60 seconds",
     "moderation.timeout5m": "5 minutes",

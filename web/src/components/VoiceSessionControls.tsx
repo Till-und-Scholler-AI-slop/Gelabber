@@ -40,10 +40,13 @@ import { CallScreenButton } from "../voice/CallScreen.tsx";
 import { useCallShortcuts } from "../voice/callShortcuts.ts";
 import { CallBubble } from "../voice/CallBubble.tsx";
 import { CallMenuBack, CallMenuItem } from "../voice/callMenu.tsx";
-import { directionTotal } from "../voice/connectionSummary.ts";
+import {
+  connectionVerdict,
+  directionTotal,
+  VERDICT_TEXT,
+} from "../voice/connectionSummary.ts";
 import {
   callQuality,
-  callQualitySummary,
   formatBps,
   useVoiceDiagnostics,
 } from "../voice/diagnostics.ts";
@@ -428,6 +431,7 @@ function ConnectionButton({
   state: string;
 }) {
   const t = useT(texts);
+  const td = useT(diagnostics);
   const sample = useVoiceDiagnostics((s) => s.latest?.voice ?? null);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -438,8 +442,8 @@ function ConnectionButton({
     connection !== "connected"
       ? state
       : quality
-        ? callQualitySummary(quality)
-        : t("quality.measuring");
+        ? td(VERDICT_TEXT[connectionVerdict(quality)])
+        : td("flows.waiting");
   const tip = useTooltip({ label, disabled: open });
   return (
     <>
@@ -521,11 +525,7 @@ function ConnectionPopover({
         <>
           <p className="voice-connection-sentence">
             <QualityBars level={quality?.level ?? 0} />
-            <span>
-              {quality
-                ? td("status.verdict", { label: quality.label })
-                : td("status.measuring")}
-            </span>
+            <span>{td(VERDICT_TEXT[connectionVerdict(quality)])}</span>
           </p>
           <CallMenuItem
             plain

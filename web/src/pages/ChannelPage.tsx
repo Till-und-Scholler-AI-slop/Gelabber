@@ -14,6 +14,7 @@ import { ConversationName } from "../components/ConversationName.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { InServer } from "../people/InServer.tsx";
+import { RingButton } from "../voice/RingButton.tsx";
 import { VoiceChatFrame } from "../components/VoiceChat.tsx";
 import { useVoiceChatLink } from "../components/useVoiceChatLink.ts";
 import { MainSkeleton, SkeletonRows } from "../components/ui/Skeleton.tsx";
@@ -97,7 +98,15 @@ export function ChannelPage() {
     <InServer server={server}>
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {page}
-        <MemberPanel server={server} channel={of} />
+        <MemberPanel
+          server={server}
+          channel={of}
+          action={
+            of.kind === "voice" ? (
+              <RingButton serverId={server.id} channelId={of.id} />
+            ) : null
+          }
+        />
       </div>
     </InServer>
   );

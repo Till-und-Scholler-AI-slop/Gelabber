@@ -60,7 +60,7 @@ export function VoiceStateIcons({
             className={modMuted ? "voice-state-icons-moderator" : undefined}
           />
         ) : inVoice ? (
-          <SpeakerIcon size={14} className="voice-state-icons-speaker" />
+          <SpeakerIcon size={14} />
         ) : null}
       </span>
       <span className={SLOT}>

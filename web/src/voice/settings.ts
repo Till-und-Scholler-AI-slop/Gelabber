@@ -55,7 +55,7 @@ export type AudioProcessingMode =
 export const AUDIO_PROCESSING = {
   enhanced: {
     label: "mode.enhanced",
-    hint: "mode.enhancedHint",
+    hint: null,
   },
   strong: {
     label: "mode.strong",
@@ -63,7 +63,7 @@ export const AUDIO_PROCESSING = {
   },
   browser: {
     label: "mode.browser",
-    hint: "mode.browserHint",
+    hint: null,
   },
   original: {
     label: "mode.original",
@@ -71,7 +71,7 @@ export const AUDIO_PROCESSING = {
   },
 } as const satisfies Record<
   AudioProcessingMode,
-  { label: VoiceSettingsKey; hint: VoiceSettingsKey }
+  { label: VoiceSettingsKey; hint: VoiceSettingsKey | null }
 >;
 /** Anything unknown is Standard, as an older client reads "strong". */
 export function asProcessingMode(value: unknown): AudioProcessingMode {
