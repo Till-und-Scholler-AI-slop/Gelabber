@@ -561,7 +561,7 @@ async function androidInstallAndOffline() {
   await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
   await page
     .getByRole("status")
-    .filter({ hasText: "bereits als App" })
+    .filter({ hasText: "schon installiert" })
     .waitFor();
   assert.equal(await installButton(page).count(), 0);
   const cacheEntries = await page.evaluate(async () => {
