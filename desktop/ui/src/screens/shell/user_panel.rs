@@ -1556,6 +1556,24 @@ mod tests {
         assert_eq!(focused, Some(super::profile_id()));
     }
 
+    /// In a small window a submenu takes the menu's place, a narrow one too,
+    /// and never lies over the entry that opened it.
+    #[test]
+    fn a_narrow_submenu_takes_the_menus_place_in_a_small_window() {
+        let _config = TempConfig::new("menu-small-window");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, "/");
+        harness.set_size(egui::vec2(480.0, 360.0));
+        harness.run_steps(3);
+        open_menu(&mut harness);
+        choose(&mut harness, &["Hilfe"]);
+        wait_for(&mut harness, "the help entries", |h| {
+            entries(h).iter().any(|e| e == "Tastenkürzel")
+        });
+        harness.run_steps(3);
+        assert!(!entries(&harness).iter().any(|e| e == "Einstellungen"));
+    }
+
     /// GEL-206: "Hilfe" opens the instance's help pages in the system
     /// browser, in the interface language; an instance without them has no
     /// such entry.

@@ -38,6 +38,8 @@ pub struct Popover {
     still: bool,
 }
 
+/// The least width of a popover that names none.
+const LEAST: f32 = 200.0;
 /// Between a popover and the window's edge.
 const WINDOW_GAP: f32 = 8.0;
 /// Between a popover and its control.
@@ -56,7 +58,7 @@ impl Popover {
             id: Id::unique(("gelabber-popover", id)),
             anchor,
             align_end: false,
-            min_width: 200.0,
+            min_width: LEAST,
             max_width: 360.0,
             above: false,
             takes_focus: true,
@@ -384,6 +386,7 @@ pub fn hold_keys(ctx: &egui::Context, anchor: Rect) {
 /// `menu`.
 pub fn fits_beside(menu: Rect, width: f32, screen: Rect) -> bool {
     let room = screen.shrink(WINDOW_GAP);
+    let width = width.max(LEAST);
     menu.right() + SUBMENU_GAP + width <= room.right()
         || menu.left() - SUBMENU_GAP - width >= room.left()
 }
