@@ -42,6 +42,20 @@ const page = (content = "hello") => ({
   ],
 });
 
+/** `response` as the browser gives it: its signal also ends a body that is
+ * there in full and not read yet. */
+async function cutBy(signal: AbortSignal | null | undefined, from: Response) {
+  const bytes = new Uint8Array(await from.arrayBuffer());
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+      signal?.addEventListener("abort", () => controller.error(signal.reason));
+    },
+  });
+  return new Response(body, from);
+}
+
 /** A document at `path`: runs the shell's inline script, then loads the app's
  * modules, as the browser does. */
 async function load(path = `/s/${SERVER}/c/${CHANNEL}`) {
@@ -99,12 +113,17 @@ beforeEach(() => {
       querySelector: () => null,
     }),
   );
-  vi.stubGlobal("fetch", (url: string) => {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     sent.push(url);
-    return Promise.resolve().then(() => answers[url]());
+    return Promise.resolve()
+      .then(() => answers[url]())
+      .then((response) => cutBy(init?.signal, response));
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("reads the page starts before the app", () => {
   it("are the app's first reads, and none is sent twice", async () => {
@@ -158,6 +177,24 @@ describe("reads the page starts before the app", () => {
     await tab.ensureSession();
     expect(tab.useSession.getState().user).toEqual(ada);
     expect(await tab.messages()).toEqual(["hello"]);
+  });
+
+  it("serve a script that took longer to load than their time limit", async () => {
+    const limits: AbortController[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const limit = new AbortController();
+      limits.push(limit);
+      return limit.signal;
+    });
+    const tab = await load();
+    expect(limits).toHaveLength(3);
+    for (const limit of limits)
+      limit.abort(new DOMException("too late", "TimeoutError"));
+
+    await tab.ensureSession();
+    expect(tab.useSession.getState().user).toEqual(ada);
+    expect(await tab.messages()).toEqual(["hello"]);
+    expect(sent).toEqual(tab.early);
   });
 
   it("cost a server in trouble no second request", async () => {

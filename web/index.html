@@ -161,11 +161,15 @@
               `/servers/${channel[1]}?people_of=${channel[2]}`,
               `/channels/${channel[2]}/messages?limit=50`,
             );
-          const read = (path) =>
-            fetch(`/api${path}`, {
+          const read = async (path) => {
+            const answer = await fetch(`/api${path}`, {
               headers: { Accept: "application/json" },
               signal: AbortSignal.timeout(10_000),
             });
+            // Read here: the limit would also end an answer that is there
+            // and waits for a slow script.
+            return new Response(await answer.arrayBuffer(), answer);
+          };
           const answers = {};
           for (const path of paths) {
             // The session under the lock of every request that may change
