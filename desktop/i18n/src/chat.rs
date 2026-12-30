@@ -47,12 +47,12 @@ crate::strings! {
     pins_not_unpinned = "Nachricht nicht abgepinnt." | "Message not unpinned.";
     error_pins_full = "Höchstens 50 angepinnt. Pinne zuerst eine ab." | "At most 50 pinned. Unpin one first.";
     // What a conversation shares (GEL-148).
-    details_title = "Nachschlagen" | "Look up";
-    details_title_new = "Nachschlagen, neu angepinnt" | "Look up, newly pinned";
+    details_title = "Suche" | "Search";
+    details_title_new = "Suche, neu angepinnt" | "Search, newly pinned";
     lookup_all = "Alles" | "All";
     lookup_show_all = "Alle zeigen" | "Show all";
     lookup_empty = "Noch nichts geteilt." | "Nothing shared yet.";
-    lookup_back = "Nachschlagen" | "Look up";
+    lookup_back = "Suche" | "Search";
     details_media = "Medien" | "Media";
     details_files = "Dateien" | "Files";
     details_links = "Links" | "Links";

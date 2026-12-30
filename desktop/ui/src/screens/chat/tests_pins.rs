@@ -23,8 +23,8 @@ type Harness = egui_kittest::Harness<'static, Launcher>;
 
 const MIA: &str = "00000000-0000-4000-8000-00000000007d";
 const TROLL: &str = "00000000-0000-4000-8000-00000000007e";
-const TITLE: &str = "Nachschlagen";
-const TITLE_NEW: &str = "Nachschlagen, neu angepinnt";
+const TITLE: &str = "Suche";
+const TITLE_NEW: &str = "Suche, neu angepinnt";
 
 fn id(n: u8) -> String {
     format!("00000000-0000-4000-8000-0000000001{n:02}")

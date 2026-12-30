@@ -1055,7 +1055,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Nachschlagen");
+        wait_for_label(&mut harness, "Suche");
         let home = HOME.parse().expect("id");
         open_notifications(&harness.ctx, Target::server(home, "Wohnzimmer"));
         wait_for_label(&mut harness, "Nur @Erwähnungen");
@@ -1125,7 +1125,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Nachschlagen");
+        wait_for_label(&mut harness, "Suche");
         open_notifications(
             &harness.ctx,
             Target::server(HOME.parse().expect("id"), "Wohnzimmer"),
@@ -1212,7 +1212,7 @@ mod tests {
     /// Opens #allgemein's dialog.
     fn open_channel(harness: &mut egui_kittest::Harness<'static, crate::setup::Launcher>) {
         use crate::screens::shell::overlays::{notify::Target, open_notifications};
-        wait_for_label(harness, "Nachschlagen");
+        wait_for_label(harness, "Suche");
         let [server, channel] = [HOME, ALLGEMEIN].map(|id| id.parse().expect("id"));
         open_notifications(
             &harness.ctx,
@@ -1224,7 +1224,7 @@ mod tests {
     /// Opens Wohnzimmer's dialog with "Mehr" unfolded.
     fn open_server(harness: &mut egui_kittest::Harness<'static, crate::setup::Launcher>) {
         use crate::screens::shell::overlays::{notify::Target, open_notifications};
-        wait_for_label(harness, "Nachschlagen");
+        wait_for_label(harness, "Suche");
         open_notifications(
             &harness.ctx,
             Target::server(HOME.parse().expect("id"), "Wohnzimmer"),

@@ -233,9 +233,9 @@ fn a_search_leaves_out_titles_behind_an_unconfirmed_notice() {
     board.forum["content_warning"] = json!("adult");
     board.unconfirmed = true;
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_label(&mut harness, "Nachschlagen");
+    wait_for_label(&mut harness, "Suche");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Nachschlagen");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });

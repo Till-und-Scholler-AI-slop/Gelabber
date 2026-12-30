@@ -55,7 +55,7 @@ fn opened(topic: Value, size: egui::Vec2) -> (Harness, FakeApi, Arc<Mutex<Held>>
     });
     let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     h.set_size(size);
-    wait_for_label(&mut h, "Nachschlagen");
+    wait_for_label(&mut h, "Suche");
     wait_until_idle(&mut h);
     (h, api, held)
 }
@@ -103,7 +103,7 @@ fn a_long_line_is_cut_off() {
     let (mut h, _api, _) = opened(json!("Sehr lang ".repeat(60)), vec2(1000.0, 700.0));
     wait_for(&mut h, "the line", |h| line(h).is_some());
     let end = line(&h).unwrap().rect().right();
-    let button = h.get_by_role_and_label(Role::Button, "Nachschlagen").rect();
+    let button = h.get_by_role_and_label(Role::Button, "Suche").rect();
     assert!(end <= button.left(), "{end} {button:?}");
     assert!(painted(&h, "allgemein"));
 }

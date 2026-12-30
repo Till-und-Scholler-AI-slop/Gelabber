@@ -63,6 +63,7 @@ const GERMAN: &[Word] = &[
     word("domain*", "Webseite"),
     word("upload*", "Datei oder Hochladen"),
     word("popup*", "Hinweis in der App"),
+    word("nachschlagen", "Suche"),
     Word {
         not: "ptt",
         write: "Push-to-Talk",
@@ -90,6 +91,7 @@ const ENGLISH: &[Word] = &[
         )],
     },
     word("popup*", "in-app notification"),
+    word("look up", "search"),
 ];
 
 /// Words of the machinery, in both languages. Only `diagnostics`, the

@@ -153,9 +153,7 @@ fn a_conversation_that_is_not_callable_has_no_call_button() {
     let _config = TempConfig::new("call-not-callable");
     let (api, _) = api(false, 204);
     let (mut h, _) = start(&api, &format!("/d/{DM}"));
-    wait_until(&mut h, "the header", |h| {
-        has(h, Role::Button, "Nachschlagen")
-    });
+    wait_until(&mut h, "the header", |h| has(h, Role::Button, "Suche"));
     assert!(!has(&h, Role::Button, "Anrufen"));
 }
 

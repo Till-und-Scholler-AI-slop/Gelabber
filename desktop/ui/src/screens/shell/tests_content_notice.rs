@@ -439,7 +439,7 @@ fn a_search_hit_says_only_where_it_is() {
     let _config = TempConfig::new("notice-hit");
     let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(MUSIK));
     wait_until_idle(&mut h);
-    click(&mut h, "Nachschlagen");
+    click(&mut h, "Suche");
     wait_for(&mut h, "the field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()

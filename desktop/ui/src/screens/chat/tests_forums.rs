@@ -832,7 +832,7 @@ fn a_post_deleted_by_someone_else_leads_to_its_forum() {
 fn a_search_finds_posts_by_title_and_messages_in_them() {
     let _config = TempConfig::new("forum-search");
     let (_board, api, mut harness) = three().open_forum(MICROPHONE);
-    click(&mut harness, "Nachschlagen");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });
@@ -922,7 +922,7 @@ fn a_search_hit_of_the_open_post_closes_the_search() {
     let (_board, _api, mut harness) = three().open(&page_of(1));
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Nachschlagen");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });
