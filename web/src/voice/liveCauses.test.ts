@@ -38,10 +38,7 @@ function report(part: Part = {}): PictureReport {
 }
 
 /** A Live whose connection is read every two seconds. */
-function live(
-  side: "own" | "watched",
-  settings: Partial<MediaSettings> = {},
-) {
+function live(side: "own" | "watched", settings: Partial<MediaSettings> = {}) {
   let state: LiveWatch = NEW_LIVE;
   let now = 100_000;
   const chosen = { ...useMediaSettings.getInitialState(), ...settings };

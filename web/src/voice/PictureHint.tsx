@@ -128,7 +128,7 @@ function LowerQuality() {
         anchor={anchor}
         label={ts("quality.label")}
         placement="top-start"
-        className="voice-share-menu"
+        className="voice-live-quality"
       >
         <LiveQuality />
       </Popover>

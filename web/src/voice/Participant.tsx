@@ -461,7 +461,6 @@ function VolumeChip({ userId }: { userId: string }) {
       className="voice-room-volume-chip"
       title={t("participant.localVolume")}
     >
-      <span className="sr-only">{t("userVolume.volume")} </span>
       {t("percent", { percent: Math.round(level.volume * 100) })}
     </span>
   );

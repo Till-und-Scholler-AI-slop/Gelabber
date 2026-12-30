@@ -928,16 +928,6 @@ html[data-density="compact"] .voice-room-seat {
 .voice-control[aria-disabled="true"]:hover {
   background: var(--lr-surface);
 }
-.voice-room-primary {
-  background: var(--lr-accent-image, var(--lr-accent));
-  color: var(--lr-accent-ink);
-  border-color: transparent;
-}
-.voice-room-primary:hover {
-  background:
-    linear-gradient(rgb(255 255 255 / 0.14) 0 0) border-box,
-    var(--lr-accent-image, var(--lr-accent));
-}
 .voice-room-muted {
   color: var(--lr-muted);
 }
@@ -1342,14 +1332,8 @@ html[data-density="compact"] .voice-room-seat {
   .voice-session-head {
     flex: 0 1 340px;
   }
-  .voice-session-call > .voice-session-people {
-    margin-inline: auto;
-  }
   .voice-session-call > .voice-controls {
     margin-left: auto;
-  }
-  .voice-session-people + .voice-controls {
-    margin-left: 0;
   }
 }
 /* A lost call has nothing between its status and its actions. */
@@ -1399,104 +1383,61 @@ html[data-density="compact"] .voice-room-seat {
     opacity: 0.35;
   }
 }
+/* Where the call is: the channel's name, grey, a link back to it. A word
+   before it says when the call does not carry. */
 .voice-session-link {
   display: flex;
-  flex: 1;
-  flex-direction: column;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
-  line-height: 1.3;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
 }
-.voice-session-link > strong,
-.voice-session-link > span,
-.voice-session-status > strong {
+.voice-session-link > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  line-height: 1.3;
 }
-.voice-session-link > strong,
-.voice-session-status > strong {
-  font-weight: 600;
-  color: var(--lr-muted);
-}
-.voice-session-link > span {
-  color: var(--lr-muted);
-}
-[data-connection="connected"]
-  :is(.voice-session-link, .voice-session-status)
-  > strong {
-  color: var(--lr-online-text);
+.voice-session-link > strong {
+  flex-shrink: 0;
+  max-width: 100%;
+  font-weight: 500;
 }
 /* --lr-warning is drawn for icons (3:1); text takes it a step towards the
    text colour, for 4.5:1 in light and dark. */
-[data-connection="reconnecting"]
-  :is(.voice-session-link, .voice-session-status)
-  > strong {
+[data-connection="reconnecting"] > .voice-session-link > strong {
   color: color-mix(in srgb, var(--lr-warning) 70%, var(--lr-text));
 }
-[data-connection="failed"]
-  :is(.voice-session-link, .voice-session-status)
-  > strong {
+[data-connection="failed"] > .voice-session-link > strong {
   color: var(--lr-danger);
-}
-/* The call's status: the icon and state word are one button that opens the
-   connection, the place under the word is the link back to the channel.
-   The button spans both lines, so the icon stays centred beside them as
-   before; the link lies over its second line. */
-.voice-session-where {
-  display: grid;
-  flex: 1;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  column-gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-.voice-session-status {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
-  grid-template-columns: subgrid;
-  grid-template-rows: subgrid;
-  align-items: center;
-  min-width: 0;
-  border-radius: var(--lr-radius);
-  text-align: left;
-  cursor: pointer;
-}
-.voice-session-status > :first-child {
-  grid-row: 1 / -1;
-}
-.voice-session-status > strong {
-  grid-column: 2;
-  grid-row: 1;
-}
-.voice-session-where > .voice-session-link {
-  position: relative;
-  grid-column: 2;
-  grid-row: 2;
-}
-.voice-session-status:hover > .voice-quality-bars {
-  background: var(--lr-hover);
 }
 a.voice-session-link:hover > span {
   color: var(--lr-text);
-  text-decoration: underline;
 }
-/* Connection quality: four bars, lit up to the level. */
+.voice-session-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: var(--lr-control-md);
+  border-radius: var(--lr-radius);
+  cursor: pointer;
+}
+.voice-session-status:hover,
+.voice-session-status[aria-expanded="true"] {
+  background: var(--lr-hover);
+}
+/* Connection quality: four bars, lit up to the level. Grey, until the
+   connection is weak. */
 .voice-quality-bars {
   display: inline-flex;
   flex-shrink: 0;
   align-items: flex-end;
-  justify-content: center;
   gap: 2px;
-  width: var(--lr-control-md);
-  height: var(--lr-control-md);
-  padding: calc((var(--lr-control-md) - 14px) / 2) 0;
-  border-radius: var(--lr-radius);
-  color: var(--lr-online);
-  cursor: pointer;
+  height: 13px;
+  color: var(--lr-subtle);
 }
 .voice-quality-bars > span {
   width: 3px;
@@ -1527,9 +1468,6 @@ a.voice-session-link:hover > span {
 }
 .voice-quality-bars[data-level="1"] {
   color: var(--lr-danger);
-}
-.voice-quality-bars[data-level="0"] {
-  color: var(--lr-muted);
 }
 /* Controls: transparent until on, one height and corner. A camera that is
    on gets an accent tint, a Live coral; a closed microphone or headset is
@@ -1581,6 +1519,66 @@ a.voice-session-link:hover > span {
 .voice-session-dock .voice-control-mic-problem {
   color: var(--lr-text);
 }
+.voice-control-text {
+  font: var(--lr-type-ui);
+  white-space: nowrap;
+}
+.voice-control-caret {
+  rotate: 180deg;
+  opacity: 0.75;
+}
+/* A control and the angle at its end that opens its menu: one button in two
+   parts, on one ground. */
+.voice-control-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--lr-radius);
+}
+.voice-session-dock .voice-control-split > .voice-control-compact {
+  position: relative;
+  padding: 0 6px 0 8px;
+}
+.voice-session-dock .voice-control-split.is-off {
+  background: color-mix(in srgb, var(--lr-danger-bg) 16%, transparent);
+}
+.voice-session-dock .voice-control-split.is-off > .voice-control-compact {
+  background: transparent;
+  color: var(--lr-danger);
+}
+.voice-session-dock .voice-control-split.is-off > .voice-control-compact:hover {
+  background: color-mix(in srgb, var(--lr-danger-bg) 14%, transparent);
+}
+/* The microphone: twice as wide as the rest, and it fills with what it
+   sends. */
+.voice-control-mic {
+  flex: none;
+  overflow: hidden;
+  width: 148px;
+  background: var(--lr-surface);
+}
+.voice-session-dock .voice-control-mic > .voice-control-compact:first-of-type {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-left: 10px;
+  color: var(--lr-text);
+}
+.voice-session-dock
+  .voice-control-mic.is-off
+  > .voice-control-compact:first-of-type {
+  color: var(--lr-danger);
+}
+.voice-own-level {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--lr-online) 24%, transparent);
+  transform-origin: left;
+  transition: scale 120ms linear;
+}
+.voice-control-split.is-off > .voice-own-level {
+  display: none;
+}
 .voice-control-dot {
   position: absolute;
   top: 6px;
@@ -1590,22 +1588,6 @@ a.voice-session-link:hover > span {
   border: 1.5px solid var(--lr-panel);
   border-radius: 50%;
   background: var(--lr-warning);
-}
-.voice-control-text {
-  font: var(--lr-type-ui);
-  white-space: nowrap;
-}
-.voice-control-caret {
-  rotate: 180deg;
-  opacity: 0.75;
-}
-/* The microphone and the headset, each with the arrow that opens its
-   settings: a pair 2px apart, so a press meant for one does not land on
-   the other; the arrow as high and two thirds as wide. */
-.voice-control-split {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
 }
 /* "Live gehen" on a phone, where it only explains itself (GEL-352): it takes
    the width the other controls leave, at most a finger's 44px and the gap
@@ -1646,12 +1628,10 @@ a.voice-session-link:hover > span {
   }
 }
 .voice-session-dock .voice-control-compact.voice-control-more {
-  width: 24px;
-  min-width: 24px;
+  width: 22px;
+  min-width: 22px;
   padding: 0;
 }
-/* The arrows' carets in the bar's full muted colour, not fainter: three
-   carets sit on the bar (GEL-515). */
 .voice-control-more > .voice-control-caret {
   opacity: 1;
 }
@@ -1665,13 +1645,12 @@ a.voice-session-link:hover > span {
 .voice-control-more[aria-expanded="true"] > .voice-control-caret {
   rotate: 0deg;
 }
-/* The ring of a button in a pair 2px apart stays inside it, off its
-   neighbour. */
+/* The ring of a button in a pair stays inside it, off its neighbour. */
 .voice-session-dock .voice-control-split > button:focus-visible {
   outline-offset: -2px;
 }
-.voice-session-dock .voice-control-live,
-.voice-session-dock .voice-control-live:hover {
+.voice-session-dock .voice-control-live > .voice-control-compact,
+.voice-session-dock .voice-control-live > .voice-control-compact:hover {
   background: var(--lr-live);
   color: var(--lr-on-live);
 }
@@ -1688,56 +1667,24 @@ a.voice-session-link:hover > span {
 }
 /* While live the bar has one button more: its word needs a wide window, or
    "Verlassen" is squeezed. */
-@container app (max-width: 1279px) {
-  .voice-session-dock .voice-control-end-text {
-    display: none;
-  }
-}
-/* Below a laptop's width the bar after the sidebar has no room for words:
-   "Kein Mikrofon" and "Verlassen" keep their names and tooltips only. */
+/* Narrow, the words go; the microphone stays the widest. */
 @container app (max-width: 1023px) {
   .voice-session-dock .voice-control-text {
     display: none;
+  }
+  .voice-session-dock .voice-control-mic .voice-control-text {
+    display: inline;
   }
   .voice-session-dock .voice-control-leave,
   .voice-session-dock .voice-control-leave:hover {
     padding: 0 8px;
   }
 }
-/* Who is in the call, the speakers ringed; a button for everyone's volume. */
-.voice-session-people {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  min-height: var(--lr-control-md);
-  padding: 2px 6px;
-  border-radius: var(--lr-radius);
-  cursor: pointer;
-}
-.voice-session-people:hover {
-  background: var(--lr-hover);
-}
-.voice-session-people .gel-avatar {
-  --avatar-size: 24px;
-  font-size: 10px;
-  background: var(--avatar-tint, var(--lr-surface));
-  box-shadow: 0 0 0 2px var(--lr-panel);
-}
-.voice-session-people .gel-avatar + .gel-avatar {
-  margin-left: -5px;
-}
-.voice-session-people-more {
-  margin-left: 4px;
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-  font-weight: 600;
-}
-.voice-call-people ul {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 260px;
-  padding: 4px;
+@container app (max-width: 800px) {
+  .voice-control-mic {
+    flex: 0 1 148px;
+    min-width: 72px;
+  }
 }
 .voice-call-person {
   display: flex;
@@ -1764,9 +1711,6 @@ a.voice-session-link:hover > span {
 }
 .voice-called small {
   color: var(--lr-muted);
-}
-.voice-call-people li:only-child .voice-call-person {
-  margin-bottom: 0;
 }
 /* The call view: the call bar's sheet on a phone (CallScreen.tsx). */
 /* The way to it gives way like "Live gehen": last, and only where the
@@ -1837,36 +1781,30 @@ a.voice-session-link:hover > span {
   background: var(--lr-danger-bg);
   color: var(--lr-on-danger);
 }
-/* The Teilen menu and the missing microphone's explanation. */
+/* The bar's menus (callMenu.tsx): rows from edge to edge, and a second level
+   in the same place. */
+.ui-popover.voice-call-popover {
+  --lr-side: 0px;
+  width: 264px;
+  padding-block: var(--lr-space-1);
+}
 .voice-menu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
-/* Anchored, the menu keeps one width; as a sheet it spans the screen. */
-.ui-popover.voice-share-menu {
-  width: 320px;
+.voice-menu-back > .shell-menu-label {
+  font-weight: 600;
 }
-/* A watched Live's menu: its sound, then the picture quality below a rule. */
-.voice-live-sound {
-  gap: 6px;
-}
-.voice-live-menu-title {
-  margin: 8px 0 4px;
-  padding: 10px 6px 0;
-  border-top: 1px solid var(--lr-border);
+.voice-menu-reason {
+  padding: 6px var(--lr-space-3);
   color: var(--lr-muted);
   font: var(--lr-type-meta);
-  font-weight: 600;
 }
 .voice-live-quality {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 6px 6px;
-}
-.voice-live-quality > .voice-live-menu-title {
-  margin: 8px -6px 0;
+  padding: 6px var(--lr-space-3);
 }
 .voice-live-quality > .stream-quality-fields {
   grid-template-columns: minmax(0, 1fr);
@@ -1874,19 +1812,134 @@ a.voice-session-link:hover > span {
 }
 .voice-live-quality .media-field {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 172px;
+  grid-template-columns: minmax(0, 1fr) 156px;
   align-items: center;
+}
+.ui-popover.voice-connection-popover {
+  width: 248px;
+}
+.voice-connection-sentence {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px var(--lr-space-3);
+  font: var(--lr-type-ui);
+}
+.ui-sheet
+  :is(
+    .voice-live-quality,
+    .voice-connection-sentence,
+    .voice-connection-figures,
+    .voice-menu-reason
+  ) {
+  padding-inline: 0;
+}
+.ui-sheet.voice-call-popover > :is(.shell-menu-item, [role="group"] > *) {
+  width: auto;
+}
+.ui-sheet.voice-call-popover .shell-menu-item > .shell-menu-chevron {
+  rotate: -90deg;
+}
+.voice-connection-figures {
+  padding: 2px var(--lr-space-3);
+}
+.voice-connection-figures > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  font: var(--lr-type-ui);
+}
+.voice-connection-figures dt {
+  color: var(--lr-muted);
+}
+.voice-connection-figures dd {
+  font-variant-numeric: tabular-nums;
+}
+/* Not measured yet: its place, quiet. */
+.voice-connection-figures dd[data-empty] {
+  width: 44px;
+  height: 8px;
+  border-radius: var(--lr-radius-xs);
+  background: var(--lr-surface);
+}
+/* Over one control of the bar (CallBubble.tsx): one sentence and what helps. */
+.voice-bubble {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(300px, calc(var(--lr-100vw) - 16px));
+  padding: 8px 10px;
+  font: var(--lr-type-ui);
+  transition: opacity var(--lr-dur-float) var(--lr-ease-enter);
+}
+@starting-style {
+  .voice-bubble {
+    opacity: 0;
+  }
+}
+.voice-bubble > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-bubble > div > svg {
+  flex: none;
+  color: var(--lr-warning);
+}
+.voice-bubble.is-good > div > svg {
+  color: var(--lr-online-text);
+}
+.voice-bubble p {
+  text-wrap: pretty;
+}
+.voice-bubble > .ui-button {
+  margin-bottom: 2px;
+}
+/* Its tail, the two edges of a small square. */
+.voice-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  left: clamp(12px, var(--tail, 50%), calc(100% - 12px));
+  width: 8px;
+  height: 8px;
+  border: solid var(--lr-float-edge);
+  border-width: 0 1px 1px 0;
+  background: var(--lr-float);
+  rotate: 45deg;
+  translate: -50% 0;
+}
+/* The mixer (Mixer.tsx): a line for each volume. */
+.ui-popover.voice-mixer-popover {
+  width: 340px;
+}
+.voice-mixer {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.voice-mixer .volume-line {
+  min-height: 38px;
+}
+.voice-mixer > .shell-menu-item {
+  width: calc(100% + 2 * var(--lr-side));
+  margin: 0 calc(-1 * var(--lr-side)) calc(-1 * var(--lr-space-2));
 }
 /* The gear's quick settings: fields stacked, each volume as label, value
    and slider, the full dialog linked below a rule. */
 .ui-popover.voice-quick-settings {
-  width: 312px;
+  width: 280px;
 }
 .voice-quick {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 6px 6px 2px;
+  gap: 10px;
 }
 .voice-quick-field {
   display: flex;
@@ -1899,8 +1952,7 @@ a.voice-session-link:hover > span {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.voice-quick-field > label,
-.voice-quick-volume > label {
+.voice-quick-field > label:not(:has(input)) {
   color: var(--lr-muted);
   font: var(--lr-type-meta);
   font-weight: 600;
@@ -1948,45 +2000,19 @@ a.voice-session-link:hover > span {
 .voice-quick-camera-names {
   align-self: flex-start;
 }
-.voice-quick-volume {
-  display: grid;
-  grid-template-columns: 1fr auto;
+/* Push-to-talk: its name, and the key to press as a button. */
+.voice-quick-key {
+  display: flex;
   align-items: center;
-  gap: 6px 8px;
+  justify-content: space-between;
+  gap: 8px;
+  font: var(--lr-type-ui);
 }
-.voice-quick-volume > output {
-  font: var(--lr-type-meta);
-  font-variant-numeric: tabular-nums;
-}
-.voice-quick-volume > .lr-range {
-  grid-column: 1 / -1;
-  width: 100%;
-}
-/* The stream's mute sits after its percentage. */
-.voice-quick-volume.has-action {
-  grid-template-columns: 1fr auto auto;
-}
-.voice-quick-volume > .voice-control-compact {
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
-  min-height: 30px;
-  /* Into the gap, so both volumes keep the same rhythm. */
-  margin-block: -6px;
-  padding: 0;
-}
-.ui-popover.voice-quick-sound {
-  width: 264px;
-}
-/* The volumes (CallSound) inside the headset's settings take its rhythm. */
-.voice-quick > .voice-quick {
-  padding: 0;
-}
-/* A field's caption that labels no form control (the level, the chips). */
-.voice-quick-caption {
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-  font-weight: 600;
+/* The way to the settings, a row from edge to edge under a line. */
+.voice-quick-end {
+  margin: 0 calc(-1 * var(--lr-side)) calc(-1 * var(--lr-space-2));
+  padding-top: var(--lr-space-1);
+  border-top: 1px solid var(--lr-border);
 }
 .voice-quick:focus {
   outline: none;
@@ -2002,14 +2028,6 @@ a.voice-session-link:hover > span {
 .voice-quick-warning > svg {
   flex-shrink: 0;
   color: var(--lr-warning);
-}
-/* "Mikrofon testen" and the way to all settings, one rule above both. */
-.voice-quick-links {
-  display: flex;
-  flex-direction: column;
-}
-.voice-quick-links > .voice-quick-more + .voice-quick-more {
-  border-top: 0;
 }
 .voice-quick-note {
   margin-top: -6px;
@@ -2030,12 +2048,6 @@ a.voice-session-link:hover > span {
 }
 .voice-quick-field > .voice-filter-fallback > .voice-quick-note {
   margin-top: 0;
-}
-.voice-quick-more {
-  justify-content: flex-start;
-  width: 100%;
-  border-top: 1px solid var(--lr-border);
-  border-radius: 0;
 }
 .voice-menu-item {
   display: flex;
@@ -2125,11 +2137,11 @@ a.voice-session-link:hover > span {
   background: var(--lr-muted);
   transition: translate var(--lr-dur-fast) var(--lr-ease);
 }
-.voice-menu-switch[aria-checked="true"] .voice-menu-switch-track {
+[aria-checked="true"] > .voice-menu-switch-track {
   border-color: var(--lr-accent);
   background: var(--lr-accent);
 }
-.voice-menu-switch[aria-checked="true"] .voice-menu-switch-track::before {
+[aria-checked="true"] > .voice-menu-switch-track::before {
   translate: 14px 0;
   background: var(--lr-accent-ink);
 }
@@ -2170,70 +2182,6 @@ a.voice-session-link:hover > span {
   border-color: transparent;
   background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
-}
-.voice-session-playback {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 6px 8px;
-  border-radius: var(--lr-radius);
-  background: color-mix(in srgb, var(--lr-accent) 14%, var(--lr-panel));
-}
-.voice-session-playback > button {
-  flex-shrink: 0;
-  min-height: 30px;
-}
-/* One notice at a time, about the own share's sound. */
-.voice-session-notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-left: 4px;
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
-.voice-session-notice > svg {
-  flex-shrink: 0;
-  color: var(--lr-warning);
-}
-.voice-session-notice > span {
-  flex: 1;
-  min-width: 0;
-  /* A narrow bar wraps the words without one alone on the last line. */
-  text-wrap: pretty;
-}
-/* "Mikrofon wählen" beside the words keeps its width. */
-.voice-session-notice > .ui-button {
-  flex-shrink: 0;
-}
-/* A notice with something to do about it (the silent microphone) reads at
-   the bar's own size and colour; its action follows the words 12px after
-   them, and only the close button goes to the end. */
-.voice-session-notice.has-action {
-  color: var(--lr-text);
-  font: var(--lr-type-ui);
-}
-.voice-session-notice.has-action > span {
-  flex: 0 1 auto;
-}
-.voice-session-notice.has-action > .ui-button {
-  margin-left: 4px;
-}
-.voice-session-notice.has-action > .ui-button + * {
-  margin-left: auto;
-}
-/* "Mikrofon sendet wieder": for a few seconds in the silent microphone's
-   place, at its size and height, so the bar keeps its height until it goes;
-   the check in the online colour as text uses it. */
-.voice-session-notice.is-confirmation {
-  min-height: var(--lr-control-sm);
-  color: var(--lr-text);
-  font: var(--lr-type-ui);
-}
-.voice-session-notice.is-confirmation > svg {
-  color: var(--lr-online-text);
 }
 /* Mute and deafen marks next to names in lists and rooms. */
 .voice-state-icons {
@@ -2339,18 +2287,10 @@ html[data-reduced-motion="true"]
   .voice-session-dock {
     max-height: calc(var(--lr-100dvh) * 0.5);
   }
-  .voice-quick-volume > .voice-control-compact {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    min-height: 44px;
-    margin-block: -8px;
-  }
   .voice-session-dock .voice-session-call > .voice-control-leave {
     margin-left: 8px;
   }
   .voice-session-dock .voice-session-link,
-  .voice-session-playback > button,
   .voice-menu-item {
     min-height: 44px;
   }
@@ -2366,14 +2306,6 @@ html[data-reduced-motion="true"]
   }
   .voice-session-dock .voice-session-link {
     justify-content: center;
-  }
-}
-@media (pointer: coarse) and (max-height: 500px) {
-  /* A phone on its side, or one with its keyboard open, shows only the first
-     rows of the call: the card runs below the screen, the dock scrolls. The
-     way out of blocked sound comes first there. */
-  .voice-session-playback {
-    order: -1;
   }
 }
 
@@ -2511,14 +2443,6 @@ html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
 .voice-watchers-others .voice-watchers-people > li {
   color: var(--lr-muted);
 }
-.voice-watchers-end,
-.voice-watchers-source {
-  align-items: center;
-}
-.voice-watchers-end > svg,
-.voice-watchers-source > svg {
-  margin-top: 0;
-}
 /* The own Live on the call bar: its count after a divider. */
 .voice-control-watchers {
   display: inline-flex;
@@ -2570,9 +2494,6 @@ html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
 .voice-room-participant-status.is-live,
 .voice-room-participant.is-speaking .voice-room-participant-status.is-live {
   color: var(--lr-live-text);
-}
-.voice-room-participant.is-speaking .voice-room-participant-status.is-watching {
-  color: var(--lr-muted);
 }
 /* Raum (GEL-205): the people of the call on seats around a table, RoomView
    places them like the tiles of the people stage. A seat is its cushion:

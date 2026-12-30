@@ -1,16 +1,18 @@
 import { Link } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { compareNames } from "../i18n/format.ts";
+import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
+import { formatNumber } from "../i18n/format.ts";
 import { pageZoom } from "../interface/zoom.ts";
 import { can } from "../servers/permissions.ts";
 import { isDmTopic } from "../messages/notify.ts";
 import {
   dismissLostCall,
   leaveVoice,
+  retryMicrophone,
   retryPlayback,
   useVoice,
   type VoiceState,
@@ -19,9 +21,10 @@ import { retryCall } from "../voice/joinChannel.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
-  CheckIcon,
   CloseIcon,
+  GearIcon,
   HangUpIcon,
+  InfoIcon,
   SignalIcon,
   WarningIcon,
 } from "./Icons.tsx";
@@ -31,13 +34,12 @@ import { Popover } from "./ui/Popover.tsx";
 import { useTooltip } from "./ui/Tooltip.tsx";
 import { useLastOpen, usePresence } from "./ui/usePresence.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
-import { UserVolumeControl } from "./UserVolumeControl.tsx";
 import { useCapabilities } from "../voice/capabilities.ts";
-import { useCallPeople } from "../voice/callPeople.ts";
 import { useCallPlace } from "../voice/callPlace.ts";
 import { CallScreenButton } from "../voice/CallScreen.tsx";
 import { useCallShortcuts } from "../voice/callShortcuts.ts";
-import { ConnectionStatus } from "../voice/ConnectionStatus.tsx";
+import { CallBubble } from "../voice/CallBubble.tsx";
+import { CallMenuBack, CallMenuItem } from "../voice/callMenu.tsx";
 import { directionTotal } from "../voice/connectionSummary.ts";
 import {
   callQuality,
@@ -47,7 +49,6 @@ import {
 } from "../voice/diagnostics.ts";
 import { usePushToTalk } from "../voice/pushToTalk.ts";
 import type { ServerDetail } from "../servers/types.ts";
-import { Avatar } from "./Avatar.tsx";
 import { lostCallDiagnosable } from "../voice/media.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import {
@@ -62,6 +63,8 @@ import {
   dockNotices,
   fromKeyboard,
   openCallSettings,
+  useCallSettings,
+  useLivePanel,
   type CallMoment,
 } from "../voice/callBar.ts";
 import { closeLiveHint, OWN_LIVE } from "../voice/liveCauses.ts";
@@ -85,6 +88,12 @@ export function VoiceSessionControls() {
   // "Mikrofon sendet wieder", for a few seconds after the notice.
   const micBack = useSilentMic((s) => s.back);
   const touch = useMediaQuery("(pointer: coarse)");
+  const settingsOpen = useCallSettings((s) => s.open);
+  const liveMenuOpen = useLivePanel((s) => s.open);
+  const micProblem = session.mic === "denied" || session.mic === "unavailable";
+  // Put away it stays so until the microphone works again.
+  const [problemSeen, setProblemSeen] = useState(false);
+  if (problemSeen && !micProblem) setProblemSeen(false);
   const visible = hasActiveMedia(session);
   // Leaving, the bar slides away as it was, not emptied by the leave.
   const [voice] = useLastOpen(visible, [session] as const);
@@ -141,11 +150,72 @@ export function VoiceSessionControls() {
   );
   if (!presence.mounted) return announcement;
 
-  // Stream sound only matters while someone's Live is playing here.
-  const streamSound =
-    joined !== null &&
-    Object.values(voice.sourceSubscriptions).some((source) => source.s);
   const notice = notices.find((candidate) => !dismissed.has(candidate.key));
+
+  /** One at a time, the most important first. */
+  const bubble = () => {
+    if (voice.playbackBlocked && !voice.deafened)
+      return (
+        <CallBubble
+          bar={dockRef}
+          part="headset"
+          text={t("dock.playbackBlocked")}
+          action={
+            <Button size="sm" variant="primary" onClick={() => retryPlayback()}>
+              {t("dock.startPlayback")}
+            </Button>
+          }
+        />
+      );
+    if (!joined) return null;
+    // The microphone's own menu says the same while it is open.
+    if (settingsOpen !== "microphone") {
+      if (micProblem && !problemSeen)
+        return (
+          <CallBubble
+            bar={dockRef}
+            part="microphone"
+            text={voice.mic === "denied" ? t("mic.blocked") : t("mic.notFound")}
+            action={
+              <Button size="sm" onClick={() => retryMicrophone()}>
+                {tc("tryAgain")}
+              </Button>
+            }
+            onClose={() => setProblemSeen(true)}
+          />
+        );
+      if (silentMic) return <SilentMicBubble bar={dockRef} />;
+      if (micBack)
+        return (
+          <CallBubble
+            bar={dockRef}
+            part="microphone"
+            text={t("notice.micBack")}
+            good
+          />
+        );
+    }
+    if (!notice || liveMenuOpen) return null;
+    return (
+      <CallBubble
+        bar={dockRef}
+        part="live"
+        text={notice.text}
+        action={
+          notice.id === CARRIES_CALL ? (
+            <Button size="sm" onClick={() => stopLocalSourceAudio("off")}>
+              {t("notice.soundOff")}
+            </Button>
+          ) : null
+        }
+        onClose={() => {
+          setDismissed((previous) => new Set(previous).add(notice.key));
+          // The picture may show its next hint now (GEL-226).
+          if (notice.id === CARRIES_CALL) closeLiveHint(OWN_LIVE, "sound");
+        }}
+      />
+    );
+  };
 
   return (
     <>
@@ -164,22 +234,13 @@ export function VoiceSessionControls() {
             <CallStatus voice={voice} server={server} joined={joined} />
             {/* The call's server names its people, wherever the user is. */}
             <InServer server={server ?? NO_SERVER}>
-              <CallPeople
-                server={server}
-                serverId={joined.serverId}
-                channelId={joined.channelId}
-              />
               <CallScreenButton
                 server={server}
                 serverId={joined.serverId}
                 channelId={joined.channelId}
               />
             </InServer>
-            <VoiceControls
-              canLive={can(server, "go_live")}
-              streamSound={streamSound}
-              server={server}
-            />
+            <VoiceControls canLive={can(server, "go_live")} server={server} />
             <LeaveButton />
           </div>
         ) : null}
@@ -212,88 +273,40 @@ export function VoiceSessionControls() {
           </div>
         ) : null}
         {joined && pushToTalk && touch ? <HoldToTalk /> : null}
-        {voice.playbackBlocked && !voice.deafened ? (
-          <div role="status" className="voice-session-playback">
-            <span>{t("dock.playbackBlocked")}</span>
-            <button
-              type="button"
-              onClick={() => retryPlayback()}
-              className="voice-control voice-room-primary"
-            >
-              {t("dock.startPlayback")}
-            </button>
-          </div>
-        ) : joined && silentMic ? (
-          <SilentMicNotice />
-        ) : joined && micBack ? (
-          <MicBackNotice />
-        ) : notice ? (
-          <div
-            role="status"
-            className={`voice-session-notice${notice.id === CARRIES_CALL ? " has-action" : ""}`}
-          >
-            <WarningIcon size={15} />
-            <span>{notice.text}</span>
-            {notice.id === CARRIES_CALL ? (
-              <Button size="sm" onClick={() => stopLocalSourceAudio("off")}>
-                {t("notice.soundOff")}
-              </Button>
-            ) : null}
-            <IconButton
-              label={t("dock.dismissNotice")}
-              size="xs"
-              icon={<CloseIcon size={14} />}
-              onClick={() => {
-                setDismissed((previous) => new Set(previous).add(notice.key));
-                // The picture may show its next hint now (GEL-226).
-                if (notice.id === CARRIES_CALL)
-                  closeLiveHint(OWN_LIVE, "sound");
-              }}
-            />
-          </div>
-        ) : null}
       </section>
+      {visible ? bubble() : null}
     </>
   );
 }
 
 /** The microphone is open and delivers nothing (silentMic.ts): said before
  * anything about a Live's sound, with the way to another microphone. It
- * goes with the first signal; "Hinweis schließen" puts the words away until
- * a signal comes or the device changes, while its button keeps the mark
- * until a signal comes. */
-export function SilentMicNotice() {
+ * goes with the first signal; closed it stays away until a signal comes or
+ * the device changes, while the button keeps the mark until a signal
+ * comes. */
+export function SilentMicBubble({
+  bar,
+}: {
+  bar: RefObject<HTMLElement | null>;
+}) {
   const t = useT(texts);
   return (
-    <div role="status" className="voice-session-notice has-action">
-      <WarningIcon size={15} />
-      <span>{t("notice.micSilent")}</span>
-      <Button
-        size="sm"
-        onClick={(event) => openCallSettings("microphone", fromKeyboard(event))}
-      >
-        {t("notice.chooseMic")}
-      </Button>
-      <IconButton
-        label={t("dock.dismissNotice")}
-        size="xs"
-        icon={<CloseIcon size={14} />}
-        onClick={() => dismissSilentMic()}
-      />
-    </div>
-  );
-}
-
-/** The microphone sends again after the notice of its silence: said for a
- * few seconds in the notice's place (silentMic.ts), without anything to
- * do about it. */
-export function MicBackNotice() {
-  const t = useT(texts);
-  return (
-    <div role="status" className="voice-session-notice is-confirmation">
-      <CheckIcon size={15} />
-      <span>{t("notice.micBack")}</span>
-    </div>
+    <CallBubble
+      bar={bar}
+      part="microphone"
+      text={t("notice.nobodyHears")}
+      action={
+        <Button
+          size="sm"
+          onClick={(event) =>
+            openCallSettings("microphone", fromKeyboard(event))
+          }
+        >
+          {t("mic.choose")}
+        </Button>
+      }
+      onClose={() => dismissSilentMic()}
+    />
   );
 }
 
@@ -341,9 +354,9 @@ export function CallAnnouncement({
   );
 }
 
-/** Where the call is and whether it carries: the connection's state in
- * words beside its quality as bars, one button that opens the details, and
- * the place below it, a link back to the channel or the conversation. */
+/** Where the call is, a link back to the channel or the conversation, beside
+ * bars that only speak up when the connection is weak. A word stands before
+ * it while the call does not carry. */
 function CallStatus({
   voice,
   server,
@@ -357,11 +370,7 @@ function CallStatus({
   const tc = useT(common);
   const channel = voice.channelName ?? t("call.voiceChannel");
   const conversation = isDmTopic(joined.serverId, joined.channelId);
-  const where = !server?.name
-    ? channel
-    : conversation
-      ? server.name
-      : `${channel} · ${server.name}`;
+  const name = conversation && server?.name ? server.name : channel;
   const state =
     voice.connection === "connected"
       ? t("call.connected")
@@ -372,23 +381,26 @@ function CallStatus({
           : t("call.connecting");
   const link = {
     className: "voice-session-link",
-    "aria-label": `${state}: ${where}`,
-    children: <span>{where}</span>,
+    "aria-label": `${state}: ${name}`,
+    children: (
+      <>
+        {voice.connection === "connected" ? null : <strong>{state}</strong>}
+        <span>{name}</span>
+      </>
+    ),
   };
   return (
     <div className="voice-session-head" data-connection={voice.connection}>
-      <div className="voice-session-where">
-        <ConnectionButton connection={voice.connection} state={state} />
-        {conversation ? (
-          <Link
-            to="/d/$channelId"
-            params={{ channelId: joined.channelId }}
-            {...link}
-          />
-        ) : (
-          <Link to="/s/$serverId/c/$channelId" params={joined} {...link} />
-        )}
-      </div>
+      <ConnectionButton connection={voice.connection} state={state} />
+      {conversation ? (
+        <Link
+          to="/d/$channelId"
+          params={{ channelId: joined.channelId }}
+          {...link}
+        />
+      ) : (
+        <Link to="/s/$serverId/c/$channelId" params={joined} {...link} />
+      )}
       {voice.connection === "failed" ? (
         <Button
           onClick={() =>
@@ -406,9 +418,8 @@ function CallStatus({
   );
 }
 
-/** The state word with one to four bars from the latest measurement, or
- * the state's icon before it connects; pressing it shows the connection at
- * a glance, with the volumes and the way to the full diagnostics. */
+/** One to four bars from the latest measurement, or the state's icon before
+ * it connects; pressing it shows the connection. */
 function ConnectionButton({
   connection,
   state,
@@ -443,83 +454,157 @@ function ConnectionButton({
         onClick={() => setOpen((value) => !value)}
       >
         {connection === "connected" ? (
-          <span
-            className="voice-quality-bars"
-            data-level={quality?.level ?? 0}
-            aria-hidden="true"
-          >
-            {[1, 2, 3, 4].map((bar) => (
-              <span key={bar} />
-            ))}
-          </span>
+          <QualityBars level={quality?.level ?? 0} />
         ) : connection === "failed" ? (
           <WarningIcon size={16} className="voice-session-signal" />
         ) : (
           <SignalIcon size={16} className="voice-session-signal" />
         )}
-        <strong>{state}</strong>
       </button>
       {tip.tooltip}
-      <Popover
+      <ConnectionPopover
         open={open}
         onClose={() => setOpen(false)}
         anchor={anchor}
-        label={t("quality.popoverLabel")}
-        placement="top-start"
-        className="voice-connection-popover"
-      >
-        <ConnectionDetails onDone={() => setOpen(false)} />
-      </Popover>
+      />
     </>
   );
 }
 
-/** The "Verbindung" popover's content: the connection in short, what goes
- * out and comes in, and the ways to the settings and the diagnostics. The
- * call's volumes are the headset arrow's (GEL-515, F20). */
-export function ConnectionDetails({ onDone }: { onDone: () => void }) {
+function QualityBars({ level }: { level: number }) {
+  return (
+    <span className="voice-quality-bars" data-level={level} aria-hidden="true">
+      {[1, 2, 3, 4].map((bar) => (
+        <span key={bar} />
+      ))}
+    </span>
+  );
+}
+
+/** The connection in one sentence; its figures one level further. */
+function ConnectionPopover({
+  open,
+  onClose,
+  anchor,
+}: {
+  open: boolean;
+  onClose: () => void;
+  anchor: RefObject<HTMLElement | null>;
+}) {
   const t = useT(texts);
+  const [details, setDetails] = useState(false);
+  const [seen, setSeen] = useState(open);
+  // Opened again it starts with the sentence.
+  if (seen !== open) {
+    setSeen(open);
+    if (open) setDetails(false);
+  }
+  const td = useT(diagnostics);
+  const sample = useVoiceDiagnostics((s) => s.latest?.voice ?? null);
+  const quality = callQuality(sample);
+  return (
+    <Popover
+      open={open}
+      onClose={onClose}
+      anchor={anchor}
+      label={t("quality.popoverLabel")}
+      placement="top-start"
+      className="voice-call-popover voice-connection-popover"
+      onEscape={() => {
+        if (details) setDetails(false);
+        return details;
+      }}
+    >
+      {details ? (
+        <ConnectionDetails onBack={() => setDetails(false)} onDone={onClose} />
+      ) : (
+        <>
+          <p className="voice-connection-sentence">
+            <QualityBars level={quality?.level ?? 0} />
+            <span>
+              {quality
+                ? td("status.verdict", { label: quality.label })
+                : td("status.measuring")}
+            </span>
+          </p>
+          <CallMenuItem
+            plain
+            icon={<InfoIcon size={16} />}
+            label={t("quality.allDetails")}
+            onward
+            autoFocus
+            onSelect={() => setDetails(true)}
+          />
+        </>
+      )}
+    </Popover>
+  );
+}
+
+/** The figures; one that is not measured yet keeps its place. */
+export function ConnectionDetails({
+  onBack,
+  onDone,
+}: {
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const t = useT(texts);
+  const td = useT(diagnostics);
   const sample = useVoiceDiagnostics((s) => s.latest?.voice ?? null);
   const watch = useVoiceDiagnostics((s) => s.latest?.watch ?? null);
   const openSettings = useOpenMediaSettings();
+  const quality = callQuality(sample);
   const sent = directionTotal([sample], "send");
   const received = directionTotal([sample, watch], "recv");
-  const show = (section: "audio" | "diagnostics") => {
-    onDone();
-    openSettings(section);
-  };
+  const rows: [string, string | null][] = [
+    [
+      td("status.ping"),
+      quality?.rttMs == null ? null : `${Math.round(quality.rttMs)} ms`,
+    ],
+    [
+      td("status.packetLoss"),
+      quality?.loss == null
+        ? null
+        : `${formatNumber(quality.loss * 100, {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          })}${td("status.percentUnit")}`,
+    ],
+    [t("quality.sending"), sent === null ? null : formatBps(sent)],
+    [t("quality.receiving"), received === null ? null : formatBps(received)],
+    [
+      td("status.connected"),
+      quality?.path
+        ? td(
+            quality.path === "direct"
+              ? "status.pathDirect"
+              : "status.pathRelay",
+          )
+        : null,
+    ],
+  ];
   return (
     <>
-      <ConnectionStatus compact />
-      <dl className="connection-io">
-        <div>
-          <dt>
-            <span className="connection-dir" aria-hidden="true">
-              ↑
-            </span>
-            {t("quality.sending")}
-          </dt>
-          <dd>{sent === null ? "–" : formatBps(sent)}</dd>
-        </div>
-        <div>
-          <dt>
-            <span className="connection-dir" aria-hidden="true">
-              ↓
-            </span>
-            {t("quality.receiving")}
-          </dt>
-          <dd>{received === null ? "–" : formatBps(received)}</dd>
-        </div>
+      <CallMenuBack plain label={t("quality.allDetails")} onBack={onBack} />
+      <dl className="voice-connection-figures">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd data-empty={value === null || undefined}>{value}</dd>
+          </div>
+        ))}
       </dl>
-      <div className="connection-actions">
-        <Button size="sm" variant="ghost" onClick={() => show("audio")}>
-          {t("quality.settings")}
-        </Button>
-        {/* Focus starts on the way to the details (Popover.tsx). */}
-        <Button size="sm" autoFocus onClick={() => show("diagnostics")}>
-          {t("quality.allDetails")}
-        </Button>
-      </div>
+      <hr className="shell-menu-separator" />
+      <CallMenuItem
+        plain
+        icon={<GearIcon size={16} />}
+        label={t("quality.settings")}
+        onSelect={() => {
+          onDone();
+          openSettings("diagnostics");
+        }}
+      />
     </>
   );
 }
@@ -536,101 +621,8 @@ function LostCallDetails() {
   );
 }
 
-const SHOWN_PEOPLE = 3;
 /** A call's server not loaded yet: nobody's nickname. */
 const NO_SERVER = { members: [] };
-
-/** Who is in the call, at a glance: whoever speaks is always among the
- * avatars shown, the rest keep their alphabetical place. Pressing them
- * lists everyone with their volume. */
-function CallPeople({
-  server,
-  serverId,
-  channelId,
-}: {
-  server: ServerDetail | undefined;
-  serverId: string;
-  channelId: string;
-}) {
-  const t = useT(texts);
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
-  const people = useCallPeople(server, serverId, channelId);
-  const names = people.map((person) => person.name).join(", ");
-  const tip = useTooltip({ label: names, disabled: open });
-  if (people.length === 0) return null;
-  const shown = [
-    ...people.filter((person) => person.speaking),
-    ...people.filter((person) => !person.speaking),
-  ]
-    .slice(0, SHOWN_PEOPLE)
-    .sort((a, b) => compareNames(a.name, b.name));
-  const more = people.length - shown.length;
-  return (
-    <>
-      <button
-        {...tip.trigger}
-        ref={anchor}
-        type="button"
-        className="voice-session-people"
-        aria-label={t("people.label", { names })}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {shown.map((person) => (
-          <Avatar
-            key={person.id}
-            id={person.id}
-            name={person.initials}
-            url={person.url}
-            decorative
-            className={person.speaking ? "is-speaking" : ""}
-          />
-        ))}
-        {more > 0 ? (
-          <span className="voice-session-people-more" aria-hidden="true">
-            +{more}
-          </span>
-        ) : null}
-      </button>
-      {tip.tooltip}
-      <Popover
-        open={open}
-        onClose={() => setOpen(false)}
-        anchor={anchor}
-        label={t("people.title")}
-        placement="top-start"
-        className="voice-call-people"
-      >
-        <ul>
-          {people.map((person) => (
-            <li key={person.id}>
-              <div className="voice-call-person">
-                <Avatar
-                  id={person.id}
-                  name={person.initials}
-                  url={person.url}
-                  decorative
-                  className={person.speaking ? "is-speaking" : ""}
-                />
-                <strong>
-                  {person.own
-                    ? t("people.you", { name: person.name })
-                    : person.name}
-                </strong>
-                {person.speaking ? <small>{t("people.speaking")}</small> : null}
-              </div>
-              {!person.own ? (
-                <UserVolumeControl userId={person.id} name={person.name} />
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </Popover>
-    </>
-  );
-}
 
 function LeaveButton() {
   const t = useT(texts);

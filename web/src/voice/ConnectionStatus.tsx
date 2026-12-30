@@ -1,6 +1,6 @@
 // How the call's connection is doing at a glance: the call bar's bars, one
 // plain sentence, ping, loss and path, and the ping of the last samples.
-// The diagnostics tab draws it in full, the call bar's popover compact.
+// Drawn in the diagnostics tab.
 
 import type { ReactNode } from "react";
 
@@ -46,10 +46,8 @@ export function SignalBars({ level }: { level: number }) {
 }
 
 export function ConnectionStatus({
-  compact = false,
   children,
 }: {
-  compact?: boolean;
   /** Drawn at the end of the block, such as a tip for a weak call. */
   children?: ReactNode;
 }) {
@@ -59,11 +57,11 @@ export function ConnectionStatus({
   const measuring = useVoiceDiagnostics((state) => state.polling.voice);
   const quality = measuring ? callQuality(sample) : null;
   const detail = quality ? callQualityDetail(quality) : null;
-  const count = compact ? 30 : 45;
+  const count = 45;
   const path = quality?.path ? t(PATH_LABEL[quality.path]) : null;
   return (
     <section
-      className={`connection-status${compact ? " is-compact" : ""}`}
+      className="connection-status"
       data-level={quality?.level ?? 0}
       aria-label={t("status.label")}
     >
@@ -77,17 +75,9 @@ export function ConnectionStatus({
                 ? t("status.measuring")
                 : t("status.notMeasuring")}
           </h3>
-          {!compact && detail ? <p>{detail}</p> : null}
+          {detail ? <p>{detail}</p> : null}
         </div>
-        {compact ? (
-          quality?.path ? (
-            <span className="connection-status-meta">
-              {quality.path === "direct"
-                ? t("status.direct")
-                : t("status.relay")}
-            </span>
-          ) : null
-        ) : measuring ? (
+        {measuring ? (
           <span className="connection-status-meta is-live">
             {t("status.interval", {
               seconds: DIAGNOSTIC_LIMITS.intervalMs / 1000,
@@ -110,12 +100,10 @@ export function ConnectionStatus({
           unit={t("status.percentUnit")}
           tone={lossTone}
         />
-        {compact ? null : (
-          <div>
-            <dt>{t("status.connected")}</dt>
-            <dd>{path ?? "–"}</dd>
-          </div>
-        )}
+        <div>
+          <dt>{t("status.connected")}</dt>
+          <dd>{path ?? "–"}</dd>
+        </div>
       </dl>
       <PingTrace
         history={pingHistory(samples, count)}

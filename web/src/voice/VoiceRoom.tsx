@@ -759,7 +759,7 @@ export function VoiceRoom({
             icon={<MicIcon size={18} />}
             onClick={() => setTestingMicrophone(roomKey)}
           />
-          <QuickCallSettingsButton variant="secondary" />
+          <QuickCallSettingsButton />
         </div>
       ) : null}
     </>

@@ -305,24 +305,16 @@ export const voiceSettings = defineCatalog(
     "micTest.recordingUnsupportedHere":
       "Lokale Aufnahme wird hier nicht unterstützt.",
     "quick.callSettings": "Anrufeinstellungen",
-    "quick.unmuteLiveSound": "Live-Ton wieder einschalten",
-    "quick.deafened": "Taubgeschaltet.",
     "quick.micDenied": "Kein Zugriff aufs Mikrofon.",
-    "quick.namesAfterPermission":
-      "Namen zeigt der Browser erst nach deiner Erlaubnis.",
     "quick.noKey": "Ohne Taste bleibst du stumm.",
+    "quick.pressKey": "Taste drücken",
     "ptt.onlyHere":
       "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
-    "quick.allSettings": "Alle Audioeinstellungen →",
+    "quick.audioSettings": "Audioeinstellungen",
     "quick.sendLevel": "Pegel, den die anderen hören",
     "quick.noiseFilter": "Rauschfilter",
     "quick.noSignal": "Kein Signal von diesem Gerät.",
     "quick.noOtherMic": "Kein weiteres Mikrofon gefunden.",
-    "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät (RNNoise).",
-    "quick.filterHint.strong":
-      "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
-    "quick.filterHint.browser": "Der Rauschfilter deines Browsers.",
-    "quick.filterHint.original": "Kein Filter: Stereo, für Musik.",
     "fallback.running.enhanced": "Statt „{chosen}“ läuft „Standard“.",
     "fallback.running.browser":
       "Statt „{chosen}“ laufen die Rauschfilter des Browsers.",
@@ -634,24 +626,16 @@ export const voiceSettings = defineCatalog(
       "Recording failed; the microphone test keeps running.",
     "micTest.recordingUnsupportedHere": "Local recording isn’t supported here.",
     "quick.callSettings": "Call settings",
-    "quick.unmuteLiveSound": "Unmute Live audio",
-    "quick.deafened": "Deafened.",
     "quick.micDenied": "No access to the microphone.",
-    "quick.namesAfterPermission":
-      "Your browser shows names once you allow access.",
     "quick.noKey": "Without a key you stay muted.",
+    "quick.pressKey": "Press a key",
     "ptt.onlyHere":
       "This server doesn’t allow voice activity, so only push to talk works here. Your choice applies again on other servers.",
-    "quick.allSettings": "All audio settings →",
+    "quick.audioSettings": "Audio settings",
     "quick.sendLevel": "Level the others hear",
     "quick.noiseFilter": "Noise filter",
     "quick.noSignal": "No signal from this device.",
     "quick.noOtherMic": "No other microphone found.",
-    "quick.filterHint.enhanced": "Filters noise on this device (RNNoise).",
-    "quick.filterHint.strong":
-      "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",
-    "quick.filterHint.browser": "Your browser's own noise filter.",
-    "quick.filterHint.original": "No filter: stereo, for music.",
     "fallback.running.enhanced": "“Standard” is running instead of “{chosen}”.",
     "fallback.running.browser":
       "Your browser’s noise filters are running instead of “{chosen}”.",
