@@ -1,39 +1,43 @@
 //! When to remind of a saved message (GEL-120), asked from the message's
-//! menu and from the list of saved messages.
+//! menu and from the saved messages in the inbox.
 
+use egui::Ui;
 use gelabber_client::{ApiError, BookmarkChange, Client, OpState, Timestamp};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::screens::chat::schedule::when::{self, Outcome, TimeDialog};
+use crate::screens::chat::schedule::AskTime;
+use crate::screens::chat::schedule::when::{Outcome, Purpose};
 use crate::screens::chat::time;
 
-pub struct ReminderDialog {
+pub struct Reminder {
     message: Uuid,
-    dialog: TimeDialog,
+    asking: AskTime,
     /// The last time asked for.
     asked: Option<Timestamp>,
 }
 
-impl ReminderDialog {
-    pub fn new(client: &Client, message: Uuid) -> Self {
+impl Reminder {
+    /// At what was just clicked.
+    pub fn new(ctx: &egui::Context, client: &Client, message: Uuid) -> Self {
         let at = client.with_state(|s| s.bookmark(message).and_then(|mark| mark.remind_at));
+        let anchor = crate::widgets::opener::place(ctx);
         Self {
             message,
-            dialog: TimeDialog::reminding(at, client.http().server_now()),
+            asking: AskTime::new(Purpose::Remind, anchor, at),
             asked: None,
         }
     }
 }
 
 /// Stays open until the reminder is set, which a toast confirms.
-pub fn show(ctx: &egui::Context, app: &mut AppCtx, dialog: &mut ReminderDialog) -> bool {
+pub fn show(ui: &Ui, app: &mut AppCtx, reminder: &mut Reminder) -> bool {
     let now = app.client.http().server_now();
-    let op = dialog.asked.and_then(|at| {
-        let key = BookmarkChange::Remind(at).op(dialog.message);
+    let op = reminder.asked.and_then(|at| {
+        let key = BookmarkChange::Remind(at).op(reminder.message);
         app.client.with_state(|s| s.op(&key).cloned())
     });
-    let (pending, refused) = match (op, dialog.asked) {
+    let (pending, refused) = match (op, reminder.asked) {
         (Some(OpState::Done), Some(at)) => {
             let when = time::format_ahead(at, now);
             app.toasts
@@ -44,13 +48,13 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx, dialog: &mut ReminderDialog) 
         (Some(OpState::Failed(error)), _) => (false, refusal(&error)),
         _ => (false, None),
     };
-    match when::show(ctx, &mut dialog.dialog, now, pending, refused.as_deref()) {
+    match reminder.asking.show(ui, now, pending, refused.as_deref()) {
         Outcome::Open => true,
         Outcome::Close => false,
         Outcome::Pick(at) => {
-            dialog.asked = Some(at);
+            reminder.asked = Some(at);
             app.client
-                .change_bookmark(dialog.message, BookmarkChange::Remind(at));
+                .change_bookmark(reminder.message, BookmarkChange::Remind(at));
             true
         }
     }

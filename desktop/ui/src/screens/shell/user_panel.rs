@@ -267,7 +267,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     if let Some(due) = saved_due {
         saved_button(
             ui,
-            app,
             saved,
             due as u64,
             if compact { c.rail } else { c.panel },
@@ -314,7 +313,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
 
 /// `.shell-icon-button` in the panel: 30×36, muted, hover fill.
 /// "Gespeichert" (GEL-120), with a dot while a reminder is due.
-fn saved_button(ui: &mut Ui, app: &AppCtx, rect: Rect, due: u64, under: Color32) {
+fn saved_button(ui: &mut Ui, rect: Rect, due: u64, under: Color32) {
     let label = match due {
         0 => texts::bookmarks_title().to_owned(),
         due => texts::bookmarks_title_due(due),
@@ -328,7 +327,7 @@ fn saved_button(ui: &mut Ui, app: &AppCtx, rect: Rect, due: u64, under: Color32)
         crate::screens::feedback::dialog::dot(ui.painter(), center, c.accent);
     }
     if response.clicked() {
-        super::overlays::open_saved(ui.ctx(), app.client);
+        super::overlays::open_saved(ui.ctx());
     }
 }
 

@@ -721,6 +721,14 @@ pub fn names_more(a: &str, b: &str, more: &str) -> String {
     }
 }
 
+/// "{a}, {b} und {more} weiteren": the names after "mit" (dative).
+pub fn names_more_dative(a: &str, b: &str, more: &str) -> String {
+    match get() {
+        Locale::De => format!("{a}, {b} und {more} weiteren"),
+        Locale::En => format!("{a}, {b} and {more} more"),
+    }
+}
+
 /// "{names} ist live".
 pub fn is_live_one(names: &str) -> String {
     match get() {

@@ -258,7 +258,6 @@ crate::strings! {
 
     // Scheduled messages (GEL-96).
     schedule_open = "Planen…" | "Schedule…";
-    schedule_menu = "Nachricht planen" | "Schedule message";
     schedule_in_hour = "In 1 Stunde" | "In 1 hour";
     schedule_pick = "Datum und Uhrzeit wählen…" | "Pick date and time…";
     schedule_pick_title = "Nachricht planen" | "Schedule message";

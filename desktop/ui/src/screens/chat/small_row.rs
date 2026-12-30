@@ -23,7 +23,7 @@ use crate::icons::Icon;
 use crate::images::Images;
 use crate::platform::notify::rules::preview_text;
 use crate::text::{self, Block, line};
-use crate::theme::{Theme, corner, mix, space};
+use crate::theme::{Theme, corner, space};
 use crate::widgets::{Avatar, IconButton, announce, keyboard_focus};
 
 const PAD: Vec2 = vec2(space::S3, space::S2);
@@ -61,6 +61,8 @@ pub struct Rows {
     pub pressed: Option<Stop>,
     /// So many rows before this one are the same message's.
     again: usize,
+    /// What the list lies on; the page unless [`Self::on`] says so.
+    under: Option<Color32>,
 }
 
 impl Rows {
@@ -73,6 +75,12 @@ impl Rows {
             follow,
             ..Self::default()
         }
+    }
+
+    /// They lie on a surface in `color`.
+    pub fn on(mut self, color: Color32) -> Self {
+        self.under = Some(color);
+        self
     }
 
     pub fn id(list: Id, message: Uuid) -> Id {
@@ -216,11 +224,117 @@ fn fade(ui: &Ui, rect: Rect, color: Color32) {
     ui.painter().add(Shape::mesh(mesh));
 }
 
-/// A row of `rows` with `height` for what its caller draws, in the rect
-/// returned; `None` out of view.
-pub fn plate(ui: &mut Ui, rows: &mut Rows, stop: Stop, height: f32, label: &str) -> Option<Rect> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
+/// A row that its caller draws into.
+pub struct Plate {
+    /// The room inside the padding.
+    pub at: Rect,
+    ground: Ground,
+}
+
+/// What lies under a row, and what lies on it besides its text.
+struct Ground {
+    row: Id,
+    stop: Stop,
+    /// The rounded part.
+    rect: Rect,
+    color: Color32,
+    /// The pointer is on it.
+    on: bool,
+}
+
+impl Ground {
+    fn new(ui: &Ui, rows: &Rows, rect: Rect, stop: Stop, (lit, on): (bool, bool), row: Id) -> Self {
+        let theme = Theme::of(ui.ctx());
+        let under = rows.under;
+        let color = match (lit, on) {
+            (true, _) => theme.c.selected,
+            (_, true) => theme.c.hover,
+            _ => under.unwrap_or(theme.c.bg),
+        };
+        let rect = rect.shrink2(vec2(space::S1, 0.0));
+        if lit || on {
+            let round = corner(theme.radius.sm);
+            ui.painter().rect_filled(rect, round, color);
+        }
+        if on {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        Self {
+            row,
+            stop,
+            rect,
+            color,
+            on,
+        }
+    }
+
+    /// What else the row does, under the pointer and with the keyboard;
+    /// which was pressed.
+    fn actions(
+        &self,
+        ui: &mut Ui,
+        rows: &mut Rows,
+        actions: &[(Icon, &str)],
+        busy: bool,
+    ) -> Option<usize> {
+        let theme = Theme::of(ui.ctx());
+        let ids: Vec<Id> = (0..actions.len())
+            .map(|n| self.row.with(("action", n)))
+            .collect();
+        let focused = ui.memory(|m| m.focused());
+        let inside = focused.is_some_and(|id| id == self.row || ids.contains(&id));
+        if actions.is_empty() || !(self.on || (inside && keyboard_focus(ui.ctx()))) {
+            return None;
+        }
+        let size = vec2(ACTION * actions.len() as f32, ACTION);
+        // In the middle of a row of one line, else at its top.
+        let down = ((self.rect.height() - ACTION) / 2.0).min(PAD.y);
+        let min = pos2(self.rect.right() - down - size.x, self.rect.top() + down);
+        let at = Rect::from_min_size(min, size);
+        ui.painter()
+            .rect_filled(at, corner(theme.radius.sm), self.color);
+        let mut pressed = None;
+        for (n, (icon, label)) in actions.iter().enumerate() {
+            let min = pos2(at.left() + ACTION * n as f32, at.top());
+            let button = IconButton::new(*icon, label)
+                .icon_size(16.0)
+                .disabled(busy)
+                .id(ids[n])
+                .at(Rect::from_min_size(min, Vec2::splat(ACTION)));
+            if ui.add(button).clicked() {
+                pressed = Some(n);
+                if rows.pressed == Some(self.stop) {
+                    rows.pressed = None;
+                }
+            }
+        }
+        pressed
+    }
+
+    fn ring(&self, ui: &Ui, response: &egui::Response) {
+        if response.has_focus() && keyboard_focus(ui.ctx()) {
+            let theme = Theme::of(ui.ctx());
+            crate::widgets::focus_ring_inset(ui.painter(), self.rect, theme.radius.sm, &theme);
+        }
+    }
+}
+
+impl Plate {
+    /// Once the row is drawn: what else it does; which was pressed.
+    pub fn actions(
+        &self,
+        ui: &mut Ui,
+        rows: &mut Rows,
+        actions: &[(Icon, &str)],
+        busy: bool,
+    ) -> Option<usize> {
+        self.ground.actions(ui, rows, actions, busy)
+    }
+}
+
+/// A row of `rows` with `height` for what its caller draws; `None` out of
+/// view.
+pub fn plate(ui: &mut Ui, rows: &mut Rows, stop: Stop, height: f32, label: &str) -> Option<Plate> {
     let size = vec2(ui.available_width(), height + 2.0 * PAD.y);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let (lit, on, response) = rows.row(ui, stop, rect, label);
@@ -230,19 +344,10 @@ pub fn plate(ui: &mut Ui, rows: &mut Rows, stop: Stop, height: f32, label: &str)
     if !ui.is_rect_visible(rect.expand2(vec2(0.0, rect.height()))) {
         return None;
     }
-    let plate = rect.shrink2(vec2(space::S1, 0.0));
-    let round = corner(theme.radius.sm);
-    if lit || on {
-        let ground = if lit { c.selected } else { c.hover };
-        ui.painter().rect_filled(plate, round, ground);
-    }
-    if on {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring_inset(ui.painter(), plate, theme.radius.sm, &theme);
-    }
-    Some(rect.shrink2(PAD))
+    let ground = Ground::new(ui, rows, rect, stop, (lit, on), response.id);
+    ground.ring(ui, &response);
+    let at = rect.shrink2(PAD);
+    Some(Plate { at, ground })
 }
 
 /// Draws `message` as a row of `rows` at the cursor, as wide as there is
@@ -372,19 +477,7 @@ pub fn show(
     if !ui.is_rect_visible(rect.expand2(vec2(0.0, rect.height()))) {
         return pressed;
     }
-    let ground = if lit {
-        c.selected
-    } else if on {
-        c.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    let plate = rect.shrink2(vec2(space::S1, 0.0));
-    ui.painter()
-        .rect_filled(plate, corner(theme.radius.sm), ground);
-    if on {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
+    let ground = Ground::new(ui, rows, rect, stop, (lit, on), response.id);
 
     let face = Rect::from_min_size(rect.min + PAD, Vec2::splat(FACE));
     if hidden {
@@ -428,12 +521,7 @@ pub fn show(
             rows.pressed = Some(stop);
         }
         if text_full > text_h {
-            let under = if ground == Color32::TRANSPARENT {
-                c.bg
-            } else {
-                mix(c.bg, ground, 1.0)
-            };
-            fade(ui, clip, under);
+            fade(ui, clip, ground.color);
         }
         y += text_h;
     }
@@ -465,34 +553,7 @@ pub fn show(
         announce(&said, egui::Role::Label, words);
     }
 
-    let ids: Vec<Id> = (0..look.actions.len())
-        .map(|n| response.id.with(("action", n)))
-        .collect();
-    let focused = ui.memory(|m| m.focused());
-    let inside = focused.is_some_and(|id| id == response.id || ids.contains(&id));
-    if !look.actions.is_empty() && (on || (inside && keyboard_focus(ui.ctx()))) {
-        let size = vec2(ACTION * look.actions.len() as f32, ACTION);
-        let at = Rect::from_min_size(pos2(plate.right() - 2.0 - size.x, rect.top() + 2.0), size);
-        ui.painter()
-            .rect_filled(at, corner(theme.radius.sm), ground);
-        for (n, (icon, label)) in look.actions.iter().enumerate() {
-            let spot = Rect::from_min_size(
-                pos2(at.left() + ACTION * n as f32, at.top()),
-                Vec2::splat(ACTION),
-            );
-            let button = IconButton::new(*icon, label)
-                .icon_size(16.0)
-                .disabled(look.busy)
-                .id(ids[n])
-                .at(spot);
-            if ui.add(button).clicked() {
-                pressed.action = Some(n);
-                rows.pressed = None;
-            }
-        }
-    }
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring_inset(ui.painter(), plate, theme.radius.sm, &theme);
-    }
+    pressed.action = ground.actions(ui, rows, look.actions, look.busy);
+    ground.ring(ui, &response);
     pressed
 }

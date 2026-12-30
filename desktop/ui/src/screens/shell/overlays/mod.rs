@@ -48,9 +48,7 @@ pub enum Overlay {
     Report(report::ReportDialog),
     Nickname(nickname::NicknameDialog),
     Inbox(inbox::Inbox),
-    Scheduled(scheduled::ScheduledDialog),
-    Saved(saved::SavedDialog),
-    Reminder(reminder::ReminderDialog),
+    Reminder(reminder::Reminder),
     /// The listing behind a server tag (GEL-98).
     Listing(Uuid),
 }
@@ -207,22 +205,20 @@ pub fn open_inbox(ctx: &egui::Context, view: InboxView) {
 /// The scheduled messages (GEL-96): the line over the composer and the
 /// account menu.
 pub fn open_scheduled(ctx: &egui::Context) {
-    open(
-        ctx,
-        Overlay::Scheduled(scheduled::ScheduledDialog::default()),
-    );
+    open_inbox(ctx, InboxView::Scheduled);
 }
 
 /// The messages saved for later (GEL-120): the user panel's button.
-pub fn open_saved(ctx: &egui::Context, client: &gelabber_client::Client) {
-    client.open_saved();
-    open(ctx, Overlay::Saved(saved::SavedDialog::default()));
+pub fn open_saved(ctx: &egui::Context) {
+    open_inbox(ctx, InboxView::Saved);
 }
 
 /// When to remind of `message`, from its menu.
 pub fn open_reminder(ctx: &egui::Context, client: &gelabber_client::Client, message: Uuid) {
-    let dialog = reminder::ReminderDialog::new(client, message);
-    open(ctx, Overlay::Reminder(dialog));
+    open(
+        ctx,
+        Overlay::Reminder(reminder::Reminder::new(ctx, client, message)),
+    );
 }
 
 /// The card of `member` of `server`, at what was just clicked.
@@ -415,9 +411,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Report(r)) => report::show(ui, app, r),
         Some(Overlay::Nickname(d)) => nickname::show(ui, app, d),
         Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
-        Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
-        Some(Overlay::Saved(d)) => saved::show(ui, app, d),
-        Some(Overlay::Reminder(d)) => reminder::show(&ctx, app, d),
+        Some(Overlay::Reminder(r)) => reminder::show(ui, app, r),
         Some(Overlay::Listing(server)) => crate::screens::discover::card(&ctx, app, *server),
         None => false,
     };
@@ -440,7 +434,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     if !answered && s.question.is_none() {
         s.question = question;
     }
-    let saved_open = matches!(s.overlay, Some(Overlay::Saved(_)));
+    let saved_open = matches!(&s.overlay, Some(Overlay::Inbox(i)) if i.view == InboxView::Saved);
     if !saved_open && app.client.with_state(|s| s.saved != SavedView::Closed) {
         app.client.close_saved();
     }

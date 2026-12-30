@@ -16,7 +16,7 @@ use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions, RowText};
 use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
-use super::file_chips::{FileChips, Purpose};
+use super::file_chips::FileChips;
 use super::mentions;
 use super::message_keys::MessageKey;
 use super::own_emoji::OwnEmoji;
@@ -705,7 +705,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let files = cx
             .edit_files
             .filter(|_| !msg.attachments.is_empty())
-            .map(|edit| FileChips::layout(ui, &msg.attachments, Purpose::Edit(edit), column));
+            .map(|edit| FileChips::layout(ui, &msg.attachments, edit, column));
         let chips = files.as_ref().map_or(0.0, |files| 6.0 + files.height());
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.

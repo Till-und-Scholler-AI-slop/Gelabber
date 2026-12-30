@@ -121,6 +121,7 @@ crate::strings! {
     inbox_title = "Posteingang" | "Inbox";
     inbox_tab_mentions = "Erwähnungen" | "Mentions";
     inbox_tab_unread = "Ungelesen" | "Unread";
+    inbox_tab_scheduled = "Geplant" | "Scheduled";
     inbox_mentions_empty = "Keine Erwähnungen in den letzten 30 Tagen."
         | "No mentions in the last 30 days.";
     inbox_mentions_failed = "Die Erwähnungen konnten nicht geladen werden."

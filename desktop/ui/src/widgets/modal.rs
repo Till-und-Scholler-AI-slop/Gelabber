@@ -177,6 +177,7 @@ impl<'a> Modal<'a> {
             let card = super::snap(ctx, card);
             if backdrop.clicked()
                 && !self.dirty
+                && !self.covered
                 && !ui.input(|i| i.pointer.interact_pos().is_some_and(|p| card.contains(p)))
             {
                 close = true;

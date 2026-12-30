@@ -615,7 +615,7 @@ pub(super) fn folded(
 }
 
 /// What failed, over "Erneut laden": whether that was pressed.
-pub(super) fn reload(ui: &mut Ui, text: &str) -> bool {
+pub(crate) fn reload(ui: &mut Ui, text: &str) -> bool {
     note(ui, text);
     ui.horizontal(|ui| {
         ui.add_space(INSET);
@@ -626,7 +626,7 @@ pub(super) fn reload(ui: &mut Ui, text: &str) -> bool {
 }
 
 /// One quiet line in the place of a list.
-pub(super) fn note(ui: &mut Ui, text: &str) {
+pub(crate) fn note(ui: &mut Ui, text: &str) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     let block = Block::wrapped(
@@ -643,7 +643,7 @@ pub(super) fn note(ui: &mut Ui, text: &str) {
 }
 
 /// Rows to come, once they take their time.
-pub(super) fn loading(ui: &mut Ui, key: Id) {
+pub(crate) fn loading(ui: &mut Ui, key: Id) {
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 120.0));
     let share = skeleton::appear(ui, rect, key);
     if share > 0.0 {
@@ -902,7 +902,7 @@ fn file_row(
     let height = laid.height + space::S1 + by.height();
     let stop = stop_of(input, file.channel_id, file.message_id);
     let label = texts::search_hit_label(file.author.shown_name(), &file.attachment.filename);
-    let Some(at) = small_row::plate(ui, rows, stop, height, &label) else {
+    let Some(small_row::Plate { at, .. }) = small_row::plate(ui, rows, stop, height, &label) else {
         return;
     };
     let id = Id::unique(("gelabber-lookup-file", file.attachment.id));
@@ -939,7 +939,7 @@ fn link_row(
     let stop = stop_of(input, input.channel, link.message_id);
     let said = if covered { "" } else { name };
     let label = texts::search_hit_label(link.author.shown_name(), said);
-    let Some(at) = small_row::plate(ui, rows, stop, height, &label) else {
+    let Some(small_row::Plate { at, .. }) = small_row::plate(ui, rows, stop, height, &label) else {
         return;
     };
     by.paint(ui.painter(), pos2(at.left(), at.bottom() - by.height()));
