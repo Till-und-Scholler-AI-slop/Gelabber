@@ -2,38 +2,15 @@
 //! per account and address (GEL-44), HSTS behind TLS, password change and
 //! signing out everywhere.
 
-use crate::common;
-
-use std::collections::HashMap;
+use crate::common::{self, state_with};
 
 use axum::http::header::{HOST, RETRY_AFTER, STRICT_TRANSPORT_SECURITY};
 use axum::http::{Method, StatusCode};
-use gelabber_api::{AppState, Config};
+use gelabber_api::AppState;
 use serde_json::json;
 use sqlx::PgPool;
 
 use common::Client;
-
-fn state_with(pool: PgPool, extra: &[(&str, &str)]) -> AppState {
-    let extra: HashMap<String, String> = extra
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    let config = Config::from_source(|key| {
-        if let Some(value) = extra.get(key) {
-            return Some(value.clone());
-        }
-        match key {
-            "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-            "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-            "REDIS_URL" => Some(common::redis_url()),
-            "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-            _ => None,
-        }
-    })
-    .expect("test config");
-    AppState::with_pool(&config, pool).expect("state")
-}
 
 async fn login_from(client: &mut Client, host: &'static str) -> common::Response {
     client

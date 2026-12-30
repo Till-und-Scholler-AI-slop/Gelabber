@@ -10,6 +10,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o list_test tests/audio_device_list_test.cc && ./list_test
 #include "audio_device_list.h"
+#include "expect.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -25,16 +26,6 @@ using gelabber::ListAudioDevices;
 
 namespace
 {
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
-
 	// Whether `text` is well-formed UTF-8 (Unicode 15, table 3-7), written
 	// apart from the code under test.
 	bool ValidUtf8(const std::string& text)

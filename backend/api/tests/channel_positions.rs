@@ -1,9 +1,9 @@
 //! The order of a server's channels and categories (GEL-174): one move at a
 //! time by whoever manages channels, the same for every member.
 
-use crate::common;
+use crate::common::{self, join, person as user};
 use crate::roles::{create_role, set_roles};
-use crate::server_audit::{entries, join};
+use crate::server_audit::entries;
 use crate::upgrade::up_to;
 
 use axum::http::{Method, StatusCode};
@@ -19,15 +19,6 @@ struct Team {
     ada: Client,
     bob: Client,
     sid: String,
-}
-
-async fn user(state: &gelabber_api::AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{name}@example.test");
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 /// Ada's server with Bob in it: the text channels a, b and c in the category

@@ -2,7 +2,7 @@
 //! the owner's listing form, the search, joining, requests to join and
 //! their queue with its frames.
 
-use crate::common;
+use crate::common::{self, join as invite_and_join, registered};
 
 use std::time::Duration;
 
@@ -17,44 +17,15 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, Ws, until};
 
-const PASSWORD: &str = "correct horse";
-
 pub fn directory_state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
 }
 
-pub async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 pub async fn create_server(client: &mut Client, name: &str) -> Uuid {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().parse().unwrap()
-}
-
-async fn invite_and_join(owner: &mut Client, member: &mut Client, server: Uuid) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = common::create_server(client, name).await;
+    res["id"].as_str().unwrap().parse().unwrap()
 }
 
 pub async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::Response {
@@ -1591,23 +1562,8 @@ async fn an_invite_join_and_a_ban_remove_the_request(pool: PgPool) {
 /// A custom role with `moderate_members` (bit 256) for `user`, put in
 /// directly.
 pub async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
-    let role: Uuid = sqlx::query_scalar(
-        "INSERT INTO server_roles (server_id, name, color, permissions, position) \
-         VALUES ($1, 'Moderation', 'blue', 256, 0) RETURNING id",
-    )
-    .bind(server)
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)",
-    )
-    .bind(server)
-    .bind(user)
-    .bind(role)
-    .execute(pool)
-    .await
-    .unwrap();
+    let role = crate::roles::insert_role(pool, server, "Moderation", 256, 0).await;
+    crate::roles::assign(pool, server, user, role).await;
 }
 
 pub async fn queue(client: &mut Client, server: Uuid) -> common::Response {

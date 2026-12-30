@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, create_server, join, post_message as post, registered, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use common::Client;
@@ -7,66 +7,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn setup(pool: PgPool) -> (Client, Client, String, String) {
-    let mut a = Client::new(pool.clone());
-    a.bootstrap().await;
-    assert_eq!(
-        a.register("a@test.example", "test-pass-123", "Ada")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let mut b = Client::new(pool);
-    b.bootstrap().await;
-    assert_eq!(
-        b.register("b@test.example", "test-pass-123", "Bob")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let server = a
-        .send(Method::POST, "/api/servers", Some(json!({"name":"Chat"})))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let joined = b
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let mut a = registered(&common::state(pool.clone()), "a@test.example", "Ada").await;
+    let mut b = registered(&common::state(pool), "b@test.example", "Bob").await;
+    let server = create_server(&mut a, "Chat").await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    let cid = text_channel_id(&server);
+    join(&mut a, &mut b, &sid).await;
     (a, b, sid, cid)
-}
-async fn post(client: &mut Client, channel: &str, text: &str) -> Value {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content":text})),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body
 }
 async fn read(client: &mut Client, channel: &str, message: &Value) -> Value {
     let r = client

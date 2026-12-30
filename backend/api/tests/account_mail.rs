@@ -1,7 +1,7 @@
 //! Issue #195: address confirmation and password reset through account mail,
 //! with the same answer whether or not an address has an account.
 
-use crate::common;
+use crate::common::{self, PASSWORD, mail_state, mail_token as token, mails as outbox, registered};
 
 use std::time::Duration;
 
@@ -14,32 +14,6 @@ use sqlx::PgPool;
 use common::Client;
 
 const ADA: &str = "ada@example.com";
-const PASSWORD: &str = "correct horse";
-
-fn mail_state(pool: PgPool) -> (AppState, Mailer) {
-    let mut state = common::state(pool);
-    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
-    state.mail = Some(mailer.clone());
-    (state, mailer)
-}
-
-/// Mails go out in the background; wait until `count` have been taken.
-async fn outbox(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    for _ in 0..200 {
-        let sent = mailer.outbox();
-        if sent.len() >= count {
-            return sent;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("expected {count} mails, got {:?}", mailer.outbox());
-}
-
-/// The token of the link in `mail` (`…#token=<64 hex>`).
-fn token(mail: &Sent) -> String {
-    let (_, rest) = mail.body.split_once("#token=").expect("link in mail");
-    rest.chars().take(64).collect()
-}
 
 async fn client(state: &AppState) -> Client {
     let mut client = Client::from_state(state.clone());
@@ -746,10 +720,7 @@ async fn with_mail_only_a_new_or_pending_account_uses_an_invitation(pool: PgPool
 /// GEL-40: an account registered while mail was off, so it never got a
 /// confirmation link.
 async fn legacy_ada(pool: &PgPool) {
-    let mut before = Client::new(pool.clone());
-    before.bootstrap().await;
-    let res = before.register(ADA, PASSWORD, "Ada").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    registered(&common::state(pool.clone()), ADA, "Ada").await;
 }
 
 async fn resend(client: &mut Client, email: &str) -> common::Response {

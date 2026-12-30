@@ -1,5 +1,6 @@
 //! Real DB quotas/cascades, plus a local S3 failure proxy backed by real MinIO.
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, create_server, registered, text_channel_id};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,33 +28,10 @@ fn state(pool: PgPool, quota: u64) -> AppState {
 }
 
 async fn owner(state: &AppState) -> (Client, Value, String) {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    assert_eq!(
-        client
-            .register("ada@example.com", "test-pass-123", "Ada")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let server = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name":"Storage"})),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED);
-    let channel = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    (client, server.body, channel)
+    let mut client = registered(state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut client, "Storage").await;
+    let channel = text_channel_id(&server);
+    (client, server, channel)
 }
 
 async fn presign(client: &mut Client, channel: &str) -> Value {
@@ -71,10 +49,6 @@ async fn presign_named(client: &mut Client, channel: &str, filename: &str) -> Va
     assert_eq!(res.status, StatusCode::CREATED);
     res.body
 }
-
-/// Smallest bytes that pass the content check for `image/png` (#255).
-/// A PNG header declaring 64×64; the rest is never decoded.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 
 /// A picture: shown inline, unlike the text files the quota tests use.
 async fn presign_png(client: &mut Client, channel: &str, filename: &str) -> Value {
@@ -570,15 +544,7 @@ async fn valid_and_foreign_pending_objects_survive_failed_attachment_bind(pool: 
     assert_eq!(state.store.head(&goodkey).await.unwrap().size, 4);
     deleted(&state, &badkey).await;
     message(&mut client, &channel, good["id"].as_str().unwrap()).await;
-    let mut other = Client::from_state(state.clone());
-    other.bootstrap().await;
-    assert_eq!(
-        other
-            .register("bob@example.com", "test-pass-123", "Bob")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
+    let mut other = registered(&state, "bob@example.com", "Bob").await;
     let invite = client
         .send(
             Method::POST,

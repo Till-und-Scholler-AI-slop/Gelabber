@@ -1,6 +1,9 @@
 //! Data export (#519): `/api/me/export`, its worker and the archive.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{
+    self, PASSWORD, create_server, join, registered as signed_up, text_channel_id,
+};
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
@@ -20,9 +23,6 @@ use uuid::Uuid;
 use common::Client;
 use common::authenticator::{self, Authenticator};
 
-const PASSWORD: &str = "test-pass-123";
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
-
 /// The export worker is off: the tests build with `export::run_once`, so
 /// an export stays as a test left it until then. The storage cleanup
 /// worker is off as well, so an archive queued for deletion stays queued
@@ -32,14 +32,6 @@ fn without_worker(pool: PgPool) -> AppState {
     state.workers.account_export = None;
     state.workers.storage_cleanup = None;
     state
-}
-
-async fn signed_up(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 fn id_of(value: &Value) -> String {
@@ -247,35 +239,11 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     // A server of Bob's that Ada joins and writes in.
-    let res = bob
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body;
+    let res = create_server(&mut bob, "Team").await;
+    let server = res;
     let server_id = id_of(&server);
-    let channel_id = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .map(id_of)
-        .unwrap();
-    let res = bob
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = res.body["code"].as_str().unwrap().to_owned();
-    let res = ada
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let channel_id = text_channel_id(&server);
+    join(&mut bob, &mut ada, &server_id).await;
     // The name she goes by there (GEL-91).
     let res = ada
         .send(
@@ -826,21 +794,8 @@ async fn the_retention_setting_decides_how_long_it_stays(pool: PgPool) {
 async fn wrote_once(state: &AppState) -> (Client, Uuid, Uuid, Uuid) {
     let mut ada = signed_up(state, "ada@example.com", "Ada").await;
     let ada_id = uuid(ada.user_id());
-    let res = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let channel_id = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .map(id_of)
-        .unwrap();
+    let res = create_server(&mut ada, "Team").await;
+    let channel_id = text_channel_id(&res);
     let message = post(
         &mut ada,
         &channel_id,
@@ -1018,18 +973,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let res = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = res.body["code"].as_str().unwrap().to_owned();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut ada, &mut bob, &server_id).await;
     // Bob's own server, with Ada in it.
     let res = bob
         .send(Method::POST, "/api/servers", Some(new_server))
@@ -1794,13 +1738,7 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
             Some(json!({ "name": "Team" })),
         )
         .await;
-    let channel_id = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .map(id_of)
-        .unwrap();
+    let channel_id = text_channel_id(&res.body);
     let signed = ada
         .send(
             Method::POST,

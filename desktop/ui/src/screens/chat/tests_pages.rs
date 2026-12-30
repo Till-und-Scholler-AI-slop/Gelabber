@@ -3,7 +3,9 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use super::tests_menu::open_group;
-use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
+use crate::app::testkit::{
+    FakeApi, Reply, launcher, servers_of, wait_for, wait_for_label, workspace,
+};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
 
@@ -21,6 +23,28 @@ fn history_message(n: u8, content: &str) -> serde_json::Value {
         "revision": 0,
         "created_order": n,
     })
+}
+
+/// Lena may write in the server `reply` describes.
+fn may_write(reply: &mut Reply) {
+    let rights = reply.body.get_mut("permissions");
+    if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
+        list.push(json!("send_messages"));
+    }
+}
+
+/// [`workspace`] with one message in #allgemein, which has Jonas's 👍.
+fn liked(method: &str, path: &str) -> Option<Reply> {
+    use crate::app::testkit::ALLGEMEIN;
+    if (method, path) != ("GET", &*format!("/channels/{ALLGEMEIN}/messages")) {
+        return workspace(method, path);
+    }
+    let mut message = history_message(1, "Hallo");
+    message["reactions"] =
+        json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+    Some(Reply::json(
+        json!({"messages": [message], "has_more": false}),
+    ))
 }
 
 fn dms(method: &str, path: &str) -> Option<Reply> {
@@ -85,13 +109,7 @@ fn live_routes(kept: &Kept) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send
         }
         _ => {
             let mut reply = workspace(method, path)?;
-            if let Some(list) = reply
-                .body
-                .get_mut("permissions")
-                .and_then(|p| p.as_array_mut())
-            {
-                list.push(json!("send_messages"));
-            }
+            may_write(&mut reply);
             Some(reply)
         }
     }
@@ -700,13 +718,7 @@ fn a_refused_edit_keeps_what_was_typed() {
         _ => {
             // Lena may write.
             let mut reply = workspace(method, path)?;
-            if let Some(list) = reply
-                .body
-                .get_mut("permissions")
-                .and_then(|p| p.as_array_mut())
-            {
-                list.push(json!("send_messages"));
-            }
+            may_write(&mut reply);
             Some(reply)
         }
     });
@@ -769,13 +781,7 @@ fn the_editors_emoji_button_opens_the_picker() {
         }
         // Lena may write.
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -998,14 +1004,14 @@ fn menu_lines_follow_what_was_clicked() {
 }
 
 /// Keeps what was copied for [`copied`] instead of the system clipboard.
-fn record_copies(ctx: &egui::Context) {
+pub(super) fn record_copies(ctx: &egui::Context) {
     super::clipboard::set_copier(ctx, |ctx, text| {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
         true
     });
 }
 
-fn copied(ctx: &egui::Context) -> Option<String> {
+pub(super) fn copied(ctx: &egui::Context) -> Option<String> {
     ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
 }
 
@@ -1126,13 +1132,7 @@ fn an_edit_mentions_the_member_that_was_picked() {
             return Some(Reply::json(json!({"messages": [mine], "has_more": false})));
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         if let Some(list) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
             for tom in &members {
                 let mut member = list[0].clone();
@@ -1295,13 +1295,7 @@ fn the_keys_jump_to_the_newest_and_the_first_unread_message() {
     // Lena may write: the composer is there.
     let api = FakeApi::start(true, move |method, path, body| {
         let mut reply = routes(method, path, body)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -1725,13 +1719,7 @@ fn the_conversation_speaks_english() {
             return Some(account);
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     });
     let home = crate::app::testkit::HOME;
@@ -1765,13 +1753,7 @@ fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
             return Some(Reply::error(404, "not_found"));
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         if gone.load(Ordering::SeqCst)
             && let Some(list) = reply
                 .body
@@ -1805,7 +1787,7 @@ fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
 /// role goes out as its token.
 #[test]
 fn a_role_is_mentioned_and_its_chip_opens_its_card() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION};
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, servers_of};
     let _config = TempConfig::new("role-mention");
     let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
     let bodies = sent.clone();
@@ -1822,11 +1804,7 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
             ));
         }
         let mut reply = workspace(method, path)?;
-        let servers = match reply.body.as_array_mut() {
-            Some(list) => list.iter_mut().collect::<Vec<_>>(),
-            None => vec![&mut reply.body],
-        };
-        for server in servers {
+        for server in servers_of(&mut reply) {
             if let Some(list) = server["permissions"].as_array_mut() {
                 list.push(json!("send_messages"));
             }
@@ -1866,7 +1844,7 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
 /// without `send_messages`.
 #[test]
 fn reacting_follows_add_reactions() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME};
     use egui_kittest::kittest::NodeT;
     for (flags, may) in [
         (&["add_reactions"][..], true),
@@ -1875,23 +1853,7 @@ fn reacting_follows_add_reactions() {
     ] {
         let _config = TempConfig::new("react-permission");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
+            let mut reply = liked(method, path)?;
             if let Some(list) = reply.body.get_mut("permissions") {
                 *list = json!(flags);
             }
@@ -1918,7 +1880,7 @@ fn reacting_follows_add_reactions() {
 /// entries.
 #[test]
 fn moderators_take_reactions_off_from_the_chip() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, LENA, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME, LENA};
     use egui::accesskit::Role;
     const MIA: &str = "00000000-0000-4000-8000-000000000038";
     const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
@@ -1937,12 +1899,6 @@ fn moderators_take_reactions_off_from_the_chip() {
                 message
             };
             match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
                     let message = message(&reactions.lock());
                     return Some(Reply::json(
@@ -2034,7 +1990,7 @@ fn moderators_take_reactions_off_from_the_chip() {
 /// roles she writes; without `send_messages` the note stays the old one.
 #[test]
 fn only_the_roles_of_the_list_write() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE};
     use egui_kittest::kittest::NodeT;
     const ONLY: &str = "Nur Moderation und Stammgäste können hier schreiben.";
     const READ_ONLY: &str = "Du kannst hier nicht schreiben.";
@@ -2050,28 +2006,8 @@ fn only_the_roles_of_the_list_write() {
         let case = format!("{flags:?} holding {held:?}");
         let _config = TempConfig::new("send-roles");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            let mut reply = liked(method, path)?;
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(flags);
                 if let Some(members) = server.get_mut("members") {
@@ -2117,7 +2053,7 @@ fn only_the_roles_of_the_list_write() {
 /// she writes and reacts again.
 #[test]
 fn a_timeout_holds_back_writing_and_reacting() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME};
     use egui_kittest::kittest::NodeT;
     let now = chrono::Utc::now();
     for (end, timed_out) in [
@@ -2126,28 +2062,8 @@ fn a_timeout_holds_back_writing_and_reacting() {
     ] {
         let _config = TempConfig::new("timeout-composer");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            let mut reply = liked(method, path)?;
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(["send_messages", "add_reactions"]);
                 server["timeout_until"] = json!(end);
@@ -2179,7 +2095,7 @@ fn a_timeout_holds_back_writing_and_reacting() {
 /// writes and reacts again.
 #[test]
 fn a_waiting_period_holds_back_writing_and_reacting() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME};
     use egui_kittest::kittest::NodeT;
     let now = chrono::Utc::now();
     let hour = chrono::Duration::hours(1);
@@ -2191,28 +2107,8 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
     ] {
         let _config = TempConfig::new("waiting-composer");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            let mut reply = liked(method, path)?;
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(["send_messages", "add_reactions"]);
                 server["waiting_until"] = json!(waiting);
@@ -2399,13 +2295,7 @@ fn reply_api(context: impl Fn() -> Reply + Send + Sync + 'static) -> FakeApi {
             return Some(context());
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     })
 }
@@ -2509,10 +2399,7 @@ fn the_gif_command_opens_the_picker_with_its_search() {
         }
         _ => {
             let mut reply = workspace(method, path)?;
-            let rights = reply.body.get_mut("permissions");
-            if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
-                list.push(json!("send_messages"));
-            }
+            may_write(&mut reply);
             Some(reply)
         }
     });

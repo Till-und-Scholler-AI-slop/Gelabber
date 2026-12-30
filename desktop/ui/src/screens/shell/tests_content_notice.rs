@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher, press_at,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role, gone, launcher, press_at,
     wait_for, wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -222,10 +222,6 @@ fn open(held: Held, path: &str) -> (Harness, FakeApi, Arc<Mutex<Held>>) {
 
 fn channel(id: &str) -> String {
     format!("/s/{HOME}/c/{id}")
-}
-
-fn gone(h: &mut Harness, label: &'static str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
 }
 
 fn has_button(h: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> bool {

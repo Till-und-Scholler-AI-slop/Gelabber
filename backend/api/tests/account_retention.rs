@@ -3,7 +3,7 @@
 //! deletion with its servers handed on. Time passes by writing older days
 //! into `users.last_seen_on` and `retention_delete_on`.
 
-use crate::common;
+use crate::common::{self, PASSWORD, create_server, join_by_code as join};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,7 +19,6 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 const TOM: &str = "tom@example.test";
 
@@ -45,20 +44,13 @@ fn memory() -> Mailer {
 async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     let mut plain = state.clone();
     plain.mail = None;
-    let mut client = Client::from_state(plain);
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let client = common::registered(&plain, email, name).await;
     sqlx::query("UPDATE users SET email_verified_at = now(), locale = 'en' WHERE email = $1")
         .bind(email)
         .execute(&state.db)
         .await
         .unwrap();
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
+    common::moved(&client, state)
 }
 
 fn id(client: &Client) -> Uuid {
@@ -328,11 +320,8 @@ async fn registering_a_pending_address_again_starts_afresh(pool: PgPool) {
 }
 
 async fn server_of(owner: &mut Client, name: &str) -> (Uuid, String) {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, name).await;
+    let id = res["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -345,13 +334,6 @@ async fn server_of(owner: &mut Client, name: &str) -> (Uuid, String) {
         id.parse().unwrap(),
         invite.body["code"].as_str().unwrap().to_owned(),
     )
-}
-
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 async fn owner_of(pool: &PgPool, server: Uuid) -> Option<Uuid> {

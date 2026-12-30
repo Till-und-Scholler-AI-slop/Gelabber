@@ -1,7 +1,7 @@
 //! Feedback (#542), the public form: posting it, the confirmation link, the
 //! limits around both and the sweeper of pending entries.
 
-use crate::common;
+use crate::common::{self, PASSWORD, mails, registered};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE, LOCATION};
 use axum::http::{Method, Request, StatusCode};
 use gelabber_api::feedback::public;
 use gelabber_api::mail::{Mailer, Sent};
-use gelabber_api::{AppState, Config, app};
+use gelabber_api::{AppState, app};
 use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -19,24 +19,10 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "test-pass-123";
-
-fn config() -> Config {
-    Config::from_source(|key| match key {
-        "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-        "API_LINK_PREVIEWS" => Some("false".to_owned()),
-        "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-        "REDIS_URL" => Some(common::redis_url()),
-        "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-        _ => None,
-    })
-    .expect("test config")
-}
-
 /// A state with `lena@example.test` as the operator and account mail into
 /// memory, either of which can be left out.
 fn state_with(pool: PgPool, operators: bool, mail: bool) -> (AppState, Mailer) {
-    let mut state = AppState::with_pool(&config(), pool).expect("state");
+    let mut state = common::state(pool);
     // Tests run out entries by hand and sweep them with `public::sweep`.
     state.workers.feedback_sweep = None;
     if operators {
@@ -134,14 +120,6 @@ async fn rows(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
-/// Mails go out in the background: once every mail task has ended,
-/// exactly `count` went out.
-async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    let sent = common::settled_mails(mailer).await;
-    assert_eq!(sent.len(), count, "{sent:?}");
-    sent
-}
-
 /// The token of a confirmation mail's link.
 fn token_of(mail: &Sent) -> String {
     let (_, rest) = mail
@@ -154,10 +132,7 @@ fn token_of(mail: &Sent) -> String {
 /// Lena, the operator, with a confirmed address, made while mail was off.
 async fn operator(pool: &PgPool) {
     let (plain, _) = state_with(pool.clone(), true, false);
-    let mut lena = Client::from_state(plain);
-    lena.bootstrap().await;
-    let res = lena.register("lena@example.test", PASSWORD, "Lena").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    registered(&plain, "lena@example.test", "Lena").await;
     sqlx::query("UPDATE users SET email_verified_at = now(), locale = 'en'")
         .execute(pool)
         .await

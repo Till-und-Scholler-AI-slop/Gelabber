@@ -2,7 +2,8 @@
 //! decoration, name style and an uploaded banner on `PATCH /api/me`, and who
 //! may read someone else's card on `GET /api/users/{id}`.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, create_server, join, registered as signed_in};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -10,20 +11,9 @@ use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, Ws};
-use gelabber_api::AppState;
 
-/// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 /// A 64×64 lossy WebP header (`VP8 ` key frame).
 const WEBP: &[u8] = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\x02\x00\x9d\x01\x2a\x40\x00\x40\x00";
-
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 async fn patch_me(client: &mut Client, body: Value) -> common::Response {
     client.send(Method::PATCH, "/api/me", Some(body)).await
@@ -293,18 +283,7 @@ async fn cards_are_visible_to_server_members_and_dm_peers_only(pool: PgPool) {
         )
         .await;
     let server_id = server.body["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut ada, &mut bob, &server_id).await;
 
     let card = bob.send(Method::GET, &ada_card, None).await;
     assert_eq!(card.status, StatusCode::OK, "{}", card.body);
@@ -482,27 +461,9 @@ async fn clearing_avatar_and_banner_together_deletes_both(pool: PgPool) {
 }
 
 async fn server_with(owner: &mut Client, member: &mut Client) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(owner, "Team").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    join(owner, member, &server).await;
     server
 }
 

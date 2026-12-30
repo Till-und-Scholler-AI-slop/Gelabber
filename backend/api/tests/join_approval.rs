@@ -1,10 +1,10 @@
 //! "New members need approval" (GEL-153): invite links lead to a request to
 //! join, independent of the server directory.
 
-use crate::common;
+use crate::common::{self, registered};
 use crate::directory::{
     answer, ask, create_server, directory_state, get_listing, make_moderator, own_requests, patch,
-    put_listing, queue, registered, request_rows, withdraw,
+    put_listing, queue, request_rows, withdraw,
 };
 use crate::roles::{Ranked, owner_role, ranked, roles_of, set_roles, user};
 use crate::server_audit::entries;

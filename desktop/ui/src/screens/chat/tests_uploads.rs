@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::composer::Replying;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role_now, launcher, wait_for, wait_for_label,
-    wait_until_idle, workspace,
+    ALLGEMEIN, Dropped, FakeApi, HOME, Reply, click, click_role_now, launcher, wait_for,
+    wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -267,18 +267,6 @@ fn an_upload_is_cancelled_into_the_composer() {
     let message = sent.messages.lock()[0].clone();
     assert_eq!(message["content"], "Und noch was\nDer Plan");
     assert_eq!(message["attachment_ids"].as_array().map(Vec::len), Some(2));
-}
-
-#[derive(Debug)]
-pub(super) struct Dropped(pub std::path::PathBuf);
-
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("read on the UI thread")
-    }
 }
 
 const HINT: &str = "Zieh Dateien auf den Chat, um sie anzuhängen.";

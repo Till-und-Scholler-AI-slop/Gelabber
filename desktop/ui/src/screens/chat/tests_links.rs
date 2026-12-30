@@ -7,6 +7,7 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
+use super::page_tests::{copied, record_copies};
 use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, press_at, wait_for,
@@ -69,18 +70,6 @@ fn api_with(
     });
     *origin.lock() = api.origin.clone();
     api
-}
-
-/// Keeps what was copied instead of the system clipboard.
-fn record_copies(ctx: &egui::Context) {
-    super::clipboard::set_copier(ctx, |ctx, text| {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
-        true
-    });
-}
-
-fn copied(ctx: &egui::Context) -> Option<String> {
-    ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
 }
 
 /// A link to a message of this instance opens that message in its

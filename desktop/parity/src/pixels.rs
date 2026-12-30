@@ -56,10 +56,7 @@ pub fn pixel_match(a: &RgbaImage, b: &RgbaImage) -> (f64, GrayImage) {
 
 fn edges(image: &RgbaImage) -> Vec<bool> {
     let (w, h) = image.dimensions();
-    let lum: Vec<f64> = image
-        .pixels()
-        .map(|p| 0.299 * f64::from(p.0[0]) + 0.587 * f64::from(p.0[1]) + 0.114 * f64::from(p.0[2]))
-        .collect();
+    let lum = crate::ssim::luminance(image);
     let at = |x: u32, y: u32| lum[(y * w + x) as usize];
     let mut out = vec![false; (w * h) as usize];
     for y in 1..h.saturating_sub(1) {

@@ -1,7 +1,7 @@
 //! Server events (GEL-280): who sees, plans and changes one, who is going,
 //! and what those going hear when it starts, moves or is cancelled.
 
-use crate::common;
+use crate::common::{self, new_channel as channel, person};
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -12,15 +12,6 @@ use gelabber_api::servers::events::{MAX, delete_old, start_due};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.com", name.to_lowercase());
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// The tests run the passes themselves.
 fn by_hand(mut state: AppState) -> AppState {
@@ -82,19 +73,6 @@ async fn call(client: &mut Client, method: Method, path: &str, body: Value) -> R
 
 async fn send(client: &mut Client, method: Method, path: &str) -> Response {
     client.send(method, path, None).await
-}
-
-async fn channel(owner: &mut Client, server: &str, name: &str, kind: &str) -> String {
-    let path = format!("/api/servers/{server}/channels");
-    let made = call(
-        owner,
-        Method::POST,
-        &path,
-        json!({ "name": name, "kind": kind }),
-    )
-    .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    text(&made.body["id"])
 }
 
 fn ahead(hours: i64) -> DateTime<Utc> {

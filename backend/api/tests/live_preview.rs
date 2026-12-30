@@ -2,7 +2,7 @@
 //! it is gone with the Live. The requests go to another API process than the
 //! sockets, as they may in production.
 
-use crate::common;
+use crate::common::{self, ok, registered};
 
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use common::Client;
 use common::ws::{Ws, connect, send, until};
-use common::{Client, redis_url};
 
 /// Ada owns the server with the voice channel "Lounge"; Bob is a member.
 struct Team {
@@ -24,26 +24,19 @@ struct Team {
 }
 
 async fn register(pool: &PgPool, name: &str) -> Client {
-    let mut client = Client::with_redis(pool.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-async fn ok(client: &mut Client, method: Method, path: String, body: Value) -> Value {
-    let res = client.send(method, &path, Some(body)).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
+    registered(
+        &common::ws_state(pool.clone()),
+        &format!("{name}@example.test"),
+        name,
+    )
+    .await
 }
 
 async fn team(pool: &PgPool) -> Team {
     let mut ada = register(pool, "ada").await;
     let mut bob = register(pool, "bob").await;
     let team = json!({"name": "Team"});
-    let sid = id(&ok(&mut ada, Method::POST, "/api/servers".into(), team).await["id"]);
+    let sid = id(&ok(&mut ada, Method::POST, "/api/servers", team).await["id"]);
     let invites = format!("/api/servers/{sid}/invites");
     let invite = ok(&mut ada, Method::POST, invites, json!({})).await;
     let code = invite["code"].as_str().unwrap();
@@ -125,19 +118,11 @@ async fn seen(viewer: &mut Client, room: Uuid, owner: &str) -> Option<Vec<u8>> {
     None
 }
 
-async fn redis() -> redis::aio::MultiplexedConnection {
-    redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap()
-}
-
 /// The milliseconds the stored image has left, or Redis' -2 without one.
 async fn kept_for(room: Uuid, owner: &str) -> i64 {
     redis::cmd("PTTL")
         .arg(format!("gb:voice:preview:{room}:{owner}"))
-        .query_async(&mut redis().await)
+        .query_async(&mut common::redis().await)
         .await
         .unwrap()
 }
@@ -146,7 +131,7 @@ async fn kept_for(room: Uuid, owner: &str) -> i64 {
 async fn waited(owner: &str) {
     redis::cmd("DEL")
         .arg(format!("gb:voice:preview_wait:{owner}"))
-        .query_async::<()>(&mut redis().await)
+        .query_async::<()>(&mut common::redis().await)
         .await
         .unwrap();
 }
@@ -270,7 +255,7 @@ async fn a_picture_left_behind_is_not_shown_nor_taken_for_the_next_live(pool: Pg
         .arg(image(1))
         .arg("PX")
         .arg(60_000)
-        .query_async::<()>(&mut redis().await)
+        .query_async::<()>(&mut common::redis().await)
         .await
         .unwrap();
     assert_eq!(seen(&mut bob, lounge, &ada_id).await, None);

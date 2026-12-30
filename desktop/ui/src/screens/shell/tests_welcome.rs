@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, SPIELE, click_role, click_save, launcher, member_workspace, press_at,
-    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, SPIELE, click_role, click_save, gone, launcher, member_workspace,
+    press_at, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -83,10 +83,6 @@ fn field<'t>(h: &'t Harness) -> egui_kittest::Node<'t> {
     h.query_all_by_label(LABEL)
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("the field")
-}
-
-fn gone(h: &mut Harness, label: &'static str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
 }
 
 /// A member reads it above everything else, collapses it, and sees it again

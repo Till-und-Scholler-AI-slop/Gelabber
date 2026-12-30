@@ -3,7 +3,7 @@
 //! transport events the way the gateway does.
 #![allow(dead_code)]
 
-use gelabber_media_core::{Transport, TransportEvent};
+use gelabber_media_core::{Device, Direction, Engine, Transport, TransportEvent};
 use mediasoup::prelude::*;
 // Trait methods (id, produce, consume); the name is taken by the native transport.
 use mediasoup::prelude::Transport as _;
@@ -98,6 +98,16 @@ thread_local! {
     static WORKER_THREAD: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
 }
 
+/// The server's producers of one native transport, in the order they came.
+pub type Producers = Arc<Mutex<Vec<Producer>>>;
+
+/// The server's half of the native producer `id`.
+pub fn at_server(producers: &Producers, id: &str) -> Producer {
+    let producers = producers.lock().unwrap();
+    let found = producers.iter().find(|p| p.id().to_string() == id);
+    found.cloned().unwrap()
+}
+
 /// A thread that answers a native transport's events.
 struct Serving {
     stop: Arc<AtomicBool>,
@@ -121,6 +131,9 @@ pub struct Server {
 
 impl Server {
     pub async fn start() -> Self {
+        if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
+            gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
+        }
         let manager = WorkerManager::new();
         let (alive, worker_thread) = mpsc::channel();
         let mut settings = WorkerSettings::default();
@@ -161,6 +174,28 @@ impl Server {
         }
     }
 
+    /// A native device of `engine`, loaded with the router's capabilities.
+    pub fn device(&self, engine: &Engine) -> Device {
+        let device = Device::new(engine).unwrap();
+        let capabilities = serde_json::to_value(self.router.rtp_capabilities()).unwrap();
+        device.load(&capabilities).unwrap();
+        device
+    }
+
+    /// A transport of `device` whose events are answered: the native half, the
+    /// server's half and what the native half produces at the server.
+    pub async fn connect(
+        &self,
+        device: &Device,
+        direction: Direction,
+    ) -> (Transport, WebRtcTransport, Producers) {
+        let (at_server, params) = self.transport().await;
+        let (native, events) = Transport::new(device, direction, &params).unwrap();
+        let producers = Producers::default();
+        self.serve(native.clone(), at_server.clone(), events, producers.clone());
+        (native, at_server, producers)
+    }
+
     /// Mirrors `ClientFrame::CreateTransport` in backend/media/src/sfu/rpc.rs.
     pub async fn transport(&self) -> (WebRtcTransport, Value) {
         let mut options = WebRtcTransportOptions::new_with_server(self.webrtc.clone());
@@ -186,7 +221,7 @@ impl Server {
         native: Transport,
         server: WebRtcTransport,
         events: mpsc::Receiver<TransportEvent>,
-        producers: Arc<Mutex<Vec<Producer>>>,
+        producers: Producers,
     ) {
         let stop = Arc::new(AtomicBool::new(false));
         let (stopped, runtime) = (stop.clone(), self.runtime.clone());
@@ -310,6 +345,30 @@ fn answer(
     }
 }
 
+/// Plays `producer` here, once the server's half is resumed; that half ends
+/// the sound or the picture when it is dropped.
+pub async fn consume(
+    device: &Device,
+    server_recv: &WebRtcTransport,
+    recv: &Transport,
+    producer: &Producer,
+) -> (Consumer, gelabber_media_core::Consumer) {
+    let caps: RtpCapabilities = serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
+    let mut options = ConsumerOptions::new(producer.id(), caps);
+    options.paused = true;
+    let server_consumer = server_recv.consume(options).await.unwrap();
+    let announcement = json!({
+        "id": server_consumer.id(),
+        "producerId": producer.id(),
+        "kind": producer.kind(),
+        "rtpParameters": server_consumer.rtp_parameters(),
+    });
+    let recv = recv.clone();
+    let consumer = blocking(move || recv.consume(&announcement)).await.unwrap();
+    server_consumer.resume().await.unwrap();
+    (server_consumer, consumer)
+}
+
 pub async fn wait_for<F, Fut>(what: &str, timeout: Duration, mut check: F)
 where
     F: FnMut() -> Fut,
@@ -428,6 +487,13 @@ pub fn h264_demanded_by(
     }
 }
 
+/// [`h264_demanded_by`] for this run, from its environment.
+pub fn h264_demanded() -> Option<&'static str> {
+    let var = |name| std::env::var(name).ok();
+    let encoder = var("GELABBER_EXPECT_ENCODER").or_else(|| var("GELABBER_EXPECT_DECODER"));
+    h264_demanded_by(var("GELABBER_EXPECT_H264").as_deref(), encoder.as_deref())
+}
+
 /// Whether the H264 half of a test runs. The Windows core has H264 only where
 /// Media Foundation has its codecs, so a device without it only skips that
 /// half; GELABBER_EXPECT_H264=1 (set where
@@ -436,13 +502,7 @@ pub fn h264_demanded_by(
 /// checks need an H264 producer and consumer.
 pub fn h264_under_test(capabilities: &Value) -> bool {
     let available = can_receive(capabilities, "video/h264");
-    let (expect_h264, expect_encoder) = (
-        std::env::var("GELABBER_EXPECT_H264").ok(),
-        std::env::var("GELABBER_EXPECT_ENCODER")
-            .ok()
-            .or_else(|| std::env::var("GELABBER_EXPECT_DECODER").ok()),
-    );
-    if let Some(demand) = h264_demanded_by(expect_h264.as_deref(), expect_encoder.as_deref()) {
+    if let Some(demand) = h264_demanded() {
         assert!(available, "{demand}, but the native device has no H264");
     }
     available

@@ -1,7 +1,7 @@
 //! Polls (GEL-90): what a poll may hold, who votes and how often, how it ends
 //! and what the others read of it.
 
-use crate::common;
+use crate::common::{self, World, history, registered as person, world};
 
 use axum::http::{Method, StatusCode};
 use common::ws::{connect, send, until};
@@ -20,67 +20,6 @@ fn state(pool: PgPool) -> AppState {
 fn without_worker(mut state: AppState) -> AppState {
     state.workers.polls = None;
     state
-}
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-struct World {
-    /// Owns the server.
-    ada: Client,
-    bob: Client,
-    server: String,
-    channel: String,
-}
-
-async fn world(state: &AppState) -> World {
-    let mut ada = person(state, "ada@example.com", "Ada").await;
-    let mut bob = person(state, "bob@example.com", "Bob").await;
-    let made = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let server = made.body["id"].as_str().unwrap().to_owned();
-    let channel = made.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    join(&mut ada, &server, &mut bob).await;
-    World {
-        ada,
-        bob,
-        server,
-        channel,
-    }
-}
-
-async fn join(owner: &mut Client, server: &str, guest: &mut Client) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = guest
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
 }
 
 async fn open_dm(from: &mut Client, to: &Client) -> String {
@@ -154,19 +93,6 @@ async fn end(client: &mut Client, id: &str) -> Response {
     client
         .send(Method::POST, &format!("/api/messages/{id}/poll/end"), None)
         .await
-}
-
-/// The conversation as `client` reads it, oldest first.
-async fn history(client: &mut Client, channel: &str) -> Vec<Value> {
-    let page = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    page.body["messages"].as_array().unwrap().clone()
 }
 
 fn counts(message: &Value) -> Vec<i64> {

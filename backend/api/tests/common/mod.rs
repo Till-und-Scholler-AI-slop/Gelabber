@@ -9,12 +9,16 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use chrono::{DateTime, Utc};
 use gelabber_api::storage::ObjectStore;
 use gelabber_api::{AppState, Config, app};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+pub use self::api::*;
+
+pub mod api;
 pub mod authenticator;
 pub mod mock_issuer;
 pub mod passkey;
@@ -48,6 +52,31 @@ pub async fn settled_mails(mailer: &gelabber_api::mail::Mailer) -> Vec<gelabber_
         .await
         .expect("mail tasks still running");
     mailer.outbox()
+}
+
+/// [`settled_mails`], which must be exactly `count`.
+pub async fn mails(
+    mailer: &gelabber_api::mail::Mailer,
+    count: usize,
+) -> Vec<gelabber_api::mail::Sent> {
+    let sent = settled_mails(mailer).await;
+    assert_eq!(sent.len(), count, "{sent:#?}");
+    sent
+}
+
+/// A state that keeps its mail in memory, and that mail.
+pub fn mail_state(pool: PgPool) -> (AppState, gelabber_api::mail::Mailer) {
+    let mut state = state(pool);
+    let origin = url::Url::parse("https://chat.example.org/").unwrap();
+    let mailer = gelabber_api::mail::Mailer::memory(&origin);
+    state.mail = Some(mailer.clone());
+    (state, mailer)
+}
+
+/// The token of the link in `mail` (`…#token=<64 hex>`).
+pub fn mail_token(mail: &gelabber_api::mail::Sent) -> String {
+    let (_, rest) = mail.body.split_once("#token=").expect("link in mail");
+    rest.chars().take(64).collect()
 }
 
 /// What a statement waits for, as `pg_stat_activity` names it.
@@ -144,6 +173,30 @@ pub fn redis_url() -> String {
     std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_owned())
 }
 
+/// A connection to the Redis server of the tests.
+pub async fn redis() -> redis::aio::MultiplexedConnection {
+    redis::Client::open(redis_url())
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap()
+}
+
+/// The value of `key` in the Redis server of the tests.
+pub async fn redis_get(key: String) -> Option<String> {
+    redis::cmd("GET")
+        .arg(key)
+        .query_async(&mut redis().await)
+        .await
+        .unwrap()
+}
+
+/// At most five seconds between the two, for times a test cannot know exactly.
+pub fn assert_near(actual: DateTime<Utc>, expected: DateTime<Utc>) {
+    let off = (actual - expected).num_seconds().abs();
+    assert!(off <= 5, "expected about {expected}, got {actual}");
+}
+
 /// Real Redis + short heartbeat so gateway tests finish quickly. Most tests
 /// leave some sockets unread while they assert events on another socket, so
 /// those do not answer heartbeats: the dead timeout must outlive the whole
@@ -213,41 +266,13 @@ pub async fn serve_ws_state(state: AppState) -> std::net::SocketAddr {
 
 /// Like [`ws_state`] but with a short per-client idle so presence tests finish quickly.
 pub fn ws_state_idle(pool: PgPool, idle_ms: u64) -> AppState {
-    let redis = redis_url();
-    let config = Config::from_source(|key| match key {
-        "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-        // Previews fetch in the background; tests/previews.rs turns them on.
-        "API_LINK_PREVIEWS" => Some("false".to_owned()),
-        "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-        "REDIS_URL" => Some(redis.clone()),
-        "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-        "API_WS_HEARTBEAT_MS" => Some("40".to_owned()),
-        "API_WS_DEAD_MS" => Some("2000".to_owned()),
-        "API_WS_REPLAY" => Some("8".to_owned()),
-        "API_WS_IDLE_MS" => Some(idle_ms.to_string()),
-        "API_WS_PRESENCE_TTL_MS" => Some("2000".to_owned()),
-        _ => None,
-    })
-    .expect("idle ws test config");
-    AppState::with_pool(&config, pool).expect("state")
+    let idle = ("API_WS_IDLE_MS", idle_ms.to_string());
+    ws_state_with(pool, &[("API_WS_DEAD_MS", "2000".to_owned()), idle])
 }
 
 pub async fn serve_ws_idle(pool: PgPool, idle_ms: u64) -> (std::net::SocketAddr, AppState) {
     let state = ws_state_idle(pool, idle_ms);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind test listener");
-    let addr = listener.local_addr().expect("local addr");
-    let router = app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
-    state
-        .gateway
-        .wait_ready(std::time::Duration::from_secs(2))
-        .await
-        .expect("redis pub/sub");
-    (addr, state)
+    (serve_ws_state(state.clone()).await, state)
 }
 
 pub struct Response {
@@ -329,6 +354,12 @@ impl Client {
         response
     }
 
+    /// The `Cookie` header with everything in the jar.
+    fn cookie(&self) -> String {
+        let pairs: Vec<_> = self.jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        pairs.join("; ")
+    }
+
     /// Like [`send`] but keeps the raw body (redirects, file bytes).
     pub async fn send_raw(
         &mut self,
@@ -349,13 +380,7 @@ impl Client {
     ) -> (StatusCode, HeaderMap, Vec<u8>) {
         let mut builder = Request::builder().method(method.clone()).uri(path);
         if !self.jar.is_empty() {
-            let cookie = self
-                .jar
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("; ");
-            builder = builder.header(COOKIE, cookie);
+            builder = builder.header(COOKIE, self.cookie());
         }
         if method != Method::GET
             && let Some(token) = &self.csrf
@@ -390,14 +415,8 @@ impl Client {
         bytes: Vec<u8>,
     ) -> (StatusCode, Value) {
         let mut builder = Request::builder().method(method).uri(path);
-        let cookie = self
-            .jar
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("; ");
         builder = builder
-            .header(COOKIE, cookie)
+            .header(COOKIE, self.cookie())
             .header(CONTENT_TYPE, content_type);
         if let Some(token) = &self.csrf {
             builder = builder.header("x-csrf-token", token);
@@ -432,13 +451,7 @@ impl Client {
             }
         }
         headers.insert(axum::http::header::CONTENT_LENGTH, bytes.len().into());
-        let cookie = self
-            .jar
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        headers.insert(COOKIE, cookie.parse().unwrap());
+        headers.insert(COOKIE, self.cookie().parse().unwrap());
         tweak(&mut headers);
         let mut request = Request::builder()
             .method(Method::PUT)
@@ -462,34 +475,7 @@ impl Client {
         body: Option<Value>,
         tweak: impl FnOnce(&mut axum::http::request::Builder),
     ) -> Response {
-        let mut builder = Request::builder().method(method.clone()).uri(path);
-        if !self.jar.is_empty() {
-            let cookie = self
-                .jar
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("; ");
-            builder = builder.header(COOKIE, cookie);
-        }
-        if method != Method::GET
-            && let Some(token) = &self.csrf
-        {
-            builder = builder.header("x-csrf-token", token);
-        }
-        tweak(&mut builder);
-        let request = match body {
-            Some(json) => builder
-                .header(CONTENT_TYPE, "application/json")
-                .body(Body::from(json.to_string()))
-                .unwrap(),
-            None => builder.body(Body::empty()).unwrap(),
-        };
-
-        let response = self.app.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let headers = response.headers().clone();
-        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let (status, headers, bytes) = self.send_raw_with(method, path, body, tweak).await;
         let body: Value = if bytes.is_empty() {
             Value::Null
         } else {

@@ -2828,7 +2828,8 @@ mod tests {
                     author: None,
                     reply_author: None,
                 };
-                heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
+                let row = layout(ui, &cx, 600.0);
+                heights.push((row.height, row.edit.expect("editor").1));
             }
         });
         output.textures_delta.clear();
@@ -2836,7 +2837,8 @@ mod tests {
         assert_eq!(short.1, 50.75);
         // 400 characters in a column about 500 wide: several lines.
         assert!(long.1 > short.1 + 2.0 * EDIT.line_px(), "{long:?}");
-        assert_eq!(with_error.1, short.1);
+        // The error's line and the gap below it, under an editor as tall.
+        assert_eq!(with_error, (short.0 + 18.0 + 6.0, short.1));
     }
 
     const ME: Uuid = Uuid::from_u128(1);
@@ -3043,18 +3045,7 @@ mod tests {
             .ctx
             .read_response(editor_id(Uuid::from_u128(9)))
             .expect("the field");
-        harness.hover_at(field.rect.center());
-        harness.step();
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton {
-                pos: field.rect.center(),
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        harness.run_steps(2);
+        crate::app::testkit::right_click_at(&mut harness, field.rect.center());
         for label in ["Ausschneiden", "Kopieren", "Einfügen"] {
             harness.get_by_label(label);
         }
@@ -3331,17 +3322,12 @@ mod tests {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
         p.gif = Some(super::super::gif::tests::picked());
-        p.status = failed(gelabber_client::ApiError::Api {
-            status: 422,
-            code: "validation_failed".into(),
-            message: String::new(),
-            fields: serde_json::json!({"gif": "invalid"}),
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        });
+        p.status = failed(gelabber_client::ApiError::api(
+            422,
+            "validation_failed",
+            String::new(),
+            serde_json::json!({"gif": "invalid"}),
+        ));
         let failure = failure_line(&p);
         assert_eq!(failure.text, "Dieses GIF ist nicht mehr verfügbar.");
         assert!(!failure.retry, "the same GIF is refused again");
@@ -3394,17 +3380,12 @@ mod tests {
             voice: None,
             spoiler: false,
         }];
-        p.status = failed(gelabber_client::ApiError::Api {
-            status: 422,
-            code: "validation_failed".into(),
-            message: String::new(),
-            fields: serde_json::json!({"attachment_ids.0": "mismatch"}),
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        });
+        p.status = failed(gelabber_client::ApiError::api(
+            422,
+            "validation_failed",
+            String::new(),
+            serde_json::json!({"attachment_ids.0": "mismatch"}),
+        ));
         let failure = failure_line(&p);
         assert_eq!(
             failure.text,

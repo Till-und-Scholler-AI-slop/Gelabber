@@ -2,7 +2,7 @@
 //! left of one whose message is gone, how many there are, and what goes out
 //! when a reminder is due.
 
-use crate::common;
+use crate::common::{self, World, post_for_id as post, world};
 
 use axum::http::{Method, StatusCode};
 use chrono::{TimeDelta, Utc};
@@ -14,55 +14,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 /// The tests run the passes themselves.
 fn by_hand(mut state: AppState) -> AppState {
     state.workers.reminders = None;
     state
-}
-
-struct World {
-    /// Owns the server.
-    ada: Client,
-    /// An ordinary member.
-    bob: Client,
-    server: String,
-    channel: String,
-}
-
-async fn world(state: &AppState) -> World {
-    let mut ada = person(state, "ada@example.com", "Ada").await;
-    let mut bob = person(state, "bob@example.com", "Bob").await;
-    let made = call(
-        &mut ada,
-        Method::POST,
-        "/api/servers",
-        json!({ "name": "Club" }),
-    )
-    .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let server = text(&made.body["id"]);
-    let channel = made.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .map(|c| text(&c["id"]))
-        .unwrap();
-    join(&mut ada, &server, &mut bob).await;
-    World {
-        ada,
-        bob,
-        server,
-        channel,
-    }
 }
 
 fn text(value: &Value) -> String {
@@ -81,17 +36,7 @@ async fn join(owner: &mut Client, server: &str, guest: &mut Client) {
     let invites = format!("/api/servers/{server}/invites");
     let invite = call(owner, Method::POST, &invites, json!({})).await;
     let code = text(&invite.body["code"]);
-    let joined = guest
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-}
-
-async fn post(client: &mut Client, channel: &str, content: &str) -> String {
-    let path = format!("/api/channels/{channel}/messages");
-    let sent = call(client, Method::POST, &path, json!({ "content": content })).await;
-    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
-    text(&sent.body["id"])
+    common::join_by_code(guest, &code).await;
 }
 
 async fn bookmark(client: &mut Client, method: Method, message: &str, body: Value) -> Response {
