@@ -23,9 +23,6 @@ crate::strings! {
     card_closed = "Geschlossen" | "Closed";
     card_blocked = "Beitrag einer blockierten Person" | "Post by someone you blocked";
     post_follow = "Folgen" | "Follow";
-    post_following = "Folge ich" | "Following";
-    post_follow_hint = "Du bekommst neue Antworten als ungelesen und als Benachrichtigung."
-        | "New replies show as unread and notify you.";
     post_unfollow = "Nicht mehr folgen" | "Stop following";
     post_here = "Dieser Beitrag" | "This post";
     post_saving = "Speichert…" | "Saving…";

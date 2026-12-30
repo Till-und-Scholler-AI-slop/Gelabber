@@ -1,14 +1,13 @@
-//! User settings (web pages/UserSettingsPage.tsx, settingsAreas.ts,
-//! SettingsAreaContent.tsx, settings.css): the area navigation in the
-//! sidebar column and one area per page.
+//! The settings: a list of eight areas with a search over it, and the page
+//! of one area or of what lies under it.
 
 pub mod about;
-pub mod advanced;
 mod animated_avatar;
 pub mod appearance;
 pub mod badges;
 pub(crate) mod bio;
 pub mod card;
+mod card_editor;
 pub mod card_style;
 mod chat;
 pub(crate) mod close;
@@ -16,11 +15,16 @@ pub(crate) mod color_field;
 pub mod controls;
 pub mod desktop_app;
 mod device_approval;
+pub(crate) mod devices;
 mod email;
 pub mod feedback;
+pub(crate) mod in_place;
+mod leaving;
+pub mod locale;
 pub mod media;
 pub mod messages;
 pub mod notifications;
+pub(crate) mod pages;
 mod passkeys;
 pub mod prefs;
 pub mod privacy;
@@ -29,208 +33,70 @@ mod recent_avatars;
 pub(crate) mod search;
 mod section;
 pub mod security;
-mod server_tag;
 pub mod shortcuts;
 pub mod sign_in;
 #[cfg(test)]
 mod tests_drawn;
+#[cfg(test)]
+mod tests_pages;
+#[cfg(test)]
+mod tests_security;
 pub mod text_size;
 pub mod themes;
 mod two_factor;
 
 use std::sync::Arc;
 
-use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Id, Rect, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{OpState, User};
-use gelabber_i18n::{Text, settings as texts, settings_search as keywords};
+use gelabber_i18n::settings as texts;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
-use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
-use crate::widgets::{eased, focus_ring_inset, keyboard_focus};
-use controls::Scope;
+use crate::screens::layout;
+use crate::theme::space;
+use crate::widgets::page_nav::{self, PageGroup, PageLink, PageNav, PageNavEvent, PageSearch};
+use crate::widgets::save_bar::{SaveBar, SaveBarEvent};
 
-pub use section::Section;
+pub use pages::Page;
 pub use themes::apply_theme;
 
-/// `SETTINGS_AREAS`: id, group, label, keywords, description, scope tag.
-pub struct Area {
-    pub id: &'static str,
-    pub group: &'static str,
-    pub label: Text,
-    /// What else finds it in the quick switcher.
-    keywords: Text,
-    pub description: Text,
-    pub scope: Option<Scope>,
+/// How wide a page's rows are; the themes take more for their gallery.
+const COLUMN: f32 = 640.0;
+const GALLERY: f32 = 960.0;
+
+/// Whether `page` can be opened here: "Feedback" while the instance takes
+/// it.
+fn listed(ctx: &egui::Context, app: &AppCtx, page: Page) -> bool {
+    page != Page::Feedback || crate::screens::feedback::enabled(ctx, app) == Some(true)
 }
 
-pub const AREAS: [Area; 15] = [
-    Area {
-        id: "profile",
-        group: "account",
-        label: texts::area_profile_label,
-        keywords: keywords::profile,
-        description: texts::area_profile_description,
-        scope: Some(Scope::Account),
-    },
-    Area {
-        id: "security",
-        group: "account",
-        label: texts::area_security_label,
-        keywords: keywords::security,
-        description: texts::area_security_description,
-        scope: Some(Scope::Account),
-    },
-    // While the instance takes feedback (#542).
-    Area {
-        id: "feedback",
-        group: "account",
-        label: texts::area_feedback_label,
-        keywords: keywords::feedback,
-        description: texts::area_feedback_description,
-        scope: Some(Scope::Account),
-    },
-    Area {
-        id: "blocked",
-        group: "account",
-        label: texts::area_blocked_label,
-        keywords: keywords::blocked,
-        description: texts::area_blocked_description,
-        scope: Some(Scope::Account),
-    },
-    Area {
-        id: "appearance",
-        group: "app",
-        label: texts::area_appearance_label,
-        keywords: keywords::appearance,
-        description: texts::area_appearance_description,
-        scope: None,
-    },
-    Area {
-        id: "chat",
-        group: "app",
-        label: texts::area_chat_label,
-        keywords: keywords::chat,
-        description: texts::area_chat_description,
-        scope: None,
-    },
-    Area {
-        id: "themes",
-        group: "app",
-        label: texts::area_themes_label,
-        keywords: keywords::themes,
-        description: texts::area_themes_description,
-        scope: Some(Scope::Account),
-    },
-    Area {
-        id: "audio",
-        group: "app",
-        label: texts::area_audio_label,
-        keywords: keywords::audio,
-        description: texts::area_audio_description,
-        scope: Some(Scope::Device),
-    },
-    Area {
-        id: "video",
-        group: "app",
-        label: texts::area_video_label,
-        keywords: keywords::video,
-        description: texts::area_video_description,
-        scope: Some(Scope::Device),
-    },
-    // The call's keys (GEL-256), on this device.
-    Area {
-        id: "shortcuts",
-        group: "app",
-        label: texts::area_shortcuts_label,
-        keywords: keywords::shortcuts,
-        description: texts::area_shortcuts_description,
-        scope: Some(Scope::Device),
-    },
-    Area {
-        id: "notifications",
-        group: "app",
-        label: texts::area_notifications_label,
-        keywords: keywords::notifications,
-        description: texts::area_notifications_description,
-        scope: None,
-    },
-    Area {
-        id: "privacy",
-        group: "app",
-        label: texts::area_privacy_label,
-        keywords: keywords::privacy,
-        description: texts::area_privacy_description,
-        // Requests in the account (GEL-320), trusted domains on the device.
-        scope: None,
-    },
-    Area {
-        id: "advanced",
-        group: "app",
-        label: texts::area_advanced_label,
-        keywords: keywords::advanced,
-        description: texts::area_advanced_description,
-        scope: Some(Scope::Account),
-    },
-    Area {
-        id: "app",
-        group: "app",
-        label: texts::area_app_label,
-        keywords: keywords::app,
-        // The web's "Gelabber als App installieren." is for the browser.
-        description: texts::area_app_description_desktop,
-        scope: None,
-    },
-    Area {
-        id: "about",
-        group: "app",
-        label: texts::area_about_label,
-        keywords: keywords::about,
-        description: texts::area_about_description,
-        scope: None,
-    },
-];
-
-const GROUPS: [(&str, Text); 2] = [("account", texts::group_account), ("app", texts::group_app)];
-
-/// Where `/settings` leads, and the gear the first time.
-pub const DEFAULT_AREA: &str = "appearance";
-
-/// Whether the navigation lists `area` (`visibleSettingsAreas`): "App" while
-/// it holds the desktop app's updates and window, "Feedback" while the
-/// instance takes it.
-fn listed(ctx: &egui::Context, app: &AppCtx, area: &str) -> bool {
-    match area {
-        "app" => desktop_app::has_content(ctx),
-        "feedback" => crate::screens::feedback::enabled(ctx, app) == Some(true),
-        _ => true,
-    }
-}
-
-/// Where the gear and Strg+, lead (`entrySettingsArea`): Audio during a
-/// call, else the area this account opened last on this device.
+/// Where the gear and Strg+, lead: to the call's settings during a call,
+/// where the list is a page of its own to the list, else to the page this
+/// account opened last on this device.
 pub(crate) fn entry(ctx: &egui::Context, app: &AppCtx) -> String {
-    let user = me(app).map(|user| user.id);
-    let last = crate::screens::shell::last_settings_area(ctx, user);
     let in_call = app.call.with_state(crate::screens::voice::session::joined);
-    let area = if in_call.is_some() {
-        "audio"
-    } else {
-        AREAS
-            .iter()
-            .map(|area| area.id)
-            .find(|id| last.as_deref() == Some(*id) && listed(ctx, app, id))
-            .unwrap_or(DEFAULT_AREA)
-    };
-    format!("/settings/{area}")
+    if in_call.is_some() {
+        return Page::Media.href();
+    }
+    if layout::collapsed(ctx) {
+        return LIST.to_owned();
+    }
+    let user = me(app).map(|user| user.id);
+    crate::screens::shell::last_settings_area(ctx, user)
+        .map(|id| pages::place(&id, "").page)
+        .filter(|page| listed(ctx, app, *page))
+        .unwrap_or_default()
+        .href()
 }
 
-/// Where a way to the call's settings leads (#570, voice/mediaSettingsLink.ts):
-/// Settings → Audio or Video, the diagnostics a section at the end of
-/// Audio. The call goes on meanwhile.
+/// The list of areas, a page of its own where the sidebar is folded.
+const LIST: &str = "/settings";
+
+/// Where a way to the call's settings leads (#570). The call goes on
+/// meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaTarget {
     Audio,
@@ -265,49 +131,22 @@ pub fn follow_media_link(ctx: &egui::Context, app: &mut AppCtx) {
         return;
     };
     app.nav.navigate(&match target {
-        MediaTarget::Video => "/settings/video".to_owned(),
-        MediaTarget::Audio => "/settings/audio".to_owned(),
-        MediaTarget::Diagnostics => Section::Diagnostics.href(),
+        MediaTarget::Audio => Page::Media.href(),
+        MediaTarget::Video => search::href(Page::Media, "camera"),
+        MediaTarget::Diagnostics => Page::Diagnostics.href(),
     });
     // Asked again while already there: scroll there again.
     section::again(ctx);
 }
 
-/// Old area ids that still reach their page (`settingsAreaAlias`). The
-/// areas had German ids until GEL-257, and mails already sent link to
-/// them, so these stay. "Profilkarte" became part of "Profil" in v0.15
-/// (GEL-101).
-const AREA_ALIASES: [(&str, &str); 6] = [
-    ("profil", "profile"),
-    ("profilkarte", "profile"),
-    ("konto", "security"),
-    ("blockiert", "blocked"),
-    ("darstellung", "appearance"),
-    ("benachrichtigungen", "notifications"),
-];
-
-fn area_of(id: Option<&str>) -> &'static Area {
-    let id = id.unwrap_or(DEFAULT_AREA);
-    let id = AREA_ALIASES
-        .iter()
-        .find(|(old, _)| *old == id)
-        .map_or(id, |(_, new)| new);
-    AREAS
-        .iter()
-        .find(|a| a.id == id)
-        .or_else(|| AREAS.iter().find(|a| a.id == DEFAULT_AREA))
-        .expect("default area exists")
-}
-
-/// The open area's forms; a new area or account starts them afresh, like
-/// the web's remount per route.
+/// The open page's forms; another page or account starts them afresh.
 #[derive(Default)]
 pub(crate) struct PageState {
-    area: &'static str,
+    page: Option<Page>,
     user: Option<Uuid>,
     pub security: security::SecurityState,
-    pub card: card::CardState,
-    pub server_tag: server_tag::State,
+    pub devices: devices::State,
+    pub card: card_editor::State,
     pub appearance: appearance::State,
     pub themes: themes::PanelState,
     pub media: media::State,
@@ -315,13 +154,13 @@ pub(crate) struct PageState {
     pub notifications: notifications::State,
     pub privacy: privacy::State,
     pub chat: chat::State,
-    pub advanced: advanced::State,
     pub desktop_app: desktop_app::State,
     pub about: about::State,
+    pub locale: locale::State,
     pub feedback: feedback::State,
     /// A navigation that waits for a "discard?" answer.
     pub leave_to: Option<String>,
-    /// A new area moves focus to its heading (UserSettingsPage).
+    /// Another page moves the focus to its name in the header.
     focus_heading: bool,
 }
 
@@ -404,127 +243,82 @@ pub fn apply_preferences(
     messages::follow(ctx, client);
 }
 
-// -------------------------------------------------------------- sidebar
+// -------------------------------------------------------------- the list
 
-/// `.sidebar-brand`: 700 16px, letter-spacing −0.3px.
-const BRAND: TextStyle = TextStyle::new(16.0, 700.0, 1.5).tracking(-0.3 / 16.0);
-
-/// The settings navigation in the sidebar column (`ui.max_rect()`): the
-/// brand line and the Konto/App groups, above the shell's user panel.
-pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let column = ui.max_rect();
-    let current = area_of(area).id;
-    let painter = ui.painter();
-    crate::widgets::rule_h(
-        painter,
-        c.border,
-        column.left()..=column.right() - 1.0,
-        column.top() + 51.0,
-    );
-    controls::paint(
-        ui,
-        pos2(column.left() + 16.0, column.top() + 13.5),
-        texts::title(),
-        BRAND,
-        c.text,
-    );
-    let mut y = column.top() + 52.0 + 4.0;
-    let x = column.left() + 8.0;
-    let width = column.width() - 1.0 - 16.0;
-    for (gi, (group, label)) in GROUPS.iter().enumerate() {
-        if gi > 0 {
-            y += 8.0;
+fn groups(ctx: &egui::Context, app: &AppCtx) -> Vec<PageGroup> {
+    let unread = crate::screens::feedback::unread(ctx, app) > 0;
+    let link = |page: Page| {
+        let mut link = PageLink::new(page.id(), page.label());
+        // An answer waits on the page under it.
+        if page == Page::App && unread {
+            link.dot = true;
+            link.note = Some(texts::area_feedback_unread().to_owned());
         }
-        let caps = label().to_uppercase();
-        controls::paint(
-            ui,
-            pos2(x + 10.0, y + 34.0 - 7.0 - text::CAPS.line_px()),
-            &caps,
-            text::CAPS,
-            c.muted,
-        );
-        y += 34.0;
-        let shown: Vec<&Area> = AREAS
-            .iter()
-            .filter(|a| a.group == *group)
-            .filter(|a| listed(ui.ctx(), app, a.id) || (a.id == "app" && current == "app"))
-            .collect();
-        for a in shown {
-            let rect = Rect::from_min_size(pos2(x, y), vec2(width, 34.0));
-            let id = Id::unique(("gelabber-settings-nav", a.id));
-            let response = ui.interact(rect, id, Sense::click());
-            let dot = a.id == "feedback" && crate::screens::feedback::unread(ui.ctx(), app) > 0;
-            response.widget_info(|| {
-                let label = if dot {
-                    format!("{}, {}", (a.label)(), texts::area_feedback_unread())
-                } else {
-                    (a.label)().to_owned()
-                };
-                egui::WidgetInfo::labeled(egui::Role::Link, true, label)
-            });
-            let on = a.id == current;
-            let hover = eased(
-                ui.ctx(),
-                id.with("hover"),
-                response.hovered(),
-                Color32::TRANSPARENT,
-                c.hover,
-            );
-            let fill = if on { c.selected } else { hover };
-            let painter = ui.painter();
-            painter.rect_filled(rect, corner(theme.radius.sm), fill);
-            if response.has_focus() && keyboard_focus(ui.ctx()) {
-                focus_ring_inset(painter, rect, theme.radius.sm, &theme);
-            }
-            let style = if on {
-                text::BODY.weight(600.0)
-            } else {
-                text::BODY
-            };
-            let color = if on || response.hovered() {
-                c.text
-            } else {
-                c.muted
-            };
-            Block::single(ui, (a.label)(), style, color)
-                .paint(painter, pos2(rect.left() + 10.0, rect.top() + 6.5));
-            if dot {
-                crate::screens::feedback::dialog::dot(
-                    painter,
-                    pos2(rect.right() - 10.0 - 4.0, rect.center().y),
-                    c.accent,
-                );
-            }
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() && !on {
-                go(ui.ctx(), app, &format!("/settings/{}", a.id));
-            }
-            y += 34.0;
+        link
+    };
+    pages::GROUPS
+        .iter()
+        .map(|(label, pages)| PageGroup {
+            label: Some(label().to_owned()),
+            links: pages.iter().copied().map(link).collect(),
+        })
+        .collect()
+}
+
+/// The list of areas in the sidebar's column (`ui.max_rect()`).
+pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
+    let part = app.nav.location().fragment.clone();
+    let page = pages::place(area.unwrap_or_default(), &part).page;
+    if let Some(event) = list(ui, app, Some(page.area())) {
+        follow(ui.ctx(), app, event);
+    }
+}
+
+/// The list; draws into `ui.max_rect()`.
+fn list(ui: &mut Ui, app: &AppCtx, current: Option<Page>) -> Option<PageNavEvent> {
+    let ctx = ui.ctx().clone();
+    let groups = groups(&ctx, app);
+    let find = |query: &str| search::hits(&ctx, app, query);
+    PageNav::new("settings", texts::title(), texts::close_label(), &groups)
+        .current(current.map(Page::id))
+        .search(PageSearch {
+            label: texts::search_label(),
+            nothing: texts::search_nothing(),
+            find: &find,
+        })
+        .show(ui)
+}
+
+fn follow(ctx: &egui::Context, app: &mut AppCtx, event: PageNavEvent) {
+    match event {
+        PageNavEvent::Open(id) => go(ctx, app, &format!("{LIST}/{id}")),
+        PageNavEvent::Found(href) => search::open(ctx, app, &href),
+        PageNavEvent::Back => {
+            let to = close::target(app.nav, "/");
+            go(ctx, app, &to);
         }
     }
 }
 
-/// Navigates, asking first while the profile has unsaved changes
-/// (`useBlocker` in ProfileForm.tsx).
+/// Navigates, asking first while the page has unsaved changes.
 pub(crate) fn go(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
     let shared = page_state(ctx);
     let mut s = shared.lock();
     leave(ctx, app, &mut s, href);
 }
 
-/// [`go`] for an area drawn under the page's lock, which it already holds.
+/// [`go`] for a page drawn under the state's lock, which it already holds.
 /// The rail, a key or Back leave the page without asking, and its state
 /// stays; elsewhere nothing would show the question.
 fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
-    let here = app.nav.route();
-    let shown = matches!(here, Route::Settings(area) if area_of(area.as_deref()).id == s.area);
-    if !shown || Route::parse(href) == *here {
+    let here = app.nav.location();
+    let shown = match &here.route {
+        Route::Settings(Some(id)) => Some(pages::place(id, &here.fragment).page),
+        _ => None,
+    };
+    if shown.is_none() || shown != s.page || Route::parse(href) == here.route {
         app.nav.navigate(href);
-    } else if s.area == "profile" && s.card.dirty {
+    } else if s.page == Some(Page::Profile) && s.card.dirty() {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -535,7 +329,7 @@ fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
                 texts::card_discard(),
             ),
         );
-    } else if s.area == "themes" && s.themes.draft_dirty() && !themes::shows_draft(ctx) {
+    } else if s.page == Some(Page::Themes) && s.themes.draft_dirty() && !themes::shows_draft(ctx) {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -553,43 +347,80 @@ fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
 
 // ----------------------------------------------------------------- page
 
-/// The settings page: header and the area, drawn into `ui.max_rect()`.
+/// The page the address names, after an old address went on to the new
+/// one; none where the list is the page.
+fn named(ctx: &egui::Context, app: &mut AppCtx, area: Option<&str>) -> Option<Page> {
+    let Some(id) = area else {
+        if layout::collapsed(ctx) {
+            return None;
+        }
+        let page = Page::default();
+        app.nav.replace(&page.href());
+        return Some(page);
+    };
+    let part = app.nav.location().fragment.clone();
+    let mut place = pages::place(id, &part);
+    if place.page == Page::Feedback && crate::screens::feedback::enabled(ctx, app) == Some(false) {
+        place = pages::Place {
+            page: Page::App,
+            part: "",
+        };
+    }
+    if place.page.id() != id || place.part != part {
+        let mut to = app.nav.location().clone();
+        to.fragment = place.part.to_owned();
+        // With what the link carries, such as `?connected=google` after
+        // linking a provider.
+        app.nav.replace(&to.moved_to(&place.page.href()));
+    }
+    Some(place.page)
+}
+
+/// The page and its header, or the list; draws into `ui.max_rect()`.
 pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     let ctx = ui.ctx().clone();
     ensure_workspace(app, &ctx);
     apply_preferences(&ctx, app.client, None);
-    let mut info = area_of(area);
-    // "Feedback" only while the instance takes it; until the status is
-    // known the page waits, as the web's route guard does.
-    if info.id == "feedback" {
-        match crate::screens::feedback::enabled(&ctx, app) {
-            Some(true) => {}
-            Some(false) => info = area_of(None),
-            None => {
-                controls::header(ui, ui.max_rect(), "", None);
-                return;
-            }
-        }
-    }
-    // `/settings` goes on to the default area (`<Navigate replace>`), an
-    // old id to its area with what the link carries, such as
-    // `?connected=google` after linking a provider.
-    if area.is_none_or(|a| a != info.id) {
-        let href = app
-            .nav
-            .location()
-            .moved_to(&format!("/settings/{}", info.id));
-        app.nav.replace(&href);
-    }
     let rect = ui.max_rect();
-    // The sidebar's title already names the page (UserSettingsPage).
-    controls::header(ui, rect, "", None);
-    let mut closing = close::button(ui, rect);
-    let Some(user) = me(app) else { return };
-
+    // Folded, the list is a level of its own.
+    let levels = layout::collapsed(&ctx);
+    let page = named(&ctx, app, area);
+    let entrance = page_nav::enter(
+        &ctx,
+        "settings",
+        page.map_or("", Page::id),
+        // Beside the list only a page under an area is a level deeper.
+        Some(match page {
+            Some(page) if levels => page.level(),
+            Some(page) => page.level() - 1,
+            None => 0,
+        }),
+    );
+    let Some(user) = me(app) else {
+        controls::header(ui, rect, "", None);
+        close::button(ui, rect);
+        return;
+    };
     let shared = page_state(&ctx);
     let mut s = shared.lock();
-    if s.area != info.id || s.user != Some(user.id) {
+    let Some(page) = page else {
+        s.page = None;
+        drop(s);
+        let mut level =
+            ui.new_child(UiBuilder::new().max_rect(rect.translate(vec2(entrance.shift, 0.0))));
+        level.multiply_opacity(entrance.shown);
+        crate::gradient::paint_page(level.painter(), rect);
+        let mut event = list(&mut level, app, None);
+        if close::button(ui, rect) || close::escape(&ctx) {
+            event = Some(PageNavEvent::Back);
+        }
+        if let Some(event) = event {
+            follow(&ctx, app, event);
+        }
+        controls::show_confirm(&ctx);
+        return;
+    };
+    if s.page != Some(page) || s.user != Some(user.id) {
         // A draft tried on across the app is still there afterwards.
         let kept = s.user == Some(user.id) && s.themes.draft_dirty();
         let fresh = PageState {
@@ -598,13 +429,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             } else {
                 Default::default()
             },
-            area: info.id,
+            page: Some(page),
             user: Some(user.id),
             focus_heading: true,
             ..PageState::default()
         };
         *s = fresh;
-        crate::screens::shell::remember_settings_area(&ctx, user.id, info.id);
+        crate::screens::shell::remember_settings_area(&ctx, user.id, page.id());
     }
     for key in ["card-leave", "theme-leave"] {
         if let Some(yes) = controls::answer(&ctx, key)
@@ -615,85 +446,40 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             if key == "theme-leave" {
                 s.themes.drop_draft();
             } else {
-                s.card.dirty = false;
+                s.card.discard(&ctx, &user);
             }
             app.nav.navigate(&href);
             return;
         }
     }
 
-    let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
-    let st = &mut *s;
-    controls::scroll(ui, body, info.id, None, |ui| {
-        let viewport = ui.clip_rect();
-        let width = ui.available_width().min(1040.0);
-        let left = ui.cursor().min.x;
-        ui.add_space(32.0);
-        // Rows and forms keep one measure; Profil and Themes give the
-        // rest to their previews (`.settings-area > *`).
-        let column = match info.id {
-            "profile" | "themes" => width - 80.0,
-            _ => (width - 80.0).min(controls::MEASURE),
-        };
-        let inner = Rect::from_min_size(
-            pos2(left + 40.0, ui.cursor().min.y),
-            vec2(column, f32::INFINITY),
-        );
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(inner)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        // The heading takes the focus, so screen readers say where they are
-        // and the next Tab is the area's first control.
-        let take = std::mem::take(&mut st.focus_heading);
-        let heading = Id::unique("gelabber-settings-heading");
-        crate::app::focus_anchor(&child, heading, child.cursor().min, take);
-        let description = match info.id {
-            "app" => desktop_app::description(child.ctx()),
-            _ => (info.description)(),
-        };
-        controls::area_heading(&mut child, (info.label)(), info.scope, description);
-        section::follow(&child, info.id, &app.nav.location().fragment);
-        match info.id {
-            "profile" => {
-                card::area(&mut child, app, &user, &mut st.card, viewport);
-                controls::column(&mut child, controls::MEASURE, |ui| {
-                    server_tag::group(ui, app, &mut st.server_tag);
-                });
-                child.add_space(16.0);
-                badges::overview(&mut child);
-            }
-            "security" => security::area(&mut child, app, &user, &mut st.security),
-            "blocked" => crate::screens::shell::blocks::area(&mut child, app),
-            "appearance" => appearance::area(&mut child, app, &mut st.appearance),
-            "chat" => chat::area(&mut child, app, &user, &mut st.chat),
-            "themes" => themes::area(&mut child, app, &mut st.themes, viewport),
-            "audio" => {
-                media::audio(&mut child, app, &mut st.media);
-                media::diagnostics(&mut child, app);
-            }
-            "video" => media::video(&mut child, app, &mut st.media),
-            "shortcuts" => shortcuts::area(&mut child, &mut st.shortcuts),
-            "notifications" => notifications::area(&mut child, app, &mut st.notifications),
-            "privacy" => privacy::area(&mut child, app, &mut st.privacy),
-            "advanced" => advanced::area(&mut child, &user, &mut st.advanced),
-            "app" => desktop_app::area(&mut child, &mut st.desktop_app),
-            "about" => about::area(&mut child, app, &mut st.about),
-            "feedback" => feedback::area(&mut child, app, &mut st.feedback),
-            _ => {}
-        }
-        let used = child.min_rect();
-        ui.advance_cursor_after_rect(Rect::from_min_max(
-            pos2(left, inner.top()),
-            pos2(left + width, used.bottom() + 48.0),
-        ));
-    });
-    // An area's link: the page's state is locked here, so not through `go`.
-    if let Some(href) = s.appearance.navigate.take() {
-        leave(&ctx, app, &mut s, href);
+    let up = match page.parent() {
+        Some(parent) => Some(parent.href()),
+        None if levels => Some(LIST.to_owned()),
+        None => None,
+    };
+    // Beside the list its button stands before "Zurück".
+    let lead = if up.is_some() && !levels {
+        page_nav::BESIDE_TOGGLE
+    } else {
+        0.0
+    };
+    let title = layout::HEADER_LEAD + 20.0 + lead;
+    controls::header_from(ui, rect, page.label(), None, title);
+    let bar = Rect::from_min_size(rect.min, vec2(rect.width(), layout::HEADER_HEIGHT));
+    let title = ui.interact(bar, Id::unique("settings-title"), egui::Sense::hover());
+    crate::widgets::announce(&title, egui::Role::Heading, page.label());
+    // The page's name takes the focus, so the next Tab is its first control.
+    let take = std::mem::take(&mut s.focus_heading);
+    let anchor = Id::unique("gelabber-settings-heading");
+    crate::app::focus_anchor(ui, anchor, bar.left_bottom(), take);
+    if let Some(up) = up
+        && page_nav::back_button_from(ui, rect, lead)
+    {
+        leave(&ctx, app, &mut s, &up);
     }
+    let mut closing = close::button(ui, rect);
+    body(ui, app, &user, &mut s, page, entrance);
     closing |= close::escape(&ctx);
     if closing {
         let to = close::target(app.nav, "/");
@@ -701,4 +487,110 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     }
     drop(s);
     controls::show_confirm(&ctx);
+}
+
+/// `page` under its header, over the bar that saves the profile.
+fn body(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    user: &User,
+    s: &mut PageState,
+    page: Page,
+    entrance: page_nav::Entrance,
+) {
+    let ctx = ui.ctx().clone();
+    let rect = ui.max_rect();
+    let refusal = s.card.refusal().map(str::to_owned);
+    let bar = SaveBar::new(
+        ("settings", page.id()),
+        page == Page::Profile && s.card.dirty(),
+        s.card.saving(),
+    )
+    .error(refusal.as_deref());
+    let room = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + layout::HEADER_HEIGHT),
+        pos2(rect.right(), rect.bottom() - bar.height(&ctx)),
+    );
+    let place = room.translate(vec2(entrance.shift, 0.0));
+    let mut content = ui.new_child(UiBuilder::new().max_rect(place));
+    content.set_clip_rect(room.intersect(ui.clip_rect()));
+    content.multiply_opacity(entrance.shown);
+    let pad = if room.width() < 600.0 {
+        space::S4
+    } else {
+        space::S8
+    };
+    let widest = if page == Page::Themes {
+        GALLERY
+    } else {
+        COLUMN
+    };
+    controls::scroll(&mut content, place, page.id(), None, |ui| {
+        let viewport = ui.clip_rect();
+        let left = ui.cursor().min.x;
+        let full = ui.available_width();
+        let width = widest.min(full - 2.0 * pad).max(0.0);
+        ui.add_space(space::S6);
+        let inner = Rect::from_min_size(
+            pos2(left + (full - width) / 2.0, ui.cursor().min.y),
+            vec2(width, f32::INFINITY),
+        );
+        let mut col = ui.new_child(
+            UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        col.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        section::follow(&col, page, &app.nav.location().fragment);
+        let to = contents(&mut col, app, user, s, page, viewport);
+        let bottom = col.min_rect().bottom() + space::S10;
+        ui.advance_cursor_after_rect(Rect::from_min_max(
+            pos2(left, inner.top()),
+            pos2(left + full, bottom),
+        ));
+        if let Some(to) = to {
+            leave(&ctx, app, s, &to);
+        }
+    });
+    match bar.show(ui, rect) {
+        Some(SaveBarEvent::Discard) => s.card.discard(&ctx, user),
+        Some(SaveBarEvent::Save) => s.card.save(&ctx, app),
+        None => {}
+    }
+}
+
+/// What `page` holds; the address of the page a row on it leads to, once it
+/// was pressed.
+fn contents(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    user: &User,
+    s: &mut PageState,
+    page: Page,
+    viewport: Rect,
+) -> Option<String> {
+    let mut to = None;
+    match page {
+        Page::Profile => card_editor::page(ui, app, user, &mut s.card),
+        Page::Security => to = security::area(ui, app, user, &mut s.security),
+        Page::Devices => devices::page(ui, app, &mut s.devices),
+        Page::Privacy => {
+            privacy::area(ui, app, &mut s.privacy);
+        }
+        Page::Notifications => to = notifications::area(ui, app, &mut s.notifications),
+        Page::Media => to = media::area(ui, app, &mut s.media),
+        Page::Diagnostics => media::diagnostics(ui, app),
+        Page::Appearance => {
+            appearance::area(ui, app, &mut s.appearance);
+            to = s.appearance.navigate.take().map(str::to_owned);
+            controls::group_gap(ui);
+            messages::group(ui, app, &mut s.appearance.messages);
+            chat::rows(ui, app, user, &mut s.chat);
+        }
+        Page::Themes => themes::area(ui, app, &mut s.themes, viewport),
+        Page::Shortcuts => shortcuts::area(ui, &mut s.shortcuts),
+        Page::App => to = about::page(ui, app, user, s),
+        Page::Feedback => feedback::area(ui, app, &mut s.feedback),
+    }
+    to
 }

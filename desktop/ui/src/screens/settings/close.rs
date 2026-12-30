@@ -80,8 +80,8 @@ mod tests {
 
     use super::*;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, click_role, launcher, open_account, press_at,
-        wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
+        ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, click_last, click_role, launcher, open_account,
+        press_at, wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::route::Route;
@@ -107,7 +107,7 @@ mod tests {
     fn open_settings(harness: &mut Harness) {
         click_role(harness, Role::Button, "Einstellungen");
         wait_for_path(harness, "/settings/appearance");
-        wait_for_label(harness, "Einstellungen schließen");
+        wait_until_idle(harness);
     }
 
     #[test]
@@ -119,9 +119,9 @@ mod tests {
         wait_for_path(&mut harness, &channel);
 
         open_settings(&mut harness);
-        click_role(&mut harness, Role::Link, "Audio");
-        wait_for_path(&mut harness, "/settings/audio");
-        click_role(&mut harness, Role::Button, "Einstellungen schließen");
+        click_role(&mut harness, Role::Link, "Ton & Video");
+        wait_for_path(&mut harness, "/settings/media");
+        click_last(&mut harness, Role::Button, "Einstellungen schließen");
         wait_for_path(&mut harness, &channel);
     }
 
@@ -200,7 +200,7 @@ mod tests {
         let _config = TempConfig::new("settings-close-preview");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let (mut harness, channel) = opened_from_allgemein(&api);
-        click_role(&mut harness, Role::Link, "Themes");
+        click_role(&mut harness, Role::Link, "Alle Themes");
         wait_for_path(&mut harness, "/settings/themes");
         // The gallery's cards have no name in the tree: by their id.
         wait_until_idle(&mut harness);

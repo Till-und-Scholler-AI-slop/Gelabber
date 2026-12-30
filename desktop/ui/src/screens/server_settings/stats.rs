@@ -55,7 +55,7 @@ pub(super) fn poll_loads(app: &AppCtx, s: &mut Stats, server: Uuid, shows: bool)
 pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Stats, detail: &ServerDetail) {
     let stats = match &s.loaded {
         None => {
-            super::hint(ui, texts::stats_loading());
+            controls::hint(ui, texts::stats_loading());
             return;
         }
         Some(Err(_)) => {
@@ -81,7 +81,7 @@ pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Stats, detail: &ServerD
     }
     let names: Vec<&str> = charts.iter().map(|(name, _)| *name).collect();
     let shown = s.shown.min(charts.len() - 1);
-    let picked = controls::chips_wrapped(ui, "server-stats", &names, shown, control::SM);
+    let picked = controls::chips(ui, "server-stats", &names, shown, control::SM);
     if let Some(i) = picked {
         s.shown = i;
         ui.ctx().request_repaint();
@@ -154,12 +154,6 @@ fn heading(ui: &mut Ui, title: &str) {
     let color = Theme::of(ui.ctx()).c.text;
     let shown = text::label(ui, title, text::UI.weight(600.0), color);
     announce(&shown, egui::Role::Heading, title);
-}
-
-fn read_hint(ui: &mut Ui, id: &str, hint: &str) {
-    let rect = controls::hint(ui, hint);
-    let read = ui.interact(rect, Id::unique(("server-stats-hint", id)), Sense::hover());
-    announce(&read, egui::Role::Label, hint);
 }
 
 /// Where a count that is not told stands among the others: 1 or 2.
@@ -289,7 +283,7 @@ fn busy(
         })
         .collect();
     if rows.is_empty() {
-        read_hint(ui, title, empty);
+        controls::hint(ui, empty);
         return;
     }
     let c = Theme::of(ui.ctx()).c;

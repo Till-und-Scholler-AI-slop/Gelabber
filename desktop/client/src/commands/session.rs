@@ -124,6 +124,7 @@ impl Client {
     pub fn logout(&self) {
         let this = self.clone();
         self.spawn(async move {
+            this.send_deletes().await;
             this.stop_typing();
             this.stop_gateway();
             this.write(|s| {
@@ -143,6 +144,7 @@ impl Client {
     /// switch back. Its typing and gateway end, its data goes, and the jar
     /// holds `cookie` from now on; the session is unknown until checked.
     pub fn use_session(&self, cookie: Option<&str>) {
+        self.finish_deletes();
         self.stop_typing();
         self.stop_gateway();
         self.http().clear_session_cookie();

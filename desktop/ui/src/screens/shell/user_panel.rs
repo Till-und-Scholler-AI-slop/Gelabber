@@ -2468,7 +2468,7 @@ mod tests {
         // The panel's gear keeps its name (the overview's room card has
         // the call's own gear).
         click_role(&mut harness, Role::Button, "Einstellungen");
-        wait_for_path(&mut harness, "/settings/audio");
+        wait_for_path(&mut harness, "/settings/media");
         assert_eq!(call.state().status, gelabber_call::CallStatus::Connected);
     }
 

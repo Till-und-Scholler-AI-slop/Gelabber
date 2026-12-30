@@ -438,6 +438,7 @@ mod tests {
         wait_for_label, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::chat::tests_menu::open_group;
 
     const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
     const HIS: &str = "00000000-0000-4000-8000-000000000101";
@@ -536,18 +537,19 @@ mod tests {
         wait_for_label(&mut harness, "Bitte nicht.");
         wait_until_idle(&mut harness);
         harness.get_by_label("Bitte nicht.").click_secondary();
-        wait_for_label(&mut harness, "Text kopieren");
-        assert!(harness.query_by_label("Nachricht melden").is_none());
+        // Mine has nothing under "Mehr", where the reports are.
+        wait_for_label(&mut harness, "Kopieren");
+        assert!(harness.query_by_label("Mehr").is_none());
         harness.key_press(egui::Key::Escape);
         wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Text kopieren").is_none()
+            h.query_by_label("Kopieren").is_none()
         });
 
         harness
             .get_by_label("Kauft billige Uhren!")
             .click_secondary();
-        wait_for_label(&mut harness, "Nachricht melden");
-        click_role(&mut harness, Role::MenuItem, "Nachricht melden");
+        open_group(&mut harness, "Mehr", "An Betreiber melden");
+        click_role(&mut harness, Role::MenuItem, "An Betreiber melden");
         wait_for_label(
             &mut harness,
             "Der Betreiber sieht die Nachricht, wie sie jetzt ist.",
@@ -626,8 +628,8 @@ mod tests {
         assert!(sent_to(&sent, &format!("PUT /users/me/blocks/{JONAS}")).is_none());
     }
 
-    /// "An Moderation melden" (GEL-136) is its own entry beside "Nachricht
-    /// melden", on Jonas's message only. Its dialog says who sees it and
+    /// "An Moderation melden" (GEL-136) is its own entry beside "An
+    /// Betreiber melden", on Jonas's message only. Its dialog says who sees it and
     /// shows the message; the flag goes to the message's flag route and
     /// closes with the moderators' thanks, not the operator's.
     #[test]
@@ -639,18 +641,19 @@ mod tests {
         wait_for_label(&mut harness, "Bitte nicht.");
         wait_until_idle(&mut harness);
         harness.get_by_label("Bitte nicht.").click_secondary();
-        wait_for_label(&mut harness, "Text kopieren");
-        assert!(harness.query_by_label("An Moderation melden").is_none());
+        // Mine has nothing under "Mehr", where the reports are.
+        wait_for_label(&mut harness, "Kopieren");
+        assert!(harness.query_by_label("Mehr").is_none());
         harness.key_press(egui::Key::Escape);
         wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Text kopieren").is_none()
+            h.query_by_label("Kopieren").is_none()
         });
 
         harness
             .get_by_label("Kauft billige Uhren!")
             .click_secondary();
-        wait_for_label(&mut harness, "An Moderation melden");
-        harness.get_by_role_and_label(Role::MenuItem, "Nachricht melden");
+        open_group(&mut harness, "Mehr", "An Moderation melden");
+        harness.get_by_role_and_label(Role::MenuItem, "An Betreiber melden");
         click_role(&mut harness, Role::MenuItem, "An Moderation melden");
         wait_for_label(
             &mut harness,

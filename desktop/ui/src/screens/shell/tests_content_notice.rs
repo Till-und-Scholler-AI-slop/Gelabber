@@ -240,7 +240,7 @@ fn a_spoiler_channel_opens_after_its_notice() {
     let (mut h, api, held) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(ALLGEMEIN));
     wait_for_label(&mut h, SPOILER);
     wait_until_idle(&mut h);
-    assert!(painted(&h, "#allgemein"));
+    assert!(painted(&h, "allgemein"));
     assert!(!has_button(&h, "Zurück"));
     let messages = format!("GET /channels/{ALLGEMEIN}/messages");
     assert!(!api.saw(&messages));
@@ -255,6 +255,34 @@ fn a_spoiler_channel_opens_after_its_notice() {
             json!({"content_warning": "spoiler"})
         )
     );
+}
+
+/// The notice stands in the middle of what is left of the page, whole and
+/// with its buttons in reach, however small the window.
+#[test]
+fn the_notice_fits_the_smallest_window() {
+    let _config = TempConfig::new("notice-small");
+    let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "adult"), &channel(ALLGEMEIN));
+    for size in [
+        (1280.0, 720.0),
+        (640.0, 480.0),
+        (480.0, 360.0),
+        (320.0, 300.0),
+    ] {
+        h.set_size(egui::vec2(size.0, size.1));
+        wait_until_idle(&mut h);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+        let title = h.get_by_label(ADULT).rect();
+        let confirm = h.get_by_role_and_label(Role::Button, OF_AGE).rect();
+        let back = h.get_by_role_and_label(Role::Button, "Zurück").rect();
+        for rect in [title, confirm, back] {
+            assert!(window.contains_rect(rect), "{size:?}: {rect:?}");
+        }
+        assert!(!confirm.intersects(back), "{size:?}");
+        assert!(title.bottom() < confirm.top(), "{size:?}");
+    }
+    click_role(&mut h, Role::Button, "Zurück");
+    wait_for_path(&mut h, &format!("/s/{HOME}"));
 }
 
 /// "Zurück" confirms nothing and leads out of what the notice stands before.

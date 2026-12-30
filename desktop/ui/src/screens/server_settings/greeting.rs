@@ -101,11 +101,10 @@ fn welcome_messages(
     let mut on = current.is_some();
     let mut choice = current;
     let disabled = !editable || (current.is_none() && first.is_none());
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "welcome",
-        texts::welcome_label(),
-        Some(hint),
+        controls::Named::new(texts::welcome_label()).hint(hint),
         &mut on,
         disabled,
     ) {

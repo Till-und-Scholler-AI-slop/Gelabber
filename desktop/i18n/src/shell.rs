@@ -248,7 +248,7 @@ crate::strings! {
     shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
         | "Switch between voice activity and push to talk";
     shortcuts_call_channel = "Zum Sprachkanal deines Anrufs" | "Go to your call’s voice channel";
-    shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
+    shortcuts_fullscreen = "Vollbild ein oder aus" | "Full screen on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";

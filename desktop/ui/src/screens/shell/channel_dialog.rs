@@ -427,7 +427,7 @@ fn create_fields(
 fn private_switch(ui: &mut Ui, value: &mut Selection) -> bool {
     let mut private = value.is_some();
     let label = servers::channel_private();
-    let flipped = controls::switch_row_open(ui, "private", label, None, &mut private, false);
+    let flipped = controls::switch_row(ui, "private", label, &mut private, false);
     if flipped {
         *value = access::open_to_all(!private);
     }
@@ -794,7 +794,13 @@ fn afk_settings(ui: &mut Ui, detail: &ServerDetail, own: Option<Uuid>, afk: &mut
             servers::channel_afk_replaces(other.map(Channel::name))
         });
         let label = servers::channel_afk();
-        controls::switch_row_open(ui, "afk", label, replaces.as_deref(), &mut afk.on, false);
+        controls::switch_row(
+            ui,
+            "afk",
+            controls::Named::new(label).hint(replaces.as_deref()),
+            &mut afk.on,
+            false,
+        );
         unfold(ui, Id::unique("channel-afk"), afk.on, |ui| {
             ui.add_space(space::S2);
             let times = AFK_TIMES.map(|s| (s, settings_texts::afk_minutes(s / 60)));

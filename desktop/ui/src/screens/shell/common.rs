@@ -515,14 +515,22 @@ mod tests {
         );
         harness.key_press(egui::Key::Enter);
         harness.run_steps(2);
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(2);
-        // The channel header's details button, the page's first control.
-        assert_eq!(focused_label(&harness).as_deref(), Some("Details"));
+        // The channel header from left to right: its name comes first.
+        for there in ["allgemein", "Suchen", "Nachschlagen"] {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(2);
+            assert_eq!(focused_label(&harness).as_deref(), Some(there));
+        }
         // Back: the channel list's button at the page's start, its edge,
         // then the user panel's last control, the gear, which ends the
         // navigation (GEL-34).
-        for back in ["Kanalliste", "Breite der Kanalliste", "Einstellungen"] {
+        for back in [
+            "Suchen",
+            "allgemein",
+            "Kanalliste",
+            "Breite der Kanalliste",
+            "Einstellungen",
+        ] {
             harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
             harness.run_steps(2);
             assert_eq!(focused_label(&harness).as_deref(), Some(back));

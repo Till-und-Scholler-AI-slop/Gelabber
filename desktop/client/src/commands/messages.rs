@@ -378,7 +378,7 @@ impl Client {
         });
     }
 
-    async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
+    pub(super) async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
         // Gone on the server: the newer-than-the-page rule of a refetch
         // would keep the row, so it goes here.
         let gone = self.with_state(

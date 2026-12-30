@@ -214,11 +214,7 @@ impl Popover {
                 },
             );
         });
-        ctx.data_mut(|d| {
-            let list = d.get_temp_mut_or_default::<Vec<(u64, Rect)>>(shown_id());
-            list.retain(|(at, _)| at + 1 >= frame);
-            list.push((frame, self.anchor));
-        });
+        hold_keys(ctx, self.anchor);
         // The areas of the popovers drawn inside this one's content (a
         // select's list) come after this mark.
         let nested_from = ctx.data_mut(|d| {
@@ -363,9 +359,20 @@ fn shown(ctx: &egui::Context) -> Vec<Rect> {
         .collect()
 }
 
+/// What opens out of the page itself (the composer's tray) at the control
+/// `anchor` owns the keys as a popover does: called while it is open.
+pub fn hold_keys(ctx: &egui::Context, anchor: Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let list = d.get_temp_mut_or_default::<Vec<(u64, Rect)>>(shown_id());
+        list.retain(|(at, _)| at + 1 >= frame);
+        list.push((frame, anchor));
+    });
+}
+
 /// Whether a popover is open. Its Esc is its own to close it, as
-/// Popover.tsx stops the key: the page's Esc (als gelesen markieren, Kino
-/// verlassen) waits for the next.
+/// Popover.tsx stops the key: the page's Esc (als gelesen markieren,
+/// Vollbild beenden) waits for the next.
 pub fn any_open(ctx: &egui::Context) -> bool {
     !shown(ctx).is_empty()
 }

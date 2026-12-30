@@ -1438,11 +1438,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
     } else {
         texts::device_off().into()
     };
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "device-theme",
-        texts::device_label(),
-        Some(&what),
+        controls::Named::new(texts::device_label()).hint(what.as_str()),
         &mut here,
         false,
     ) {
@@ -1453,11 +1452,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         s.notice.clear();
     }
     let mut on = doc.use_server_accents;
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "server-accents",
-        texts::server_accents_label(),
-        Some(texts::server_accents_hint()),
+        controls::Named::new(texts::server_accents_label()).hint(texts::server_accents_hint()),
         &mut on,
         blocked,
     ) {
@@ -2186,7 +2184,13 @@ fn gradient_fields(
     let mut on = gradient.is_some();
     let hint = flat.then(texts::gradient_high_contrast);
     let id = ("theme-gradient", area as usize);
-    if controls::switch_row_open(ui, id, label, hint, &mut on, flat) {
+    if controls::switch_row(
+        ui,
+        id,
+        controls::Named::new(label).hint(hint),
+        &mut on,
+        flat,
+    ) {
         gradient = on.then(|| {
             let first = theme::first_gradient(&def.colors, area);
             ThemeGradient {
@@ -2322,11 +2326,10 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     color_grid(ui, s, &mut draft, 0..OWN_SIDEBARS);
     ui.add_space(4.0);
     let mut own = draft.colors.sidebar_text.is_some();
-    if controls::switch_row_open(
+    if controls::switch_row(
         ui,
         "theme-sidebars",
         texts::editor_sidebars(),
-        None,
         &mut own,
         false,
     ) {

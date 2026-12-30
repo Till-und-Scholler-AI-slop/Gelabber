@@ -141,7 +141,7 @@ fn a_theme_file_is_tried_on_while_browsing_and_kept() {
     wait_for(&mut harness, "the light theme", |h| !is_dark(h));
 
     // Still there in the settings; Esc ends it before it closes them.
-    go(&mut harness, "/settings/account");
+    go(&mut harness, "/settings/security");
     wait_for_label(&mut harness, SHOWN);
     wait_until_idle(&mut harness);
     assert!(!is_dark(&harness));

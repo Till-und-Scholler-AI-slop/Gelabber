@@ -267,6 +267,19 @@ impl Toasts {
             .any(|toast| toast.actions.iter().any(|(_, action)| offered(action)))
     }
 
+    /// "Rückgängig" of a deleted message stands exactly as long as it helps.
+    pub fn while_deletable(&mut self, deletable: impl Fn(uuid::Uuid) -> bool) {
+        self.items.retain_mut(|toast| {
+            let deleted = toast.actions.iter().find_map(|(_, action)| match action {
+                Action::Undo(Undo::Deleted(id)) => Some(*id),
+                _ => None,
+            });
+            let Some(id) = deleted else { return true };
+            toast.left = ERROR;
+            deletable(id)
+        });
+    }
+
     /// The text size after Strg+Plus, Strg+Minus or Strg+0 (GEL-259): one
     /// toast, the newest size in place of the one before.
     pub fn text_size(&mut self, text: String) {

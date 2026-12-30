@@ -1197,20 +1197,15 @@ const HEIGHT: f32 = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
 /// What a request's row of buttons adds: a small button and its gap.
 const ACTIONS: f32 = 32.0 + 8.0;
 
-/// Where the stack starts: 64 under the window's top; in a narrow window
-/// (the web's phone width) 8 under what hangs under the top bar and
-/// reaches into the column `x`. Wider, it lies over those, as on the web.
+/// Where the stack starts: 64 under the window's top, and 8 under what
+/// hangs under the top bar and reaches into the column `x`.
 fn top(ctx: &egui::Context, screen: Rect, x: Rangef) -> f32 {
     let top = screen.top() + 64.0;
-    if !hint::narrow(ctx) {
-        return top;
-    }
     top_notices::bottom_over(ctx, x).map_or(top, |bottom| top.max(bottom + 8.0))
 }
 
-/// Paints the stack: top 64, right 16, 352 wide, newest at the bottom; in
-/// a narrow window under the notices and the Live strip it would cover
-/// (GEL-513).
+/// Paints the stack: top 64, right 16, 352 wide, newest at the bottom;
+/// under the notices and the line of a Live it would cover (GEL-513).
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
         set_bottom(ui.ctx(), None);
@@ -2313,26 +2308,17 @@ mod tests {
             (card, pill)
         }
 
-        /// GEL-513: in the narrowest window the stack would lie over the
-        /// pill under the top bar; it starts under it instead, as a
-        /// phone's pop-up does on the web.
+        /// GEL-513: the stack starts under the pill it would lie over.
         #[test]
-        fn in_a_narrow_window_the_toast_starts_under_the_connection_pill() {
-            let (card, pill) = card_and_pill(vec2(480.0, 360.0));
-            assert!(pill.max.x > card.min.x, "the pill reaches into the column");
-            assert!(
-                (card.top() - (pill.bottom() + 8.0)).abs() < 0.01,
-                "{pill:?} {card:?}"
-            );
-        }
-
-        /// Wider than a phone it keeps its place over the notices, as the
-        /// web's does.
-        #[test]
-        fn in_a_wider_window_the_toast_keeps_its_place_over_the_pill() {
-            let (card, pill) = card_and_pill(vec2(900.0, 600.0));
-            assert!(pill.max.x > card.min.x, "the pill reaches into the column");
-            assert!((card.top() - 64.0).abs() < 0.01, "{card:?}");
+        fn the_toast_starts_under_the_connection_pill() {
+            for size in [vec2(480.0, 360.0), vec2(900.0, 600.0)] {
+                let (card, pill) = card_and_pill(size);
+                assert!(pill.max.x > card.min.x, "the pill reaches into the column");
+                assert!(
+                    (card.top() - (pill.bottom() + 8.0)).abs() < 0.01,
+                    "{pill:?} {card:?}"
+                );
+            }
         }
     }
 }

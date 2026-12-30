@@ -85,7 +85,7 @@ impl Line {
             }
             let icon = if failed { Icon::Warning } else { Icon::Clock };
             let show = texts::composer_show_unsent();
-            let text = words.join(" · ");
+            let text = words.join(", ");
             if part(ui, row, id.with("list"), (icon, failed), &text, show) {
                 pressed = Some(Pressed::ShowList);
             }

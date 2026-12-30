@@ -25,27 +25,27 @@ use super::link_text::{is_masked, real_address};
 use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message, parse_profile_text};
 use super::mentions::Channels;
 use super::own_emoji::{self, OwnEmoji};
+use super::side_scroll;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 
-/// `.lr-message-text`: 14.5px / 1.5.
-pub const BODY: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
-/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): 29px / 1.25.
-pub const JUMBO: TextStyle = TextStyle::new(29.0, 400.0, 1.25);
+/// What a message says.
+pub const BODY: TextStyle = text::BODY;
+/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): twice as
+/// large.
+pub const JUMBO: TextStyle = text::glyph(28.0).weight(400.0).line_height(1.25);
 /// The same with a server's emoji in it, whose pictures make its lines taller.
-const JUMBO_PICTURES: TextStyle = TextStyle::new(29.0, 400.0, PICTURE);
+const JUMBO_PICTURES: TextStyle = JUMBO.line_height(PICTURE);
 /// `.lr-server-emoji`: 1.35em tall, 0.3em of it below the baseline.
 const PICTURE: f32 = 1.35;
 const PICTURE_BELOW: f32 = 0.3;
-/// `0.88em` of the body.
-const MONO_SIZE: f32 = 12.76;
+/// Code is 13 in a body of 14.
+const MONO: f32 = 13.0 / 14.0;
 /// `pre`: its strut × 1.45.
 const PRE_HEIGHT: f32 = 1.45;
-/// A search hit's text (`.lr-search-results`): 14px / 1.5.
-const HIT_BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 /// A hit's code line: the 21px strut plus the mono run hanging below it,
 /// as Blink measures it (1/64 px).
 const HIT_PRE_LINE: f32 = 1374.0 / 64.0;
@@ -239,6 +239,8 @@ pub struct TextPart {
 pub struct CodePart {
     lang: Option<Block>,
     lines: Block,
+    /// Its lines are broken to fit (`true`) or longer than the box.
+    wrap: Option<bool>,
     pub text: String,
     /// Index among the message's code blocks (copy feedback).
     pub index: usize,
@@ -426,7 +428,7 @@ impl Builder<'_> {
     fn style(&self, marks: Marks) -> TextStyle {
         let mut style = self.body;
         if marks.bold {
-            style = style.weight(700.0);
+            style = style.weight(600.0);
         }
         if marks.italic {
             style = style.italic();
@@ -772,13 +774,39 @@ pub fn body_color(theme: &Theme) -> Color32 {
     mix(theme.c.muted, theme.c.text, 0.9)
 }
 
-/// `0.88em` of the text.
 fn mono_size(body: TextStyle) -> f32 {
-    if body.size == BODY.size {
-        MONO_SIZE
-    } else {
-        body.size * 0.88
-    }
+    body.size * MONO
+}
+
+/// Beside a code block's lines, its border too.
+const CODE_PAD: f32 = 11.0;
+
+/// The code blocks whose lines the reader had broken, by their text.
+#[derive(Clone, Default)]
+struct Wrapped(HashSet<egui::Id>);
+
+fn wrapped_id() -> egui::Id {
+    egui::Id::unique("gelabber-wrapped-code")
+}
+
+fn is_wrapped(ctx: &egui::Context, code: &str) -> bool {
+    let key = egui::Id::unique(code);
+    ctx.data(|d| {
+        d.get_temp::<Wrapped>(wrapped_id())
+            .is_some_and(|w| w.0.contains(&key))
+    })
+}
+
+fn set_wrapped(ctx: &egui::Context, code: &str, on: bool) {
+    let key = egui::Id::unique(code);
+    ctx.data_mut(|d| {
+        let set = &mut d.get_temp_mut_or_default::<Wrapped>(wrapped_id()).0;
+        if on {
+            set.insert(key)
+        } else {
+            set.remove(&key)
+        }
+    });
 }
 
 /// A code block's line at `scale`, in Blink's 1/64 px layout units.
@@ -962,7 +990,7 @@ fn layout_as(
     // A message of only emoji is large in the chat's rows only (GEL-177);
     // hits and the overview's cards keep their size.
     let body = if hit {
-        HIT_BODY
+        BODY
     } else {
         scaled(jumbo(blocks, mentions.own).unwrap_or(BODY), row.scale)
     };
@@ -1170,7 +1198,7 @@ fn layout_blocks(
             MdBlock::CodeBlock { lang, text: code } => {
                 let lang_block = lang
                     .as_deref()
-                    .map(|l| Block::single(ui, l, TextStyle::new(11.0, 400.0, 1.5), theme.c.muted));
+                    .map(|l| Block::single(ui, l, text::TIME, theme.c.muted));
                 let line = if hit { HIT_PRE_LINE } else { pre_line(scale) };
                 let format = egui::TextFormat {
                     font_id: FontId::new(mono_size(body), FontFamily::Monospace),
@@ -1180,8 +1208,14 @@ fn layout_blocks(
                     ..Default::default()
                 };
                 let tokens = highlighted(ui, lang.as_deref(), code);
-                let job = code_job(theme, &tokens, &format);
+                let mut job = code_job(theme, &tokens, &format);
+                let room = width - 2.0 * CODE_PAD;
+                let wrapped = !hit && is_wrapped(ui.ctx(), code);
+                if wrapped {
+                    job.wrap.max_width = room;
+                }
                 let lines = Block::new(ui, job, body.line_height(line / body.size));
+                let long = !hit && lines.width() > room;
                 let height = if hit {
                     // Border, padding 6 … 6, at most 8em of lines.
                     2.0 + 12.0 + (lines.rows() as f32 * line).min(HIT_CODE_MAX)
@@ -1196,6 +1230,7 @@ fn layout_blocks(
                     PartKind::Code(CodePart {
                         lang: lang_block,
                         lines,
+                        wrap: (wrapped || long).then_some(wrapped),
                         text: code.clone(),
                         index: counts.codes.replace(counts.codes.get() + 1),
                     }),
@@ -1336,7 +1371,7 @@ fn list_inset(start: Option<u32>, items: usize) -> f32 {
 }
 
 fn push_edited(b: &mut Builder, theme: &Theme, at: DateTime<Utc>) {
-    let format = TextStyle::new(11.0, 400.0, 1.5).format(theme.c.muted);
+    let format = text::TIME.format(theme.c.muted);
     b.push(
         texts::row_edited(),
         format,
@@ -1857,7 +1892,7 @@ impl Laid {
                         Some(false) => (None, texts::content_copy_failed(), None),
                         None => (Some(Icon::Copy), common::copy(), None),
                     };
-                    let style = TextStyle::new(11.0, 400.0, 1.5);
+                    let style = text::TIME;
                     let label_block = Block::single(ui, label, style, c.muted);
                     let inner = label_block.width() + if icon.is_some() { 13.0 + 4.0 } else { 0.0 };
                     let button = Rect::from_min_size(
@@ -1869,11 +1904,54 @@ impl Laid {
                     );
                     // The code's text first, so the button lies on top of it.
                     let pre_top = rect.top() + 1.0 + 22.5 + 2.0;
-                    let lines_at = pos2(rect.left() + 11.0, pre_top - 3.0);
-                    let lines_ui = crate::text::clipped(ui, rect.shrink(1.0));
+                    let view = Rect::from_min_max(
+                        pos2(rect.left() + CODE_PAD, pre_top - 2.0),
+                        pos2(rect.right() - CODE_PAD, rect.bottom() - 1.0),
+                    );
+                    let long = code.lines.width();
+                    let slide = id.with(("code-slide", code.index));
+                    let offset = side_scroll::offset(ui, view, long, slide);
+                    let lines_at = pos2(view.left() - offset, pre_top - 3.0);
+                    let lines_ui = crate::text::clipped(ui, view);
                     let lines =
                         code.lines
                             .select(&lines_ui, id.with(("code", code.index)), lines_at);
+                    if let Some(on) = code.wrap.filter(|_| interactive) {
+                        let wrap = Block::single(ui, texts::content_wrap(), style, c.muted);
+                        let size = egui::vec2(wrap.width() + 12.0, button.height());
+                        let left = button.left() - 2.0 - size.x;
+                        let at = Rect::from_min_size(pos2(left, button.top()), size);
+                        let response =
+                            ui.interact(at, id.with(("wrap", code.index)), Sense::click());
+                        response.widget_info(|| {
+                            let label = texts::content_wrap();
+                            egui::WidgetInfo::selected(egui::Role::Button, true, on, label)
+                        });
+                        let lit = response.hovered();
+                        if lit || on {
+                            let fill = if lit { c.hover } else { c.selected };
+                            let radius = corner(theme.radius.xs);
+                            ui.painter().rect_filled(at, radius, fill);
+                        }
+                        if lit {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+                            crate::widgets::focus_ring_edge(
+                                ui.painter(),
+                                at,
+                                theme.radius.xs,
+                                &theme,
+                            );
+                        }
+                        let ink = if lit || on { c.text } else { c.muted };
+                        let place = at.min + egui::vec2(6.0, 2.0);
+                        wrap.paint_tinted(ui.painter(), place, Some(ink));
+                        if response.clicked() {
+                            set_wrapped(ui.ctx(), &code.text, !on);
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     let mut hovered = false;
                     if interactive {
                         let response =
@@ -1907,6 +1985,7 @@ impl Laid {
                     }
                     label_block.paint_tinted(ui.painter(), pos2(x, button.top() + 2.0), Some(fg));
                     code.lines.paint_selectable(&lines_ui, &lines, lines_at);
+                    side_scroll::edges(ui, view, long, offset, c.panel, slide);
                     crate::text::join(&mut text, lines);
                 }
                 PartKind::Spoiler(spoiler) => {
@@ -2319,6 +2398,45 @@ mod tests {
         assert_eq!(harness.state().asked, vec![line]);
     }
 
+    /// Lines longer than the box scroll to the side, and "Umbrechen" breaks
+    /// them so that all of it is in sight; short code has no such button.
+    #[test]
+    fn long_code_scrolls_to_the_side_or_wraps() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let line = "wort ".repeat(60) + "ende";
+        let mut harness = harness(format!("```\n{line}\n```"));
+        harness.run();
+        let place = |h: &Harness<'static, State>| h.get_by_label(&line).rect();
+        let before = place(&harness);
+        assert!(before.width() > 600.0, "{before:?}");
+        harness.hover_at(before.left_center() + egui::vec2(100.0, 0.0));
+        harness.run();
+        harness.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(-4000.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        // The wheel eases out over some frames.
+        harness.run_steps(30);
+        // The last word stands at the box's right edge.
+        assert!((place(&harness).right() - (610.0 - CODE_PAD)).abs() < 1.0);
+
+        harness.get_by_label("Umbrechen").click();
+        harness.run();
+        let wrapped = place(&harness);
+        assert!(wrapped.right() <= 610.0 && wrapped.left() >= 10.0);
+        assert!(wrapped.height() > 2.0 * before.height());
+        harness.get_by_label("Umbrechen").click();
+        harness.run();
+        assert_eq!(place(&harness).height(), before.height());
+
+        let mut harness = self::harness("```\nkurz\n```".into());
+        harness.run();
+        assert!(harness.query_by_label("Umbrechen").is_none());
+    }
+
     /// GEL-334: code in a known language has several colours, in search hits
     /// too; other code keeps one.
     #[test]
@@ -2476,7 +2594,7 @@ mod tests {
         );
         // Room for the widest number; a hit keeps its one size.
         assert_eq!(parts("999. a\n1. b", false), [(body, 42.0); 2]);
-        assert_eq!(parts("# a", true), [(HIT_BODY.line_px(), 0.0)]);
+        assert_eq!(parts("# a", true), [(BODY.line_px(), 0.0)]);
     }
 
     /// The empty line between a text and what follows it takes no room, as in
@@ -2518,15 +2636,15 @@ mod tests {
         assert_eq!(text(&format!("[a.example]({rules})")), "a.example");
     }
 
-    /// A message of only emoji (up to 27, with spaces) is drawn at 29px /
-    /// 1.25 in the chat (`.lr-md-jumbo`); one with anything else, and a
+    /// A message of only emoji (up to 27, with spaces) is drawn twice as large
+    /// in the chat (`.lr-md-jumbo`); one with anything else, and a
     /// search hit, stays at text size.
     #[test]
     fn a_message_of_only_emoji_is_drawn_large() {
         let height = |content: &str| with_laid(content, false, &[], false, |l| l.height);
-        // 29px and 14.5px at their line heights of 1.25 and 1.5.
-        assert_eq!(height("👍 🎉"), 36.25);
-        assert_eq!(height("👍"), 36.25);
+        // 28 and 14 at their line heights of 1.25 and 1.5.
+        assert_eq!(height("👍 🎉"), 35.0);
+        assert_eq!(height("👍"), 35.0);
         assert_eq!(height("👍 ok"), BODY.line_px());
         assert_eq!(height(&"👍".repeat(27)), JUMBO.line_px());
         assert_eq!(height(&"👍".repeat(28)), BODY.line_px());
@@ -2559,7 +2677,7 @@ mod tests {
             (l.height, rows)
         });
         assert_eq!(rows, [1]);
-        assert_eq!(height, 36.25);
+        assert_eq!(height, 35.0);
     }
 
     /// Emoji in plain text carry their name for the tooltip; code, links,

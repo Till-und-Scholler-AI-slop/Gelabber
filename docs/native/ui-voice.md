@@ -202,6 +202,25 @@ Each voice channel has a chat of its own: the message pane of a text channel (ui
 
 Stage choices (`voice/stageView.ts`): per call key `"{serverId}/{channelId}"`, `{view: null|"raster"|"fokus", pinned: id|null}`. `chooseView` sets view. `pinPicture(id)` sets pinned AND forces view `"fokus"`; `pinPicture(null)` unpins and keeps view. Choices reset when the call ends or moves (`stageView.ts:395-404`). They survive leaving and reopening the page.
 
+### 3.1a The native stage (GEL-915)
+
+`desktop/` left the web's stage here. For the native app this section holds; the stage bar, Raster, Fokus and Kino, the people row and the page before joining in §2.1 and §3.2 to §3.7 describe the web.
+
+| Part | Native |
+|---|---|
+| Files | `stage.rs` (who and what stands where, the choices), `scene.rs` (drawing), `place.rs` (a person), `tile.rs` (a picture), `room_view.rs` (Raum), `fullscreen.rs`, `join_bar.rs`, `page.rs` (header and page) |
+| Places | one per person in the call, in the call's order: avatar with sound only, the camera's picture at the same place. The place's id is the person's, so it glides (`motion::moved_rect`, `STAGE` 240 ms) when somebody joins, a camera starts or a Live takes the wall |
+| Wall | a Live (the first to go live), a chosen camera or the whiteboard, as large as it fits in 16:9; other Lives small at its right edge, the people in a row under it, at least 128 wide, which scrolls with a soft edge |
+| Choices | `Choices`: what is on the wall, `Alle gleich groß`, `Raum`. Per call, never stored |
+| Press | small picture: onto the wall; picture on the wall: back; double click or F: full screen. F takes the picture under the pointer, else the wall, else the whole stage |
+| Header | `Ansicht`, `Chat`, `Mitglieder`; words go before anything overlaps |
+| Before joining | the same places, dimmed, and `Beitreten` with microphone, headset and settings at the foot (`join_bar.rs`). Alone in a call the friends who are online stand there dashed with `Holen` |
+| Whiteboard | in a call it hangs on that call's stage; without one it has its page |
+| Chat | at least 320 wide; folds the member list away where both do not fit; slides in 200 ms while the stage glides along |
+| Floating view | snaps to a corner when it is dropped; its free corner is dragged for the size (kept as a width; `small` and `large` of older versions are read). Messages keep clear of it |
+
+The picture's GPU copy is keyed by the person and the kind of picture (`tile::picture_id`), the same on the stage, in full screen and in the floating view, and the size asked of the sender is the one a glide ends at: moving a place neither drops the copy nor asks for sizes in between.
+
 ### 3.2 Layout algorithms — transcribe exactly (`voice/stage.ts`)
 
 Constants: `STAGE_GAP = 12` (`:92`), `TILE_ASPECT = {min:1, max:16/9}` (`:49`), `STRIP_HEIGHT = 96`, `STRIP_TILE = 171`, `STRIP_GAP = 10` (`:143-145`), `KINO_THUMB = {picture:160, person:90, height:90, gap:8, right:16, bottom:24}` (`:189-196`), `FRAME_LOADING_MS = 300`, `FRAME_STALLED_MS = 8000`, `CONTROLS_IDLE_MS = 3000`, `LONG_PRESS_MS = 500`, slop 10 (`:282-289`).

@@ -169,7 +169,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, f: &mut Flags, detail: &Ser
     }
     let list = match &f.list {
         None => {
-            super::hint(ui, texts::flags_loading());
+            controls::hint(ui, texts::flags_loading());
             return;
         }
         Some(Err(_)) => {
@@ -180,7 +180,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, f: &mut Flags, detail: &Ser
             return;
         }
         Some(Ok(list)) if list.flags.is_empty() => {
-            super::hint(ui, texts::flags_empty());
+            controls::hint(ui, texts::flags_empty());
             return;
         }
         Some(Ok(list)) => list.flags.clone(),

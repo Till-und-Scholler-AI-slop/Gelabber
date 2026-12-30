@@ -748,7 +748,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let context = FeedbackContext::desktop(&d.path);
-    let system = crate::screens::settings::security::os_name(context.os)
+    let system = crate::screens::settings::devices::os_name(context.os)
         .unwrap_or(texts::context_unknown_system());
     let snapshot = d.draft.snapshot(offers);
     let mut rows: Vec<(&str, &str)> = vec![

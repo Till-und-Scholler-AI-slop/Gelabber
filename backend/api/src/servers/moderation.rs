@@ -33,10 +33,10 @@ use crate::directory::requests;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
-use crate::messages;
 use crate::path::{Id, Ids};
 use crate::servers::access;
 use crate::servers::audit::{self, Action, Changes, Entry};
+use crate::servers::ban_deletion;
 use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
 use crate::servers::stats::{self, Tally};
@@ -482,8 +482,8 @@ async fn kick(
 }
 
 /// Bans `targets`, the accounts [`decide`] allowed, in the locked `tx` and
-/// commits it, then deletes each one's messages of `window`. Nobody to ban
-/// writes nothing.
+/// commits it. Each one's messages of `window` go with it
+/// ([`ban_deletion`]). Nobody to ban writes nothing.
 async fn ban(
     state: &AppState,
     mut tx: Transaction<'_, Postgres>,
@@ -516,13 +516,10 @@ async fn ban(
     .bind(reason)
     .execute(&mut *tx)
     .await?;
-    let banned_at: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT user_id, banned_at FROM server_bans WHERE server_id = $1 AND user_id = ANY($2)",
-    )
-    .bind(server_id)
-    .bind(targets)
-    .fetch_all(&mut *tx)
-    .await?;
+    let deletions = match window {
+        Some(window) => ban_deletion::store(&mut tx, server_id, targets, window).await?,
+        None => Vec::new(),
+    };
     // Their links would let a second account of theirs back in, and once
     // banned they can no longer revoke them themselves.
     sqlx::query("DELETE FROM invites WHERE server_id = $1 AND created_by = ANY($2)")
@@ -545,6 +542,8 @@ async fn ban(
     let channel_ids = channel_ids(&mut tx, server_id).await?;
     after_removal_with(state, server_id, targets, &channel_ids, "banned").await?;
     tx.commit().await?;
+    // Outside the server lock: banned, they write nothing new here.
+    let deleting = ban_deletion::spawn(state, deletions);
     state
         .gateway
         .announce_recheck(recheck(server_id, targets))
@@ -552,13 +551,9 @@ async fn ban(
     if waited {
         requests::publish_queue(state, server_id).await;
     }
-    // Outside the server lock: banned, they write nothing new here. Should
-    // this fail, the ban holds and repeating it deletes the rest.
-    if let Some(window) = window {
-        for (user_id, at) in banned_at {
-            messages::delete_recent_in_server(state, server_id, user_id, at - window).await?;
-        }
-    }
+    // Ordinary amounts are gone when the answer arrives; the rest of a large
+    // one goes on without the request.
+    let _ = tokio::time::timeout(state.ban_deletion_wait, deleting).await;
     Ok(())
 }
 

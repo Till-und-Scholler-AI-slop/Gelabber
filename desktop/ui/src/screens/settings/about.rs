@@ -1,33 +1,32 @@
-//! "Über": this app's version, platform and update channel, what is new
-//! in the latest versions, the instance with its legal pages, and the
-//! third-party licences (AboutArea.tsx).
-
-use std::sync::OnceLock;
+//! "App & Hilfe": this copy of the app, its language, feedback and what
+//! support asks for, and at the end what the app and its server say about
+//! themselves.
 
 use egui::{Role, Ui, vec2};
-use gelabber_client::Http;
+use gelabber_client::{Http, User};
 use gelabber_i18n::{auth, common, settings as texts};
 
 use super::controls::{self, RowButton};
+use super::{Page, PageState, desktop_app, locale};
 use crate::app::AppCtx;
-use crate::icons::Icon;
 use crate::platform::open_link;
-use crate::platform::update::{self, Install};
+use crate::platform::update;
 use crate::screens::auth::layout::legal_links;
 use crate::screens::chat::clipboard;
-use crate::text;
-use crate::widgets::{Button, InlineStatus, Link};
+use crate::text::{self, Block};
+use crate::theme::{Theme, space};
+use crate::widgets::Link;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// How many versions "Was ist neu" lists.
-const WHATS_NEW: usize = 5;
+/// How many points the notes of this version have at most.
+const POINTS: usize = 5;
 
 #[derive(Default)]
 pub struct State {
     copy: controls::Status,
 }
 
-/// "Desktop · Linux x86_64", from `std::env::consts`.
+/// The system and architecture, from `std::env::consts`.
 fn platform(os: &str, arch: &str) -> String {
     let os = match os {
         "windows" => "Windows",
@@ -35,18 +34,24 @@ fn platform(os: &str, arch: &str) -> String {
         "macos" => "macOS",
         other => other,
     };
-    format!("{} · {os} {arch}", texts::about_app_desktop())
+    format!("{os} {arch}")
 }
 
-/// What "Version kopieren" puts on the clipboard: one line for a bug report.
-fn copy_text(version: &str, platform: &str) -> String {
-    format!("Gelabber {version} ({platform})") // i18n-ok
+/// What support asks for, one fact a line.
+fn support_text(version: &str, platform: &str, account: &str) -> String {
+    format!(
+        "Gelabber {version}\n{platform}\n{}: {account}", // i18n-ok
+        texts::advanced_account_id()
+    )
 }
 
 /// The server this app talks to.
 fn instance(http: &Http) -> String {
     http.base().origin().ascii_serialization()
 }
+
+/// The terms of the emoji's names and search words.
+const UNICODE_LICENCE: &str = "https://www.unicode.org/license.txt";
 
 /// The licence notices shipped with `version`.
 fn notices_url(version: &str) -> String {
@@ -56,135 +61,86 @@ fn notices_url(version: &str) -> String {
     )
 }
 
-/// How this copy of the app gets its updates.
-fn channel(install: &Install) -> &'static str {
-    match install {
-        Install::Setup { .. } => texts::about_app_channel_setup(),
-        Install::Pacman => texts::about_app_channel_pacman(),
-        Install::Flatpak => texts::about_app_channel_flatpak(),
-        Install::Manual => texts::about_app_channel_manual(),
-    }
-}
-
-/// Draws `line` with `draw` and puts it in the accessibility tree.
-fn say(ui: &mut Ui, role: Role, line: &str, draw: impl FnOnce(&mut Ui)) {
-    let drawn = ui.scope(draw).response;
-    crate::widgets::announce(&drawn, role, line);
-}
-
-fn group(ui: &mut Ui, title: &str) {
-    say(ui, Role::Heading, title, |ui| {
-        controls::group_legend(ui, title, None);
-    });
-}
-
-pub fn area(ui: &mut Ui, app: &AppCtx, s: &mut State) {
-    this_app(ui, s);
-    ui.add_space(32.0);
-    if whats_new(ui, crate::whats_new::entries()) {
-        ui.add_space(32.0);
-    }
-    this_instance(ui, app);
-    ui.add_space(32.0);
-    let licences = controls::action_row(
-        ui,
-        texts::about_licences_title(),
-        texts::about_licences_hint(),
-        None,
-        Some(RowButton::new(texts::about_licences_open()).external()),
-    );
-    if licences {
-        open_link(ui.ctx(), &notices_url(VERSION));
-    }
-}
-
-fn this_app(ui: &mut Ui, s: &mut State) {
-    // Asks the file system: once is enough, the app does not move.
-    static INSTALL: OnceLock<Install> = OnceLock::new();
-    let platform = platform(std::env::consts::OS, std::env::consts::ARCH);
-    group(ui, texts::about_app_title());
-    for (title, value) in [
-        (texts::about_app_version(), VERSION),
-        (texts::about_app_platform(), &platform),
-        (
-            texts::about_app_channel(),
-            channel(INSTALL.get_or_init(Install::current)),
-        ),
-    ] {
-        controls::action_row(ui, title, value, None, None);
-    }
-    ui.add_space(12.0);
-    controls::row(ui, 12.0, 32.0, |ui| {
-        let copy = Button::new(texts::about_app_copy())
-            .small()
-            .icon(Icon::Copy);
-        if ui.add(copy).clicked() {
-            if clipboard::copy(ui.ctx(), &copy_text(VERSION, &platform)) {
-                s.copy.success(ui, common::copied());
-            } else {
-                s.copy.error(ui, texts::about_app_copy_failed());
-            }
-        }
-        let notes = Link::new(texts::about_app_release_notes())
-            .style(text::BODY)
-            .external();
-        if ui.add(notes).clicked() {
-            open_link(ui.ctx(), &update::release_page(VERSION));
-        }
-        if let Some((message, tone)) = s.copy.current(ui) {
-            ui.add(InlineStatus::new(Some(&message), tone));
-        }
-    });
-}
-
-/// "Was ist neu" (GEL-286): the newest versions' notes, in the interface's
-/// language; nothing without any. Says whether it drew.
-fn whats_new(ui: &mut Ui, entries: &[crate::whats_new::Entry]) -> bool {
-    if entries.is_empty() {
-        return false;
-    }
-    group(ui, texts::about_whats_new_title());
-    for entry in entries.iter().take(WHATS_NEW) {
-        let title = texts::about_whats_new_version(&entry.version.to_string());
-        controls::action_row(ui, &title, entry.text.current(), None, None);
-    }
-    true
-}
-
-fn this_instance(ui: &mut Ui, app: &AppCtx) {
-    let http = app.client.http();
-    group(ui, texts::about_instance_title());
-    controls::action_row(
-        ui,
-        texts::about_instance_address(),
-        &instance(http),
-        None,
-        None,
-    );
-    // Not known yet: say nothing about them.
-    let Some(pages) = &app.public_pages else {
-        return;
-    };
-    ui.add_space(12.0);
-    let legal = legal_links(pages, http);
-    if legal.is_empty() {
-        let none = texts::about_legal_none();
-        say(ui, Role::Label, none, |ui| {
-            controls::hint(ui, none);
+/// The page; the address of the page under it that was asked for.
+pub(super) fn page(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    user: &User,
+    s: &mut PageState,
+) -> Option<String> {
+    let ctx = ui.ctx().clone();
+    desktop_app::group(ui, &mut s.desktop_app);
+    locale::group(ui, app, &mut s.locale);
+    controls::group_gap(ui);
+    let to = help(ui, app, user, &mut s.about);
+    controls::group_gap(ui);
+    about(ui, app);
+    if desktop_app::has_advanced(&ctx) {
+        controls::group_gap(ui);
+        controls::fold(ui, "advanced", texts::area_advanced_label(), |ui| {
+            desktop_app::advanced(ui, &mut s.desktop_app);
         });
-        return;
     }
+    to
+}
+
+fn help(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut State) -> Option<String> {
+    let ctx = ui.ctx().clone();
+    controls::group_legend(ui, texts::app_help_title());
+    let mut to = None;
+    if crate::screens::feedback::enabled(&ctx, app) == Some(true) {
+        let unread = crate::screens::feedback::unread(&ctx, app) > 0;
+        let dot = unread.then(texts::area_feedback_unread);
+        if controls::page_row(ui, Page::Feedback.label(), dot) {
+            to = Some(Page::Feedback.href());
+        }
+    }
+    let status = s.copy.current(ui);
+    let status = status.as_ref().map(|(line, tone)| (line.as_str(), *tone));
+    let copy = RowButton::new(common::copy());
+    if controls::action_row(ui, texts::app_support(), "", status, Some(copy)) {
+        let platform = platform(std::env::consts::OS, std::env::consts::ARCH);
+        let text = support_text(VERSION, &platform, &user.id.to_string());
+        if clipboard::copy(&ctx, &text) {
+            s.copy.success(ui, common::copied());
+        } else {
+            s.copy.error(ui, texts::about_app_copy_failed());
+        }
+    }
+    to
+}
+
+fn about(ui: &mut Ui, app: &AppCtx) {
+    controls::group_legend(ui, texts::area_about_label());
+    let version = crate::whats_new::entries()
+        .first()
+        .map(|entry| entry.text.current());
+    controls::action_row(ui, &texts::about_whats_new_version(VERSION), "", None, None);
+    if let Some(notes) = version {
+        points(ui, notes);
+    }
+    let http = app.client.http();
+    let mut links = vec![(
+        texts::about_app_older(),
+        format!("{}/releases", update::REPOSITORY),
+    )];
+    // Not known yet: say nothing about them.
+    if let Some(pages) = &app.public_pages {
+        links.extend(legal_links(pages, http));
+    }
+    links.push((texts::about_licences_title(), notices_url(VERSION)));
+    let emoji = crate::screens::chat::emoji::licence();
+    links.push((&emoji, UNICODE_LICENCE.to_owned()));
+    ui.add_space(space::S2);
     // As tall as the links, not as a control; only this row.
-    let links = ui
+    let drawn = ui
         .scope(|ui| {
             ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(16.0, 8.0);
-                for (label, url) in &legal {
-                    if ui
-                        .add(Link::new(label).style(text::UI).external())
-                        .clicked()
-                    {
+                ui.spacing_mut().item_spacing = vec2(space::S4, space::S2);
+                for (label, url) in &links {
+                    let link = Link::new(label).style(text::UI).external();
+                    if ui.add(link).clicked() {
                         open_link(ui.ctx(), url);
                     }
                 }
@@ -192,7 +148,50 @@ fn this_instance(ui: &mut Ui, app: &AppCtx) {
             .response
         })
         .inner;
-    crate::widgets::announce(&links, egui::Role::Navigation, auth::legal_label());
+    crate::widgets::announce(&drawn, Role::Navigation, auth::legal_label());
+    ui.add_space(space::S2);
+    let address = instance(http);
+    controls::action_row(ui, texts::about_instance_address(), &address, None, None);
+}
+
+/// The sentences of `notes`, which stand in one paragraph for the web app
+/// too: a full stop and a capital letter part them, not the stops of "z. B.".
+fn sentences(notes: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = notes.trim();
+    let mut from = 0;
+    while let Some(at) = rest[from..].find(". ") {
+        let end = from + at + 1;
+        let next = rest[end..].trim_start();
+        let word = rest[..end - 1].rsplit(' ').next().unwrap_or_default();
+        if word.chars().count() > 1 && next.starts_with(char::is_uppercase) {
+            found.push(&rest[..end]);
+            rest = next;
+            from = 0;
+        } else {
+            from = end;
+        }
+    }
+    if !rest.is_empty() {
+        found.push(rest);
+    }
+    found
+}
+
+/// What is new, a point a sentence.
+fn points(ui: &mut Ui, notes: &str) {
+    let c = Theme::of(ui.ctx()).c;
+    for sentence in sentences(notes).into_iter().take(POINTS) {
+        let width = ui.available_width() - space::S4;
+        let block = Block::wrapped(ui, sentence, text::UI, c.muted, width);
+        let size = vec2(ui.available_width(), block.height() + space::S1_5);
+        let (rect, said) = ui.allocate_exact_size(size, egui::Sense::hover());
+        crate::widgets::announce(&said, Role::Label, sentence);
+        let middle = rect.top() + text::UI.line_px() / 2.0;
+        ui.painter()
+            .circle_filled(egui::pos2(rect.left() + 3.0, middle), 2.0, c.muted);
+        block.paint(ui.painter(), rect.min + vec2(space::S4, 0.0));
+    }
 }
 
 #[cfg(test)]
@@ -201,40 +200,36 @@ mod tests {
     use std::env::consts::{ARCH, OS};
 
     use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
     use gelabber_i18n::Locale;
 
     use super::*;
     use crate::app::testkit::{
         FakeApi, Reply, click_role, english_account, launcher, wait_for_label, wait_for_text,
-        workspace,
+        wait_until_idle, workspace,
     };
     use crate::platform::open_testing::Recording;
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::chat::clipboard;
 
     #[test]
-    fn the_platform_names_system_and_architecture() {
-        assert_eq!(platform("linux", "x86_64"), "Desktop · Linux x86_64");
-        assert_eq!(platform("windows", "x86_64"), "Desktop · Windows x86_64");
-        assert_eq!(platform("macos", "aarch64"), "Desktop · macOS aarch64");
-    }
-
-    #[test]
-    fn one_line_for_a_bug_report() {
+    fn support_gets_a_fact_a_line() {
+        assert_eq!(platform("linux", "x86_64"), "Linux x86_64");
+        assert_eq!(platform("windows", "x86_64"), "Windows x86_64");
         assert_eq!(
-            copy_text("0.15.0", "Desktop · Linux x86_64"),
-            "Gelabber 0.15.0 (Desktop · Linux x86_64)"
+            support_text("0.34.0", &platform("macos", "aarch64"), "6f1c"),
+            "Gelabber 0.34.0\nmacOS aarch64\nKonto-ID: 6f1c"
         );
     }
 
     #[test]
-    fn the_update_channel_follows_the_install() {
-        let setup = Install::Setup { dir: "C:/x".into() };
-        assert_eq!(channel(&setup), "In der App (Windows-Installer)");
-        assert_eq!(channel(&Install::Pacman), "pacman (Paket gelabber-desktop)");
-        assert_eq!(channel(&Install::Flatpak), "Softwareverwaltung (Flatpak)");
-        assert_eq!(channel(&Install::Manual), "Manuell (Release-Seite)");
+    fn the_notes_part_at_a_full_stop_before_a_capital() {
+        assert_eq!(
+            sentences("Neu in 0.34. Bilder laden z. B. GIFs. Weniger CPU"),
+            ["Neu in 0.34.", "Bilder laden z. B. GIFs.", "Weniger CPU"]
+        );
+        assert_eq!(sentences("Ein Satz mit 1.5 MB."), ["Ein Satz mit 1.5 MB."]);
+        assert!(sentences("  ").is_empty());
     }
 
     #[test]
@@ -266,45 +261,29 @@ mod tests {
         let _config = TempConfig::new("settings-about");
         let opened = Recording::start();
         let api = FakeApi::start(true, |method, path, _| published(method, path));
-        let mut harness = launcher(&api, "/settings/about");
-        wait_for_label(&mut harness, "Über");
+        let mut harness = launcher(&api, "/settings/app#about");
         wait_for_label(&mut harness, "Impressum");
-        let top = |label: &str| {
-            let link = harness.get_by_role_and_label(Role::Link, label);
-            link.accesskit_node().bounding_box().expect("placed").y0
-        };
-        assert!(top("Über") > top("Benachrichtigungen"));
-        for label in [
-            VERSION,
-            &platform(OS, ARCH),
-            "Manuell (Release-Seite)",
-            &api.origin,
-        ] {
-            harness.get_by_label(label);
-        }
-        // The sidebar's area "Datenschutz" (GEL-161) is a link too.
+        wait_until_idle(&mut harness);
+        harness.get_by_label(&api.origin);
+        harness.get_by_label(&texts::about_whats_new_version(VERSION));
+        // The sidebar's area is not one of these.
         let legal = harness.get_by_role_and_label(Role::Navigation, "Rechtliches");
         for label in ["Datenschutz", "Nutzungsbedingungen"] {
             legal.get_by_role_and_label(Role::Link, label);
         }
-
-        for (role, label, url) in [
+        for (label, url) in [
+            ("Impressum", format!("{}/de/impressum", api.origin)),
             (
-                Role::Link,
-                "Impressum",
-                format!("{}/de/impressum", api.origin),
+                "Ältere Versionen",
+                format!("{}/releases", update::REPOSITORY),
             ),
             (
-                Role::Link,
-                "Versionshinweise",
-                update::release_page(VERSION),
+                &crate::screens::chat::emoji::licence(),
+                UNICODE_LICENCE.to_owned(),
             ),
-            (Role::Button, "Öffnen", notices_url(VERSION)),
+            ("Lizenzen Dritter", notices_url(VERSION)),
         ] {
-            // Each release adds notes above the legal links and licences.
-            harness.get_by_role_and_label(role, label).scroll_to_me();
-            harness.step();
-            click_role(&mut harness, role, label);
+            click_role(&mut harness, Role::Link, label);
             harness.run_steps(2);
             assert_eq!(opened.opened().last(), Some(&url), "{label}");
         }
@@ -315,33 +294,34 @@ mod tests {
     }
 
     #[test]
-    fn the_copy_button_copies_version_and_platform() {
+    fn the_copy_button_copies_what_support_asks_for() {
         let _config = TempConfig::new("settings-about-copy");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/about");
-        wait_for_label(&mut harness, "Version kopieren");
+        let mut harness = launcher(&api, "/settings/app");
+        wait_for_label(&mut harness, "Angaben für den Support kopieren");
         clipboard::set_copier(&harness.ctx, |_, _| false);
-        click_role(&mut harness, Role::Button, "Version kopieren");
+        click_role(&mut harness, Role::Button, "Kopieren");
         wait_for_label(&mut harness, "Kopieren nicht möglich.");
 
         clipboard::set_copier(&harness.ctx, |_, text| {
             COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));
             true
         });
-        click_role(&mut harness, Role::Button, "Version kopieren");
+        click_role(&mut harness, Role::Button, "Kopieren");
         wait_for_label(&mut harness, "Kopiert");
         assert_eq!(
             COPIED.with(RefCell::take),
-            copy_text(VERSION, &platform(OS, ARCH))
+            support_text(VERSION, &platform(OS, ARCH), crate::app::testkit::LENA)
         );
     }
 
     #[test]
-    fn about_says_when_no_legal_page_is_published() {
+    fn nothing_is_said_of_legal_pages_nobody_published() {
         let _config = TempConfig::new("settings-about-no-legal");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, "/settings/about");
-        wait_for_text(&mut harness, "Dein Betreiber hat keine rechtlichen Seiten");
+        let mut harness = launcher(&api, "/settings/app");
+        wait_for_label(&mut harness, "Lizenzen Dritter");
+        wait_until_idle(&mut harness);
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Impressum")
@@ -349,6 +329,8 @@ mod tests {
         );
     }
 
+    /// GEL-286: the notes of this version in the interface's language, a
+    /// point a sentence.
     #[test]
     fn about_speaks_english() {
         let _locale = gelabber_i18n::on_this_thread(Locale::En);
@@ -356,72 +338,23 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| {
             english_account(method, path).or_else(|| published(method, path))
         });
-        let mut harness = launcher(&api, "/settings/about");
+        let mut harness = launcher(&api, "/settings/app");
         for label in [
-            "About",
             "Imprint",
-            "This app",
-            "Copy version",
+            "Copy details for support",
             "Third-party licences",
-            "Release notes",
-            "What’s new",
+            "Older versions",
         ] {
             wait_for_label(&mut harness, label);
         }
         let newest = &crate::whats_new::entries()[0];
-        harness.get_by_label(&newest.text.en);
-    }
-
-    /// Entries for "Was ist neu", newest first: 0.(n-1).0 down to 0.0.0.
-    fn notes(n: u64) -> Vec<crate::whats_new::Entry> {
-        (0..n)
-            .rev()
-            .map(|minor| crate::whats_new::Entry {
-                version: semver::Version::new(0, minor, 0),
-                text: crate::whats_new::Localized {
-                    de: format!("Deutsch {minor}"),
-                    en: format!("English {minor}"),
-                },
-            })
-            .collect()
-    }
-
-    /// GEL-286: the five newest versions with their text in the
-    /// interface's language; no group without notes.
-    #[test]
-    fn whats_new_lists_the_five_newest_versions_in_the_current_language() {
-        let drawn = |entries: Vec<crate::whats_new::Entry>, locale: Locale| {
-            let _locale = gelabber_i18n::on_this_thread(locale);
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(800.0, 900.0))
-                .build_ui(move |ui| {
-                    crate::fonts::install(ui.ctx());
-                    whats_new(ui, &entries);
-                });
-            harness.run_steps(2);
-            // A heading names itself in its label, a label in its value.
-            harness
-                .query_all(egui_kittest::kittest::By::new())
-                .filter_map(|n| {
-                    let node = n.accesskit_node();
-                    node.label().or_else(|| node.value())
-                })
-                .collect::<Vec<String>>()
-        };
-        let labels = drawn(notes(6), Locale::De);
-        let mut want = vec!["Was ist neu".to_owned()];
-        for minor in (1..6).rev() {
-            want.push(format!("Version 0.{minor}.0"));
-            want.push(format!("Deutsch {minor}"));
+        for sentence in sentences(&newest.text.en).into_iter().take(POINTS) {
+            harness.get_by_label(sentence);
         }
-        assert_eq!(labels, want);
-        let english = drawn(notes(1), Locale::En);
-        assert_eq!(english, ["What’s new", "Version 0.0.0", "English 0"]);
-        assert_eq!(drawn(Vec::new(), Locale::De), Vec::<String>::new());
     }
 
     /// GEL-286: after an update the app says once what is new, and
-    /// "Ansehen" opens Über with the notes.
+    /// "Ansehen" opens the page with the notes.
     #[test]
     fn the_notice_after_an_update_opens_whats_new() {
         let config = TempConfig::new("settings-about-whats-new");
@@ -434,7 +367,7 @@ mod tests {
         let mut harness = launcher(&api, "/");
         wait_for_text(&mut harness, "Neu in Gelabber ");
         click_role(&mut harness, Role::Button, "Ansehen");
-        wait_for_label(&mut harness, "Was ist neu");
-        harness.get_by_label(&crate::whats_new::entries()[0].text.de);
+        wait_for_label(&mut harness, &texts::about_whats_new_version(VERSION));
+        harness.get_by_label(sentences(&crate::whats_new::entries()[0].text.de)[0]);
     }
 }

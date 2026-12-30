@@ -1,136 +1,63 @@
-//! A settings area opened at one of its sections by its address, such as
-//! `/settings/audio#output` (web pages/settingsSection.ts): scrolled into
-//! view, with the focus on the heading.
+//! A settings page opened at one of its sections or settings by its
+//! address, such as `/settings/media#output`: scrolled into view, with the
+//! focus there, and lit for a moment. What an address names is in
+//! `search::SETTINGS`; the pages hand every heading and row they draw to
+//! [`heading`] or [`row`], which know it by its name.
 
 use egui::{Align, Context, Event, Id, Rect, Response, Sense, Ui};
 
 use super::controls;
-use crate::theme::Theme;
+use super::pages::Page;
+use super::search::{self, Setting};
+use crate::theme::{Theme, corner, motion, space};
 
-/// `SETTINGS_SECTIONS` of settingsAreas.ts, whose addresses the web takes
-/// too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Input,
-    Output,
-    VoiceProcessing,
-    Diagnostics,
-    Password,
-    Passkeys,
-    TwoFactor,
-    Devices,
-    DeleteAccount,
-    Language,
-    ColorScheme,
-    View,
-    /// "Nachrichten" in "Darstellung"; [`Self::Messages`] is the one in
-    /// "Benachrichtigungen".
-    MessageContent,
-    Camera,
-    Live,
-    Messages,
-    Reactions,
-    LiveNotices,
-    Servers,
-    LockScreen,
-    Requests,
-    TrustedDomains,
-}
-
-impl Section {
-    pub const ALL: [Self; 22] = [
-        Self::Input,
-        Self::Output,
-        Self::VoiceProcessing,
-        Self::Diagnostics,
-        Self::Password,
-        Self::Passkeys,
-        Self::TwoFactor,
-        Self::Devices,
-        Self::DeleteAccount,
-        Self::Language,
-        Self::ColorScheme,
-        Self::View,
-        Self::MessageContent,
-        Self::Camera,
-        Self::Live,
-        Self::Messages,
-        Self::Reactions,
-        Self::LiveNotices,
-        Self::Servers,
-        Self::LockScreen,
-        Self::Requests,
-        Self::TrustedDomains,
-    ];
-
-    /// The area and the fragment of its address.
-    pub(super) const fn address(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Input => ("audio", "input"),
-            Self::Output => ("audio", "output"),
-            Self::VoiceProcessing => ("audio", "voice-processing"),
-            Self::Diagnostics => ("audio", "diagnostics"),
-            Self::Password => ("security", "password"),
-            Self::Passkeys => ("security", "passkeys"),
-            Self::TwoFactor => ("security", "two-factor"),
-            Self::Devices => ("security", "devices"),
-            Self::DeleteAccount => ("security", "delete-account"),
-            Self::Language => ("appearance", "language"),
-            Self::ColorScheme => ("appearance", "color-scheme"),
-            Self::View => ("appearance", "view"),
-            Self::MessageContent => ("appearance", "messages"),
-            Self::Camera => ("video", "camera"),
-            Self::Live => ("video", "live"),
-            Self::Messages => ("notifications", "messages"),
-            Self::Reactions => ("notifications", "reactions"),
-            Self::LiveNotices => ("notifications", "live"),
-            Self::Servers => ("notifications", "servers"),
-            Self::LockScreen => ("notifications", "lock-screen"),
-            Self::Requests => ("privacy", "requests"),
-            Self::TrustedDomains => ("privacy", "trusted-domains"),
-        }
-    }
-
-    pub fn href(self) -> String {
-        let (area, id) = self.address();
-        format!("/settings/{area}#{id}")
-    }
-}
-
-/// The section the address names, until the reader takes over.
+/// What the address names, until the reader takes over.
 #[derive(Clone, Copy)]
 struct Arrival {
-    section: Section,
-    /// The frame the area was drawn in last: after a gap it is opened anew.
+    to: &'static Setting,
+    /// The frame the page was drawn in last: after a gap it is opened anew.
     seen: u64,
-    /// The area's top, which scrolls with it.
+    /// The page's top, which scrolls with it.
     origin: f32,
-    /// The frame the section was drawn in first, and how far down the area
-    /// it stood last.
-    drawn: Option<(u64, f32)>,
+    /// Once it was drawn: the first frame and its time, and how far down the
+    /// page it stood last.
+    drawn: Option<Drawn>,
     /// The reader scrolls or types: the page no longer moves by itself.
     done: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Drawn {
+    first: u64,
+    /// The last frame it was drawn in: a second thing of that name in the
+    /// same frame is not it.
+    last: u64,
+    since: f64,
+    down: f32,
 }
 
 fn arrival_id() -> Id {
     Id::unique("gelabber-settings-section")
 }
 
-/// The area lays itself out over a few frames.
+/// The page lays itself out over a few frames.
 const SETTLING: u64 = 4;
 
-/// Reads the address before `area` draws into `ui`.
-pub(super) fn follow(ui: &Ui, area: &str, fragment: &str) {
+/// How long what was looked for stays lit, and how much of that it fades.
+const LIT: f64 = 0.9;
+const FADE: f64 = 0.4;
+
+/// Reads the address before `page` draws into `ui`.
+pub(super) fn follow(ui: &Ui, page: Page, part: &str) {
     let ctx = ui.ctx();
     let origin = ui.min_rect().top();
     let seen = ctx.cumulative_frame_nr();
     let acted = ctx.input(|i| i.events.iter().any(takes_over));
-    let section = Section::ALL
-        .into_iter()
-        .find(|section| section.address() == (area, fragment));
-    let here = arrival(ctx).filter(|a| Some(a.section) == section && seen <= a.seen + 1);
-    let next = section.map(|section| Arrival {
-        section,
+    let to = search::setting(page, part);
+    let here =
+        arrival(ctx).filter(|a| to.is_some_and(|to| std::ptr::eq(a.to, to)) && seen <= a.seen + 1);
+    let next = to.map(|to| Arrival {
+        to,
         seen,
         origin,
         drawn: here.and_then(|a| a.drawn),
@@ -163,50 +90,89 @@ pub(super) fn again(ctx: &Context) {
     keep(ctx, None);
 }
 
-/// Whether the address leads to `section` and the reader has not gone on.
-pub(super) fn wanted(ctx: &Context, section: Section) -> bool {
-    arrival(ctx).is_some_and(|a| a.section == section && !a.done)
+/// Whether the address leads to `key` or to a setting folded away in it, and
+/// the reader has not gone on.
+pub(super) fn wanted(ctx: &Context, key: &str) -> bool {
+    arrival(ctx).is_some_and(|a| !a.done && (a.to.key == key || a.to.within == Some(key)))
 }
 
-/// Brings `response`, the heading of `section`, to the top with the focus
-/// on it while the address leads there, also when what loads above it moves
-/// it.
-pub(super) fn arrive(ui: &Ui, section: Section, response: &Response) {
-    let ctx = ui.ctx();
-    let Some(mut arrival) = arrival(ctx).filter(|a| a.section == section && !a.done) else {
-        return;
-    };
+/// Whether the address leads to what is called `title`, on the page drawn in
+/// this frame.
+fn leads_to(ctx: &Context, title: &str) -> Option<Arrival> {
     let now = ctx.cumulative_frame_nr();
-    let down = response.rect.top() - arrival.origin;
-    let first = arrival.drawn.map_or(now, |(first, _)| first);
+    arrival(ctx).filter(|a| {
+        a.seen == now && (a.to.name)() == title && a.drawn.is_none_or(|d| d.last != now)
+    })
+}
+
+/// Brings `rect` to the top of the view while the address leads there, also
+/// when what loads above it moves it, and lights it behind what is painted
+/// next. Returns whether it takes the focus in this frame.
+fn arrive(ui: &Ui, arrival: Arrival, rect: Rect) -> bool {
+    let ctx = ui.ctx();
+    let now = ctx.cumulative_frame_nr();
+    let time = ctx.input(|i| i.time);
+    let down = rect.top() - arrival.origin;
+    let (first, since) = arrival.drawn.map_or((now, time), |d| (d.first, d.since));
     let settling = now <= first + SETTLING;
-    let moved = arrival
-        .drawn
-        .is_some_and(|(_, was)| (was - down).abs() > 0.5);
-    if settling {
-        response.request_focus();
+    let moved = arrival.drawn.is_some_and(|d| (d.down - down).abs() > 0.5);
+    if !arrival.done && (settling || moved) {
+        // Not under the page's upper edge.
+        let mut view = rect;
+        view.min.y -= space::S4;
+        ui.scroll_to_rect(view, Some(Align::Min));
+    }
+    let drawn = Drawn {
+        first,
+        last: now,
+        since,
+        down,
+    };
+    keep(
+        ctx,
+        Some(Arrival {
+            drawn: Some(drawn),
+            ..arrival
+        }),
+    );
+    light(ui, rect, time - since);
+    let takes = !arrival.done && settling;
+    if takes {
         ctx.request_repaint();
     }
-    if settling || moved {
-        // `scroll-margin-top`.
-        let mut rect = response.rect;
-        rect.min.y -= 16.0;
-        ui.scroll_to_rect(rect, Some(Align::Min));
+    takes
+}
+
+/// The mark behind what the reader looked for; without motion it is there,
+/// then gone.
+fn light(ui: &Ui, rect: Rect, age: f64) {
+    if age >= LIT {
+        return;
     }
-    arrival.drawn = Some((first, down));
-    keep(ctx, Some(arrival));
-}
-
-pub(super) fn heading_id(section: Section) -> Id {
-    Id::unique(("gelabber-settings-section", section.address()))
-}
-
-/// The heading of `section`, painted at `rect`. Like a `tabindex="-1"`, Tab
-/// does not stop at it.
-pub(super) fn heading(ui: &Ui, section: Section, rect: Rect, title: &str) {
     let ctx = ui.ctx();
-    let id = controls::scoped(ctx, heading_id(section));
-    let focusable = wanted(ctx, section) || ctx.memory(|m| m.has_focus(id));
+    let left = LIT - age;
+    let shown = if motion::reduced(ctx) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        1.0
+    } else {
+        ctx.request_repaint();
+        (left / FADE).min(1.0)
+    };
+    let theme = Theme::of(ctx);
+    ui.painter().rect_filled(
+        rect.expand2(egui::vec2(space::S3, 0.0)),
+        corner(theme.radius.sm),
+        theme.c.selected.gamma_multiply(shown as f32),
+    );
+}
+
+/// The heading `title`, painted at `rect` after this call. Like a
+/// `tabindex="-1"`, Tab does not stop at it.
+pub(super) fn heading(ui: &Ui, rect: Rect, title: &str) {
+    let ctx = ui.ctx();
+    let id = heading_id(ctx, title);
+    let takes = leads_to(ctx, title).is_some_and(|a| arrive(ui, a, rect));
+    let focusable = takes || ctx.memory(|m| m.has_focus(id));
     let sense = if focusable {
         Sense::focusable_noninteractive()
     } else {
@@ -214,9 +180,56 @@ pub(super) fn heading(ui: &Ui, section: Section, rect: Rect, title: &str) {
     };
     let response = ui.interact(rect, id, sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, title));
-    arrive(ui, section, &response);
-    if response.has_focus() && crate::widgets::keyboard_focus(ctx) {
-        let theme = Theme::of(ctx);
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
+    if takes {
+        response.request_focus();
     }
+    focused(ui, &response);
+}
+
+/// Where the heading `title` has the focus.
+pub(super) fn heading_id(ctx: &Context, title: &str) -> Id {
+    controls::scoped(ctx, Id::unique(("gelabber-settings-heading", title)))
+}
+
+/// The row of the setting `title` at `rect`, before it paints itself. While
+/// the address leads there, the next Tab is the row's first control.
+pub(super) fn row(ui: &Ui, rect: Rect, title: &str) {
+    let ctx = ui.ctx();
+    let id = ui.scope_id().with(("gelabber-settings-row", title));
+    let takes = leads_to(ctx, title).is_some_and(|a| arrive(ui, a, rect));
+    if !takes && !ctx.memory(|m| m.has_focus(id)) {
+        return;
+    }
+    let response = ui.interact(rect, id, Sense::focusable_noninteractive());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, title));
+    if takes {
+        response.request_focus();
+    }
+    focused(ui, &response);
+}
+
+/// [`row`] where the whole row is the button: it takes the focus itself.
+pub(super) fn button(ui: &Ui, response: &Response, title: &str) {
+    if leads_to(ui.ctx(), title).is_some_and(|a| arrive(ui, a, response.rect)) {
+        response.request_focus();
+    }
+}
+
+fn focused(ui: &Ui, response: &Response) {
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        let theme = Theme::of(ui.ctx());
+        crate::widgets::focus_ring(ui.painter(), response.rect, theme.radius.sm, &theme);
+    }
+}
+
+/// Whether what the address names was drawn.
+#[cfg(test)]
+pub(super) fn arrived(ctx: &Context) -> bool {
+    shown(ctx).is_some()
+}
+
+/// The setting the address names, once it was drawn.
+#[cfg(test)]
+pub(super) fn shown(ctx: &Context) -> Option<&'static Setting> {
+    arrival(ctx).filter(|a| a.drawn.is_some()).map(|a| a.to)
 }
