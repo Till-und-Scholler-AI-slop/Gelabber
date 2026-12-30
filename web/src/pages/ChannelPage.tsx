@@ -23,8 +23,10 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { useRingLink } from "../voice/useRingLink.ts";
+import { isUuid } from "../lib/uuid.ts";
 import { useSearchRequest } from "../messages/searchRequest.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
+import { useMessages } from "../messages/queries.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { contentNotice } from "../servers/contentWarning.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
@@ -46,6 +48,9 @@ export function ChannelPage() {
     from: "/workspace/s/$serverId/c/$channelId",
   });
   const { data: server, error, isFetching, refetch } = useServer(serverId);
+  // The messages load beside the server, not after it; the pane then finds
+  // them. The address may name a channel without any, which costs one read.
+  useMessages(channelId, !server && !error && isUuid(channelId));
   const t = useT(servers);
   const tr = useT(rolesCatalog);
   const userId = useUserId();

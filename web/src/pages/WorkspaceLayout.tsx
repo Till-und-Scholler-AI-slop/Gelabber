@@ -129,7 +129,8 @@ function Workspace() {
   const onOwnRequests = pathname === OWN_REQUESTS_PATH;
   // Voice room and settings load in the background once the first screen is
   // up, so a click does not wait for them and a deploy cannot take them away.
-  useEffect(() => preloadPartsWhenIdle(), []);
+  const client = useQueryClient();
+  useEffect(() => preloadPartsWhenIdle(client), [client]);
   useDesktopAppOffer(pathname);
 
   if (serverId)
