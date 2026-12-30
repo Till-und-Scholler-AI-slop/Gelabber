@@ -730,7 +730,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Profil von Lena"
+          "click": "/^Profil von Lena/"
         }
       ]
     },
@@ -741,7 +741,7 @@
       "before": "badges lena",
       "actions": [
         {
-          "click": "Profil von Lena"
+          "click": "/^Profil von Lena/"
         }
       ]
     },
@@ -806,7 +806,7 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Offline Jonas"
+          "click": "Profil von Jonas"
         }
       ]
     },
@@ -826,7 +826,10 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Benachrichtigungen für #allgemein"
+          "rightclick": "/^allgemein/"
+        },
+        {
+          "menuitem": "Benachrichtigungen"
         }
       ]
     },
@@ -836,7 +839,10 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Benachrichtigungen für Jonas"
+          "rightclick": "/^Jonas/"
+        },
+        {
+          "menuitem": "Benachrichtigungen"
         }
       ]
     },
@@ -1039,19 +1045,6 @@
         },
         {
           "key": "Escape"
-        }
-      ]
-    },
-    {
-      "name": "notify-enter",
-      "path": "/s/{home}/c/{allgemein}",
-      "user": "lena",
-      "actions": [
-        {
-          "click": "Benachrichtigungen für #allgemein"
-        },
-        {
-          "key": "Enter"
         }
       ]
     },
@@ -1268,19 +1261,6 @@
       ]
     },
     {
-      "name": "notify-escape",
-      "path": "/s/{home}/c/{allgemein}",
-      "user": "lena",
-      "actions": [
-        {
-          "click": "Benachrichtigungen für #allgemein"
-        },
-        {
-          "key": "Escape"
-        }
-      ]
-    },
-    {
       "name": "toast-hover",
       "path": "/s/00000000-0000-4000-8000-000000000001",
       "user": "lena",
@@ -1325,34 +1305,6 @@
       ]
     },
     {
-      "name": "notify-back",
-      "path": "/s/{home}/c/{allgemein}",
-      "user": "lena",
-      "actions": [
-        {
-          "key": "Control+k"
-        },
-        {
-          "type": "musik"
-        },
-        {
-          "key": "Enter"
-        },
-        {
-          "wait": 500
-        },
-        {
-          "click": "Benachrichtigungen für #musik"
-        },
-        {
-          "back": true
-        },
-        {
-          "wait": 500
-        }
-      ]
-    },
-    {
       "name": "create-server",
       "path": "/s/{home}",
       "user": "lena",
@@ -1374,7 +1326,10 @@
           "clicktext": "Wohnzimmer"
         },
         {
-          "clicktext": "Kanal erstellen"
+          "menuitem": "Neu"
+        },
+        {
+          "menuitem": "Kanal"
         }
       ]
     },
@@ -1387,7 +1342,10 @@
           "clicktext": "Wohnzimmer"
         },
         {
-          "clicktext": "Kategorie erstellen"
+          "menuitem": "Neu"
+        },
+        {
+          "menuitem": "Kategorie"
         }
       ]
     },
@@ -1413,7 +1371,10 @@
           "rightclick": "/^spiele/"
         },
         {
-          "menuitem": "Kanal löschen"
+          "menuitem": "Kanal verwalten"
+        },
+        {
+          "menuitem": "Löschen"
         }
       ]
     },
@@ -1423,13 +1384,25 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Benachrichtigungen für #allgemein"
+          "rightclick": "/^allgemein/"
         },
         {
-          "click": "Bis ich es wieder einschalte"
+          "menuitem": "Benachrichtigungen"
+        },
+        {
+          "menuitem": "Stumm für"
+        },
+        {
+          "menuitem": "Immer"
         },
         {
           "wait": 500
+        },
+        {
+          "rightclick": "/^allgemein/"
+        },
+        {
+          "menuitem": "Benachrichtigungen"
         }
       ],
       "after": "unmute lena allgemein"
@@ -1440,19 +1413,19 @@
       "user": "lena",
       "actions": [
         {
-          "click": "Benachrichtigungen für #allgemein"
+          "rightclick": "/^allgemein/"
         },
         {
-          "click": "Bis ich es wieder einschalte"
+          "menuitem": "Benachrichtigungen"
+        },
+        {
+          "menuitem": "Stumm für"
+        },
+        {
+          "menuitem": "Immer"
         },
         {
           "wait": 500
-        },
-        {
-          "click": "Fertig"
-        },
-        {
-          "wait": 300
         },
         {
           "rightclick": "/^allgemein/"
@@ -1486,7 +1459,7 @@
       "name": "channel-pins",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
-      "actions": [{ "click": "Angepinnte Nachrichten" }, { "wait": 600 }]
+      "actions": [{ "click": "Suche" }, { "wait": 400 }, { "clicktext": "Angepinnt" }, { "wait": 600 }]
     },
     {
       "name": "saved-messages",
@@ -1503,7 +1476,7 @@
           "say": "jonas musik image=community-banner.png Unser neues Banner"
         },
         { "say": "mira musik spoiler=image=community-banner.png" },
-        { "click": "Details" },
+        { "click": "Suche" },
         { "wait": 600 }
       ]
     },
@@ -1513,7 +1486,10 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Suchen"
+          "click": "Suche"
+        },
+        {
+          "wait": 400
         },
         {
           "type": "Snacks"
@@ -1529,7 +1505,10 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Suchen"
+          "click": "Suche"
+        },
+        {
+          "wait": 400
         },
         {
           "type": "zusammen"
@@ -1837,26 +1816,10 @@
           "wait": 3000
         },
         {
-          "clicktext": "Fokus"
-        }
-      ],
-      "before": "theme lena light"
-    },
-    {
-      "name": "light-voice-kino",
-      "path": "/s/{home}/c/{Sofa}",
-      "user": "lena",
-      "call": "Sofa jonas:camera:muted",
-      "media": true,
-      "actions": [
-        {
-          "click": "Beitreten"
+          "click": "Optionen für Jonas"
         },
         {
-          "wait": 3000
-        },
-        {
-          "key": "k"
+          "menuitem": "Anpinnen"
         }
       ],
       "before": "theme lena light"
@@ -2171,17 +2134,6 @@
       ]
     },
     {
-      "name": "mic-test",
-      "path": "/s/{home}/c/{Kino}",
-      "user": "lena",
-      "desktop": true,
-      "actions": [
-        {
-          "click": "Mikrofon testen"
-        }
-      ]
-    },
-    {
       "name": "mic-test-settings",
       "path": "/settings/audio",
       "user": "lena",
@@ -2239,7 +2191,7 @@
           "wait": 3000
         },
         {
-          "click": "/^Verbindung: .* – Details anzeigen$/"
+          "click": "/Details anzeigen$/"
         }
       ]
     },
@@ -2293,7 +2245,7 @@
           "click": "Optionen für Jonas"
         },
         {
-          "clicktext": "Profil ansehen"
+          "menuitem": "Profil"
         }
       ]
     },
@@ -2358,24 +2310,6 @@
       ]
     },
     {
-      "name": "voice-kino",
-      "path": "/s/{home}/c/{Sofa}",
-      "user": "lena",
-      "call": "Sofa jonas:camera:muted",
-      "media": true,
-      "actions": [
-        {
-          "click": "Beitreten"
-        },
-        {
-          "wait": 3000
-        },
-        {
-          "key": "k"
-        }
-      ]
-    },
-    {
       "name": "voice-focus",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",
@@ -2389,7 +2323,10 @@
           "wait": 3000
         },
         {
-          "clicktext": "Fokus"
+          "click": "Optionen für Jonas"
+        },
+        {
+          "menuitem": "Anpinnen"
         }
       ]
     },
@@ -2435,12 +2372,6 @@
         },
         {
           "click": "Live gehen"
-        },
-        {
-          "clicktext": "Ton mitsenden"
-        },
-        {
-          "menuitem": "Live gehen"
         },
         {
           "wait": 3000
@@ -2663,7 +2594,10 @@
       "locale": "en",
       "actions": [
         {
-          "placeholder": "Search"
+          "click": "Search"
+        },
+        {
+          "wait": 400
         },
         {
           "type": "Snacks"
@@ -2817,7 +2751,10 @@
           "wait": 3000
         },
         {
-          "clicktext": "Focus"
+          "click": "Options for Jonas"
+        },
+        {
+          "menuitem": "Pin"
         }
       ]
     },
@@ -2922,7 +2859,7 @@
           "click": "#spiele bearbeiten"
         },
         {
-          "click": "Zugriff"
+          "clicktext": "Zugriff"
         }
       ]
     },
@@ -2958,6 +2895,9 @@
         },
         {
           "wait": 3000
+        },
+        {
+          "click": "Ansicht"
         },
         {
           "clicktext": "Raum"
@@ -3009,7 +2949,7 @@
           "wait": 3000
         },
         {
-          "click": "Weitere Aktionen: Jonas"
+          "click": "/^Weitere Aktionen: .*Jonas/"
         },
         {
           "wait": 500
@@ -3042,7 +2982,7 @@
           "wait": 3000
         },
         {
-          "click": "/schau(t|en) zu – Liste anzeigen$/"
+          "click": "/schau(t|en) zu\\. Liste anzeigen$/"
         }
       ],
       "mask": [[312, 72, 944, 530]]
@@ -3080,9 +3020,6 @@
         },
         {
           "click": "Live gehen"
-        },
-        {
-          "menuitem": "Live gehen"
         },
         {
           "wait": 4000

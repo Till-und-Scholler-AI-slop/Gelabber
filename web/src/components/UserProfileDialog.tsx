@@ -62,6 +62,7 @@ export function UserProfileDialog({
           <PersonActions
             person={{ id: userId, name: person.name, bot: person.bot }}
             card={query.data}
+            reading={query.isFetching}
             showWhole={showWhole}
             onLeave={onClose}
           />

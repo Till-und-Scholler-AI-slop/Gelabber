@@ -148,3 +148,22 @@ it("opens a shared friend's own profile in place of this one", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(profile("Cara")).not.toBeInTheDocument();
 });
+
+it("keeps the main button off until it is known what a stranger allows", async () => {
+  let answer = () => {};
+  const read = new Promise<void>((resolve) => (answer = resolve));
+  const known = server.api.getMockImplementation()!;
+  server.api.mockImplementation(async (path) => {
+    if (path !== "/users/u-bob") return known(path);
+    await read;
+    return card("u-bob", "Bob", { can_message: false, can_friend: true });
+  });
+  await renderBob();
+  const message = profile("Bob").getByRole("button", { name: "Nachricht" });
+  await expect.element(message).toBeDisabled();
+  answer();
+  await expect
+    .element(profile("Bob").getByRole("button", { name: "Freund hinzufügen" }))
+    .toBeEnabled();
+  await expect.element(message).not.toBeInTheDocument();
+});

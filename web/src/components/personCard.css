@@ -20,6 +20,8 @@
 .person-card__head {
   display: flex;
   align-items: center;
+  /* The name and two lines: a status read later moves nothing below. */
+  min-height: 54px;
   gap: 12px;
   min-width: 0;
 }

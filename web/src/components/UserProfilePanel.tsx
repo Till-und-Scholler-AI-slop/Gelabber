@@ -65,6 +65,7 @@ export function UserProfilePanel({
       <PersonActions
         person={{ id: userId, name: person.name, bot: person.bot }}
         card={card}
+        reading={query.isFetching}
         onLeave={onClose}
       />
       {place ? (

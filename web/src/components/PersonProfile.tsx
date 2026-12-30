@@ -144,6 +144,7 @@ const FIRST: readonly PersonAct[] = ["unblock", "acceptFriend", "addFriend"];
 export function PersonActions({
   person,
   card,
+  reading,
   server = null,
   showWhole,
   extra = [],
@@ -152,6 +153,8 @@ export function PersonActions({
   person: { id: string; name: string; bot?: boolean | undefined };
   /** Their profile, once it is read: what they allow. */
   card: PublicProfile | undefined;
+  /** It is on its way. */
+  reading: boolean;
   server?: ServerDetail | null;
   /** On the card: opens the rest, and "Mehr" unfolds in place. */
   showWhole?: () => void;
@@ -236,6 +239,9 @@ export function PersonActions({
             }
           : null;
   const leaves = own || (writes && !here);
+  // Whether a stranger takes messages is not known yet, and "Nachricht" must
+  // not turn into another button under a press.
+  const unsure = reading && !card && writes && !dm;
   const call = writes && dm?.callable === true && !here ? dm : null;
   return (
     <>
@@ -243,6 +249,7 @@ export function PersonActions({
         {main ? (
           <Button
             variant={main.plain ? "secondary" : "primary"}
+            disabled={unsure}
             onClick={() => {
               if (leaves) onLeave?.();
               main.run();

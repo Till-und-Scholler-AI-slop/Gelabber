@@ -1100,6 +1100,8 @@ html[data-reduced-motion="true"]
   border-left: 1px solid color-mix(in srgb, var(--lr-on-live) 40%, transparent);
   font: var(--lr-type-ui);
   font-weight: 600;
+  /* Two digits from the start: a viewer who comes moves no button. */
+  min-width: calc(2ch + 19px + 8px);
   font-variant-numeric: tabular-nums;
 }
 /* The whiteboard's button goes first where the bar gets narrow; the board

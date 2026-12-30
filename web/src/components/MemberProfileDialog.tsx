@@ -62,7 +62,11 @@ export function MemberProfileDialog({
   // Your own card comes from the session, which every save updates at once.
   // It is read all the same: for what you show here (GEL-94), and for
   // whether an operator shows the badge (GEL-106).
-  const { data } = useUserProfile(memberId, Boolean(member), server.id);
+  const { data, isFetching } = useUserProfile(
+    memberId,
+    Boolean(member),
+    server.id,
+  );
   const card = data?.id === memberId ? data : undefined;
   const person: CardPerson | null = member
     ? self && sessionUser
@@ -129,6 +133,7 @@ export function MemberProfileDialog({
       <PersonActions
         person={{ id: member.user_id, name: member.name, bot: member.bot }}
         card={card}
+        reading={isFetching}
         server={server}
         {...(showWhole ? { showWhole } : {})}
         extra={extra}
