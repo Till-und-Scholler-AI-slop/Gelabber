@@ -325,7 +325,7 @@ pub struct MutualServer {
 pub struct SessionResponse {
     pub user: Option<User>,
     pub csrf_token: String,
-    /// The account is an instance operator, who may open "Betreiberbereich".
+    /// The account is an instance operator, who may open "Betrieb".
     pub operator: bool,
 }
 
