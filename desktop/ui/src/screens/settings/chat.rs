@@ -79,7 +79,7 @@ fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     let shown = s.saving.or(known).unwrap_or_default();
     let current = STYLES.iter().position(|style| *style == shown).unwrap_or(0);
     let name = texts::chat_typing_style();
-    if let Some(i) = controls::chips_row(ui, "typing-style", name, &labels, current)
+    if let Some(i) = controls::choice_row(ui, "typing-style", name, &labels, current)
         && known.is_some()
         && !op_pending(app, "set_typing_style")
     {

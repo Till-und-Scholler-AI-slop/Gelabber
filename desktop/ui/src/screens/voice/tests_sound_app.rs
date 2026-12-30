@@ -9,7 +9,7 @@ use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
 use crate::screens::voice::{call_bar, session};
 
-const ALL: &str = "Ton von: Alle Anwendungen außer Gelabber";
+const ALL: &str = "Ton von: Alle außer Gelabber";
 const UNNAMED: &str =
     "Das System nennt keine Anwendung zu dieser Quelle. Es gilt deine gespeicherte Auswahl.";
 
@@ -88,7 +88,7 @@ fn the_saved_choice_can_be_taken_over_the_windows() {
     let (mut h, call) = menu_of(live_with(window));
     h.get_by_label("Ton von: Spiel").click();
     h.run_steps(4);
-    h.get_by_label("Alle Anwendungen außer Gelabber").click();
+    h.get_by_label("Alle außer Gelabber").click();
     h.run_steps(4);
     assert_eq!(call.state().live_app, LiveApp::Chosen(String::new()));
     h.get_by_label(ALL);

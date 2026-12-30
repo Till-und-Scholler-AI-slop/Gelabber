@@ -12,7 +12,7 @@ use gelabber_i18n::voice_settings as texts;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::prefs::Prefs;
-use crate::screens::settings::{controls, prefs};
+use crate::screens::settings::{controls, media, prefs};
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::Popover;
@@ -268,7 +268,7 @@ pub fn call_sound(ui: &mut Ui, rect: Rect, deafened: bool) -> Rect {
 enum Link {
     /// "Mikrofon testen": its dialog.
     Test,
-    /// "Alle Audioeinstellungen →": Settings → Audio.
+    /// "Alle Audioeinstellungen": Ton & Video.
     All,
 }
 
@@ -408,7 +408,7 @@ fn send_level(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         .round()
         .min(100.0);
     super::dialogs::meter(ui, value, width).widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::quick_send_level())
+        egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::mic_test_input_level())
     });
     ui.ctx().request_repaint_after(logic::SPEAKING_POLL);
 }
@@ -416,14 +416,18 @@ fn send_level(ui: &mut Ui, app: &mut AppCtx, width: f32) {
 /// The noise filter and what runs (`NoiseFilterField`).
 fn noise_filter(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, width: f32) {
     caption(ui, texts::quick_noise_filter(), width);
-    let filters: Vec<(String, String)> = crate::screens::settings::media::PROCESSING_MODES
+    let mut filters: Vec<(String, String)> = media::PROCESSING_MODES
         .iter()
         .map(|(mode, name, _)| ((*mode).to_owned(), name().to_owned()))
         .collect();
+    // Switched on in the settings' "Fehlerbehebung".
+    if p.processing_mode == media::WEBRTC_FILTER {
+        let name = gelabber_i18n::settings::media_mode_browser();
+        filters.push((media::WEBRTC_FILTER.to_owned(), name.to_owned()));
+    }
     controls::select(ui, "quick-filter", &filters, &mut p.processing_mode);
-    // What runs (`noiseFilterStatus`): where it is not the chosen one, what
-    // runs instead, why and what to do (GEL-233); else the chosen filter's
-    // short hint, or that Strong loads.
+    // Where another one runs: which, why and what to do (GEL-233); else what
+    // tells the chosen one from the others.
     let state = app.call.state();
     if let Some(mismatch) = super::diagnostics::filter_mismatch(&p.processing_mode, &state) {
         ui.add_space(6.0);
@@ -442,9 +446,9 @@ fn noise_filter(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, width: f32) {
                 app.call.retry_noise_filter();
             }
         }
-    } else if let Some(s) = filter_status(&state, &p.processing_mode, &p.audio_input_id) {
+    } else if let Some(s) = filter_status(&state, &p.processing_mode) {
         ui.add_space(6.0);
-        note(ui, &s, width);
+        note(ui, s, width);
     }
 }
 
@@ -546,7 +550,6 @@ fn input_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices,
     });
     if joined && live {
         ui.add_space(14.0);
-        caption(ui, texts::quick_send_level(), width);
         send_level(ui, app, width);
     }
     ui.add_space(14.0);
@@ -598,27 +601,17 @@ fn output_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices
     *p = prefs::get(ui.ctx());
 }
 
-/// The line under the noise filter (web `noiseFilterStatus`): the chosen
-/// filter's short hint while it runs, else what Settings → Audio says about
-/// the one that runs. Nothing without a live microphone.
-pub fn filter_status(
-    state: &gelabber_call::CallState,
-    chosen: &str,
-    input: &str,
-) -> Option<String> {
+/// The line under the noise filter: what tells the chosen one from the
+/// others. Nothing without a live microphone.
+pub fn filter_status(state: &gelabber_call::CallState, chosen: &str) -> Option<&'static str> {
     if state.mic != MicStatus::Live {
         return None;
     }
-    if super::diagnostics::effective_mode(chosen, state.noise_filter) != chosen {
-        return Some(super::diagnostics::processing_message(state, chosen, input));
+    match chosen {
+        "strong" => Some(texts::quick_filter_hint_strong()),
+        "original" => Some(texts::quick_filter_hint_original()),
+        _ => None,
     }
-    let hint = match chosen {
-        "strong" => texts::quick_filter_hint_strong(),
-        "browser" => texts::quick_filter_hint_browser(),
-        "original" => texts::quick_filter_hint_original(),
-        _ => texts::quick_filter_hint_enhanced(),
-    };
-    Some(hint.to_owned())
 }
 
 /// A volume row: label and `{pct} %` (`end` px from the right), the

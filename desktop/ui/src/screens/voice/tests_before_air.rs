@@ -68,7 +68,7 @@ fn the_microphone_test_plays_both_recordings_on_the_chosen_device() {
     dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(4);
     assert!(
-        h.query_by_label("A/B-Aufnahme starten").is_none(),
+        h.query_by_label("Aufnahme starten").is_none(),
         "nothing to record before the test runs"
     );
     call.set_mic_test(MicTest {
@@ -76,8 +76,8 @@ fn the_microphone_test_plays_both_recordings_on_the_chosen_device() {
         ..MicTest::default()
     });
     h.run_steps(4);
-    click(&mut h, "A/B-Aufnahme starten");
-    h.get_by_label("Lokale Aufnahme läuft (maximal acht Sekunden).");
+    click(&mut h, "Aufnahme starten");
+    h.get_by_label("Aufnahme läuft, höchstens 8 Sekunden");
     for _ in 0..150 {
         call.hear_mic_test(&[0.5; 480], &[0.1; 480]);
     }
@@ -242,8 +242,9 @@ fn a_camera_that_does_not_open_says_why_and_is_tried_again() {
     assert!(!dialogs::open(&h.ctx));
 }
 
-/// Settings → Video holds the camera while it is drawn, in a call or not,
-/// and shows the call's own picture where the camera is on air.
+/// Ton & Video holds the camera while "Kamera testen" shows it, in a call or
+/// not (GEL-911: not from the start), and shows the call's own picture where
+/// the camera is on air.
 #[test]
 fn the_settings_preview_the_camera_while_they_are_open() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -254,7 +255,7 @@ fn the_settings_preview_the_camera_while_they_are_open() {
     let mut form = media::State::default();
     let mut h = harness(client, call.clone(), move |ui, app| {
         if on.load(Ordering::Relaxed) {
-            media::video(ui, app, &mut form);
+            media::area(ui, app, &mut form);
         }
         dialogs::show(ui, app);
     });
@@ -273,6 +274,8 @@ fn the_settings_preview_the_camera_while_they_are_open() {
     };
     call.set_state(state(false));
     h.run_steps(4);
+    assert_eq!(call.camera_preview(), CameraPreview::Off, "not asked for");
+    click(&mut h, "Kamera testen");
     assert_eq!(call.camera_preview(), CameraPreview::Starting);
     camera_opens(&mut h, &call);
     h.get_by_role_and_label(Role::Image, PICTURE);
@@ -300,7 +303,7 @@ fn a_background_too_slow_for_the_device_says_so_and_offers_the_camera_without_it
     let toasts = std::cell::RefCell::new(crate::toasts::Toasts::default());
     let mut h = harness(client, call.clone(), move |ui, app| {
         sync::sync(ui.ctx(), app.call, &mut toasts.borrow_mut(), true);
-        media::video(ui, app, &mut form);
+        media::area(ui, app, &mut form);
         if toasts.borrow_mut().show(ui, true) == Some(Acted::CameraWithoutBackground) {
             sync::camera_without_background(ui.ctx(), app.call);
         }

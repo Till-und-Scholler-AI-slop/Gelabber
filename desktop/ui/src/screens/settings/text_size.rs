@@ -159,7 +159,7 @@ mod app_tests {
 
     use super::super::prefs::{self, UiScale};
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, click_node, launcher, wait_for, wait_for_label, workspace,
+        ALLGEMEIN, FakeApi, HOME, click_role, launcher, wait_for, wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -278,7 +278,7 @@ mod app_tests {
         assert!(h.query_by_label(narrow).is_none());
     }
 
-    /// While "Belegen" records a call shortcut (GEL-256), Strg+Plus is the
+    /// While a field records a call shortcut (GEL-256), Strg+Plus is the
     /// recorder's: neither the setting nor egui's own zoom moves, not even
     /// for a frame.
     #[test]
@@ -287,14 +287,9 @@ mod app_tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut h = launcher(&api, "/settings/shortcuts");
         wait_for(&mut h, "the shortcuts", |h| {
-            h.query_all_by_label("Belegen").next().is_some()
+            h.query_by_label("Push-to-Talk").is_some()
         });
-        // Push-to-talk's row is the first.
-        click_node(&mut h, "Belegen", |h| {
-            h.query_all_by_label("Belegen")
-                .next()
-                .map(|n| n.accesskit_node().locate().0)
-        });
+        click_role(&mut h, Role::Button, "Push-to-Talk");
         wait_for(&mut h, "the recorder", |h| {
             super::super::shortcuts::recording_key(&h.ctx)
         });

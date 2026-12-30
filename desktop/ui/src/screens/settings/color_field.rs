@@ -5,11 +5,13 @@ use egui::ecolor::Hsva;
 use egui::{Color32, Id, Key, Mesh, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use gelabber_i18n::themes as texts;
 
-use super::themes::{editor_field, hex_of, parse_hex};
+use super::themes::{hex_of, parse_hex};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::TextField;
 
-pub const HEIGHT: f32 = 40.0;
+/// How large the field is in a row of its own.
+pub const HEIGHT: f32 = 37.0;
+pub const WIDTH: f32 = 160.0;
 
 /// What a field holds while it is used.
 #[derive(Default)]
@@ -34,13 +36,9 @@ pub fn show(ui: &mut Ui, id: &str, label: &str, value: &mut String, edit: &mut C
     let theme = Theme::of(&ctx);
     let before = value.clone();
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEIGHT));
-    // `.ui-color` (#561): a field box the swatch fills, 3px in.
-    let swatch = Rect::from_min_size(rect.min + vec2(0.0, 2.0), vec2(36.0, 36.0));
-    let resp = ui.interact(
-        swatch,
-        Id::unique(("gelabber-color-swatch", id)),
-        Sense::click(),
-    );
+    let swatch = Rect::from_min_size(rect.min, vec2(HEIGHT, HEIGHT));
+    let id_of_swatch = Id::unique(("gelabber-color-swatch", id));
+    let resp = ui.interact(swatch, id_of_swatch, Sense::click());
     resp.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, texts::color_pick_label(label))
     });
@@ -58,14 +56,16 @@ pub fn show(ui: &mut Ui, id: &str, label: &str, value: &mut String, edit: &mut C
     if resp.clicked() {
         edit.open = !edit.open;
     }
-    let field = Rect::from_min_max(
-        pos2(swatch.right() + 5.0, swatch.top() - 2.0),
-        pos2(rect.right(), swatch.bottom() + 2.0),
-    );
+    let field = rect.with_min_x(swatch.right() + space::S1_5);
     let mut child = ui.new_child(UiBuilder::new().max_rect(field));
     let mut text = edit.typed.clone().unwrap_or_else(|| value.clone());
-    let r = editor_field(&mut child, &format!("{id}-hex"), &mut text, true, 7);
-    ctx.accesskit_node_builder(r.id, |node| node.set_label(texts::color_hex_label(label)));
+    let invalid = parse_hex(&text).is_none();
+    let r = TextField::new(format!("{id}-hex"), &mut text)
+        .name(&texts::color_hex_label(label))
+        .invalid(invalid)
+        .char_limit(7)
+        .show(&mut child)
+        .response;
     if r.changed() {
         if parse_hex(&text).is_some() {
             *value = text.to_lowercase();
