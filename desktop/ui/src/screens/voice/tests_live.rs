@@ -225,12 +225,12 @@ fn volume_and_local_mute_reach_the_voice() {
     // A click a quarter along the slider (0..200, 100 % in the middle) is
     // 50 %; the thumb's centre runs from 7 px in at either end.
     press(&mut h, "Optionen für Jonas");
-    let volume = gelabber_i18n::voice::mixer_volume("Jonas");
     wait_for(&mut h, "the volume slider", |h| {
-        h.query_by_role_and_label(Role::Slider, &volume).is_some()
+        h.query_by_role_and_label(Role::Slider, "Jonas: Lautstärke")
+            .is_some()
     });
     let track = h
-        .query_by_role_and_label(Role::Slider, &volume)
+        .query_by_role_and_label(Role::Slider, "Jonas: Lautstärke")
         .expect("the volume slider")
         .rect();
     let at = egui::pos2(
@@ -248,10 +248,15 @@ fn volume_and_local_mute_reach_the_voice() {
         h.step();
     }
     wait_until(&mut h, "Jonas' voice at 50 %", |h| near(played(h), 0.5));
-    let mute = gelabber_i18n::voice::mixer_mute("Jonas");
-    press(&mut h, &mute);
+    let mute = |h: &mut App| {
+        click_now(h, "Jonas: für dich stumm", |h| {
+            h.query_by_role_and_label(Role::Button, "Jonas: für dich stumm")
+                .map(id_of)
+        });
+    };
+    mute(&mut h);
     wait_until(&mut h, "Jonas muted for Lena", |h| near(played(h), 0.0));
-    press(&mut h, &mute);
+    mute(&mut h);
     wait_until(&mut h, "Jonas at 50 % again", |h| near(played(h), 0.5));
     h.key_press(egui::Key::Escape);
     leave(&mut h);
