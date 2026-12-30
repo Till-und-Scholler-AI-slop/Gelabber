@@ -8,7 +8,7 @@ import { reportMalformed } from "../api/wire.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { readStored, writeStored } from "../lib/storage.ts";
-import { formatDate, formatTime } from "../i18n/format.ts";
+import { formatDate, formatDateTime, formatTime } from "../i18n/format.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { sameDay } from "../lib/localDay.ts";
 
@@ -79,11 +79,6 @@ export function noticeText(notice: Notice, locale: Locale): string {
   return locale === "de" ? notice.text_de : notice.text_en;
 }
 
-const DATE_AND_TIME: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
-
 /**
  * The banner's title, in the interface's language and the viewer's time
  * zone: when a scheduled maintenance runs, else what kind of notice it is.
@@ -105,8 +100,8 @@ export function noticeTitle(notice: Notice): string {
       end: formatTime(end),
     });
   return translate(shell, "notice.scheduledSpan", {
-    start: formatDate(start, DATE_AND_TIME),
-    end: formatDate(end, DATE_AND_TIME),
+    start: formatDateTime(start),
+    end: formatDateTime(end),
   });
 }
 
