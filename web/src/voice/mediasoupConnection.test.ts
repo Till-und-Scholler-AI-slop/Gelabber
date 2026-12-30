@@ -17,6 +17,7 @@ import {
   type ReceivedSource,
   type RtpSenderParameters,
 } from "./mediasoupConnection.ts";
+import { SMALL_AFTER_MS } from "./cameraSizes.ts";
 import {
   MediaError,
   type ConsumerAnnouncement,
@@ -2266,6 +2267,58 @@ describe("the browser SDK's chunk", () => {
     preloadMediaSdk();
     preloadMediaSdk();
     expect(load).toHaveBeenCalledOnce();
+  });
+});
+
+describe("cameras in the size they are shown in (GEL-1035)", () => {
+  async function call(prefersLayers: boolean) {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.intercept((method) =>
+      method === "capabilities"
+        ? Promise.resolve({
+            codecs: { video: ["video/vp8"], revision: 0 },
+            ...(prefersLayers ? { prefersLayers } : {}),
+          })
+        : undefined,
+    );
+    await f.start();
+    for (const event of [
+      announcement({ consumerId: "mic" }),
+      announcement({ consumerId: "live", k: "s", kind: "video" }),
+      announcement({ consumerId: "camera", k: "v", kind: "video" }),
+    ]) {
+      f.connection.handleEvent(event);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    const asked = () =>
+      f.requests
+        .filter(({ method }) => method === "preferLayer")
+        .map(({ data }) => data);
+    return { ...f, asked };
+  }
+  // No tile shows anything here.
+  it("asks for half of a camera that nothing shows large, never of a Live", async () => {
+    const f = await call(true);
+    await vi.advanceTimersByTimeAsync(SMALL_AFTER_MS - 1);
+    expect(f.asked()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.asked()).toEqual([
+      { consumerId: "camera", generation: GENERATION, layer: 1 },
+    ]);
+  });
+
+  it("asks a server for nothing that it does not know", async () => {
+    const f = await call(false);
+    await vi.advanceTimersByTimeAsync(SMALL_AFTER_MS);
+    expect(f.asked()).toEqual([]);
+  });
+
+  it("stops with the connection", async () => {
+    const f = await call(true);
+    f.connection.close();
+    await vi.advanceTimersByTimeAsync(SMALL_AFTER_MS);
+    expect(f.asked()).toEqual([]);
   });
 });
 

@@ -20,6 +20,7 @@ import {
 } from "./media.ts";
 import { statsEntriesFromReport, type StatsEntry } from "./diagnostics.ts";
 import type { MediaPriority } from "./mediaPriority.ts";
+import { followCameraSize } from "./cameraSizes.ts";
 import { useMediaSettings } from "./settings.ts";
 import { followUnseenPage } from "./unseenPage.ts";
 import {
@@ -239,6 +240,10 @@ export class MediasoupConnection implements MediaConnection {
   private unseen = false;
   private paused = new Set<ReceivedSource>();
   private stopFollowingPage = () => {};
+  /** The server sends a camera in half its size on request. */
+  private prefersLayers = false;
+  /** Consumer ID -> stops following the size its camera is shown in. */
+  private sizes = new Map<string, () => void>();
   constructor(private readonly options: MediaConnectionOptions) {}
 
   private live(): void {
@@ -374,6 +379,7 @@ export class MediasoupConnection implements MediaConnection {
     if (!isVideoCodecs(announced?.codecs))
       throw new MediaError("negotiation_failed");
     this.noteVideoCodecs(announced.codecs);
+    this.prefersLayers = announced.prefersLayers === true;
     this.recv = recv;
     if (announced.pausesConsumers === true)
       this.stopFollowingPage = followUnseenPage((unseen) => {
@@ -1261,6 +1267,7 @@ export class MediasoupConnection implements MediaConnection {
         generation: source.generation,
       });
       if (this.unseen) this.pauseCamera(source);
+      if (!gone()) this.followSize(source);
     } catch (error) {
       if (gone()) return;
       this.removeConsumer(source.consumerId);
@@ -1286,6 +1293,24 @@ export class MediasoupConnection implements MediaConnection {
     for (const source of this.paused) this.tell(() => this.ready(source));
     this.paused.clear();
   }
+  /** A camera shown small arrives in half its size; a Live never does. */
+  private followSize(source: ReceivedSource): void {
+    const { consumerId, generation, k, track } = source;
+    if (!this.prefersLayers || k !== "v" || this.sizes.has(consumerId)) return;
+    const stop = followCameraSize(track, (half) =>
+      this.tell(async () => {
+        if (this.received.get(consumerId) !== source) return;
+        await this.options
+          .request("preferLayer", {
+            consumerId,
+            generation,
+            layer: half ? 1 : null,
+          })
+          .catch(() => {});
+      }),
+    );
+    this.sizes.set(consumerId, stop);
+  }
   private async consumerFailed(
     source: ConsumerAnnouncement,
     error: unknown,
@@ -1304,6 +1329,8 @@ export class MediasoupConnection implements MediaConnection {
     if (!source) return;
     this.received.delete(id);
     this.paused.delete(source);
+    this.sizes.get(id)?.();
+    this.sizes.delete(id);
     source.consumer.close();
     this.options.onConsumerClosed(source);
   }

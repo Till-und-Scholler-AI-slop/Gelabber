@@ -47,6 +47,8 @@ export type MediaRequests = {
   /** GEL-32: this viewer's sharp or smooth choice for `u`'s Live; null
    * follows the sender. */
   viewMode: { u: string; sharp: boolean | null };
+  /** The highest layer this viewer has use for; null for the full picture. */
+  preferLayer: { consumerId: string; generation: string; layer: number | null };
   l: Record<string, never>;
 };
 export type MediaResults = {
@@ -57,9 +59,13 @@ export type MediaResults = {
     generation: string;
     routerRtpCapabilities: RtpCapabilities;
   };
-  /** `pausesConsumers`: the server knows `pauseConsumer`; one of v0.33 does
-   * not say so (remove in v0.35). */
-  capabilities: { codecs: VideoCodecs; pausesConsumers?: boolean };
+  /** `pausesConsumers` and `prefersLayers`: the server knows `pauseConsumer`
+   * and `preferLayer`; one of v0.33 does not say so (remove in v0.35). */
+  capabilities: {
+    codecs: VideoCodecs;
+    pausesConsumers?: boolean;
+    prefersLayers?: boolean;
+  };
   transport: TransportOptions;
   connect: Record<string, never>;
   restartIce: { iceParameters: IceParameters };
@@ -74,6 +80,7 @@ export type MediaResults = {
   consumerFailed: Record<string, never>;
   w: Record<string, never>;
   viewMode: Record<string, never>;
+  preferLayer: Record<string, never>;
   l: Record<string, never>;
 };
 export type MediaMethod = keyof MediaRequests;

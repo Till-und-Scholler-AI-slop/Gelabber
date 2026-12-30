@@ -175,6 +175,16 @@ pub enum ClientFrame {
         #[serde(default)]
         sharp: Option<bool>,
     },
+    /// GEL-1035: the highest layer this viewer has use for of a camera that it
+    /// shows small; null for the full picture.
+    #[serde(rename = "preferLayer")]
+    PreferLayer {
+        id: u32,
+        #[serde(rename = "consumerId")]
+        consumer_id: String,
+        generation: Uuid,
+        layer: Option<u8>,
+    },
     #[serde(rename = "l")]
     Leave { id: u32 },
 }
@@ -197,6 +207,7 @@ impl ClientFrame {
             | Self::Watch { id, .. }
             | Self::ScreenMode { id, .. }
             | Self::ViewMode { id, .. }
+            | Self::PreferLayer { id, .. }
             | Self::Leave { id } => *id,
         }
     }
