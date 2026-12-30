@@ -672,7 +672,9 @@ export function Composer({
   };
 
   const pickGif = (pick: GifPick) => {
-    setGifSearch(null);
+    // At once: the closing dialog gives focus back to the GIF button, which
+    // would take the next Enter; the field takes it after that.
+    flushSync(() => setGifSearch(null));
     if (!canSend || !author) return;
     if (!isEmpty(draft) || attachedGif) {
       updateDraft({ gif: pick });
