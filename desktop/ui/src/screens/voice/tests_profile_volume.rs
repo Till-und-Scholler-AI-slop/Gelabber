@@ -41,8 +41,8 @@ fn open_profile(h: &mut Harness<'static, Launcher>, user: &str, place: &str) {
 }
 
 /// In Jonas's call his profile has the slider, the local mute and the reset
-/// under the line with the channel, which keeps the focus. Its values are
-/// the voice card's; when he leaves, it goes and the dialog stays.
+/// under the line with the channel; the main button has the focus. Its
+/// values are the call's; when he leaves, it goes and the card stays.
 #[test]
 fn the_profile_of_someone_in_the_own_call_has_their_volume() {
     let _config = TempConfig::new("profile-volume");
@@ -54,10 +54,10 @@ fn the_profile_of_someone_in_the_own_call_has_their_volume() {
     let place = h.get_by_role_and_label(Role::Link, PLACE).rect();
     let track = slider(&h).expect("the volume slider");
     assert!(track.top() > place.bottom(), "under the channel's line");
-    assert!(track.width() > 300.0, "the dialog's width: {track:?}");
+    assert!(track.width() > 200.0, "the card's width: {track:?}");
     h.get_by_role_and_label(Role::CheckBox, MUTE);
     h.get_by_role_and_label(Role::Button, "Zurücksetzen");
-    assert_eq!(focused_label(&h).as_deref(), Some(PLACE));
+    assert_eq!(focused_label(&h).as_deref(), Some("Nachricht"));
 
     click_now(&mut h, MUTE, |h| {
         h.query_by_role_and_label(Role::CheckBox, MUTE)
@@ -72,7 +72,7 @@ fn the_profile_of_someone_in_the_own_call_has_their_volume() {
     wait_for(&mut h, "the volume gone with Jonas", |h| {
         slider(h).is_none()
     });
-    h.get_by_role_and_label(Role::Button, "Nachricht senden");
+    h.get_by_role_and_label(Role::Button, "Nachricht");
 }
 
 /// Outside his call, and in one's own profile, there is no volume to set;

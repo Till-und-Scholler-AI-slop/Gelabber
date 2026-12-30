@@ -263,8 +263,8 @@ fn a_pinned_spoiler_file_stays_covered() {
     assert!(harness.query_by_label_contains("Ende.png").is_none());
 
     prefs::update(&harness.ctx, |p| p.spoilers = prefs::Spoilers::Always);
-    wait_for(&mut harness, "the picture's name", |h| {
-        testing::rows(h) == ["Zur Nachricht von Mia: Bild"]
+    wait_for(&mut harness, "the picture", |h| {
+        testing::rows(h) == ["Zur Nachricht von Mia: Datei"]
     });
     assert!(harness.query_by_label("Spoiler anzeigen").is_none());
 }

@@ -96,6 +96,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, card: &mut PersonCard) -> bool {
         rim(ui, facts.person.accent_color.as_deref());
         head(ui, app, &facts);
         let went = doing(ui, app, who, &facts);
+        super::profile::own_volume(ui, app, who, &facts);
         bar(ui, app, &mut card.bar, who, &facts, Place::Card) || went
     });
     done == Some(false)
@@ -511,8 +512,11 @@ pub fn bar(
     left
 }
 
-fn show_whole(ctx: &egui::Context, who: Who) {
+/// Shows the whole profile beside the page.
+pub(crate) fn show_whole(ctx: &egui::Context, who: Who) {
     let (server, user) = (who.server, who.user);
+    // It stands beside the page, which the stage in full screen covers.
+    crate::screens::voice::fullscreen::leave(ctx);
     layout::ask(ctx, Some(Right::Person { server, user }));
 }
 

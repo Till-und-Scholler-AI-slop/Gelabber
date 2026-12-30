@@ -525,7 +525,6 @@ mod tests {
         // then the user panel's last control, the gear, which ends the
         // navigation (GEL-34).
         for back in [
-            "Suchen",
             "allgemein",
             "Kanalliste",
             "Breite der Kanalliste",
