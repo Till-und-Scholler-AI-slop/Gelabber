@@ -1,5 +1,5 @@
 // The list of a forum's posts (GEL-272) on the real channel page.
-import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
@@ -303,6 +303,53 @@ it("searches the forum: posts by their title, and messages with their post", asy
     .getByRole("button", { name: /karten/ })
     .click();
   await expect.poll(at).toBe("karten");
+});
+
+// GEL-1010: only a pause in typing waits.
+it("searches at once on Enter, and only once", async () => {
+  await world.open("hilfe");
+  const asked: string[] = [];
+  world.instead = ({ path, search }) => {
+    if (path.endsWith("/messages/search")) asked.push(search.get("q") ?? "");
+    return undefined;
+  };
+  await openSearch();
+  const field = page.getByRole("searchbox");
+  await expect.element(field).toBeVisible();
+  const input = field.element() as HTMLInputElement;
+  const enter = (init: KeyboardEventInit = {}) =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }),
+    );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  /** Lets `ms` pass, and the page draw what came of it. */
+  const pass = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let frame = 0; frame < 3; frame++)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+  };
+
+  enter();
+  await field.fill("karten");
+  enter({ isComposing: true });
+  await pass(200);
+  expect(asked).toEqual([]);
+  enter();
+  await pass(0);
+  expect(asked).toEqual(["karten"]);
+  enter();
+  await pass(1_000);
+  enter();
+  await pass(1_000);
+  expect(asked).toEqual(["karten"]);
+
+  // Typing on waits again, and does not go back to an older text.
+  await field.fill("karten fünf");
+  await pass(249);
+  expect(asked).toEqual(["karten"]);
+  await pass(1);
+  expect(asked).toEqual(["karten", "karten fünf"]);
 });
 
 // GEL-264: someone wrote the titles, so they are content too.

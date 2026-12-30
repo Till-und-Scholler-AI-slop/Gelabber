@@ -1,5 +1,6 @@
 // Parts of the app that load after the first screen. Each is its own chunk:
-// it starts loading when it is first shown, or when the workspace is idle.
+// it starts loading when it is first shown, or in the background once the
+// first screen has its data.
 //
 // No automatic page reload on a failed load. After a deploy this tab may ask
 // for a chunk the server no longer has, and a reload would end a running
@@ -7,6 +8,7 @@
 // failed load is not kept: the part's next use asks again. The idle preload
 // is what keeps this rare.
 
+import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 
 import { LazyPartFailed } from "./LazyPartFailed.tsx";
@@ -99,16 +101,50 @@ export function lazyPart<P extends object>(
   return part;
 }
 
-/** Loads every part that is not loaded yet, once the browser is idle, so a
- * later deploy cannot take a chunk away from this tab. */
-export function preloadPartsWhenIdle(): () => void {
-  const run = () => {
-    for (const part of parts) if (!part.loaded()) void part.preload();
-  };
+/** A start whose first reads never end loads the parts after this long. */
+export const FIRST_READS_MAX_MS = 20_000;
+
+function whenIdle(run: () => void): () => void {
   if (typeof window.requestIdleCallback === "function") {
     const id = window.requestIdleCallback(run, { timeout: 5_000 });
     return () => window.cancelIdleCallback(id);
   }
   const id = window.setTimeout(run, 2_000);
   return () => window.clearTimeout(id);
+}
+
+/** Loads every part that is not loaded yet, so a later deploy cannot take a
+ * chunk away from this tab. Not before what the page reads for the first
+ * time is there, the messages above all: on a slow network the chunks would
+ * take their bandwidth. */
+export function preloadPartsWhenIdle(client: QueryClient): () => void {
+  let waited = false;
+  let cancelIdle: (() => void) | null = null;
+  const reading = () =>
+    !waited &&
+    client.isFetching({
+      predicate: (query) => query.state.data === undefined,
+    }) > 0;
+  const next = () => {
+    if (!cancelIdle && !reading()) cancelIdle = whenIdle(run);
+  };
+  const run = () => {
+    cancelIdle = null;
+    // A read that began meanwhile, or that a reconnect started again.
+    if (reading()) return;
+    stop();
+    for (const part of parts) if (!part.loaded()) void part.preload();
+  };
+  const unsubscribe = client.getQueryCache().subscribe(next);
+  const limit = setTimeout(() => {
+    waited = true;
+    next();
+  }, FIRST_READS_MAX_MS);
+  const stop = () => {
+    unsubscribe();
+    clearTimeout(limit);
+    cancelIdle?.();
+  };
+  next();
+  return stop;
 }

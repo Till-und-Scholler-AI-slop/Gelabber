@@ -85,9 +85,10 @@ export function TextChat({
   /** A closed post takes no new messages; one's own can still be edited. */
   const canSend = canWrite && !post?.closed;
   const typing = useTypingInput(server.id, chatId, canSend);
+  const partial = server.members_left_out === true;
   const members = useMemo(
-    () => mentionMembers(server.members),
-    [server.members],
+    () => mentionMembers(server.members, partial),
+    [server.members, partial],
   );
   // `@…` offers only who can read the channel; names in messages still
   // resolve against every member.
@@ -163,7 +164,10 @@ export function TextChat({
       <AuthorFrames.Provider value={authorFrames}>
         <FlagsToModerators.Provider value={true}>
           <BanAuthor.Provider
-            value={can(server, "moderate_members") ? setBanning : null}
+            value={
+              // Only someone who left has it: not known yet.
+              can(server, "moderate_members") && !partial ? setBanning : null
+            }
           >
             <ModeratesHere.Provider value={can(server, "manage_messages")}>
               <ServerEmojiContext.Provider value={server.emoji}>
@@ -190,7 +194,7 @@ export function TextChat({
                           })}
                           voice={voice}
                           canSend={canSend}
-                          canEdit={canWrite}
+                          canEdit={canWrite && !partial}
                           readOnlyNote={readOnlyNote}
                           preview={preview ? { writes } : undefined}
                           canReact={acts && can(server, "add_reactions")}
@@ -233,7 +237,8 @@ export function TextChat({
         </FlagsToModerators.Provider>
         <ChannelDialog
           server={server}
-          state={editing ? { mode: "edit", channel } : null}
+          // Saving keeps only the members it finds in the server.
+          state={editing && !partial ? { mode: "edit", channel } : null}
           onClose={() => setEditing(false)}
         />
         <BanDialog

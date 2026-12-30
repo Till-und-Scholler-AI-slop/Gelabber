@@ -21,7 +21,12 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/queries.ts")>()),
   useCreateServer: () => ({ mutate: () => {}, isPending: false }),
   useServer: () => fixture.server,
+  useOpenServer: () => fixture.server,
   useServers: () => fixture.servers,
+}));
+vi.mock("../messages/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messages/queries.ts")>()),
+  useMessages: () => ({}),
 }));
 vi.mock("../forums/queries.ts", () => ({
   usePost: () => ({ data: undefined, error: null, isPending: true }),

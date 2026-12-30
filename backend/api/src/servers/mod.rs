@@ -19,6 +19,7 @@ pub mod content_warning;
 pub mod emoji;
 pub mod events;
 pub mod export;
+pub mod first_members;
 pub mod flags;
 pub mod image;
 pub mod invite;
@@ -44,7 +45,7 @@ pub mod welcome;
 pub mod whiteboard;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -349,6 +350,11 @@ pub struct ServerDetail {
     /// Those of `channels` whose content warning the caller still has to
     /// confirm (GEL-264).
     pub channel_notices: Vec<Uuid>,
+    /// `members` holds only the people of the channel asked for
+    /// ([`first_members`]): the client reads the detail again without
+    /// `people_of` for all of them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub members_left_out: bool,
     /// Always true: every server has forums (GEL-272), but a v0.33 web
     /// client refuses a server detail without this. remove in v0.35.
     pub forums: bool,
@@ -503,20 +509,37 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id), None).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
+}
+
+#[derive(Deserialize)]
+struct DetailParams {
+    /// The channel the client opens the server at, where it can show it
+    /// before a long member list is there ([`first_members`]).
+    people_of: Option<Uuid>,
 }
 
 async fn get_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    Query(params): Query<DetailParams>,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state, member).await?))
+    let only = match params.people_of {
+        Some(channel_id) => first_members::load(&state, &member, channel_id).await?,
+        None => None,
+    };
+    Ok(Json(load_detail(&state, member, only).await?))
 }
 
-async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
+/// `only`: the members to list, or `None` for all of them.
+async fn load_detail(
+    state: &AppState,
+    member: Membership,
+    only: Option<Vec<Uuid>>,
+) -> Result<ServerDetail, ApiError> {
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
@@ -533,7 +556,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     ) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
-        list_members(state, server_id, member.user_id),
+        list_members(state, server_id, member.user_id, only.as_deref()),
         roles::list(db, server_id),
         emoji::list(db, server_id),
         welcome::load(db, server_id),
@@ -570,6 +593,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         )
         .collect();
     Ok(ServerDetail {
+        members_left_out: only.is_some(),
         forums: true,
         server: member.into(),
         categories,
@@ -650,16 +674,27 @@ async fn list_members(
     state: &AppState,
     server_id: Uuid,
     viewer: Uuid,
+    only: Option<&[Uuid]>,
 ) -> Result<Vec<ListedMember>, ApiError> {
-    Ok(sqlx::query_as::<_, ListedMember>(concat!(
-        member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
-        " ORDER BY m.joined_at, m.user_id"
-    ))
-    .bind(server_id)
-    .bind(state.directory)
-    .bind(viewer)
-    .fetch_all(&state.db)
-    .await?)
+    let sql = if only.is_some() {
+        concat!(
+            member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
+            " AND m.user_id = ANY($4) ORDER BY m.joined_at, m.user_id"
+        )
+    } else {
+        concat!(
+            member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
+            " ORDER BY m.joined_at, m.user_id"
+        )
+    };
+    let mut query = sqlx::query_as::<_, ListedMember>(sql)
+        .bind(server_id)
+        .bind(state.directory)
+        .bind(viewer);
+    if let Some(only) = only {
+        query = query.bind(only);
+    }
+    Ok(query.fetch_all(&state.db).await?)
 }
 
 /// After the commit of a join (invite, open listing, accepted request):

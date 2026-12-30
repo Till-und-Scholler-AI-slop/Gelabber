@@ -131,6 +131,8 @@ export class Gateway {
   private idle = false;
   /** Input or speech was reported while no socket took it (GEL-198). */
   private activityUnsent = false;
+  /** Sockets that opened since the page loaded. */
+  private connections = 0;
   /** A refused handshake was reported since the last socket that opened. */
   private refusedReported = false;
   private refusedListeners = new Set<() => void>();
@@ -236,6 +238,15 @@ export class Gateway {
     );
     this.cursors.delete(key);
     this.gaps.delete(key);
+  }
+
+  /** Whether every event of a topic from its cursor on comes here: the server
+   * confirmed it and no gap is open. */
+  follows(topic: Topic): boolean {
+    const key = topicKey(topic);
+    return (
+      this.desired.has(key) && this.cursors.has(key) && !this.gaps.has(key)
+    );
   }
 
   /** Private discovery is verified by REST before joining the topic union. */
@@ -651,7 +662,13 @@ export class Gateway {
     this.detachLiveSocket = detach;
   }
 
+  /** Whether an earlier socket was lost, and events with it. */
+  get reconnected(): boolean {
+    return this.connections > 1;
+  }
+
   private connected(): void {
+    this.connections++;
     this.setStatus("open");
     for (const listener of this.readyListeners) {
       listener();

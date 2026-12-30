@@ -34,7 +34,11 @@ import {
 } from "../ws/live.ts";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
-import { fakeMember, fakeRole } from "../servers/fixtures.testing.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+} from "../servers/fixtures.testing.ts";
 
 const SERVER = "s1";
 const at = "2026-12-01T00:00:00Z";
@@ -133,6 +137,25 @@ it("shows a member's server tag, which opens its server", async () => {
 
 // GEL-111: a row's dot shows the member's own presence, not the group's,
 // and each presence has a shape of its own.
+it("counts nobody while most members are on their way (GEL-1013)", async () => {
+  setMemberPanelHidden(false);
+  const partial = { ...server([member("Ada")], []), members_left_out: true };
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <div style={{ display: "flex", height: 600, width: 1400 }}>
+        <MemberPanel
+          server={partial as ServerDetail}
+          // For someone who is still missing, not for the owner alone.
+          channel={fakeChannel("c1", { limited: true, member_ids: ["Bea"] })}
+        />
+      </div>
+    </QueryClientProvider>,
+  );
+  await expect
+    .poll(() => panel().element().textContent)
+    .toBe("MitgliederWird geladen …");
+});
+
 describe("member list presence dots", () => {
   const dotOf = (name: string) =>
     panel()

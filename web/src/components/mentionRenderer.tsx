@@ -12,7 +12,9 @@ import { useCurrentLocale } from "../i18n/locale.ts";
 import {
   byId,
   splitMentions,
+  unnamed,
   type MentionMember,
+  type MentionMembers,
   type MentionRole,
 } from "../messages/mentions.ts";
 import type { Reply } from "../messages/types.ts";
@@ -55,7 +57,7 @@ export function messagePing(message: {
  * `shownName` names a person's chip where it is not their account's name:
  * in a server, as the viewer sees them there (GEL-91). */
 export function mentionRenderer(
-  members: readonly MentionMember[],
+  members: MentionMembers,
   roles: readonly MentionRole[],
   me: string | undefined,
   content: string,
@@ -87,7 +89,14 @@ export function mentionRenderer(
       if (!role) return `@${translate(chat, "mention.unknownRole")}`;
       if (!pinged.has(part.roleId)) return `@${role.name}`;
       const own = !!me && role.holders.includes(me) && mentionsMe;
-      return <RoleMention role={role} own={own} interactive={interactive} />;
+      // Its card counts the holders.
+      return (
+        <RoleMention
+          role={role}
+          own={own}
+          interactive={interactive && !members.partial}
+        />
+      );
     }
     // A user token is "me" only where the server kept it as a mention.
     const own =
@@ -98,7 +107,7 @@ export function mentionRenderer(
       part.type === "mention" ? byId(members).get(part.userId) : undefined;
     const label =
       part.type === "mention"
-        ? `@${member ? shownName(member) : translate(chat, "mention.unknown")}`
+        ? `@${member ? shownName(member) : unnamed(members)}`
         : `@${part.type}`;
     // A click opens their profile, a right click their menu (GEL-313).
     if (part.type === "mention" && member && interactive)

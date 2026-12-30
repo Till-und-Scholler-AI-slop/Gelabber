@@ -353,6 +353,9 @@ export type ServerDetail = Server & {
   /** Client-only: this is what the device kept (saved/sync.ts), with only a
    * few of `members`; the server has not answered yet. */
   saved?: true;
+  /** `members` holds only the people of the channel the page opened at: the
+   * list of a very large server follows (`useOpenServer`). */
+  members_left_out?: true;
   /** The channels whose content warning the caller has not confirmed yet
    * (GEL-264). */
   channel_notices: string[];

@@ -208,6 +208,7 @@ export function LookUpFrame({
           field={search.field}
           value={search.text}
           onChange={search.setText}
+          onEnter={search.searchNow}
           people={search.people}
           onLeaveEmpty={search.onLeaveEmpty}
           label={searchLabel}

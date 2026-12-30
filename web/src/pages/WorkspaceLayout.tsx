@@ -50,7 +50,7 @@ import { useMuteClock } from "../messages/notificationSettings.ts";
 import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { unreadMark } from "../messages/unreadIndicators.ts";
 import { listSettled } from "../saved/copy.ts";
-import { forgetServer, useServer, useServers } from "../servers/queries.ts";
+import { forgetServer, useOpenServer, useServers } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
@@ -129,7 +129,8 @@ function Workspace() {
   const onOwnRequests = pathname === OWN_REQUESTS_PATH;
   // Voice room and settings load in the background once the first screen is
   // up, so a click does not wait for them and a deploy cannot take them away.
-  useEffect(() => preloadPartsWhenIdle(), []);
+  const client = useQueryClient();
+  useEffect(() => preloadPartsWhenIdle(client), [client]);
   useDesktopAppOffer(pathname);
 
   if (serverId)
@@ -351,7 +352,12 @@ function SelectedServer({
   const client = useQueryClient();
   const navigate = useNavigate();
   const userId = useUserId();
-  const { data: server, error, isFetching, refetch } = useServer(serverId);
+  const {
+    data: server,
+    error,
+    isFetching,
+    refetch,
+  } = useOpenServer(serverId, channelId);
   const list = useServers();
   const listed = list.data?.find((row) => row.id === serverId);
   const listedId = useListedChannelId(server, channelId);

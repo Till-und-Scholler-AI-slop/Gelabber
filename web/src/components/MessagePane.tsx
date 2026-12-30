@@ -115,6 +115,7 @@ import type { ChannelOption } from "../messages/channelLinks.ts";
 import {
   fromWire,
   type MentionMember,
+  type MentionMembers,
   type MentionRole,
 } from "../messages/mentions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -243,7 +244,7 @@ export function MessagePane({
   /** The chat of a voice channel (GEL-211): named without the `#`. */
   voice?: boolean;
   /** Who can be mentioned here: the server's members, a DM's two people. */
-  members?: readonly MentionMember[];
+  members?: MentionMembers;
   /** Who the `@…` suggestions offer, when not all of `members`: in a
    * channel limited to roles, those who can read it. */
   mentionable?: readonly MentionMember[];

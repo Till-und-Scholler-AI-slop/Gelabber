@@ -540,6 +540,40 @@ async fn list_messages(
     Ok(Json(page))
 }
 
+/// The topic of a server's text channel and its newest page of messages as
+/// `viewer` reads them, for the people they name; `None` for a channel that is
+/// not there, of another kind or server, or not the viewer's to read.
+pub(crate) async fn newest_in_server(
+    state: &AppState,
+    server_id: Uuid,
+    channel_id: Uuid,
+    viewer: Uuid,
+) -> Result<Option<(Option<String>, Vec<Message>)>, ApiError> {
+    let access = match messaging_channel(&state.db, channel_id, viewer).await {
+        Ok(access) => access,
+        Err(ApiError::NotFound | ApiError::Forbidden(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let MessagingChannel::Server { member, channel } = &access else {
+        return Ok(None);
+    };
+    if member.server.id != server_id || channel.kind != ChannelKind::Text {
+        return Ok(None);
+    }
+    let mut page = load_page(
+        &state.db,
+        channel_id,
+        viewer,
+        access.history_from(),
+        None,
+        None,
+        validate::LIMIT_DEFAULT,
+    )
+    .await?;
+    replies::for_messages(&state.db, &mut page.messages, Some(access.reader(viewer))).await?;
+    Ok(Some((channel.topic.clone(), page.messages)))
+}
+
 async fn create_message(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,

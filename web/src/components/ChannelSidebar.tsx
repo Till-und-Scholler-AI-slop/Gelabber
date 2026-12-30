@@ -313,12 +313,13 @@ export function ChannelSidebar({
         <>
           <ChannelDialog
             server={server}
-            state={channelDialog}
+            // Saving keeps only the members it finds in the server.
+            state={server.members_left_out ? null : channelDialog}
             onClose={() => setChannelDialog(null)}
           />
           <CategoryDialog
             server={server}
-            state={categoryDialog}
+            state={server.members_left_out ? null : categoryDialog}
             onClose={() => setCategoryDialog(null)}
           />
           <CallStatusDialog

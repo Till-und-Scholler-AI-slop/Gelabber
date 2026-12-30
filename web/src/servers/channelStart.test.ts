@@ -24,6 +24,14 @@ const server = (
     roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
   });
 describe("startInvites (GEL-103)", () => {
+  it("claims nothing about people while members are on their way (GEL-1013)", () => {
+    const partial: ServerDetail = {
+      ...server(["create_invites"], [member("lena", "Lena")]),
+      members_left_out: true,
+    };
+    expect(startInvites(partial, true)).toBe(false);
+  });
+
   it("offers Leute einladen in an empty channel of a server with nobody else", () => {
     const alone = server(["create_invites"], [member("jonas", "Jonas")]);
     expect(startInvites(alone, true)).toBe(true);

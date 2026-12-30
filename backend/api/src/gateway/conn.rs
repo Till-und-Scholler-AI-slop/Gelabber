@@ -1263,9 +1263,7 @@ async fn snapshots(
     // when the socket already has that list.
     let roster = match state.gateway.voice_roster(server_id).await {
         Ok(roster) => Some(if in_server {
-            let rooms = rooms_of(&roster.seats, &roster.calls).collect();
-            let hidden = hidden_rooms(&mut *db, user.id, rooms).await?;
-            visible(roster, &hidden)
+            roster_seen_by(&mut *db, user.id, roster).await?
         } else {
             roster
         }),
@@ -1426,6 +1424,17 @@ fn snapshot_rooms(frame: &ServerFrame) -> Vec<Uuid> {
 fn rooms_of(seats: &[VoiceEntry], calls: &[CallEntry]) -> impl Iterator<Item = Uuid> {
     let seats = seats.iter().map(|seat| seat.c);
     seats.chain(calls.iter().map(|call| call.c))
+}
+
+/// `roster` without the rooms `user_id` cannot see ([`hidden_rooms`]).
+pub(crate) async fn roster_seen_by(
+    db: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    roster: Roster,
+) -> Result<Roster, ApiError> {
+    let rooms = rooms_of(&roster.seats, &roster.calls).collect();
+    let hidden = hidden_rooms(db, user_id, rooms).await?;
+    Ok(visible(roster, &hidden))
 }
 
 fn visible(mut roster: Roster, hidden: &HashSet<Uuid>) -> Roster {

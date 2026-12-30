@@ -52,6 +52,7 @@ import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { typed } from "./shortcutSheet.testing.ts";
+import type { MentionMembers } from "../messages/mentions.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's size comes from the stylesheet, with the app's box model
@@ -1696,5 +1697,45 @@ describe("the composer's tools by shortcut", () => {
     openComposerTool("emoji");
     await frames();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+it("holds a message with an @ until all members are there (GEL-1013)", async () => {
+  const MIA = "11111111-1111-4111-8111-111111111111";
+  const everyone = [
+    { id: "u1", name: "Ada" },
+    { id: MIA, name: "Mia" },
+  ];
+  const channelId = `c${channel}`;
+  const pageWith = (members: MentionMembers) => (
+    <MentionContext.Provider
+      value={{
+        members,
+        mentionable: members,
+        roles: [],
+        channels: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={channelId} />
+    </MentionContext.Provider>
+  );
+  const some = Object.assign(everyone.slice(0, 1), { partial: true });
+  const screen = await render(pageWith(some));
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await field.fill("bin da");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).toHaveBeenCalledOnce();
+  await field.fill("danke @Mia!");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).toHaveBeenCalledOnce();
+  await screen.rerender(pageWith(everyone));
+  await expect.poll(() => sent.mutate.mock.calls.length).toBe(2);
+  expect(sent.mutate.mock.calls[1]![0]).toMatchObject({
+    content: `danke <@${MIA}>!`,
   });
 });
