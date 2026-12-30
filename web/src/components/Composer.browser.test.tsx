@@ -1739,3 +1739,39 @@ it("holds a message with an @ until all members are there (GEL-1013)", async () 
     content: `danke <@${MIA}>!`,
   });
 });
+
+it("sends a held message with an @ once the member list has failed (GEL-1019)", async () => {
+  const channelId = `c${channel}`;
+  const ada = [{ id: "u1", name: "Ada" }];
+  const pageWith = (members: MentionMembers) => (
+    <MentionContext.Provider
+      value={{
+        members,
+        mentionable: members,
+        roles: [],
+        channels: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={channelId} />
+    </MentionContext.Provider>
+  );
+  const screen = await render(
+    pageWith(Object.assign([...ada], { partial: true })),
+  );
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await field.fill("schreib an mia@example.org");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).not.toHaveBeenCalled();
+  await screen.rerender(
+    pageWith(Object.assign([...ada], { partial: true, overdue: true })),
+  );
+  await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
+  expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+    content: "schreib an mia@example.org",
+  });
+});

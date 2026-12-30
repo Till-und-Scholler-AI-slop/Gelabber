@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::common::ws::{self, Ws, connect, send, subscribe, until, until_skipping};
 use crate::common::{
-    self, Client, World, create_server, give_role, new_channel, ok, set_roles, world,
+    self, Client, World, create_server, give_role, join, new_channel, ok, set_roles, world,
 };
 
 fn id(raw: &str) -> Uuid {
@@ -112,6 +112,32 @@ async fn waiting_subscribes_share_a_check_and_keep_their_own_answers(pool: PgPoo
         .count();
     // The one that waited for the row, and one for all behind it.
     assert!(locks <= 2, "{locks} locks of the server's row");
+}
+
+/// What a client sends right behind its subscribes of one server is not
+/// lost: here the subscribe of another server, which ends their batch.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn the_frame_behind_waiting_subscribes_is_answered(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let World {
+        mut ada,
+        mut bob,
+        server,
+        ..
+    } = world(&state).await;
+    let asked = channels(&mut ada, &server, 2).await;
+    let made = create_server(&mut ada, "Zweiter").await;
+    let other = made["id"].as_str().unwrap();
+    join(&mut ada, &mut bob, other).await;
+
+    let mut ws = connect(addr, &bob).await;
+    let held = hold(&pool, &server).await;
+    wait_in_line(&pool, &mut ws, &server, &asked).await;
+    send(&mut ws, json!({ "op": "s", "s": other })).await;
+    held.rollback().await.unwrap();
+    let (answered, _) = answers_to(&mut ws, asked.len()).await;
+    assert!(answered.iter().all(|f| f["op"] == "ok"), "{answered:?}");
+    until(&mut ws, |f| f["op"] == "ok" && f["s"] == other).await;
 }
 
 /// A channel whose event log cannot be read fails alone.

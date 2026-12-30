@@ -617,9 +617,10 @@ export function Composer({
   };
 
   // A name typed while members are on their way may be anyone's: the message
-  // waits for them.
+  // waits for them, unless their list failed to come.
   const readyToSend =
-    emojiCodes.ready && !(members.partial && draft.includes("@"));
+    emojiCodes.ready &&
+    !(members.partial && !members.overdue && draft.includes("@"));
   const submitReady = useWhenReady(readyToSend, `${channelId} ${draft}`, () =>
     submit(plan),
   );
@@ -671,7 +672,9 @@ export function Composer({
   };
 
   const pickGif = (pick: GifPick) => {
-    setGifSearch(null);
+    // At once: the closing dialog gives focus back to the GIF button, which
+    // would take the next Enter; the field takes it after that.
+    flushSync(() => setGifSearch(null));
     if (!canSend || !author) return;
     if (!isEmpty(draft) || attachedGif) {
       updateDraft({ gif: pick });

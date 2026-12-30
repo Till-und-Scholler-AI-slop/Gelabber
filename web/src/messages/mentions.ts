@@ -11,6 +11,7 @@ import { formatMoment } from "../components/messageTime.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { folded } from "../people/nameSearch.ts";
 import type {
   Member,
   RoleColor,
@@ -52,12 +53,15 @@ export type MentionRole = {
  * their way (`useOpenServer`), so who is not in it is not unknown. */
 export type MentionMembers = readonly MentionMember[] & {
   readonly partial?: boolean;
+  /** Their list failed to come: what is typed goes out without it. */
+  readonly overdue?: boolean;
 };
 
 /** A server's members for mentions, with their pictures there. */
 export const mentionMembers = (
   members: readonly Member[],
   partial = false,
+  overdue = false,
 ): MentionMembers => {
   const list = members.map((member) => ({
     id: member.user_id,
@@ -66,7 +70,7 @@ export const mentionMembers = (
     avatar_url: memberPicture(member),
     bot: member.bot,
   }));
-  return partial ? Object.assign(list, { partial }) : list;
+  return partial ? Object.assign(list, { partial, overdue }) : list;
 };
 
 /** In place of the name of someone who is not in `members`. */
@@ -527,15 +531,13 @@ export type Suggestion =
   | { kind: "everyone" | "here" };
 
 /** Names that start with the query first, then those that contain it. A
- * nickname and a username count as a name. */
+ * nickname and a username count as a name; case and accents do not. */
 export function matching<
   T extends { name: string; nickname?: string; username?: string },
 >(query: string, list: readonly T[]): T[] {
-  const q = query.toLocaleLowerCase();
+  const q = folded(query);
   const names = (m: T) =>
-    [m.name, m.nickname ?? "", m.username ?? ""].map((name) =>
-      name.toLocaleLowerCase(),
-    );
+    [m.name, m.nickname ?? "", m.username ?? ""].map(folded);
   const starts = list.filter((m) =>
     names(m).some((name) => name.startsWith(q)),
   );

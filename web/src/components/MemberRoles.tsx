@@ -13,10 +13,10 @@ import {
   readServer,
   useSetMemberRoles,
 } from "../servers/queries.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import {
   ROLE_SEARCH_FROM,
   actorIn,
-  matchesQuery,
   pickerRoles,
   rolesOf,
   toggleId,

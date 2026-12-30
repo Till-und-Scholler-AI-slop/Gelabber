@@ -45,6 +45,7 @@ vi.mock("../components/MessagePane.tsx", async () => {
       title: ReactNode;
       about?: ReactNode;
       channelName: string;
+      members: MentionMembers;
       canSend: boolean;
       readOnlyNote?: string;
       preview?: { writes: boolean };
@@ -64,6 +65,7 @@ vi.mock("../components/MessagePane.tsx", async () => {
             ) : null,
           )}
           {props.about}
+          {props.members.overdue ? <p>Mitgliederliste fehlt</p> : null}
           <p>Kanal {props.channelName}</p>
           {wire.reads ? <Reads channelId={props.channelId} /> : null}
           <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
@@ -99,6 +101,7 @@ vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
+import type { MentionMembers } from "../messages/mentions.ts";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { InvitePromptHost } from "../components/InviteDialog.tsx";
@@ -106,7 +109,7 @@ import { Toasts } from "../components/Toasts.tsx";
 import { useToasts } from "../components/toasts.ts";
 import { dismissInvitePrompt } from "../servers/invitePrompt.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { serverKeys, WHOLE_LIST_TIMEOUT_MS } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { Gateway } from "../ws/client.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
@@ -392,6 +395,29 @@ describe("a very large server, whose member list takes long (GEL-1013)", () => {
     await expect.poll(asked).toEqual([`?people_of=${CHANNEL}`, ""]);
     sendList();
     await expect.element(ban).toBeVisible();
+  });
+
+  it("stops waiting for everybody once their list has failed (GEL-1019)", async () => {
+    served = whole();
+    holdList({ ...served, members: people, members_left_out: true });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let fail = () => {};
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname, search } = new URL(String(input), location.href);
+      if (pathname !== "/api/servers/s1" || search) return answer(input, init);
+      return new Promise((_, reject) => {
+        fail = () => reject(new TypeError("cut off"));
+      });
+    });
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    await open(CHANNEL);
+    await expect.poll(asked).toEqual([`?people_of=${CHANNEL}`, ""]);
+    expect(limit).toHaveBeenCalledWith(WHOLE_LIST_TIMEOUT_MS);
+    const missing = page.getByText("Mitgliederliste fehlt");
+    expect(missing.query()).toBeNull();
+    fail();
+    await expect.element(missing).toBeVisible();
+    await expect.element(page.getByLabelText("Nachricht")).toBeVisible();
   });
 
   it("waits for everybody with a forum", async () => {

@@ -23,6 +23,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import { MEMBER_PERMISSIONS, PERMISSIONS } from "../servers/permissions.ts";
 import { roleReach } from "../servers/preview.ts";
 import {
@@ -46,7 +47,6 @@ import {
   deleteLock,
   duplicateLock,
   duplicateRoleName,
-  matchesQuery,
   moveRole,
   newRoleInput,
   outranksRole,

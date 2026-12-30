@@ -77,9 +77,10 @@ describe("visible members (GEL-166)", () => {
     ).toEqual(["a", "b"]);
   });
 
-  it("finds a name by any part of it, ignoring case and outer spaces", () => {
-    expect(names({ search: "  AR " })).toEqual(["Marta"]);
-    expect(names({ search: "är" })).toEqual(["Ärne"]);
+  it("finds a name by any part of it, ignoring case, accents and outer spaces", () => {
+    expect(names({ search: "  AR " })).toEqual(["Ärne", "Marta"]);
+    expect(names({ search: "arne" })).toEqual(["Ärne"]);
+    expect(names({ search: "är" })).toEqual(["Ärne", "Marta"]);
     expect(names({ search: "e" })).toEqual(["Zoe", "Ärne", "Bernd"]);
     expect(names({ search: "nobody" })).toEqual([]);
   });
@@ -137,6 +138,7 @@ describe("membersNamed", () => {
   it("finds people by display name, nickname and username", () => {
     expect(found(" zo ")).toEqual(["Zoe"]);
     expect(found("käpt")).toEqual(["adam"]);
+    expect(found("kapt")).toEqual(["adam"]);
     expect(found("schwester")).toEqual(["Zoe"]);
     expect(found("mia.k")).toEqual(["Mia"]);
     expect(found("@mia")).toEqual(["Mia"]);

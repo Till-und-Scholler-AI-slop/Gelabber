@@ -16,7 +16,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { isMalformedAnswer } from "../api/wire.ts";
@@ -108,6 +108,11 @@ export function useRawServer(id: string | undefined) {
   return useServerQuery(id, undefined);
 }
 
+/** How long the whole list of a very large server may take while the page
+ * already shows the channel: 10,000 members are 890 kB, which the usual 10 s
+ * cut off on a line below about 700 kbit/s. */
+export const WHOLE_LIST_TIMEOUT_MS = 30_000;
+
 /** Whether the detail came from the server with every member. */
 const isWhole = (detail: ServerDetail | undefined): boolean =>
   detail !== undefined && !detail.saved;
@@ -146,9 +151,15 @@ export function useOpenServer(
     // Another channel of the server: the page stays while its people load.
     placeholderData: (previous) => (previous?.id === id ? previous : undefined),
   });
-  return isWhole(whole.data) || !first.data
-    ? whole
-    : { ...whole, data: first.data };
+  const overdue = whole.failureCount + whole.errorUpdateCount > 0;
+  const shown = useMemo(
+    () =>
+      first.data?.members_left_out && overdue
+        ? { ...first.data, members_overdue: true as const }
+        : first.data,
+    [first.data, overdue],
+  );
+  return isWhole(whole.data) || !shown ? whole : { ...whole, data: shown };
 }
 
 /** The first detail a page asks for in place of this server's, if any. */
@@ -187,6 +198,7 @@ async function readDetail(
 ): Promise<ServerDetail> {
   // The queries of one commit start one after the other.
   await Promise.resolve();
+  let timeoutMs: number | undefined;
   if (!isWhole(client.getQueryData(queryKey))) {
     const first = firstDetail(client, queryKey);
     const detail = await first?.promise?.catch((error: unknown) => {
@@ -196,8 +208,9 @@ async function readDetail(
     });
     signal.throwIfAborted();
     if (detail && !detail.members_left_out) return detail;
+    if (detail) timeoutMs = WHOLE_LIST_TIMEOUT_MS;
   }
-  return remote.getServer(id, signal);
+  return remote.getServer(id, signal, timeoutMs);
 }
 
 function useServerQuery(

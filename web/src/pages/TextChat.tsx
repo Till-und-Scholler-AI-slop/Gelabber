@@ -86,9 +86,10 @@ export function TextChat({
   const canSend = canWrite && !post?.closed;
   const typing = useTypingInput(server.id, chatId, canSend);
   const partial = server.members_left_out === true;
+  const overdue = server.members_overdue === true;
   const members = useMemo(
-    () => mentionMembers(server.members, partial),
-    [server.members, partial],
+    () => mentionMembers(server.members, partial, overdue),
+    [server.members, partial, overdue],
   );
   // `@…` offers only who can read the channel; names in messages still
   // resolve against every member.

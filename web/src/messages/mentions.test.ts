@@ -284,6 +284,19 @@ describe("mentions", () => {
     expect(names("h", false)).toEqual([]);
   });
 
+  it("finds an accented name typed without accents", () => {
+    const people = [
+      { id: "1", name: "Marijosé", username: "mj" },
+      { id: "2", name: "José", username: "pepe" },
+    ];
+    const names = (q: string) =>
+      mentionSuggestions(q, people, { keywords: false }).map(
+        (s) => s.kind === "user" && s.name,
+      );
+    expect(names("jose")).toEqual(["José", "Marijosé"]);
+    expect(names("josé")).toEqual(["José", "Marijosé"]);
+  });
+
   it("gives the username where two members share a name", () => {
     const people = [
       { id: "1", name: "Lena", username: "lena" },
