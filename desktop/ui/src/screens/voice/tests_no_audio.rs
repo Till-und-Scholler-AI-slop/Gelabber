@@ -78,8 +78,7 @@ fn joining_without_an_audio_device_refuses_the_call_and_keeps_the_app() {
     });
     // The page says why, and offers to join again.
     wait_for(&mut h, "the message", |h| {
-        h.query_by_label_contains("Kein Audiogerät konnte geöffnet werden")
-            .is_some()
+        h.query_by_label_contains(refused).is_some()
     });
     wait_for(&mut h, "Beitreten again", |h| {
         h.query_by_role_and_label(Role::Button, "Beitreten")
