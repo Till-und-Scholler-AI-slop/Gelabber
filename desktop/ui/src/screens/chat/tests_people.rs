@@ -16,6 +16,7 @@ use crate::app::testkit::{
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::shell::overlays::person_card::testing::{self, entries, more, whole};
 use crate::setup::Launcher;
 
 const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
@@ -122,6 +123,15 @@ fn opened(sent: &Sent, world: World) -> (FakeApi, egui_kittest::Harness<'static,
     (api, harness)
 }
 
+/// Until the card of `name` shows.
+fn wait_for_card(h: &mut egui_kittest::Harness<'_, Launcher>, name: &str) {
+    let title = format!("Profil von {name}");
+    wait_for(h, &title, |h| {
+        h.query_by_role_and_label(Role::Heading, &title).is_some()
+    });
+    wait_until_idle(h);
+}
+
 fn menu_items(h: &egui_kittest::Harness<'_, Launcher>) -> Vec<String> {
     h.query_all_by_role(Role::MenuItem)
         .filter_map(|n| n.accesskit_node().label())
@@ -207,11 +217,17 @@ fn a_bot_is_labelled_and_takes_no_messages() {
     harness
         .get_by_role_and_label(Role::Link, "Jonas, Bot")
         .click();
-    wait_for(&mut harness, "the profile", |h| {
-        h.query_by_label("Blockieren").is_some()
-    });
-    for action in ["Nachricht senden", "Freund hinzufügen", "Melden"] {
-        assert!(harness.query_by_label(action).is_none(), "{action}");
+    wait_for_card(&mut harness, "Jonas");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Nachricht")
+            .is_none()
+    );
+    more(&mut harness);
+    let offered = entries(&harness);
+    assert!(offered.iter().any(|e| e == "Blockieren"), "{offered:?}");
+    for action in ["Freund hinzufügen", "Melden"] {
+        assert!(!offered.iter().any(|e| e == action), "{offered:?}");
     }
 }
 
@@ -254,20 +270,18 @@ fn a_click_on_the_author_opens_the_profile() {
         nicknames: json!([]),
     };
     let (_api, mut harness) = opened(&sent, world);
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Nachricht senden")
-            .is_none()
-    );
     harness.get_by_role_and_label(Role::Link, "Jonas").click();
-    wait_for(&mut harness, "the profile", |h| {
-        h.query_by_role_and_label(Role::Button, "Nachricht senden")
-            .is_some()
-    });
-    harness.get_by_role_and_label(Role::Button, "Freund hinzufügen");
+    wait_for_card(&mut harness, "Jonas");
+    harness.get_by_role_and_label(Role::Button, "Nachricht");
+    more(&mut harness);
+    let offered = entries(&harness);
+    assert!(
+        offered.iter().any(|e| e == "Freund hinzufügen"),
+        "{offered:?}"
+    );
 }
 
-/// "Befreundet" on the profile offers "Freund entfernen", which asks the
+/// "Mehr" on a friend's card offers "Freund entfernen", which asks the
 /// friend list's question before the friendship ends.
 #[test]
 fn the_profile_ends_a_friendship_after_asking() {
@@ -279,15 +293,14 @@ fn the_profile_ends_a_friendship_after_asking() {
     };
     let (_api, mut harness) = opened(&sent, world);
     harness.get_by_role_and_label(Role::Link, "Jonas").click();
-    wait_for(&mut harness, "the profile", |h| {
-        h.query_by_role_and_label(Role::Button, "Befreundet")
-            .is_some()
-    });
-    wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Button, "Befreundet");
-    wait_for_label(&mut harness, "Freund entfernen");
-    harness.get_by_role_and_label(Role::Button, "Spitzname festlegen");
-    click_role(&mut harness, Role::Button, "Freund entfernen");
+    wait_for_card(&mut harness, "Jonas");
+    more(&mut harness);
+    let offered = entries(&harness);
+    assert!(
+        offered.iter().any(|e| e == "Spitzname festlegen"),
+        "{offered:?}"
+    );
+    testing::choose(&mut harness, "Freund entfernen");
     wait_for_label(&mut harness, "Jonas aus deinen Freunden entfernen?");
     assert!(sent_to(&sent, &format!("DELETE /friends/{JONAS}")).is_none());
     click_role(&mut harness, Role::Button, "Entfernen");
@@ -339,19 +352,18 @@ fn an_open_profile_offers_a_request_once_the_friendship_ends() {
     wait_for_label(&mut harness, "Kauft billige Uhren!");
     wait_until_idle(&mut harness);
     harness.get_by_role_and_label(Role::Link, "Jonas").click();
-    wait_for(&mut harness, "the profile", |h| {
-        h.query_by_role_and_label(Role::Button, "Befreundet")
-            .is_some()
-    });
-    wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Button, "Befreundet");
-    wait_for_label(&mut harness, "Freund entfernen");
-    click_role(&mut harness, Role::Button, "Freund entfernen");
+    wait_for_card(&mut harness, "Jonas");
+    whole(&mut harness);
+    testing::choose(&mut harness, "Freund entfernen");
     wait_for_label(&mut harness, "Jonas aus deinen Freunden entfernen?");
     click_role(&mut harness, Role::Button, "Entfernen");
+    let question = "Jonas aus deinen Freunden entfernen?";
+    wait_for(&mut harness, "the question to go", |h| {
+        h.query_by_label(question).is_none()
+    });
+    more(&mut harness);
     wait_for(&mut harness, "the offer to ask again", |h| {
-        h.query_by_role_and_label(Role::Button, "Freund hinzufügen")
-            .is_some()
+        entries(h).iter().any(|e| e == "Freund hinzufügen")
     });
 }
 
@@ -486,22 +498,11 @@ fn my_own_name_in_a_dm_opens_my_profile_without_actions() {
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_label(&mut harness, "Bis morgen.");
     wait_until_idle(&mut harness);
-    // The conversation's header may offer some of them for Jonas.
-    let count = |h: &egui_kittest::Harness<'_, Launcher>, action: &str| {
-        h.query_all_by_role_and_label(Role::Button, action).count()
-    };
-    let actions = ["Freund hinzufügen", "Blockieren", "Melden"];
-    let before = actions.map(|action| count(&harness, action));
     harness.get_by_role_and_label(Role::Link, "Lena").click();
-    wait_for_label(&mut harness, "Profil von Lena");
-    wait_until_idle(&mut harness);
-    for (action, before) in actions.iter().zip(before) {
-        assert_eq!(
-            count(&harness, action),
-            before,
-            "{action} on my own profile"
-        );
-    }
+    wait_for_label(&mut harness, "Dein Profil");
+    harness.get_by_role_and_label(Role::Button, "Profil bearbeiten");
+    more(&mut harness);
+    assert_eq!(entries(&harness), ["Ganzes Profil"]);
 }
 
 /// Jonas deleted his account: a mention of him opens neither a profile

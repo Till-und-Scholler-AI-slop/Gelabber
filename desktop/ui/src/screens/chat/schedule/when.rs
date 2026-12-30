@@ -1,14 +1,12 @@
 //! "Datum und Uhrzeit wählen…" (GEL-96): a month to pick the day from and
-//! a field for the time, for a new scheduled message and to move one; and
-//! when to remind of a message (GEL-120), with four times to pick from.
+//! a field for the time, for a new scheduled message, to move one, and to
+//! be reminded of a message (GEL-120).
 
 use chrono::{DateTime, Days, Duration, Local, NaiveDate, Timelike, Utc};
-use egui::Ui;
 use gelabber_i18n::{chat as texts, common};
 
 use super::super::calendar;
 use super::super::time::format_clock;
-use super::presets;
 use crate::theme::space;
 use crate::widgets::{Button, Modal, TextField};
 
@@ -24,6 +22,22 @@ pub enum Purpose {
 }
 
 impl Purpose {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::New => texts::schedule_pick_title(),
+            Self::Move => texts::schedule_move_title(),
+            Self::Remind => texts::bookmarks_remind_title(),
+        }
+    }
+
+    fn confirm(self) -> &'static str {
+        match self {
+            Self::New => texts::schedule_confirm(),
+            Self::Move => texts::schedule_move_confirm(),
+            Self::Remind => texts::bookmarks_remind(),
+        }
+    }
+
     /// How far ahead the server takes a time.
     fn latest_days(self) -> u64 {
         match self {
@@ -65,22 +79,11 @@ impl Wrong {
 }
 
 impl TimeDialog {
-    pub fn new(now: DateTime<Utc>) -> Self {
-        Self::at(Purpose::New, full_hour(now))
-    }
-
-    /// For a message that goes out at `at`, where it starts while that is
-    /// still ahead.
-    pub fn moving(at: DateTime<Utc>, now: DateTime<Utc>) -> Self {
-        Self::at(Purpose::Move, or_full_hour(Some(at), now))
-    }
-
-    /// When to remind of a message; `at` is the reminder it has.
-    pub fn reminding(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Self {
-        Self::at(Purpose::Remind, or_full_hour(at, now))
-    }
-
-    fn at(purpose: Purpose, at: DateTime<Utc>) -> Self {
+    /// Starts at `at`, the time it has so far, while that is still ahead.
+    pub fn new(purpose: Purpose, at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Self {
+        let at = at
+            .filter(|at| *at > now + EARLIEST)
+            .unwrap_or_else(|| full_hour(now));
         Self {
             purpose,
             day: at.with_timezone(&Local).date_naive(),
@@ -102,11 +105,6 @@ impl TimeDialog {
     }
 }
 
-fn or_full_hour(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> {
-    at.filter(|at| *at > now + EARLIEST)
-        .unwrap_or_else(|| full_hour(now))
-}
-
 /// The next full hour at least an hour ahead, on the local clock: some
 /// zones are half an hour off.
 pub fn full_hour(now: DateTime<Utc>) -> DateTime<Utc> {
@@ -126,20 +124,12 @@ pub fn show(
     pending: bool,
     refused: Option<&str>,
 ) -> Outcome {
-    let (title, confirm) = match dialog.purpose {
-        Purpose::New => (texts::schedule_pick_title(), texts::schedule_confirm()),
-        Purpose::Move => (texts::schedule_move_title(), texts::schedule_move_confirm()),
-        Purpose::Remind => (texts::bookmarks_remind_title(), texts::bookmarks_remind()),
-    };
-    let mut preset = None;
+    let (title, confirm) = (dialog.purpose.title(), dialog.purpose.confirm());
     let (cancel, submit) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
     let output = Modal::new("schedule-time", title).show(
         ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = space::S3;
-            if dialog.purpose == Purpose::Remind {
-                preset = reminders(ui, now, pending);
-            }
             let today = |at: DateTime<Utc>| at.with_timezone(&Local).date_naive();
             let open = today(now)..=today(now + Days::new(dialog.purpose.latest_days()));
             calendar::show(ui, &mut dialog.day, open);
@@ -174,31 +164,10 @@ pub fn show(
     if output.close_requested || cancel.get() {
         return Outcome::Close;
     }
-    if let Some(at) = preset {
-        return Outcome::Pick(at);
-    }
     match dialog.picked(now) {
         Ok(at) if submit.get() && !pending => Outcome::Pick(at),
         _ => Outcome::Open,
     }
-}
-
-/// The times to pick from, two in a row.
-fn reminders(ui: &mut Ui, now: DateTime<Utc>, pending: bool) -> Option<DateTime<Utc>> {
-    let width = (ui.available_width() - space::S2) / 2.0;
-    let mut picked = None;
-    for pair in presets::reminders(now, &Local).chunks(2) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            for (label, at) in pair {
-                let button = Button::new(label).width(width).disabled(pending);
-                if ui.add(button).clicked() {
-                    picked = Some(*at);
-                }
-            }
-        });
-    }
-    picked
 }
 
 #[cfg(test)]
@@ -218,16 +187,22 @@ mod tests {
     fn it_starts_at_a_full_hour_or_at_the_message() {
         let start = |dialog: TimeDialog| (dialog.day.day(), dialog.time);
         let now = local(16, 14, 20);
-        assert_eq!(start(TimeDialog::new(now)), (16, "16:00".into()));
-        let full = local(16, 14, 0);
-        assert_eq!(start(TimeDialog::new(full)), (16, "15:00".into()));
         assert_eq!(
-            start(TimeDialog::moving(local(18, 7, 5), now)),
+            start(TimeDialog::new(Purpose::New, None, now)),
+            (16, "16:00".into())
+        );
+        let full = local(16, 14, 0);
+        assert_eq!(
+            start(TimeDialog::new(Purpose::New, None, full)),
+            (16, "15:00".into())
+        );
+        assert_eq!(
+            start(TimeDialog::new(Purpose::Move, Some(local(18, 7, 5)), now)),
             (18, "07:05".into())
         );
         // A failed message's time has passed.
         assert_eq!(
-            start(TimeDialog::moving(local(14, 7, 5), now)),
+            start(TimeDialog::new(Purpose::Move, Some(local(14, 7, 5)), now)),
             (16, "16:00".into())
         );
     }
@@ -238,7 +213,7 @@ mod tests {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         let _clock = intl::clock_on_this_thread(intl::TimeFormat::H12);
         let now = local(16, 14, 20);
-        let mut dialog = TimeDialog::new(now);
+        let mut dialog = TimeDialog::new(Purpose::New, None, now);
         assert_eq!(dialog.time, "4:00 pm");
         assert_eq!(dialog.picked(now), Ok(local(16, 16, 0)));
         dialog.time = "8:30".into();
@@ -254,7 +229,7 @@ mod tests {
     #[test]
     fn only_a_time_the_server_takes_is_picked() {
         let now = local(1, 12, 0);
-        let mut dialog = TimeDialog::new(now);
+        let mut dialog = TimeDialog::new(Purpose::New, None, now);
         let mut pick = |day: u32, time: &str| {
             dialog.day = NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
             dialog.time = time.into();
@@ -266,7 +241,7 @@ mod tests {
         assert_eq!(pick(31, "12:01"), Err(Wrong::TooLate));
         assert_eq!(pick(2, " 9:05 "), Ok(local(2, 9, 5)));
         // A reminder goes as far as a year.
-        dialog = TimeDialog::reminding(None, now);
+        dialog = TimeDialog::new(Purpose::Remind, None, now);
         dialog.day = NaiveDate::from_ymd_opt(2027, 12, 1).unwrap();
         assert!(dialog.picked(now).is_ok());
         dialog.day = NaiveDate::from_ymd_opt(2027, 12, 4).unwrap();

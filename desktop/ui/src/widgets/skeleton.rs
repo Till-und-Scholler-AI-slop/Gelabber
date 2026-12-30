@@ -133,15 +133,20 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
 /// `SkeletonRows`: `count` rows of two lines (40% and 70% wide), 10px
 /// tall and 8px apart, 16px between the rows; announced as loading.
 pub fn rows(ui: &mut Ui, count: usize) {
-    let theme = Theme::of(ui.ctx());
-    let width = ui.available_width();
-    let height = count as f32 * (10.0 + 8.0 + 10.0) + count.saturating_sub(1) as f32 * 16.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let response = shapes(ui, count);
     crate::widgets::announce(
         &response,
         egui::Role::Status,
         gelabber_i18n::common::loading(),
     );
+}
+
+/// [`rows`] without a word for screen readers: [`appear`] says it.
+pub fn shapes(ui: &mut Ui, count: usize) -> egui::Response {
+    let theme = Theme::of(ui.ctx());
+    let width = ui.available_width();
+    let height = count as f32 * (10.0 + 8.0 + 10.0) + count.saturating_sub(1) as f32 * 16.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let mut y = rect.top();
     for _ in 0..count {
         for share in [0.4, 0.7] {
@@ -154,4 +159,5 @@ pub fn rows(ui: &mut Ui, count: usize) {
         }
         y += 16.0 - 8.0;
     }
+    response
 }

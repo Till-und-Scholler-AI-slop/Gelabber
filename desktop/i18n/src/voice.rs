@@ -219,6 +219,8 @@ crate::strings! {
         | "Preview: voice channels can’t be joined.";
     /// The call of a DM or group (GEL-322): the header's button, the card of
     /// who is called, and the line of a running call.
+    come_along = "Dazukommen"
+        | "Join";
     call_start = "Anrufen"
         | "Call";
     call_accept = "Annehmen"
@@ -674,6 +676,14 @@ pub fn names_three(a: &str, b: &str, c: &str) -> String {
 pub fn names_more(a: &str, b: &str, more: &str) -> String {
     match get() {
         Locale::De => format!("{a}, {b} und {more} weitere"),
+        Locale::En => format!("{a}, {b} and {more} more"),
+    }
+}
+
+/// "{a}, {b} und {more} weiteren": the names after "mit" (dative).
+pub fn names_more_dative(a: &str, b: &str, more: &str) -> String {
+    match get() {
+        Locale::De => format!("{a}, {b} und {more} weiteren"),
         Locale::En => format!("{a}, {b} and {more} more"),
     }
 }

@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::composer::Replying;
+use super::small_row::testing;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role_now, focused_label,
     launcher, open_account, painted_texts, wait_for, wait_for_label, wait_for_path,
@@ -22,6 +23,8 @@ type App = egui_kittest::Harness<'static, crate::setup::Launcher>;
 
 const SHOW: &str = "Anzeigen";
 const TITLE: &str = "Geplante Nachrichten";
+/// Every row of a channel's messages in the list.
+const ROW: &str = "#allgemein, Wohnzimmer, ";
 const FIRST: &str = "00000000-0000-4000-8000-0000000000e1";
 const SECOND: &str = "00000000-0000-4000-8000-0000000000e2";
 
@@ -542,32 +545,41 @@ fn the_line_counts_and_opens_the_list() {
         "Geplant: 1 Nachricht konnte nicht gesendet werden, 1 Nachricht geplant",
     );
     click(&mut harness, SHOW);
-    wait_for_label(&mut harness, "Zu spät");
-    harness.get_by_label("Konnte nicht gesendet werden: Du durftest dort nicht schreiben.");
-    harness.get_by_label("plan.pdf");
-    harness.get_by_label("Gelöschte Unterhaltung");
-    let top = |label: &str| harness.get_by_label(label).rect().top();
-    assert!(top("Zu spät") < top("Hallo @Lena"));
+    wait_for(&mut harness, "the list", |h| row(h, "Zu spät").is_some());
+    let failed = "Zu spät Konnte nicht gesendet werden: Du durftest dort nicht schreiben.";
+    let top = |words: &str| row(&harness, words).expect(words).rect().top();
+    assert!(top(failed) < top("Hallo @Lena"));
     // Nothing is sent into a conversation that is gone.
-    assert_eq!(harness.query_all_by_label("Jetzt senden").count(), 2);
-    assert_eq!(harness.query_all_by_label("Löschen").count(), 3);
+    let offers = |h: &App, action| h.query_by_role_and_label(Role::Button, action).is_some();
+    testing::point(&mut harness, "Gelöschte Unterhaltung");
+    assert!(offers(&harness, "Löschen") && !offers(&harness, "Jetzt senden"));
+    testing::point(&mut harness, "Hallo @Lena");
+    assert!(offers(&harness, "Löschen") && offers(&harness, "Jetzt senden"));
 
-    harness
-        .query_all_by_label("#allgemein · Wohnzimmer")
-        .next()
-        .expect("a link")
-        .click();
+    testing::press(&mut harness, "Hallo @Lena");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for(&mut harness, "the list to close", |h| {
-        h.query_by_label(TITLE).is_none()
+        row(h, "Zu spät").is_none()
     });
+}
+
+/// The row of the list whose name contains `words`.
+fn row<'a>(
+    h: &'a egui_kittest::Harness<'_, crate::setup::Launcher>,
+    words: &'a str,
+) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role(Role::Button).find(|n| {
+        n.accesskit_node()
+            .label()
+            .is_some_and(|l| l.contains(words))
+    })
 }
 
 fn open_list(api: &FakeApi) -> App {
     let mut harness = open(api);
     open_account(&mut harness, "Lena");
     click(&mut harness, TITLE);
-    wait_for_label(&mut harness, "Jetzt senden");
+    wait_for(&mut harness, "the list", |h| row(h, ROW).is_some());
     harness
 }
 
@@ -581,7 +593,7 @@ fn the_list_edits_and_moves_a_message() {
     let mut harness = open_list(&api);
     let change = format!("PATCH /{FIRST}");
 
-    click(&mut harness, "Bearbeiten");
+    testing::act(&mut harness, ROW, "Bearbeiten");
     let label = "Nachricht bearbeiten";
     wait_for_label(&mut harness, label);
     harness.run_steps(2);
@@ -594,28 +606,30 @@ fn the_list_edits_and_moves_a_message() {
     harness.event(egui::Event::Text("du ".into()));
     harness.run_steps(2);
     click_last(&mut harness, Role::Button, "Speichern");
-    wait_for_label(&mut harness, "Bis morgen, du @Lena");
+    wait_for(&mut harness, "the new text", |h| {
+        row(h, "Bis morgen, du @Lena").is_some()
+    });
     assert_eq!(
         kept.asked(&change),
         json!({"content": format!("Bis morgen, du <@{LENA}>")})
     );
 
     // Esc leaves the field, not the list.
-    click(&mut harness, "Bearbeiten");
+    testing::act(&mut harness, ROW, "Bearbeiten");
     wait_for_label(&mut harness, label);
     harness.run_steps(2);
     harness.key_press(egui::Key::Escape);
-    wait_for_label(&mut harness, "Jetzt senden");
-
     let failed = "Konnte nicht gesendet werden: Eine Datei fehlt oder ist nicht erlaubt.";
-    harness.get_by_label(failed);
+    wait_for(&mut harness, "the row", |h| row(h, failed).is_some());
     kept.changes.lock().clear();
-    click(&mut harness, "Verschieben");
+    testing::act(&mut harness, ROW, "Verschieben");
+    wait_for_label(&mut harness, "In 1 Stunde");
+    click(&mut harness, "Datum und Uhrzeit wählen…");
     wait_for_label(&mut harness, "Nachricht verschieben");
     let before = time_of(&kept.list.lock()[0]["send_at"]);
     click_last(&mut harness, Role::Button, "Verschieben");
     wait_for(&mut harness, "the message to wait again", |h| {
-        h.query_by_label("Jetzt senden").is_some() && h.query_by_label(failed).is_none()
+        row(h, ROW).is_some() && row(h, failed).is_none()
     });
     // The dialog starts at the message's own time, to the minute.
     let moved = time_of(&kept.asked(&change)["send_at"]);
@@ -638,9 +652,11 @@ fn the_list_edits_a_servers_emoji() {
     });
     let api = api(&kept);
     let mut harness = open_list(&api);
-    wait_for_label(&mut harness, "Los :party:");
+    wait_for(&mut harness, "the text", |h| {
+        row(h, "Los :party:").is_some()
+    });
 
-    click(&mut harness, "Bearbeiten");
+    testing::act(&mut harness, ROW, "Bearbeiten");
     wait_for_label(&mut harness, "Nachricht bearbeiten");
     harness.run_steps(2);
     harness.event(egui::Event::Text(" :par".into()));
@@ -648,7 +664,9 @@ fn the_list_edits_a_servers_emoji() {
     harness.key_press(egui::Key::Tab);
     harness.run_steps(2);
     click_last(&mut harness, Role::Button, "Speichern");
-    wait_for_label(&mut harness, "Los :party: :party:");
+    wait_for(&mut harness, "the new text", |h| {
+        row(h, "Los :party: :party:").is_some()
+    });
     let sent = kept.asked(&format!("PATCH /{FIRST}"));
     let content = sent["content"].as_str().expect("a text").trim_end();
     assert_eq!(content, format!("Los {token} {token}"));
@@ -663,14 +681,13 @@ fn the_list_sends_and_deletes_a_message() {
     *kept.refuses.lock() = Some((429, "rate_limited"));
     let api = api(&kept);
     let mut harness = open_list(&api);
-    click_role_now(&mut harness, Role::Button, "Jetzt senden");
+    testing::act(&mut harness, ROW, "Jetzt senden");
     wait_for(&mut harness, "the reason", |h| {
-        h.query_by_label_contains("Zu viele").is_some()
+        row(h, "Bis später Zu viele").is_some()
     });
-    harness.get_by_label("Bis später");
 
     *kept.refuses.lock() = None;
-    click(&mut harness, "Löschen");
+    testing::act(&mut harness, ROW, "Löschen");
     wait_for_label(&mut harness, "Geplante Nachricht löschen?");
     let delete = format!("DELETE /{FIRST}");
     assert!(!kept.was_asked(&delete));
@@ -680,8 +697,7 @@ fn the_list_sends_and_deletes_a_message() {
 
     kept.list.lock().push(scheduled(SECOND, json!({})));
     api.gateway.push(json!({"op": "sc"}));
-    wait_for_label(&mut harness, "Jetzt senden");
-    click_role_now(&mut harness, Role::Button, "Jetzt senden");
+    testing::act(&mut harness, ROW, "Jetzt senden");
     wait_for_label(&mut harness, "Keine geplanten Nachrichten.");
     assert!(kept.was_asked(&format!("POST /{SECOND}/send")));
 }
@@ -695,7 +711,7 @@ fn a_message_that_is_gone_leaves_the_list() {
     let api = api(&kept);
     let mut harness = open_list(&api);
     kept.list.lock().clear();
-    click_role_now(&mut harness, Role::Button, "Jetzt senden");
+    testing::act(&mut harness, ROW, "Jetzt senden");
     wait_for_label(
         &mut harness,
         "Die Nachricht wurde inzwischen gesendet oder gelöscht.",

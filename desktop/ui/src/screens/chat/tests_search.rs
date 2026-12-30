@@ -1,4 +1,4 @@
-//! The header's search over a whole server and all DMs (GEL-137), its
+//! The look-up's search over a whole server and all DMs (GEL-137), its
 //! filters, its count and its order (GEL-141).
 
 use egui::accesskit::Role;
@@ -7,9 +7,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
+use super::small_row::testing;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, SPIELE, click, click_role, launcher, member_workspace,
-    query, wait_for, wait_for_label, wait_for_path, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, SPIELE, click, click_role, focused_label, launcher,
+    member_workspace, query, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -87,27 +88,53 @@ fn api() -> FakeApi {
     })
 }
 
-/// Types `Snacks` into the search, opened by `keys` with F or by focus.
+/// Types `Snacks` into the search, opened by `keys` with F or by its button.
 fn search(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>) {
     search_for(harness, keys, "Snacks");
 }
 
 fn search_for(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>, text: &str) {
-    let field = |h: &Harness<'_, Launcher>| {
-        h.query_by_role_and_label(Role::TextInput, "Suchen")
-            .is_some()
-    };
-    wait_for(harness, "the search field", field);
+    wait_for_label(harness, "Nachschlagen");
+    wait_until_idle(harness);
     match keys {
         Some(keys) => harness.key_press_modifiers(keys, Key::F),
-        None => harness
-            .get_by_role_and_label(Role::TextInput, "Suchen")
-            .focus(),
+        None => click(harness, "Nachschlagen"),
     }
+    wait_for(harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
+    write(harness, text);
+}
+
+/// Types on where the keyboard is.
+fn write(harness: &mut Harness<'_, Launcher>, text: &str) {
+    harness.event(egui::Event::Text(text.into()));
     harness.step();
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .type_text(text);
+}
+
+/// Chooses `option` in the small menu `name`, which shows `now`.
+fn choose(harness: &mut Harness<'_, Launcher>, name: &str, now: &str, option: &str) {
+    click(harness, &format!("{name}: {now}"));
+    wait_for(harness, option, |h| {
+        h.query_by_role_and_label(Role::MenuItemRadio, option)
+            .is_some()
+    });
+    wait_until_idle(harness);
+    click_role(harness, Role::MenuItemRadio, option);
+}
+
+/// Asks for the filter `name` in the menu "Filter".
+fn filter(harness: &mut Harness<'_, Launcher>, name: &str) {
+    click(harness, "Filter");
+    wait_for(harness, name, |h| {
+        h.query_by_role_and_label(Role::MenuItem, name).is_some()
+    });
+    wait_until_idle(harness);
+    click_role(harness, Role::MenuItem, name);
+}
+
+fn has(harness: &Harness<'_, Launcher>, label: &str) -> bool {
+    harness.query_by_label(label).is_some()
 }
 
 const HERE: &str = "Zur Nachricht von Jonas in #allgemein: Snacks hier";
@@ -121,7 +148,7 @@ fn a_search_covers_the_server_and_a_hit_opens_its_channel_there() {
     search(&mut harness, None);
     wait_for_label(&mut harness, THERE);
     assert!(harness.query_by_label(HERE).is_some());
-    click_role(&mut harness, Role::Button, THERE);
+    testing::press(&mut harness, THERE);
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{SPIELE}"));
     let context = format!("GET /channels/{SPIELE}/messages/{}/context", hit_id(3));
     wait_for(&mut harness, "the hit in its channel", |_| {
@@ -150,9 +177,10 @@ fn the_switch_narrows_the_search_and_the_device_remembers_it() {
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     search(&mut harness, None);
     wait_for_label(&mut harness, THERE);
-    click_role(&mut harness, Role::RadioButton, "Dieser Kanal");
+    choose(&mut harness, "Bereich", "Dieser Server", "Dieser Kanal");
+    // Every hit is here: none says where it is.
     wait_for(&mut harness, "the channel's hits", |h| {
-        h.query_by_label(THERE).is_none() && h.query_by_label(HERE).is_some()
+        testing::rows(h) == ["Zur Nachricht von Jonas: Snacks hier"]
     });
     assert!(crate::screens::settings::prefs::get(&harness.ctx).search_conversation_only);
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
@@ -166,15 +194,12 @@ fn a_dm_searches_all_dms_or_itself() {
     let api = api();
     let mut harness = launcher(&api, &format!("/d/{DM_JONAS}"));
     search(&mut harness, Some(Modifiers::COMMAND));
-    wait_for_label(
-        &mut harness,
-        "Zur Nachricht von Jonas in @Jonas: Snacks von Jonas",
-    );
+    wait_for_label(&mut harness, "Zur Nachricht von Jonas: Snacks von Jonas");
     assert!(!api.saw("GET /dms/messages/search"));
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
     let mia = "Zur Nachricht von Mia in @Mia: Snacks von Mia";
     wait_for_label(&mut harness, mia);
-    click_role(&mut harness, Role::Button, mia);
+    testing::press(&mut harness, mia);
     wait_for_path(&mut harness, &format!("/d/{DM_MIA}"));
 }
 
@@ -232,11 +257,14 @@ fn a_filter_alone_finds_messages_with_their_files() {
     let _config = TempConfig::new("search-filter-alone");
     let api = filtering_api();
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    search_for(&mut harness, None, "has:image");
+    search_for(&mut harness, None, "has:image ");
     wait_for_label(&mut harness, "1 Treffer");
     assert!(api.asked(&format!(
         "GET /api/servers/{HOME}/messages/search?has=image&sort=newest&limit=25"
     )));
+    // It stands in the field as a mark, not as what was typed.
+    assert!(has(&harness, "Filter „Enthält Bild“ entfernen"));
+    assert_eq!(typed(&harness), "");
     wait_for_label(&mut harness, "pizza.png vergrößern");
     // A row to download, not the chat's preview to fold out.
     assert!(
@@ -245,47 +273,64 @@ fn a_filter_alone_finds_messages_with_their_files() {
             .is_some()
     );
     click_role(&mut harness, Role::Link, "pizza.png vergrößern");
-    wait_for_label(&mut harness, "Schließen");
-    // The hit leads to its message, which may be in another channel.
-    assert!(harness.query_by_label("Zur Nachricht springen").is_none());
+    wait_for(&mut harness, "the picture", |_| {
+        api.asked_starting(&format!("GET /attachments/{}", hit_id(41)))
+            || api.asked_starting(&format!("GET /api/attachments/{}", hit_id(41)))
+    });
 }
 
 #[test]
-fn the_keyboard_takes_a_person_and_the_row_drops_them() {
+fn the_keyboard_picks_a_person_and_backspace_drops_them() {
     let _config = TempConfig::new("search-filter-person");
     let api = filtering_api();
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    search_for(&mut harness, None, "vo");
-    wait_for(&mut harness, "the filter", |h| {
-        h.query_by_role_and_label(Role::ListBoxOption, "Von")
-            .is_some()
-    });
-    // A word is a word: only an arrow key takes the suggestion.
-    harness.key_press(Key::ArrowDown);
-    harness.step();
-    harness.key_press(Key::Enter);
-    harness.step();
-    assert_eq!(typed(&harness), "from:");
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .type_text("le");
+    search_for(&mut harness, None, "snack");
+    filter(&mut harness, "Von");
     wait_for(&mut harness, "the person", |h| {
         h.query_by_role_and_label(Role::ListBoxOption, "Lena")
             .is_some()
     });
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
+    // What was typed waits until the person is picked.
+    assert_eq!(typed(&harness), "");
+    write(&mut harness, "le");
     harness.key_press(Key::Enter);
-    harness.step();
-    assert_eq!(typed(&harness), "from:lena ");
-    wait_for_label(&mut harness, "2 Treffer");
-    assert!(api.asked(&format!(
-        "GET /api/servers/{HOME}/messages/search?author={LENA}&sort=newest&limit=25"
-    )));
-    assert!(harness.query_by_label("Von: Lena").is_some());
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .type_text("snack");
-    click(&mut harness, "Filter „Von“ entfernen");
-    wait_for(&mut harness, "the words alone", |h| typed(h) == "snack");
+    wait_for_label(&mut harness, "Filter „Von Lena“ entfernen");
+    assert_eq!(typed(&harness), "snack");
+    let request = format!(
+        "GET /api/servers/{HOME}/messages/search?q=snack&author={LENA}&sort=newest&limit=25"
+    );
+    wait_for(&mut harness, "the search", |_| api.asked(&request));
+
+    for _ in 0.."snack".len() {
+        harness.key_press(Key::Backspace);
+        harness.step();
+    }
+    assert!(has(&harness, "Filter „Von Lena“ entfernen"));
+    harness.key_press(Key::Backspace);
+    wait_for(&mut harness, "the mark to go", |h| {
+        !has(h, "Filter „Von Lena“ entfernen")
+    });
+}
+
+/// Esc gives up the filter being picked, not the search, and brings back
+/// what was typed.
+#[test]
+fn esc_gives_up_a_filter_and_keeps_the_words() {
+    let _config = TempConfig::new("search-filter-esc");
+    let api = filtering_api();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search_for(&mut harness, None, "snack");
+    filter(&mut harness, "Enthält");
+    wait_for(&mut harness, "what it can say", |h| {
+        h.query_by_role_and_label(Role::ListBoxOption, "Bild")
+            .is_some()
+    });
+    wait_until_idle(&mut harness);
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the words", |h| typed(h) == "snack");
 }
 
 #[test]
@@ -295,17 +340,16 @@ fn a_day_is_picked_in_the_calendar() {
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     search(&mut harness, None);
     wait_for_label(&mut harness, "2 Treffer");
-    click(&mut harness, "Datum");
-    wait_for_label(&mut harness, "Übernehmen");
+    filter(&mut harness, "Datum");
+    wait_for_label(&mut harness, "Gestern");
+    wait_until_idle(&mut harness);
     click_role(&mut harness, Role::RadioButton, "Nach");
-    wait_for(&mut harness, "the other filter", |h| {
-        typed(h) == "Snacks after:"
-    });
-    let yesterday = chrono::Local::now().date_naive() - chrono::Days::new(1);
+    wait_until_idle(&mut harness);
     click(&mut harness, "Gestern");
-    wait_for(&mut harness, "the day", |h| {
-        typed(h) == format!("Snacks after:{yesterday} ")
-    });
+    let yesterday = chrono::Local::now().date_naive() - chrono::Days::new(1);
+    let mark = format!("Filter „Nach {}“ entfernen", yesterday.format("%d.%m.%Y"));
+    wait_for_label(&mut harness, &mark);
+    assert_eq!(typed(&harness), "Snacks");
     let today = super::calendar::instant(yesterday + chrono::Days::new(1), "00:00").unwrap();
     let since = today
         .with_timezone(&chrono::Utc)
@@ -314,18 +358,13 @@ fn a_day_is_picked_in_the_calendar() {
         "GET /api/servers/{HOME}/messages/search?q=Snacks&since={since}&sort=newest&limit=25"
     );
     wait_for(&mut harness, "the search", |_| api.asked(&request));
-    // Esc closes the calendar for the range's other end and keeps the text.
-    click_role(
-        &mut harness,
-        Role::Button,
-        &format!("Datum: Nach {}", yesterday.format("%d.%m.%Y")),
-    );
-    wait_for_label(&mut harness, "Übernehmen");
-    harness.key_press(Key::Escape);
-    wait_for(&mut harness, "no calendar", |h| {
-        h.query_by_label("Übernehmen").is_none()
+    // The next day asked for is the range's other end.
+    filter(&mut harness, "Datum");
+    wait_for(&mut harness, "the other end", |h| {
+        h.query_by_role_and_label(Role::RadioButton, "Vor")
+            .is_some_and(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
     });
-    assert_eq!(typed(&harness), format!("Snacks after:{yesterday} before:"));
+    assert!(has(&harness, &mark));
 }
 
 #[test]
@@ -335,7 +374,7 @@ fn the_oldest_hits_come_first_when_asked_for() {
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     search(&mut harness, None);
     wait_for_label(&mut harness, "2 Treffer");
-    click_role(&mut harness, Role::RadioButton, "Älteste");
+    choose(&mut harness, "Reihenfolge", "Neueste", "Älteste");
     wait_for_label(&mut harness, "1000+ Treffer");
     click(&mut harness, "Neuere Treffer");
     let late = "Zur Nachricht von Jonas in #allgemein: Snacks danach";
@@ -363,7 +402,7 @@ fn a_hits_spoilers_stay_covered() {
         page(&[files], false)
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    search_for(&mut harness, None, "has:image");
+    search_for(&mut harness, None, "has:image ");
     wait_for_label(&mut harness, "Zur Nachricht von Jonas in #spiele: Spoiler");
     let covers = |h: &Harness<'_, Launcher>| h.query_all_by_label("Spoiler anzeigen").count();
     assert_eq!(covers(&harness), 2);

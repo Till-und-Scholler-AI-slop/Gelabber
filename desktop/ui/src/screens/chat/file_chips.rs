@@ -1,8 +1,7 @@
-//! The files of a message as chips (components/FileSummary.tsx): in the pin
-//! list (GEL-116), and under the field of a message being edited
-//! (MessageRow.tsx `EditAttachments`, GEL-108). There one taken off stays,
-//! struck through, until the edit is saved, and can be put back; the others
-//! can become a spoiler or stop being one (GEL-112).
+//! The files of a message being edited as chips under its field
+//! (MessageRow.tsx `EditAttachments`, GEL-108). One taken off stays, struck
+//! through, until the edit is saved, and can be put back; the others can
+//! become a spoiler or stop being one (GEL-112).
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{Attachment, FileEdit};
@@ -28,8 +27,6 @@ const WIDTH_MAX: f32 = 260.0;
 const BUTTON: f32 = 4.0 + 26.0 + 12.0;
 const PICTURE: f32 = HEIGHT - 2.0 * PAD;
 const NAME: TextStyle = crate::text::UI;
-/// Stands alone in a covered spoiler's chip.
-const COVERED: TextStyle = crate::text::TIME.weight(600.0);
 const NOTE: TextStyle = crate::text::TIME;
 const MARK_LABEL: TextStyle = crate::text::META;
 /// `.is-removed`'s opacity.
@@ -37,14 +34,13 @@ const REMOVED: f32 = 0.55;
 
 struct Chip {
     id: Uuid,
-    /// What it is called; "Spoiler" for a covered one.
     filename: String,
     /// What a picture's preview loads.
     picture: Option<String>,
     removed: bool,
     name: Block,
-    /// Its size; `None` for a covered spoiler.
-    note: Option<Block>,
+    /// Its size, or that it goes.
+    note: Block,
     /// The checkbox's label and whether the file is a spoiler once saved.
     mark: Option<(Block, bool)>,
     /// Whether the sent file is one.
@@ -62,17 +58,6 @@ impl Chip {
 
 pub struct FileChips {
     chips: Vec<Chip>,
-    /// What each chip keeps free at its end.
-    end: f32,
-}
-
-/// What the chips are for.
-#[derive(Clone, Copy)]
-pub enum Purpose<'a> {
-    /// The editor: each has a button and the spoiler checkbox.
-    Edit(&'a FileEdit),
-    /// Only shown; a spoiler says no more than that, unless `spoilers_shown`.
-    Show { spoilers_shown: bool },
 }
 
 impl FileChips {
@@ -80,43 +65,31 @@ impl FileChips {
     pub fn layout<'a>(
         ui: &Ui,
         files: impl IntoIterator<Item = &'a Attachment>,
-        purpose: Purpose,
+        edit: &FileEdit,
         width: f32,
     ) -> Self {
         let c = Theme::of(ui.ctx()).c;
-        let (edit, hides_spoilers) = match purpose {
-            Purpose::Edit(edit) => (Some(edit), false),
-            Purpose::Show { spoilers_shown } => (None, !spoilers_shown),
-        };
-        let height = HEIGHT + edit.map_or(0.0, |_| MARK);
+        let height = HEIGHT + MARK;
         let mut at = pos2(0.0, 0.0);
-        let end = edit.map_or(PAD, |_| BUTTON);
         let chips = files
             .into_iter()
             .map(|file| {
-                let removed = edit.is_some_and(|edit| edit.removed.contains(&file.id));
-                let covered = file.spoiler && hides_spoilers;
-                let (filename, style, color) = if covered {
-                    (texts::attachment_spoiler(), COVERED, c.muted)
-                } else {
-                    (file.filename.as_str(), NAME, c.text)
-                };
-                let mut name = style.format(color);
+                let removed = edit.removed.contains(&file.id);
+                let mut name = NAME.format(c.text);
                 if removed {
                     name.color = c.text.gamma_multiply(REMOVED);
                     name.strikethrough = crate::widgets::line(ui.ctx(), name.color);
                 }
-                let name = egui::text::LayoutJob::single_section(filename.to_owned(), name);
-                let name = Block::new(ui, name, style);
+                let name = egui::text::LayoutJob::single_section(file.filename.clone(), name);
+                let name = Block::new(ui, name, NAME);
                 let size = format_size(file.size);
                 let note = if removed {
                     texts::row_file_removed()
                 } else {
                     &size
                 };
-                let note = (!covered).then(|| Block::single(ui, note, NOTE, c.muted));
-                let note_w = note.as_ref().map_or(0.0, Block::width);
-                let picture = (!covered && is_image(&file.content_type)).then(|| {
+                let note = Block::single(ui, note, NOTE, c.muted);
+                let picture = is_image(&file.content_type).then(|| {
                     let url = attachment_url(file.id);
                     if file.thumbnail {
                         format!("{url}?size=400")
@@ -124,7 +97,7 @@ impl FileChips {
                         url
                     }
                 });
-                let mark = edit.filter(|_| !removed).map(|edit| {
+                let mark = (!removed).then(|| {
                     let label = texts::attachment_mark_spoiler();
                     let spoiler = edit.spoilers.get(&file.id).copied();
                     (
@@ -133,9 +106,9 @@ impl FileChips {
                     )
                 });
                 let mark_w = mark.as_ref().map_or(0.0, |(l, _)| CHECK + 6.0 + l.width());
-                let text = name.width().max(note_w).max(mark_w) + 10.0;
+                let text = name.width().max(note.width()).max(mark_w) + 10.0;
                 let before = PAD + picture.as_ref().map_or(0.0, |_| PICTURE + 10.0);
-                let w = (before + text + end).min(WIDTH_MAX).min(width);
+                let w = (before + text + BUTTON).min(WIDTH_MAX).min(width);
                 if at.x > 0.0 && at.x + w > width {
                     at = pos2(0.0, at.y + height + GAP);
                 }
@@ -143,7 +116,7 @@ impl FileChips {
                 at.x += w + GAP;
                 Chip {
                     id: file.id,
-                    filename: filename.to_owned(),
+                    filename: file.filename.clone(),
                     picture,
                     removed,
                     name,
@@ -154,7 +127,7 @@ impl FileChips {
                 }
             })
             .collect();
-        Self { chips, end }
+        Self { chips }
     }
 
     pub fn height(&self) -> f32 {
@@ -175,18 +148,13 @@ impl FileChips {
                 paint_picture(ui, images, url, at, Color32::WHITE.gamma_multiply(alpha));
             }
             let clip = ui.painter().with_clip_rect(
-                rect.with_max_x(rect.right() - self.end)
+                rect.with_max_x(rect.right() - BUTTON)
                     .intersect(ui.clip_rect()),
             );
             let x = chip.text_left(rect);
-            let top = match chip.note {
-                Some(_) => rect.top() + PAD,
-                None => rect.center().y - COVERED.line_px() / 2.0,
-            };
+            let top = rect.top() + PAD;
             chip.name.paint(&clip, pos2(x, top));
-            if let Some(note) = &chip.note {
-                note.paint(&clip, pos2(x, top + NAME.line_px()));
-            }
+            chip.note.paint(&clip, pos2(x, top + NAME.line_px()));
             let named = ui.interact(
                 rect,
                 ui.scope_id().with(("file", chip.id)),
