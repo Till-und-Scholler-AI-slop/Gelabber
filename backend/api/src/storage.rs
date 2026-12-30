@@ -356,6 +356,10 @@ impl MemoryStore {
     }
 }
 
+fn get_failed(err: reqwest::Error) -> StoreError {
+    StoreError::Other(format!("get object: {}", err.without_url()))
+}
+
 #[derive(Clone)]
 pub struct MinioStore {
     inner: Arc<MinioInner>,
@@ -663,66 +667,38 @@ impl MinioStore {
         Ok(())
     }
 
-    async fn prefix(&self, key: &str, len: usize) -> Result<Vec<u8>, StoreError> {
+    /// A signed `GET` of the object, or of `range` of it, that succeeded.
+    async fn get(&self, key: &str, range: Option<String>) -> Result<reqwest::Response, StoreError> {
         let action = self.inner.internal.get_object(Some(&self.inner.creds), key);
-        let url = action.sign(Duration::from_secs(30));
-        let response = self
-            .inner
-            .http
-            .get(url)
-            .header(
-                reqwest::header::RANGE,
-                format!("bytes=0-{}", len.max(1) - 1),
-            )
-            .send()
-            .await
-            .map_err(|err| StoreError::Other(format!("get object: {}", err.without_url())))?;
-        if response.status().as_u16() == 404 {
-            return Err(StoreError::NotFound);
+        let mut request = self.inner.http.get(action.sign(Duration::from_secs(30)));
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range);
         }
-        if !response.status().is_success() {
-            return Err(StoreError::Other(format!(
-                "get object returned {}",
-                response.status()
-            )));
+        let response = request.send().await.map_err(get_failed)?;
+        match response.status() {
+            status if status.is_success() => Ok(response),
+            status if status.as_u16() == 404 => Err(StoreError::NotFound),
+            status => Err(StoreError::Other(format!("get object returned {status}"))),
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|err| StoreError::Other(format!("get object: {}", err.without_url())))?;
+    }
+
+    async fn prefix(&self, key: &str, len: usize) -> Result<Vec<u8>, StoreError> {
+        let range = format!("bytes=0-{}", len.max(1) - 1);
+        let response = self.get(key, Some(range)).await?;
+        let bytes = response.bytes().await.map_err(get_failed)?;
         // A server that ignores Range sends everything; keep the prefix.
         Ok(bytes.into_iter().take(len).collect())
     }
 
     async fn fetch(&self, key: &str) -> Result<(String, Vec<u8>), StoreError> {
-        let action = self.inner.internal.get_object(Some(&self.inner.creds), key);
-        let url = action.sign(Duration::from_secs(30));
-        let response = self
-            .inner
-            .http
-            .get(url)
-            .send()
-            .await
-            .map_err(|err| StoreError::Other(format!("get object: {}", err.without_url())))?;
-        if response.status().as_u16() == 404 {
-            return Err(StoreError::NotFound);
-        }
-        if !response.status().is_success() {
-            return Err(StoreError::Other(format!(
-                "get object returned {}",
-                response.status()
-            )));
-        }
+        let response = self.get(key, None).await?;
         let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|err| StoreError::Other(format!("get object: {}", err.without_url())))?;
+        let bytes = response.bytes().await.map_err(get_failed)?;
         Ok((content_type, bytes.to_vec()))
     }
 

@@ -395,6 +395,19 @@ mod provider {
     }
 
     #[tokio::test]
+    async fn an_answer_over_the_limit_is_refused() {
+        let issuer = MockIssuer::start().await;
+        let oidc = issuer.oidc(PUBLIC);
+        let google = oidc.provider("google").unwrap();
+        let long = "x".repeat(300_000);
+        issuer.claim_issuer(&long);
+        assert_unavailable(oidc.discovery(google).await, "too large");
+        issuer.claim_issuer(issuer.issuer());
+        let user = MockUser::verified("sub-lena", "lena@example.test", &long);
+        assert_unavailable(exchange(&issuer, &oidc, user).await, "too large");
+    }
+
+    #[tokio::test]
     async fn an_unreachable_issuer_is_unavailable() {
         let issuer = MockIssuer::start().await;
         let mut config = issuer.config(PUBLIC);

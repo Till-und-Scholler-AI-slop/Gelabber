@@ -48,6 +48,7 @@ pub mod telemetry;
 pub mod themes;
 pub mod token;
 pub mod typing_style;
+mod upstream;
 pub mod webhooks;
 
 use axum::Router;

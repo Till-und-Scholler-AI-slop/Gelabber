@@ -25,9 +25,9 @@ use std::time::SystemTime;
 
 use axum::Router;
 use axum::extract::FromRequestParts;
-use axum::http::header::{CACHE_CONTROL, CONTENT_RANGE, RANGE, VARY};
+use axum::http::header::{CACHE_CONTROL, RANGE, VARY};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -448,11 +448,7 @@ pub(crate) async fn serve_image(
         }
         Err(StoreError::NotFound) => Err(ApiError::NotFound),
         Err(StoreError::RangeNotSatisfiable) => {
-            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-            if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
-                response.headers_mut().insert(CONTENT_RANGE, value);
-            }
-            Ok(response)
+            Ok(crate::attachments::range_not_satisfiable(Some(size.into())))
         }
         Err(err) => Err(ApiError::Internal(format!("feedback image: {err}"))),
     }

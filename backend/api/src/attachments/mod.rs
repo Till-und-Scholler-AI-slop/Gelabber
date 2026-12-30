@@ -473,17 +473,23 @@ async fn download(
         }
         Err(StoreError::NotFound) => Err(ApiError::NotFound),
         Err(StoreError::RangeNotSatisfiable) => {
-            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
             // The original's length; a thumbnail's is not in the row.
-            if !thumbnail
-                && let Ok(value) = HeaderValue::from_str(&format!("bytes */{}", row.size_bytes))
-            {
-                response.headers_mut().insert(CONTENT_RANGE, value);
-            }
-            Ok(response)
+            let size = (!thumbnail).then_some(row.size_bytes);
+            Ok(range_not_satisfiable(size))
         }
         Err(err) => Err(store_internal(err)),
     }
+}
+
+/// `416` for a range outside the object, with its `size` when known.
+pub(crate) fn range_not_satisfiable(size: Option<i64>) -> Response {
+    let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    if let Some(size) = size
+        && let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}"))
+    {
+        response.headers_mut().insert(CONTENT_RANGE, value);
+    }
+    response
 }
 
 /// The bytes through the API (proxy delivery, memory store), with the
