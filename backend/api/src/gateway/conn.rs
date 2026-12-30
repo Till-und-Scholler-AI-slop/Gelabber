@@ -2017,6 +2017,37 @@ mod tests {
         assert_eq!(runs, expected);
     }
 
+    /// After a `resync` the socket reads again whom it is blocked by: a block
+    /// whose notice was lost must count for every frame queued behind it.
+    #[test]
+    fn frames_behind_a_resync_pass_the_blockers_read_after_it() {
+        let (server, blocker, user) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let shown = || ServerFrame::presence(server, blocker, PresenceStatus::Online);
+        let (tx, mut rx) = mpsc::channel(8);
+        for frame in [ServerFrame::Resync, shown()] {
+            tx.try_send(frame).unwrap();
+        }
+        let mut blockers = HashSet::new();
+        let mut resync = false;
+        let take = |first, rx: &mut _, blockers: &mut _, resync: &mut _| {
+            let batch = take_batch(first, rx, user, blockers, resync).unwrap();
+            batch.into_iter().map(|(_, json)| json).collect::<Vec<_>>()
+        };
+        let online = to_json(&shown()).unwrap();
+        let hidden = ServerFrame::presence(server, blocker, PresenceStatus::Offline);
+
+        let before = take(shown(), &mut rx, &mut blockers, &mut resync);
+        assert_eq!(before, [online]);
+        assert!(resync, "it is left to the caller");
+        resync = false;
+        let alone = take(ServerFrame::Resync, &mut rx, &mut blockers, &mut resync);
+        assert_eq!(alone, [to_json(&ServerFrame::Resync).unwrap()]);
+        blockers.insert(blocker);
+        let behind = rx.try_recv().unwrap();
+        let behind = take(behind, &mut rx, &mut blockers, &mut resync);
+        assert_eq!(behind, [to_json(&hidden).unwrap()]);
+    }
+
     /// The server's own idle timer leaves a socket in a call alone and
     /// starts counting when the call ends (#566).
     #[test]
