@@ -2664,6 +2664,33 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
     ]);
   });
 
+  // More cameras than the client has requests open at once, so that some of
+  // the pauses have not even left when the page is back.
+  it("asks for every camera after its pause when it is back as the pause goes out", async () => {
+    const cameras = 40;
+    const f = await call(true);
+    for (let n = 3; n <= cameras; n += 1) await f.announce(camera(n));
+    f.requests.length = 0;
+    const answers: (() => void)[] = [];
+    f.intercept((method) =>
+      method === "pauseConsumer"
+        ? new Promise((resolve) => answers.push(() => resolve({})))
+        : undefined,
+    );
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(answers.length).toBeLessThan(cameras);
+    f.page.hide(false);
+    while (answers.length > 0) {
+      answers.splice(0).forEach((answer) => answer());
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    for (let n = 1; n <= cameras; n += 1)
+      expect(f.asked().filter((line) => line.endsWith(` camera-${n}`))).toEqual(
+        [`pauseConsumer camera-${n}`, `consumerReady camera-${n}`],
+      );
+  });
+
   it("changes nothing for a short look at another tab", async () => {
     const f = await call(true);
     for (let look = 0; look < 5; look += 1) {
