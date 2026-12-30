@@ -7,6 +7,7 @@ export const emoji = defineCatalog(
   "emoji",
   {
     "picker.search": "Emoji suchen",
+    "picker.searchShort": "Suchen",
     "picker.groups": "Kategorien",
     "picker.tone": "Hautfarbe",
     "tone.default": "Standard",
@@ -27,6 +28,7 @@ export const emoji = defineCatalog(
   },
   {
     "picker.search": "Search emoji",
+    "picker.searchShort": "Search",
     "picker.groups": "Categories",
     "picker.tone": "Skin tone",
     "tone.default": "Default",

@@ -85,7 +85,7 @@
   font-weight: 600;
 }
 .lr-details-tab:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: -2px;
   border-radius: var(--lr-radius-sm);
 }
@@ -221,7 +221,7 @@
   font-size: 12px;
 }
 .lr-shared-link > :first-child {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 .lr-shared-link:hover > :first-child {
   text-decoration: underline;

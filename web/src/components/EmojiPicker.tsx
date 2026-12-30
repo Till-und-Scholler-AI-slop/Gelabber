@@ -363,7 +363,7 @@ export default function EmojiPicker({
             bare
             type="search"
             aria-label={t("picker.search")}
-            placeholder={t("picker.search")}
+            placeholder={t("picker.searchShort")}
             value={query}
             ref={searchRef}
             onChange={(event) => {

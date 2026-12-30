@@ -88,7 +88,7 @@
   background: var(--lr-hover);
 }
 .forum-card:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: -2px;
 }
 .forum-card__body {
@@ -170,7 +170,7 @@
   font-size: 13px;
 }
 .media-tile:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: 2px;
 }
 .media-tile__face {

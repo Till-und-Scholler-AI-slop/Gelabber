@@ -51,7 +51,7 @@
 }
 .flag-row__open {
   margin-right: auto;
-  color: var(--lr-accent);
+  color: var(--lr-text);
   text-decoration: underline;
 }
 .flag-row__gone {

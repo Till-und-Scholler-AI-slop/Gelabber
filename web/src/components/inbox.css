@@ -33,7 +33,7 @@
   font-weight: 600;
 }
 .inbox-tab:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: -2px;
   border-radius: var(--lr-radius-sm);
 }
@@ -194,7 +194,7 @@
 }
 .inbox-unread__read:hover {
   background: var(--lr-surface);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 @media (pointer: coarse) {
   .inbox-tab,

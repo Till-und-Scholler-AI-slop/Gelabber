@@ -422,7 +422,7 @@ button.dm-peer-button:hover {
   opacity: calc(var(--lr-swipe-share) * 2 - 1);
 }
 [data-swipe="armed"] > .lr-message-swipe {
-  color: var(--lr-accent);
+  color: var(--lr-text);
 }
 .lr-message-row:hover,
 .lr-message-row:focus-within {
@@ -462,7 +462,7 @@ button.dm-peer-button:hover {
   text-decoration: underline;
 }
 .lr-person:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: 1px;
   border-radius: 4px;
 }
@@ -471,7 +471,7 @@ button.dm-peer-button:hover {
   position: absolute;
   top: 9px;
   left: 5px;
-  color: var(--lr-accent);
+  color: var(--lr-muted);
 }
 .lr-message-continued > .lr-message-saved {
   top: 7px;
@@ -786,7 +786,7 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
 .lr-poll-vote > svg {
   position: relative;
   flex-shrink: 0;
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 .lr-poll-answer[data-won] > .lr-poll-vote {
   font-weight: 650;
@@ -962,9 +962,9 @@ html[data-reduced-motion="true"] .lr-message-spinner {
 /* Message markdown (messages/MessageContent.tsx). Code blocks scroll on their
    own so a long line never widens the pane. */
 .lr-md-link {
-  color: var(--lr-accent-text);
+  color: inherit;
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--lr-accent) 45%, transparent);
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
   text-underline-offset: 2px;
 }
 .lr-md-link:hover {
@@ -1230,8 +1230,7 @@ span.lr-md-codeblock {
   max-width: 432px;
   padding: 10px 12px;
   border: 1px solid var(--lr-border);
-  border-left: 3px solid
-    color-mix(in srgb, var(--lr-accent) 70%, var(--lr-border));
+  border-left: 3px solid var(--lr-border-strong);
   border-radius: var(--lr-radius-small);
   background: var(--lr-panel);
 }
@@ -1260,7 +1259,7 @@ span.lr-md-codeblock {
 .lr-preview-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
   overflow-wrap: anywhere;
 }
 .lr-preview-title:hover {
@@ -1510,7 +1509,8 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   overflow-wrap: anywhere;
 }
 .lr-preview-fallback {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
+  text-decoration: underline;
 }
 .lr-preview-fallback:hover {
   text-decoration: underline;
@@ -2305,7 +2305,7 @@ video.lr-preview-media {
 }
 .lr-attachment-file > svg {
   flex-shrink: 0;
-  color: var(--lr-accent-text);
+  color: var(--lr-muted);
 }
 /* The whole name, its extension too: a file can be a program (GEL-305). */
 .lr-attachment-file > span:first-of-type {
@@ -2406,7 +2406,7 @@ video.lr-preview-media {
   color: var(--lr-muted);
 }
 .lr-attachment-image-error > svg {
-  color: var(--lr-accent-text);
+  color: var(--lr-muted);
 }
 .lr-attachment-image-name {
   max-width: 100%;
@@ -2427,7 +2427,7 @@ video.lr-preview-media {
   border: 0;
   background: none;
   font: inherit;
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
   cursor: pointer;
   text-decoration: underline;
 }
@@ -2518,7 +2518,7 @@ video.lr-preview-media {
 }
 .lr-attachment-text-head > svg {
   flex-shrink: 0;
-  color: var(--lr-accent-text);
+  color: var(--lr-muted);
 }
 .lr-attachment-text-head > span:first-of-type {
   min-width: 0;
@@ -2961,8 +2961,8 @@ video.lr-preview-media {
   color: var(--lr-text);
 }
 .lr-format-buttons button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--lr-accent) 18%, transparent);
-  color: var(--lr-accent-text);
+  background: var(--lr-selected);
+  color: var(--lr-text);
 }
 @media (pointer: coarse) {
   .lr-format-buttons button {
@@ -3155,7 +3155,7 @@ video.lr-preview-media {
   padding: 6px 6px 6px 10px;
   border-radius: var(--lr-radius);
   background: var(--lr-panel);
-  box-shadow: inset 3px 0 0 var(--lr-accent);
+  box-shadow: inset 3px 0 0 var(--lr-border-strong);
   color: var(--lr-text);
   font: var(--lr-type-ui);
 }
@@ -3469,7 +3469,8 @@ span.lr-reactors-person {
   color: var(--lr-muted);
 }
 .lr-blocked-fold__show {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
+  text-decoration: underline;
   background: none;
   border: 0;
   padding: 0;
@@ -3628,7 +3629,7 @@ button.lr-mention--role {
   cursor: pointer;
 }
 button.lr-mention--role:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: 1px;
 }
 .lr-mention--role.is-me .styled-name__text {
@@ -3652,7 +3653,7 @@ a.lr-mention--channel:hover {
 }
 a.lr-mention--channel:focus-visible,
 button.lr-md-time:focus-visible {
-  outline: 2px solid var(--lr-accent);
+  outline: 2px solid var(--lr-focus);
   outline-offset: 1px;
 }
 .lr-mention--channel.is-unknown {

@@ -289,7 +289,7 @@ a.voice-session-link:hover > span {
 .voice-session-dock .voice-control-compact.is-on,
 .voice-session-dock .voice-control-compact.is-on:hover {
   background: var(--lr-selected);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 .voice-session-dock .voice-control-board.is-on,
 .voice-session-dock .voice-control-board.is-on:hover {
@@ -881,12 +881,12 @@ a.voice-session-link:hover > span {
   transition: translate var(--lr-dur-fast) var(--lr-ease);
 }
 [aria-checked="true"] > .voice-menu-switch-track {
-  border-color: var(--lr-accent);
-  background: var(--lr-accent);
+  border-color: var(--lr-text);
+  background: var(--lr-text);
 }
 [aria-checked="true"] > .voice-menu-switch-track::before {
   translate: 14px 0;
-  background: var(--lr-accent-ink);
+  background: var(--lr-bg);
 }
 .voice-mic-problem,
 .ui-popover.voice-live-computer {
