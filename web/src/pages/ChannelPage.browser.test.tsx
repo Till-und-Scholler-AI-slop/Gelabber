@@ -20,6 +20,8 @@ const wire = vi.hoisted(() => ({
   socket: null as unknown,
   /** Whether the pane's channel has no messages, for its start. */
   empty: false,
+  /** Whether the pane reads its messages and says how that went. */
+  reads: false,
 }));
 vi.mock("../ws/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ws/client.ts")>()),
@@ -32,8 +34,14 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
 vi.mock("../components/MessagePane.tsx", async () => {
   const { useContext } = await import("react");
   const { BanAuthor } = await import("../components/messagePaneContext.ts");
+  const { useMessages } = await import("../messages/queries.ts");
+  function Reads({ channelId }: { channelId: string }) {
+    const { status } = useMessages(channelId, true);
+    return <p>Verlauf {status}</p>;
+  }
   return {
     MessagePane: (props: {
+      channelId: string;
       title: ReactNode;
       about?: ReactNode;
       channelName: string;
@@ -57,6 +65,7 @@ vi.mock("../components/MessagePane.tsx", async () => {
           )}
           {props.about}
           <p>Kanal {props.channelName}</p>
+          {wire.reads ? <Reads channelId={props.channelId} /> : null}
           <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
           {props.canSend ? (
             <textarea aria-label="Nachricht" />
@@ -152,6 +161,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wire.empty = false;
+  wire.reads = false;
   dismissInvitePrompt();
   (wire.gateway as Gateway).stop();
   useToasts.setState({ toasts: [] });
@@ -262,6 +272,56 @@ describe("a start at a channel, on a slow network", () => {
     sendServer();
     await expect.element(page.getByText(`Kanal ${CHANNEL}`)).toBeVisible();
     expect(asked().filter((path) => path === messages)).toHaveLength(1);
+  });
+
+  describe("whose messages cannot be read (GEL-1015)", () => {
+    const reads = () => asked().filter((path) => path === messages).length;
+    const outage = () => refused("unavailable", 503);
+    /** The page's first connection, whose round reads at once. */
+    function connect() {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      socket.emit("open");
+      socket.frame({ op: "ok", s: "s1", c: CHANNEL, n: 2 });
+    }
+    beforeEach(() => {
+      (wire.gateway as Gateway).stop();
+      socket = new TestSocket();
+      const gateway = new Gateway({ open: () => socket });
+      gateway.start();
+      wire.gateway = gateway;
+      wire.reads = true;
+      served = server([CHANNEL]);
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    it("leaves a failed read to the pane when it connects before it", async () => {
+      const sendServer = holdServer(outage);
+      const { client } = await open(CHANNEL);
+      const history = () =>
+        client.getQueryCache().findAll({
+          predicate: ({ queryKey }) => queryKey[3] === "messages",
+        })[0]?.state;
+      await expect.poll(() => history()?.status).toBe("error");
+      connect();
+      // The round has been there once it marked the history.
+      await expect.poll(() => history()?.isInvalidated).toBe(true);
+      expect(reads()).toBe(1);
+      sendServer();
+      await expect.element(page.getByText("Verlauf error")).toBeVisible();
+      expect(reads()).toBe(2);
+    });
+
+    it("recovers by itself when it connects after the pane's read failed", async () => {
+      let answer = outage;
+      const sendServer = holdServer(() => answer());
+      await open(CHANNEL);
+      await expect.poll(reads).toBe(1);
+      sendServer();
+      await expect.element(page.getByText("Verlauf error")).toBeVisible();
+      answer = () => Response.json({ messages: [], has_more: false });
+      connect();
+      await expect.element(page.getByText("Verlauf success")).toBeVisible();
+    });
   });
 
   it("opens the first channel when the messages are refused and the server lacks the channel", async () => {
