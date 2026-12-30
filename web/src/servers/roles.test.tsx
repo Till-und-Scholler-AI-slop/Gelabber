@@ -4,6 +4,7 @@ import { setLocale } from "../i18n/locale.ts";
 import { translateIn } from "../i18n/catalog.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { ALL_PERMISSIONS, PERMISSIONS } from "./permissions.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import {
   BASE_ROLE,
   PALETTE_COLORS,
@@ -31,7 +32,6 @@ import {
   removeLock,
   roleHolders,
   roleCandidates,
-  matchesQuery,
   rankOf,
   selfAssignableRoles,
   switchLock,
