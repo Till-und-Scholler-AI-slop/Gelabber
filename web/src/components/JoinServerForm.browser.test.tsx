@@ -141,6 +141,38 @@ describe("an invite", () => {
     opened();
   });
 
+  it("joins once the server is known when submitted before", async () => {
+    let answer: (found: InvitePreview) => void = () => {};
+    fixture.previewInvite.mockReturnValue(
+      new Promise<InvitePreview>((resolve) => (answer = resolve)),
+    );
+    await show({ code: CODE });
+    await submit.click();
+    await expect
+      .element(page.getByRole("button", { name: "Beitreten …" }))
+      .toBeVisible();
+    expect(fixture.joinInvite).not.toHaveBeenCalled();
+    answer(invite());
+    await expect.poll(() => onLeave).toHaveBeenCalledOnce();
+    expect(fixture.previewInvite).toHaveBeenCalledOnce();
+    expect(fixture.joinInvite).toHaveBeenCalledOnce();
+    opened();
+  });
+
+  it("joins nothing when the code changed after the submit", async () => {
+    let answer: (found: InvitePreview) => void = () => {};
+    fixture.previewInvite.mockReturnValueOnce(
+      new Promise<InvitePreview>((resolve) => (answer = resolve)),
+    );
+    await show({ code: CODE });
+    await submit.click();
+    await field.fill("abcd2345efgh");
+    await expect.element(page.getByText("Spieleabend")).toBeVisible();
+    answer(invite());
+    await expect.element(submit).toBeEnabled();
+    expect(fixture.joinInvite).not.toHaveBeenCalled();
+  });
+
   it("only opens a server one is in", async () => {
     fixture.previewInvite.mockResolvedValue(invite({ member: true }));
     await show({ code: CODE });

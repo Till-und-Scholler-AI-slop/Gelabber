@@ -3,7 +3,13 @@
 // stays in the field, with the reason under it.
 
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type CSSProperties, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 
 import { ApiError } from "../api/client.ts";
 import { errorText } from "../auth/errorText.ts";
@@ -79,6 +85,15 @@ export function JoinServerForm({
   const invite = "code" in parsed ? parsed.code : null;
   const preview = useInvitePreview(invite ?? "", invite !== null);
   const join = useJoinInvite();
+  // The code that was submitted before it was known what it leads to.
+  const early = useRef<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  useEffect(
+    () => () => {
+      early.current = null;
+    },
+    [],
+  );
   // An answer belongs to the code it was given for.
   const refusal =
     (join.variables === invite ? join.error : null) ??
@@ -96,6 +111,10 @@ export function JoinServerForm({
     onLeave();
     void navigate({ to: "/s/$serverId", params: { serverId } });
   };
+  const enter = (found: InvitePreview, by: string) => {
+    if (found.member) return open(found.server.id);
+    join.mutate(by, { onSuccess: (server) => open(server.id) });
+  };
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if ("error" in parsed) {
@@ -112,11 +131,19 @@ export function JoinServerForm({
       return;
     }
     if (!preview.data) {
-      if (!preview.isFetching) void preview.refetch();
+      const by = parsed.code;
+      early.current = by;
+      setWaiting(true);
+      void preview.refetch().then(({ data }) => {
+        if (early.current !== by) return;
+        early.current = null;
+        setWaiting(false);
+        // One that asks first shows its form instead.
+        if (data && (data.member || !data.approval)) enter(data, by);
+      });
       return;
     }
-    if (preview.data.member) return open(preview.data.server.id);
-    join.mutate(parsed.code, { onSuccess: (server) => open(server.id) });
+    enter(preview.data, parsed.code);
   };
   // Its own form asks to join, under this one.
   const approval =
@@ -137,6 +164,8 @@ export function JoinServerForm({
           onChange={(event) => {
             setValue(event.target.value);
             setProblem(null);
+            early.current = null;
+            setWaiting(false);
             join.reset();
           }}
           error={error}
@@ -186,7 +215,7 @@ export function JoinServerForm({
           ) : null}
           <SubmitButton
             form="join-server"
-            pending={join.isPending}
+            pending={waiting || join.isPending}
             pendingLabel={ta("invite.joining")}
             aria-disabled={!value.trim() || undefined}
           >
