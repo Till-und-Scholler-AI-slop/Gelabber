@@ -145,9 +145,48 @@ async fn a_voice_channel_opened_to_a_member_comes_with_its_people(pool: PgPool) 
     let both = json!([cara.user_id(), bob.user_id()]);
     let opened = json!({ "limited": true, "role_ids": [], "member_ids": both });
     ok(&mut ada, Method::PATCH, &path, Some(opened)).await;
-    subscribe(&mut ws, id(&server), id(&room)).await;
+    // The roster pass of every second may tell it before the `ok`.
+    send(&mut ws, json!({ "op": "s", "s": server, "c": room })).await;
     until(&mut ws, |f| {
         f["op"] == "sig" && f["t"] == "r" && lists(f, cara.user_id())
     })
     .await;
+}
+
+/// A presence list that could not be read comes with the next subscribe of
+/// the server, not only after a new connection.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_presence_list_that_failed_comes_with_the_next_subscribe(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let World {
+        ada,
+        bob,
+        server,
+        channel,
+    } = world(&state).await;
+    let key = format!("gb:p:s:{server}");
+    let mut redis = common::redis().await;
+    redis::cmd("SET")
+        .arg(&key)
+        .arg("not a set")
+        .query_async::<()>(&mut redis)
+        .await
+        .unwrap();
+
+    let mut ws = connect(addr, &bob).await;
+    send(&mut ws, json!({ "op": "s", "s": server })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    let frames = ws::before_marker(&state, &mut ws, id(&server)).await;
+    assert!(presence_lists(&frames, &server).is_empty(), "{frames:?}");
+
+    redis::cmd("DEL")
+        .arg(&key)
+        .query_async::<()>(&mut redis)
+        .await
+        .unwrap();
+    let mut online = connect(addr, &ada).await;
+    presence_of(&mut online, &server).await;
+    send(&mut ws, json!({ "op": "s", "s": server, "c": channel })).await;
+    let list = until(&mut ws, |f| f["op"] == "p" && f.get("snap").is_some()).await;
+    assert!(lists(&list, ada.user_id()), "{list}");
 }
