@@ -399,7 +399,8 @@ async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
         ..
     } = setup(pool.clone()).await;
     let bob = member.user_id().to_owned();
-    let addr = serve(pool).await;
+    let state = ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
     let mut bob_ws = connect(addr, &member).await;
     watch(&mut bob_ws, server).await;
     set_mode(&mut member, json!({ "mode": "dnd" })).await;
@@ -410,6 +411,8 @@ async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
         format!("{REDIS_PREFIX}p:mc:{bob}"),
     ])
     .await;
+    state.gateway.resync().await;
+    until_skipping(&mut bob_ws, |f| f["op"] == "resync").await;
 
     watch(&mut bob_ws, server).await;
     let mut ada_ws = connect(addr, &owner).await;

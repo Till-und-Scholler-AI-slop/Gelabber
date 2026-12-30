@@ -14,8 +14,8 @@ use super::budget::{Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
-    CallEntry, CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame,
-    SigKind, Topic, VoiceEntry,
+    CallEntry, CatchUp, ClientFrame, HistoryCut, PresenceEntry, PresenceMode, PresenceStatus,
+    Roster, ServerFrame, SigKind, Topic, VoiceEntry,
 };
 use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
@@ -88,6 +88,9 @@ struct Subscribed {
     texts: Vec<String>,
     presence: Option<ServerFrame>,
     roster: Option<Roster>,
+    /// The socket's first topic of that server, or the first since a
+    /// `resync`: the client knows no roster yet, whatever [`Rosters`] says.
+    first: bool,
 }
 
 /// A message read off the socket. Text is parsed as it is read, so the
@@ -496,6 +499,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 // `resync`. Without the blockers the socket ends, as at
                 // connect.
                 if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
+                    state.gateway.connections.release_all_presence(conn).await;
                     blockers = match crate::blocks::blockers_of(&state.gateway_db, user.id).await {
                         Ok(blockers) => blockers,
                         Err(err) => {
@@ -1060,30 +1064,14 @@ async fn subscribe(
             texts,
             presence: None,
             roster: None,
+            first: false,
         });
         return Ok(());
     }
 
-    // Presence is ephemeral: its snapshot goes out after the sequenced `ok`
-    // so it never looks like catch-up and never bumps `n`. A failure here
-    // leaves the chat subscription standing; the roster pass and later
-    // presence frames fill in. The announce stays under the server row lock:
-    // once a kick has cleared this user's presence on the server, it must not
-    // put it back.
-    // After a Redis restart the sockets only subscribe again (`resync`):
-    // the manual mode has to be back before this one announces (#590).
-    crate::presence::restore(state, Some(&mut *db), user.id).await;
-    // A DM's presence set is keyed by the DM and only filled here.
-    if let Err(err) = state.gateway.announce_servers(conn, &[server_id]).await {
-        warn!(error = err.code(), "presence announce on subscribe failed");
-    }
-    let presence = match state.gateway.presence_snapshot(server_id).await {
-        Ok(snap) => ServerFrame::presence_snap(server_id, snap).for_user(user.id, blockers),
-        Err(err) => {
-            warn!(error = err.code(), "presence snapshot on subscribe failed");
-            None
-        }
-    };
+    // Read for every subscribe: the topic may be a channel the user sees only
+    // now, whose seats the last roster left out. [`write_reply`] drops it
+    // when the socket already has that list.
     let roster = match state.gateway.voice_roster(server_id).await {
         Ok(roster) => Some(if in_server {
             let rooms = rooms_of(&roster.seats, &roster.calls).collect();
@@ -1097,6 +1085,21 @@ async fn subscribe(
             None
         }
     };
+    // The announce and the snapshot come once per server and socket: the
+    // presence frames since keep both current.
+    let connections = &state.gateway.connections;
+    let first = connections.claim_presence(conn, server_id).await;
+    let presence = if first {
+        let (announced, snap) = first_presence(state, db, user.id, conn, server_id).await;
+        if !announced || snap.is_none() {
+            connections.release_presence(conn, server_id).await;
+        }
+        snap.and_then(|snap| {
+            ServerFrame::presence_snap(server_id, snap).for_user(user.id, blockers)
+        })
+    } else {
+        None
+    };
     reply.subscribed = Some(Subscribed {
         server_id,
         topic,
@@ -1105,8 +1108,40 @@ async fn subscribe(
         texts,
         presence,
         roster,
+        first,
     });
     Ok(())
+}
+
+/// Announce the socket on `server_id` and read who is there: whether the
+/// announce worked, and the snapshot unless it failed. After a failure the
+/// chat subscription stands all the same, and the next subscribe of that
+/// server tries again.
+///
+/// Presence is ephemeral: its snapshot goes out after the sequenced `ok`, so
+/// it never looks like catch-up and never bumps `n`. The announce stays under
+/// the server row lock: once a kick has cleared this user's presence on the
+/// server, it must not put it back.
+async fn first_presence(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    conn: ConnId,
+    server_id: Uuid,
+) -> (bool, Option<Vec<PresenceEntry>>) {
+    // After a Redis restart the sockets only subscribe again (`resync`):
+    // the manual mode has to be back before this one announces (#590).
+    crate::presence::restore(state, Some(db), user_id).await;
+    // A DM's presence set is keyed by the DM and only filled here.
+    let announced = state.gateway.announce_servers(conn, &[server_id]).await;
+    if let Err(err) = &announced {
+        warn!(error = err.code(), "presence announce on subscribe failed");
+    }
+    let snap = state.gateway.presence_snapshot(server_id).await;
+    if let Err(err) = &snap {
+        warn!(error = err.code(), "presence snapshot on subscribe failed");
+    }
+    (announced.is_ok(), snap.ok())
 }
 
 /// Write a client frame's [`Reply`] once its transaction has ended. `Err`
@@ -1138,7 +1173,9 @@ async fn write_reply(
         if let Some(frame) = sub.presence {
             send(sink, frame).await?;
         }
-        if let Some(roster) = sub.roster {
+        if let Some(roster) = sub.roster
+            && (sub.first || rosters.get(&sub.server_id) != Some(&roster))
+        {
             send(sink, ServerFrame::voice_snap(sub.server_id, roster.clone())).await?;
             rosters.insert(sub.server_id, roster);
         }

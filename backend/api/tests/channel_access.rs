@@ -2765,10 +2765,10 @@ async fn subscribes_do_not_check_each_channel_on_its_own(pool: PgPool) {
     for (n, topic) in topics.iter().enumerate() {
         send(&mut ws, topic.clone()).await;
         until(&mut ws, |f| f["op"] == "ok").await;
-        let roster = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "r").await;
-        assert!(seated(&roster, ada.user_id()), "{roster}");
-        // What connecting asks once does not count.
+        // The roster comes once, and what connecting asks once does not count.
         if n == 0 {
+            let roster = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "r").await;
+            assert!(seated(&roster, ada.user_id()), "{roster}");
             sqlx::query("DELETE FROM asked")
                 .execute(&pool)
                 .await
