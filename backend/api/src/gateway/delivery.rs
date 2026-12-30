@@ -8,6 +8,7 @@ use super::{EventDraft, EventKind, Gateway};
 use crate::{AppState, Worker, error::ApiError};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use uuid::Uuid;
@@ -16,8 +17,10 @@ use uuid::Uuid;
 /// wakes it, so this only catches a wake that was lost.
 pub(crate) const POLL: Duration = Duration::from_millis(200);
 
-/// Writers take this before modifying messages; delivery takes the same lock.
-/// IDs allocated while held therefore follow committed channel write order.
+/// Writers take this before modifying messages, and hold it until they commit.
+/// IDs allocated while held therefore follow committed channel write order, and
+/// every row delivery can see precedes the ones still being written. So
+/// delivery needs no lock against writers, only against other deliveries.
 pub async fn lock_channel(db: &mut PgConnection, channel: Uuid) -> Result<(), ApiError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 507))")
         .bind(channel.to_string())
@@ -59,6 +62,8 @@ async fn enqueue_discovery(
 }
 #[derive(FromRow)]
 struct Pending {
+    /// Place among all waiting rows of the channel, from 1.
+    place: i64,
     id: i64,
     channel_id: Uuid,
     server_id: Uuid,
@@ -68,37 +73,36 @@ struct Pending {
     delta: Option<Value>,
 }
 
-/// One finite scan pass is bounded by its captured maximum DB revision. New
-/// writes cannot extend that pass indefinitely and starve its older heads.
+/// The channels a round has yet to visit. A round visits every channel with
+/// waiting rows once, so neither a long backlog nor channels another instance
+/// is delivering keep the others waiting.
 #[derive(Default)]
 pub(super) struct ScanCursor {
-    after: i64,
-    through: i64,
-}
-#[derive(FromRow)]
-struct Candidate {
-    id: i64,
-    channel_id: Uuid,
+    waiting: VecDeque<Uuid>,
 }
 
-async fn candidates(state: &AppState, limit: usize) -> Result<Vec<Candidate>, ApiError> {
-    // Hold only the scan cursor across DB selection, never across channel locks
+/// Up to `limit` channels of the current round, or of a new one if that is
+/// over and `new_round` allows it.
+async fn next_channels(
+    state: &AppState,
+    limit: usize,
+    new_round: bool,
+) -> Result<Vec<Uuid>, ApiError> {
+    // Hold only the scan cursor across DB selection, never across row locks
     // or Redis I/O. The worker and any direct caller share the same cursor.
     let mut scan = state.connections.inner.delivery_scan.lock().await;
-    if scan.after >= scan.through {
-        scan.after = 0;
-        scan.through = sqlx::query_scalar("SELECT COALESCE(MAX(id),0) FROM gateway_outbox")
-            .fetch_one(&state.db)
-            .await?;
+    if scan.waiting.is_empty() && new_round {
+        let channels: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT o.channel_id FROM gateway_outbox o WHERE o.next_attempt<=now() AND NOT EXISTS \
+               (SELECT 1 FROM gateway_outbox earlier WHERE earlier.channel_id=o.channel_id AND earlier.id<o.id) \
+             ORDER BY o.id",
+        )
+        .fetch_all(&state.db)
+        .await?;
+        scan.waiting = channels.into();
     }
-    let rows:Vec<Candidate>=sqlx::query_as(
-        "SELECT o.id,o.channel_id FROM gateway_outbox o WHERE o.id>$1 AND o.id<=$2 \
-         AND o.next_attempt<=now() AND NOT EXISTS \
-           (SELECT 1 FROM gateway_outbox earlier WHERE earlier.channel_id=o.channel_id AND earlier.id<o.id) \
-         ORDER BY o.id LIMIT $3",
-    ).bind(scan.after).bind(scan.through).bind(limit as i64).fetch_all(&state.db).await?;
-    scan.after = rows.last().map(|r| r.id).unwrap_or(scan.through);
-    Ok(rows)
+    let count = limit.min(scan.waiting.len());
+    Ok(scan.waiting.drain(..count).collect())
 }
 
 /// Tell this instance's delivery worker that a committed write left outbox
@@ -109,83 +113,100 @@ pub fn wake(state: &AppState) {
     state.connections.inner.delivery_wake.notify_one();
 }
 
-/// At most 32 head candidates and publications per invocation. Busy heads
-/// advance the shared round-robin cursor and are revisited next finite pass.
+/// At most 32 channels and publications per invocation. The channels at hand
+/// share what is left of the limit, so a backlog drains many rows at a time
+/// when it is alone and yields when it is not.
 pub async fn deliver_pending(state: &AppState, limit: usize) -> Result<usize, ApiError> {
     let limit = limit.min(32);
-    if limit == 0 {
-        return Ok(0);
-    }
     let mut delivered = 0;
-    let mut examined = 0;
-    while examined < limit {
-        let batch = candidates(state, limit - examined).await?;
-        if batch.is_empty() {
+    let mut spent = 0;
+    let mut progress = true;
+    while spent < limit {
+        let channels = next_channels(state, limit - spent, progress).await?;
+        if channels.is_empty() {
             break;
         }
-        for candidate in batch {
-            examined += 1;
-            let channel = candidate.channel_id;
-            let mut tx = state.db.begin().await?;
-            let locked: bool =
-                sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1,507))")
-                    .bind(channel.to_string())
-                    .fetch_one(&mut *tx)
-                    .await?;
-            if !locked {
-                continue;
-            }
-            let pending:Option<Pending>=sqlx::query_as("SELECT id,channel_id,server_id,target_user,kind,entity_id,delta FROM gateway_outbox o WHERE channel_id=$1 AND next_attempt <= now() AND NOT EXISTS (SELECT 1 FROM gateway_outbox earlier WHERE earlier.channel_id=o.channel_id AND earlier.id<o.id) ORDER BY id LIMIT 1 FOR UPDATE").bind(channel).fetch_optional(&mut *tx).await?;
-            let Some(pending) = pending else {
-                tx.commit().await?;
-                continue;
-            };
-            let result = if let Some(user) = pending.target_user {
-                state
-                    .gateway
-                    .publish_discovery(user, pending.channel_id, pending.id, &pending.kind)
-                    .await
-            } else {
-                let kind = match pending.kind.as_str() {
-                    "c" => EventKind::C,
-                    "e" => EventKind::E,
-                    "d" => EventKind::D,
-                    _ => return Err(ApiError::Internal("invalid outbox kind".into())),
-                };
-                state
-                    .events
-                    .publish_revision(
-                        EventDraft {
-                            kind,
-                            server_id: pending.server_id,
-                            channel_id: Some(pending.channel_id),
-                            entity_id: pending.entity_id,
-                            delta: pending.delta,
-                        },
-                        Some(pending.id),
-                    )
-                    .await
-                    .map(|_| ())
-            };
-            if let Err(err) = result {
-                sqlx::query(
-                    "UPDATE gateway_outbox SET next_attempt=now()+interval '1 second' WHERE id=$1",
-                )
-                .bind(pending.id)
-                .execute(&mut *tx)
-                .await?;
-                tx.commit().await?;
-                return Err(err);
-            }
-            sqlx::query("DELETE FROM gateway_outbox WHERE id=$1")
-                .bind(pending.id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            delivered += 1;
+        let share = (limit - spent) / channels.len();
+        progress = false;
+        for channel in channels {
+            let sent = deliver_channel(state, channel, share).await?;
+            progress |= sent > 0;
+            delivered += sent;
+            spent += sent.max(1);
         }
     }
     Ok(delivered)
+}
+
+/// Publishes the first rows of `channel`, at most `limit`, in revision order,
+/// and deletes them in the same transaction. If that ends early, the rows stay
+/// and Redis drops the revisions it already has. Returns how many were sent.
+async fn deliver_channel(state: &AppState, channel: Uuid, limit: usize) -> Result<usize, ApiError> {
+    let mut tx = state.db.begin().await?;
+    // The row locks keep other instances out. SKIP LOCKED can leave a gap,
+    // also at the head; `place` shows it, and nothing behind it may go first.
+    let rows: Vec<Pending> = sqlx::query_as(
+        "WITH first AS MATERIALIZED (SELECT id, row_number() OVER (ORDER BY id) AS place FROM \
+           (SELECT id FROM gateway_outbox WHERE channel_id=$1 ORDER BY id LIMIT $2) ids) \
+         SELECT first.place,o.id,o.channel_id,o.server_id,o.target_user,o.kind,o.entity_id,o.delta \
+         FROM first JOIN gateway_outbox o ON o.id=first.id WHERE o.next_attempt<=now() \
+         ORDER BY first.place FOR UPDATE OF o SKIP LOCKED",
+    )
+    .bind(channel)
+    .bind(limit as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut sent = Vec::with_capacity(rows.len());
+    let mut failure = None;
+    for (place, row) in (1..).zip(rows) {
+        if row.place != place {
+            break;
+        }
+        let id = row.id;
+        if let Err(err) = publish(state, row).await {
+            sqlx::query(
+                "UPDATE gateway_outbox SET next_attempt=now()+interval '1 second' WHERE id=$1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            failure = Some(err);
+            break;
+        }
+        sent.push(id);
+    }
+    if !sent.is_empty() {
+        sqlx::query("DELETE FROM gateway_outbox WHERE id=ANY($1)")
+            .bind(&sent)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    failure.map_or(Ok(sent.len()), Err)
+}
+
+async fn publish(state: &AppState, row: Pending) -> Result<(), ApiError> {
+    if let Some(user) = row.target_user {
+        return state
+            .gateway
+            .publish_discovery(user, row.channel_id, row.id, &row.kind)
+            .await;
+    }
+    let kind = match row.kind.as_str() {
+        "c" => EventKind::C,
+        "e" => EventKind::E,
+        "d" => EventKind::D,
+        _ => return Err(ApiError::Internal("invalid outbox kind".into())),
+    };
+    let draft = EventDraft {
+        kind,
+        server_id: row.server_id,
+        channel_id: Some(row.channel_id),
+        entity_id: row.entity_id,
+        delta: row.delta,
+    };
+    state.events.publish_revision(draft, Some(row.id)).await?;
+    Ok(())
 }
 impl Gateway {
     pub fn ensure_delivery(&self, state: AppState) {
@@ -275,7 +296,12 @@ mod tests {
         }
         tx.commit().await.unwrap();
         let mut busy = pool.begin().await.unwrap();
-        lock_channel(&mut busy, hot).await.unwrap();
+        // As another instance does while it delivers the row.
+        sqlx::query("SELECT id FROM gateway_outbox WHERE channel_id=$1 FOR UPDATE")
+            .bind(hot)
+            .execute(&mut *busy)
+            .await
+            .unwrap();
         assert_eq!(deliver_pending(&state, 32).await.unwrap(), 1);
         let remaining: Vec<Uuid> = sqlx::query_scalar("SELECT channel_id FROM gateway_outbox")
             .fetch_all(&pool)
