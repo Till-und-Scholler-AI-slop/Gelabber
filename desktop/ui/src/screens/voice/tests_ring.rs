@@ -221,6 +221,40 @@ fn a_ring_shows_beside_a_dialog_and_messages_wait_for_it() {
     wait_for(&mut h, "the message", shown);
 }
 
+/// In a small window the ring lies on the dialog: a click in the dialog
+/// does not put it underneath.
+#[test]
+fn a_ring_stays_over_a_dialog_that_is_used() {
+    let _config = TempConfig::new("voice-ring-over-dialog");
+    let api = home();
+    let (mut h, _call) = start(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    h.set_size(egui::vec2(480.0, 360.0));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Slash);
+    wait_for(&mut h, "the dialog", |h| modal::any_open(&h.ctx));
+    api.gateway
+        .push(json!({"op": "rg", "s": HOME, "c": LOUNGE, "n": {
+        "id": "00000000-0000-4000-8000-0000000000e1",
+        "at": "2026-12-20T10:00:00Z",
+        "u": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+        "q": true}}));
+    wait_for_label(&mut h, NOTICE);
+    h.run_steps(20);
+    let title = h
+        .get_by_role_and_label(Role::Heading, "Tastenkürzel")
+        .rect();
+    let on_top = |h: &Harness<'_, Launcher>| {
+        let answer = h.get_by_role_and_label(Role::Button, "Nicht jetzt").rect();
+        h.ctx.layer_id_at(answer.center())
+    };
+    let ring = on_top(&h);
+    h.drag_at(title.center());
+    h.run_steps(2);
+    h.drop_at(title.center());
+    h.run_steps(4);
+    assert!(modal::any_open(&h.ctx), "the dialog stays");
+    assert_eq!(on_top(&h), ring, "the ring is still in front");
+}
+
 /// In full screen a message is a dot in the corner, with no card over the
 /// picture; back from it the card shows.
 #[test]

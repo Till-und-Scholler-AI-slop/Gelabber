@@ -270,6 +270,9 @@ pub fn beside<R>(
     });
     let screen = ctx.content_rect();
     let at = screen.left_bottom() + vec2(RIGHT, -RIGHT - taken);
+    // In a small window it lies on the dialog, which comes to the front with
+    // every click in it.
+    ctx.move_to_top(area(id, at).layer());
     stand(ctx, id, Rect::from_min_size(at, size), true, draw)
 }
 
