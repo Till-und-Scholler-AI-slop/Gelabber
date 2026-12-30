@@ -238,6 +238,15 @@ export class Gateway {
     this.gaps.delete(key);
   }
 
+  /** Whether every event of a topic from its cursor on comes here: the server
+   * confirmed it and no gap is open. */
+  follows(topic: Topic): boolean {
+    const key = topicKey(topic);
+    return (
+      this.desired.has(key) && this.cursors.has(key) && !this.gaps.has(key)
+    );
+  }
+
   /** Private discovery is verified by REST before joining the topic union. */
   addTopic(topic: Topic): void {
     this.setTopics([...this.desired.values(), topic]);
