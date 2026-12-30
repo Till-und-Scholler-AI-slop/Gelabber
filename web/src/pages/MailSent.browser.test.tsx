@@ -125,7 +125,7 @@ describe("the check-inbox card (GEL-243)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Noch nicht bestätigt. Öffne den Link aus der Mail.");
+      .toHaveTextContent("Nicht bestätigt. Öffne den Link in der E-Mail.");
     expect(loginCalls()).toEqual([
       ["/auth/login", expect.objectContaining({ body: CHECK })],
     ]);
@@ -149,7 +149,7 @@ describe("the check-inbox card (GEL-243)", () => {
 
     await confirmed().click();
     await expect
-      .element(page.getByRole("button", { name: "Anmelden…" }))
+      .element(page.getByRole("button", { name: "Anmelden …" }))
       .toBeDisabled();
     now += CONFIRMATION_CHECK_MS;
     focusWindow();
@@ -189,6 +189,6 @@ describe("the check-inbox card (GEL-243)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Not confirmed yet. Open the link in the email.");
+      .toHaveTextContent("Not confirmed. Open the link in the email.");
   });
 });

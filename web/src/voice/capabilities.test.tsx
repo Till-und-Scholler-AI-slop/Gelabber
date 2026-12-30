@@ -218,13 +218,6 @@ describe("settings form", () => {
     // Asking for names waits for the first listing.
     expect(html).not.toContain("Gerätenamen anzeigen");
     expect(html).toContain("Browserfilter");
-    expect(html).toContain("Andere Werte laufen über Web Audio.");
-    expect(html).toContain(
-      "Der Browser passt die tatsächliche Bitrate an die Verbindung an.",
-    );
-    expect(html).toContain(
-      "Nutzt deinen gewählten Lautsprecher und die Wiedergabelautstärke.",
-    );
   });
 
   it("phone browser: no speaker select where setSinkId is missing", async () => {
@@ -235,12 +228,6 @@ describe("settings form", () => {
     expect(html).toContain(
       "Dieser Browser kann den Lautsprecher nicht wählen.",
     );
-    expect(html).toContain("Nutzt die Wiedergabelautstärke.");
-    expect(html).not.toContain("gewählten Lautsprecher");
-    // Per section too: the notice belongs to the audio devices.
-    expect(
-      renderToStaticMarkup(<MediaSettingsForm section="video" />),
-    ).not.toContain("Lautsprecher nicht wählen");
   });
 });
 

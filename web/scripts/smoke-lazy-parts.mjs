@@ -189,9 +189,7 @@ try {
       .waitFor();
     console.log("PASS: settings area renders");
     await page.goto(`${ORIGIN}/s/${SERVER}/settings`);
-    await page
-      .getByRole("heading", { level: 1, name: /Servereinstellungen/ })
-      .waitFor();
+    await page.getByRole("heading", { level: 1, name: "Auftritt" }).waitFor();
     console.log("PASS: server settings render");
     await context.close();
   }
@@ -202,14 +200,12 @@ try {
       /SettingsAreaContent-/,
     );
     await page
-      .getByRole("heading", { level: 2, name: "Darstellung" })
+      .getByRole("heading", { level: 1, name: "Darstellung" })
       .waitFor();
     await page.evaluate(() => {
       window.__marker = 1;
     });
-    await page
-      .getByText("Dieser Bereich konnte nicht geladen werden.")
-      .waitFor();
+    await page.getByText("Bereich nicht geladen.").waitFor();
     await page.waitForTimeout(1500);
     assert.equal(
       await page.evaluate(() => window.__marker),

@@ -17,8 +17,8 @@ describe("a conversation's own row menu entries", () => {
   it("pins one that is not pinned, and closes it", () => {
     const actions = { pin: vi.fn(), close: vi.fn(), leave: vi.fn() };
     const entries = dmEntries({ kind: "dm" }, actions);
-    expect(labels(entries)).toEqual(["Anheften", "Unterhaltung schließen"]);
-    choose(entries, "Anheften");
+    expect(labels(entries)).toEqual(["Anpinnen", "Unterhaltung schließen"]);
+    choose(entries, "Anpinnen");
     expect(actions.pin).toHaveBeenCalledWith(true);
     choose(entries, "Unterhaltung schließen");
     expect(actions.close).toHaveBeenCalledOnce();
@@ -30,8 +30,8 @@ describe("a conversation's own row menu entries", () => {
       { kind: "dm", pinned_at: "2026-12-21T06:00:00Z" },
       actions,
     );
-    expect(labels(entries)).toEqual(["Lösen", "Unterhaltung schließen"]);
-    choose(entries, "Lösen");
+    expect(labels(entries)).toEqual(["Abpinnen", "Unterhaltung schließen"]);
+    choose(entries, "Abpinnen");
     expect(actions.pin).toHaveBeenCalledWith(false);
   });
 
@@ -40,13 +40,13 @@ describe("a conversation's own row menu entries", () => {
       { kind: "dm", request: { incoming: false, remaining: 2 } },
       { pin: vi.fn(), close: vi.fn(), leave: vi.fn() },
     );
-    expect(labels(entries)).toEqual(["Anheften"]);
+    expect(labels(entries)).toEqual(["Anpinnen"]);
   });
 
   it("leaves a group instead of closing it, after pin (GEL-311)", () => {
     const actions = { pin: vi.fn(), close: vi.fn(), leave: vi.fn() };
     const entries = dmEntries({ kind: "group" }, actions);
-    expect(labels(entries)).toEqual(["Anheften", "Gruppe verlassen"]);
+    expect(labels(entries)).toEqual(["Anpinnen", "Gruppe verlassen"]);
     choose(entries, "Gruppe verlassen");
     expect(actions.leave).toHaveBeenCalledOnce();
     expect(actions.close).not.toHaveBeenCalled();

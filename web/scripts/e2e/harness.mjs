@@ -16,6 +16,12 @@ import {
 import { instrument, sample } from "./probe.mjs";
 import { selection, wanted, requiredCase, gate } from "./selection.mjs";
 import { browserLaunchOptions, iceAdapterOptions } from "./browser-options.mjs";
+import {
+  createServer,
+  openInvite,
+  openNewChannel,
+  register,
+} from "../page-flows.mjs";
 
 export class CheckFailure extends Error {
   constructor(code, metrics = {}) {
@@ -284,7 +290,9 @@ export function chatRequests(page, now = () => Date.now()) {
 // What the owner's page shows when its invite link does not come: its path
 // (IDs masked), each dialog's name and text, and the link field's state.
 export function invitePageState() {
-  const field = document.querySelector('input[aria-label="Einladungslink"]');
+  const field = document.querySelector(
+    'dialog[open] input[aria-label="Einladungslink"]',
+  );
   return {
     path: location.pathname.replace(/[0-9a-f-]{36}/g, ":id"),
     dialogs: [
@@ -481,19 +489,15 @@ export async function startHarness() {
     actors.push(result);
     await step(`${label}-register-page`, async () => {
       await page.goto(`${base}/register`);
-      await page.getByLabel("Name", { exact: true }).fill(`E2E ${label}`);
-      await page
-        .getByLabel("Benutzername")
-        .fill(`e2e.${randomBytes(6).toString("hex")}`);
     });
-    await step(`${label}-register-submit`, async () => {
-      await page.getByLabel("E-Mail-Adresse").fill(email);
-      await page.getByLabel("Passwort", { exact: true }).fill(password);
-      await page
-        .getByRole("button", { name: "Registrieren", exact: true })
-        .click();
-      await page.waitForURL((url) => !url.pathname.includes("register"));
-    });
+    await step(`${label}-register-submit`, () =>
+      register(page, {
+        name: `E2E ${label}`,
+        username: `e2e.${randomBytes(6).toString("hex")}`,
+        email,
+        password,
+      }),
+    );
     const session = await api(result, "/auth/session");
     check(session.body?.user?.id, "registration-session-missing");
     result.id = session.body.user.id;
@@ -517,28 +521,17 @@ export async function startHarness() {
     // The owner's invite requests from here on, for a failed invite step
     // (GEL-423).
     const invites = inviteRequests(owner.page);
-    await step("server-create", async () => {
-      await owner.page
-        .getByRole("button", { name: "Server erstellen", exact: true })
-        .first()
-        .click();
-      dialog = owner.page.getByRole("dialog", { name: "Server erstellen" });
-      await dialog.getByLabel("Name", { exact: true }).fill(`E2E ${suffix}`);
-      await dialog
-        .getByRole("button", { name: "Erstellen", exact: true })
-        .click();
-      // Creating a community opens its overview with an invite link already
-      // made. Keep the link, then select the actual text channel through the
-      // UI before continuing the message scenarios.
-      await owner.page.waitForURL(/\/s\/[^/]+(?:\/c\/[^/]+)?$/);
-    });
-    const serverId = new URL(owner.page.url()).pathname.split("/")[2];
+    const serverId = await step("server-create", () =>
+      createServer(owner.page, `E2E ${suffix}`),
+    );
+    // Keep the link, then select the actual text channel through the UI
+    // before continuing the message scenarios.
     const invite = await step("invite-link", async () => {
-      dialog = owner.page.getByRole("dialog", { name: /einladen$/ });
+      dialog = await openInvite(owner.page);
       try {
         await owner.page.waitForFunction(() =>
           document
-            .querySelector('input[aria-label="Einladungslink"]')
+            .querySelector('dialog[open] input[aria-label="Einladungslink"]')
             ?.value.includes("/invite/"),
         );
       } catch (error) {
@@ -582,12 +575,8 @@ export async function startHarness() {
     // In a case, its row lists these steps.
     async function channel(name, kind = "Sprache") {
       await caseStep("channel-menu", async () => {
-        await owner.page.locator("summary.server-sidebar-menu-button").click();
-        await owner.page
-          .getByRole("button", { name: "Kanal erstellen", exact: true })
-          .click();
+        dialog = await openNewChannel(owner.page);
       });
-      dialog = owner.page.getByRole("dialog", { name: "Kanal erstellen" });
       await caseStep("channel-form", async () => {
         await dialog.getByText(kind, { exact: true }).click();
         await dialog.getByLabel("Name", { exact: true }).fill(name);
@@ -626,7 +615,18 @@ export async function startHarness() {
       await who.page
         .getByRole("button", { name: "Beitreten", exact: true })
         .click();
-      await who.page.waitForURL(/\/s\//);
+      try {
+        await who.page.waitForURL(/\/s\//);
+      } catch (error) {
+        if (error && typeof error === "object")
+          error.evidence = {
+            page: await deadlineProbe(
+              () => who.page.evaluate(invitePageState),
+              Date.now() + 2_000,
+            ).catch(() => null),
+          };
+        throw error;
+      }
       await who.page.goto(`${base}${voicePath}`);
     }
     const member = await actor("Member");

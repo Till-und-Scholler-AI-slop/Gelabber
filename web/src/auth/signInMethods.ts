@@ -11,6 +11,8 @@ import type { AuthProvider, SignInMethods } from "./types.ts";
 
 /** Where a provider flow started from Sicherheit comes back to. */
 export const SECURITY_PATH = "/settings/security";
+/** The devices, on a page of their own behind Sicherheit. */
+export const DEVICES_PATH = "/settings/devices";
 
 /** The query key of an account's sign-in methods (`GET /api/auth/methods`). */
 export function signInMethodsKey(userId: string) {
@@ -248,7 +250,7 @@ export function disconnectConfirm(providerName: string): ConfirmRequest {
  */
 export function signOutReturn(target: "others" | { id: string }): string {
   const marker = target === "others" ? "others" : target.id;
-  return `${SECURITY_PATH}?sign_out=${encodeURIComponent(marker)}`;
+  return `${DEVICES_PATH}?sign_out=${encodeURIComponent(marker)}`;
 }
 
 const DEVICE_ID =

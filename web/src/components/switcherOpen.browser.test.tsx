@@ -1,4 +1,4 @@
-// GEL-196: "Springen zu …" in the header of the channel list and of the
+// GEL-196: "Suche" in the header of the channel list and of the
 // direct messages opens the quick switcher, also from the phone's drawer.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -21,7 +21,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("../friends/queries.ts", () => ({
-  usePendingRequests: () => ({ friends: 0, messages: 0 }),
+  usePendingRequestCount: () => 0,
 }));
 vi.mock("../operatorMessages/OperatorConversation.tsx", () => ({
   OperatorConversationEntry: () => null,
@@ -29,20 +29,9 @@ vi.mock("../operatorMessages/OperatorConversation.tsx", () => ({
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
-import { ChannelSidebar } from "./ChannelSidebar.tsx";
 import { DmSidebar } from "./DmSidebar.tsx";
 import { drawerOver, openedState } from "./navigationDrawer.ts";
 import { closeSwitcher, useSwitcherOpen } from "./switcherOpen.ts";
-import { fakeServerDetail } from "../servers/fixtures.testing.ts";
-
-// May nothing: the button does not depend on a right.
-const SERVER = fakeServerDetail({
-  id: "s1",
-  name: "Wohnzimmer",
-  owner_id: "jonas",
-  role: "member",
-  permissions: [],
-});
 
 beforeEach(() => {
   useSession.setState({
@@ -78,13 +67,8 @@ async function mount(sidebar: ReactNode) {
   return history;
 }
 
-describe.each([
-  [
-    "channel list",
-    () => <ChannelSidebar server={SERVER} activeChannelId={undefined} />,
-  ],
-  ["direct messages", () => <DmSidebar dms={[]} activeChannelId={undefined} />],
-])("the header of the %s", (_, sidebar) => {
+describe("the header of the direct messages", () => {
+  const sidebar = () => <DmSidebar dms={[]} activeChannelId={undefined} />;
   it("opens the quick switcher", async () => {
     await mount(sidebar());
     await page.getByRole("button", { name: "Springen zu …" }).click();

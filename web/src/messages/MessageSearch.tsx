@@ -35,7 +35,7 @@ import { useMentions } from "../components/mentionContext.ts";
 import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { SmallAttachments } from "../components/Attachments.tsx";
 import { GifMessageButton } from "../components/GifPicker.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -205,7 +205,7 @@ export function MessageSearch({
     <section className="lr-search" aria-label={t("search.label")}>
       <div className="lr-search-summary">
         {wide ? (
-          <ChipGroup
+          <Strip
             label={t("search.scope")}
             options={[
               {
@@ -245,7 +245,7 @@ export function MessageSearch({
                 n: total > TOTAL_MAX ? `${TOTAL_MAX}+` : String(total),
               })}
         </span>
-        <ChipGroup
+        <Strip
           label={t("search.order")}
           options={[
             { value: "newest", label: t("search.newest") },

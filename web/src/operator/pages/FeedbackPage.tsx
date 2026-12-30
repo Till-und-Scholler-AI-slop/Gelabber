@@ -16,7 +16,7 @@ import { SubmitButton } from "../../components/SubmitButton.tsx";
 import { notify, notifyError } from "../../components/toasts.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { Button } from "../../components/ui/Button.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { fieldDescription } from "../../components/ui/fieldDescription.ts";
 import { FormField } from "../../components/ui/FormField.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
@@ -83,7 +83,7 @@ export function FeedbackPage({ entry }: { entry?: string }) {
         <MailEntry key={entry} id={entry} mail={mail} refresh={refresh} />
       ) : null}
       <div className="operator-toolbar operator-toolbar--feedback">
-        <ChipGroup
+        <Strip
           label={t("feedback.statusLabel")}
           options={FEEDBACK_STATUSES.map((value) => ({
             value,
@@ -92,7 +92,7 @@ export function FeedbackPage({ entry }: { entry?: string }) {
           value={status}
           onChange={setStatus}
         />
-        <ChipGroup
+        <Strip
           label={t("feedback.kindLabel")}
           options={FEEDBACK_KIND_FILTERS.map((value) => ({
             value,

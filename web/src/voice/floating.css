@@ -105,8 +105,7 @@
    one (`--live-float-save-bar`, measured by FloatingLive.tsx
    `useSaveBarRoom`: an anchor does not reach into the page's scroll
    container). */
-.app-shell:has(.settings-save-bar.is-dirty)
-  .live-float-area[data-corner^="bottom"] {
+.app-shell:has(.save-bar[data-open]) .live-float-area[data-corner^="bottom"] {
   bottom: calc(
     12px +
       max(

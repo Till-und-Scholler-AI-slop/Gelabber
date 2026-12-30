@@ -37,8 +37,7 @@ const block = (overrides: Partial<Measure> = {}): Measure => ({
   ...overrides,
 });
 
-const REVIEW =
-  "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.";
+const REVIEW = "Einspruch: Antworte auf die E-Mail dazu.";
 
 function render(listed: Server | undefined): string {
   return renderToStaticMarkup(
@@ -138,8 +137,6 @@ describe("blocked server notice", () => {
     expect(html).toContain(
       'Contact the operator: <a href="/en/imprint" target="_blank" rel="noreferrer">Imprint</a>',
     );
-    expect(html).toContain(
-      "To ask for a review, reply to the email you received about this.",
-    );
+    expect(html).toContain("To appeal, reply to the email about it.");
   });
 });

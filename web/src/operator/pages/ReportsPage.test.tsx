@@ -63,8 +63,8 @@ vi.mock("../parts.tsx", async (importOriginal) => ({
     return <button type="button" aria-label={label} />;
   },
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: { options: { value: string; label: string }[] }) => {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: { options: { value: string; label: string }[] }) => {
     fixture.chips.push(props);
     return null;
   },
@@ -166,17 +166,13 @@ describe("Meldungen page", () => {
   // GEL-272; a report from before v0.33 has no forum, a picture's post no
   // title (GEL-276).
   it.each([
-    ["the channel", { name: "allgemein" }, "Filmclub · #allgemein"],
+    ["the channel", { name: "allgemein" }, "Filmclub, #allgemein"],
     [
       "the forum and the post",
       { name: "Wer kommt?", forum_name: "hilfe" },
-      "Filmclub · hilfe › Wer kommt?",
+      "Filmclub, hilfe › Wer kommt?",
     ],
-    [
-      "the media channel",
-      { name: "", forum_name: "fotos" },
-      "Filmclub · fotos",
-    ],
+    ["the media channel", { name: "", forum_name: "fotos" }, "Filmclub, fotos"],
   ])("says that a message was in %s", (_, channel, place) => {
     fixture.result = {
       data: page([messageReport({ channel: { id: "c1", ...channel } })]),
@@ -237,10 +233,10 @@ describe("Meldungen page", () => {
     const body = htmlText(html);
     expect(html).toContain(`dateTime="${hourAgo}" title="${exact(hourAgo)}"`);
     expect(body).toContain(
-      "vor 5 Minuten Ohne Folgen Lena · vor 1 Stunde Geklärt mit der Inhaberin",
+      "vor 5 Minuten Ohne Folgen Lena, vor 1 Stunde Geklärt mit der Inhaberin",
     );
     expect(body).toContain(
-      "vor 5 Minuten Maßnahme Gelöschtes Konto · vor 1 Stunde",
+      "vor 5 Minuten Maßnahme Gelöschtes Konto, vor 1 Stunde",
     );
   });
 
@@ -326,7 +322,7 @@ describe("Meldungen page", () => {
     );
     // Nor of a topic before those (GEL-168).
     expect(listing("open", { topic: "music" })).toContain(
-      "Sprache Deutsch Thema Musik Beitritt Offen",
+      "Sprache Deutsch Kategorie Musik Beitritt Offen",
     );
     expect(listing("open", { tag: null, tag_emoji: null })).toMatch(
       /Beitritt Offen$/,
@@ -369,7 +365,7 @@ describe("Meldungen page", () => {
     const html = render();
     const body = htmlText(html);
     expect(body).toMatch(
-      /B Bea Nachricht in Filmclub · #allgemein Belästigung – keine Angabe Nachricht zur Zeit der Meldung \(.+\) Gesendet 03\.11\.2026, \d\d:05 \(bearbeitet\) Text Du bist so dumm\. Anhänge beweis\.png, notiz\.txt Zur Unterhaltung Tom/,
+      /B Bea Nachricht in Filmclub, #allgemein Belästigung – keine Angabe Nachricht zur Zeit der Meldung \(.+\) Gesendet 03\.11\.2026, \d\d:05 \(bearbeitet\) Text Du bist so dumm\. Anhänge beweis\.png, notiz\.txt Zur Unterhaltung Tom/,
     );
     expect(html).toContain(`title="${exact("2026-11-03T18:07:00Z")}"`);
     expect(body).toMatch(
@@ -480,7 +476,7 @@ describe("Meldungen page", () => {
     } satisfies OperatorOverview;
     fixture.overview = overview;
     expect(render()).toMatch(
-      /Mich per Mail über neue Meldungen informieren<small>.*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch" checked=""/,
+      /Mich per E-Mail über neue Meldungen informieren<small>.*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch" checked=""/,
     );
     fixture.overview = { ...overview, report_mail: false };
     expect(render()).not.toMatch(/role="switch"[^>]*checked/);
@@ -492,6 +488,6 @@ describe("Meldungen page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Meldungen konnten nicht geladen werden.");
+    expect(html).toContain("Meldungen nicht geladen.");
   });
 });

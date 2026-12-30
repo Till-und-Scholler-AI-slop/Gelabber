@@ -42,7 +42,7 @@ async function blockBob() {
   await page.getByRole("button", { name: "Blockieren" }).click();
   const question = page.getByRole("alertdialog", { name: "Bob blockieren?" });
   await expect
-    .element(question.getByText(/Eine bestehende Freundschaft endet/))
+    .element(question.getByText(/Eure Freundschaft endet/))
     .toBeVisible();
   await question.getByRole("button", { name: "Blockieren" }).click();
 }

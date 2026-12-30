@@ -40,7 +40,7 @@ describe("sidebars with their own text", () => {
       <span id="page" class="gel-avatar is-speaking"></span>
       <div class="channel-sidebar">
         <span id="sidebar" class="gel-avatar is-speaking"></span>
-        <div class="shell-menu">
+        <div class="shell-menu ui-float">
           <span id="menu" class="gel-avatar is-speaking"></span>
         </div>
       </div>`;

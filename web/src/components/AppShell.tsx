@@ -61,6 +61,7 @@ import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import "./topNotices.css";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
+import { JoinDialogHost } from "./JoinServerForm.tsx";
 import { ListingCardHost } from "./ListingCardHost.tsx";
 import { MessageToasts } from "./MessageToasts.tsx";
 import { NotificationSettingsHost } from "./NotificationSettingsDialog.tsx";
@@ -113,7 +114,12 @@ export function AppShell() {
   const user = useSession((state) => state.user);
   const workspace = useRouterState({
     select: (state) =>
-      state.matches.some((match) => match.routeId === "/workspace"),
+      state.matches.some(
+        (match) =>
+          match.routeId === "/workspace" ||
+          // An unknown address keeps the frame for whoever is signed in.
+          (match.routeId === "/$" && user !== null),
+      ),
   });
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -204,6 +210,7 @@ export function AppShell() {
         <NotificationSettingsHost key={`notifications-${user.id}`} />
       ) : null}
       {user ? <InvitePromptHost /> : null}
+      {user ? <JoinDialogHost key={`join-${user.id}`} /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <ProfileHost key={`profile-${user.id}`} /> : null}
       {user ? <ListingCardHost key={`listing-${user.id}`} /> : null}

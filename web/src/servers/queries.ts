@@ -698,36 +698,12 @@ function undoRemoval<T>(
 // ---------------------------------------------------------------------------
 // Servers
 
-/** The picture chosen with a server that was just created (GEL-115): the
- * server stays when it fails. */
-async function addPicture(
-  client: QueryClient,
-  stamp: { userId: string; generation: number },
-  serverId: string,
-  picture: Blob,
-): Promise<void> {
-  try {
-    const server = await remote.uploadServerIcon(serverId, picture);
-    if (stampHolds(stamp))
-      mergeServer(client, stamp.userId, stamp.generation, server);
-  } catch (error) {
-    if (stampHolds(stamp))
-      notifyError(error, translate(servers, "error.pictureNotSaved"));
-  }
-}
-
 export function createServerOptions(client: QueryClient) {
   return mutationOptions({
-    mutationFn: ({
-      name,
-      template,
-    }: {
-      name: string;
-      template: string;
-      picture?: Blob | null;
-    }) => remote.createServer(name.trim(), template),
+    mutationFn: ({ name, template }: { name: string; template: string }) =>
+      remote.createServer(name.trim(), template),
     onMutate: () => takeStamp(),
-    onSuccess: (detail, { picture }, stamp) => {
+    onSuccess: (detail, _input, stamp) => {
       if (!stampHolds(stamp)) return;
       const userId = stamp.userId;
       const generation = stamp.generation;
@@ -745,7 +721,6 @@ export function createServerOptions(client: QueryClient) {
           toListItem(detail),
         ]);
       }
-      if (picture) void addPicture(client, stamp, detail.id, picture);
     },
     // The server may exist although its answer was rejected: show the list
     // as it is, so a second click does not create a second one.
@@ -1059,12 +1034,14 @@ export function useWebhookChange<Input, Answer>(
   return useMutation({
     mutationFn: change,
     onMutate: () => takeStamp(),
-    onSettled: (_answer, _error, _input, stamp) => {
+    onSettled: (_answer, error, _input, stamp) => {
       if (!stamp || !stampHolds(stamp)) return;
       refreshAudit(client, stamp, serverId);
-      return client.invalidateQueries({
+      const read = client.invalidateQueries({
         queryKey: serverKeys.webhooks(stamp.userId, stamp.generation, serverId),
       });
+      // What went wrong shows at once, not after the list was read.
+      return error ? undefined : read;
     },
   });
 }
@@ -2387,13 +2364,13 @@ export function useUnbanMember(serverId: string) {
 /** What an invite link leads to (its page, a card in chat): the server,
  * and whether the caller is in it. Not retried: a dead link says so at
  * once. */
-export function useInvitePreview(code: string) {
+export function useInvitePreview(code: string, enabled = true) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
     queryKey: serverKeys.invite(userId, generation, code),
     queryFn: ({ signal }) => remote.previewInvite(code, signal),
-    enabled: userId.length > 0,
+    enabled: userId.length > 0 && enabled,
     staleTime: STALE_MS,
     retry: false,
   });

@@ -176,7 +176,7 @@ describe("a category's menu", () => {
     await expect
       .element(page.getByRole("menuitem", { name: "Als gelesen markieren" }))
       .toBeInTheDocument();
-    expect(items()).toHaveLength(4);
+    expect(items()).toEqual(["Als gelesen markieren", "Benachrichtigungen"]);
     // The right click opened the menu and folded nothing.
     expect(channels()).toEqual(ALL);
     await page.getByRole("menuitem", { name: "Als gelesen markieren" }).click();
@@ -189,9 +189,8 @@ describe("a category's menu", () => {
     await show();
     category().element().focus();
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await page
-      .getByRole("menuitem", { name: "Benachrichtigungseinstellungen…" })
-      .click();
+    await page.getByRole("menuitem", { name: "Benachrichtigungen" }).click();
+    await page.getByRole("menuitem", { name: "Mehr", exact: true }).click();
     expect(onCategoryNotifications).toHaveBeenCalledExactlyOnceWith(
       server.categories[0],
     );

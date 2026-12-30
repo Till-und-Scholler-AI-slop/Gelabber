@@ -1,5 +1,5 @@
-// The server settings section "Emoji" (GEL-349): the server's own emoji for
-// every member, and for `manage_server` adding, renaming and deleting them.
+// Server settings › Emoji (GEL-349): the server's own emoji as tiles, each
+// with its menu, and the tile that adds one.
 
 import {
   useEffect,
@@ -16,11 +16,11 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { PencilIcon, TrashIcon } from "../components/Icons.tsx";
+import { PlusIcon } from "../components/Icons.tsx";
+import { RowMenu } from "../components/RowMenu.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { useT } from "../i18n/catalog.ts";
@@ -32,7 +32,6 @@ import {
   emojiNameFrom,
   prepareEmoji,
 } from "../servers/emojiImage.ts";
-import { can } from "../servers/permissions.ts";
 import {
   useChangeServerEmoji,
   type ServerEmojiChange,
@@ -57,7 +56,6 @@ export function ServerEmojiList({
 }) {
   const t = useT(serverSettings);
   const tc = useT(common);
-  const manage = can(server, "manage_server");
   const picker = useRef<HTMLInputElement>(null);
   const status = useInlineStatus();
   const remove = useChangeServerEmoji(server.id);
@@ -92,7 +90,7 @@ export function ServerEmojiList({
     const shown = `:${name}:`;
     const confirmed = await confirmAction({
       title: t("emoji.deleteTitle", { name: shown }),
-      message: t("emoji.deleteMessage", { name: shown }),
+      message: t("emoji.deleteMessage"),
       confirmLabel: tc("delete"),
     });
     if (!confirmed) return;
@@ -114,78 +112,43 @@ export function ServerEmojiList({
 
   return (
     <>
-      <div className="settings-actions">
-        {manage ? (
-          <>
-            <Button
-              size="sm"
+      <ul className="server-emoji-tiles">
+        {emoji.map((one) => (
+          <EmojiTile
+            key={one.id}
+            emoji={one}
+            uploader={one.uploader_id ? names.get(one.uploader_id) : undefined}
+            onRename={() => setNaming({ emoji: one, name: one.name })}
+            onDelete={() => void askDelete(one)}
+          />
+        ))}
+        {full ? null : (
+          <li>
+            <button
+              type="button"
+              className="server-emoji-tile is-add"
               onClick={() => picker.current?.click()}
-              disabled={full}
             >
-              {t("emoji.add")}
-            </Button>
-            <input
-              ref={picker}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              hidden
-              aria-label={t("emoji.pickLabel")}
-              onChange={(event) => void onPick(event)}
-            />
-          </>
-        ) : null}
-        <span className="settings-hint">
-          {full && manage
-            ? t("emoji.full", { max: SERVER_EMOJI_MAX })
-            : t("emoji.count", { count: emoji.length, max: SERVER_EMOJI_MAX })}
-        </span>
-        <InlineStatus status={status.status} />
-      </div>
-      {emoji.length === 0 ? (
-        <p className="settings-hint">{t("emoji.empty")}</p>
-      ) : (
-        <ul className="server-settings-list">
-          {emoji.map((one) => {
-            const name = `:${one.name}:`;
-            const uploader = one.uploader_id && names.get(one.uploader_id);
-            return (
-              <li key={one.id} className="server-settings-row">
-                <img
-                  src={one.url}
-                  alt=""
-                  loading="lazy"
-                  className="server-settings-emoji"
-                />
-                <div className="server-settings-row__main">
-                  <span className="server-settings-row__name">{name}</span>
-                  <span className="settings-hint">
-                    {uploader ? `${uploader} · ` : null}
-                    <time dateTime={one.created_at}>
-                      {formatDate(one.created_at, { dateStyle: "medium" })}
-                    </time>
-                  </span>
-                </div>
-                {manage ? (
-                  <div className="server-settings-row__actions">
-                    <IconButton
-                      size="sm"
-                      label={t("emoji.renameLabel", { name })}
-                      icon={<PencilIcon size={16} />}
-                      onClick={() => setNaming({ emoji: one, name: one.name })}
-                    />
-                    <IconButton
-                      size="sm"
-                      label={t("emoji.deleteLabel", { name })}
-                      icon={<TrashIcon size={16} />}
-                      onClick={() => void askDelete(one)}
-                    />
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+              <PlusIcon size={20} />
+              {t("emoji.submit")}
+            </button>
+          </li>
+        )}
+      </ul>
+      <input
+        ref={picker}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        hidden
+        aria-label={t("emoji.pickLabel")}
+        onChange={(event) => void onPick(event)}
+      />
+      {full ? (
+        <p className="settings-hint">
+          {t("emoji.full", { max: SERVER_EMOJI_MAX })}
+        </p>
+      ) : null}
+      <InlineStatus status={status.status} />
       <Modal
         open={naming !== null}
         onClose={() => setNaming(null)}
@@ -200,6 +163,61 @@ export function ServerEmojiList({
         ) : null}
       </Modal>
     </>
+  );
+}
+
+function EmojiTile({
+  emoji,
+  uploader,
+  onRename,
+  onDelete,
+}: {
+  emoji: ServerEmoji;
+  uploader: string | undefined;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const t = useT(serverSettings);
+  const tc = useT(common);
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const name = `:${emoji.name}:`;
+  const added = formatDate(emoji.created_at, { dateStyle: "medium" });
+  return (
+    <li>
+      <button
+        ref={button}
+        type="button"
+        className="server-emoji-tile"
+        title={uploader ? `${uploader}, ${added}` : added}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <img src={emoji.url} alt="" loading="lazy" />
+        <span>{name}</span>
+      </button>
+      <RowMenu
+        open={open}
+        onClose={() => setOpen(false)}
+        anchor={button}
+        label={t("moreFor", { name })}
+        entries={[
+          {
+            kind: "item",
+            label: t("emoji.rename"),
+            icon: "pencil",
+            onSelect: onRename,
+          },
+          {
+            kind: "item",
+            label: tc("delete"),
+            icon: "trash",
+            onSelect: onDelete,
+          },
+        ]}
+      />
+    </li>
   );
 }
 

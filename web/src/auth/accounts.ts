@@ -44,12 +44,13 @@ export function accountsKey(userId: string | null) {
 }
 
 /** The switcher's list, asked again whenever the account in use changes. */
-export function useAccounts() {
+export function useAccounts({ enabled = true } = {}) {
   const userId = useSession((state) => state.user?.id ?? null);
   return useQuery({
     queryKey: accountsKey(userId),
     queryFn: ({ signal }) => listAccounts(signal),
     staleTime: 0,
+    enabled,
   });
 }
 

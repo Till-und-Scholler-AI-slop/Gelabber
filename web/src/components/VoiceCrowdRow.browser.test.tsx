@@ -174,18 +174,17 @@ describe("a busy voice channel in the channel list", () => {
     expect(faces()).toEqual(["A", "B*", "C", "D", "E", "F", "G", "H", "+4*"]);
   });
 
-  it("keeps the avatars still with less motion", async () => {
+  it("keeps the avatars still while someone speaks", async () => {
     seated(12);
     await mount();
     speaking("Bob");
     await expect.element(crowd("12 Personen, 1 spricht")).toBeVisible();
-    const moving = () =>
+    const looping = () =>
       crowd(/Personen/)
         .element()
-        .getAnimations({ subtree: true }).length;
-    await expect.poll(moving).toBeGreaterThan(0);
-    useInterfacePreferences.getState().patch({ motion: "reduce" });
-    await expect.poll(moving).toBe(0);
+        .getAnimations({ subtree: true })
+        .filter((one) => one.effect?.getTiming().iterations === Infinity);
+    expect(looping()).toEqual([]);
   });
 
   it("names everyone with the setting on", async () => {

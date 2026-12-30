@@ -1,120 +1,47 @@
+/* A stream's quality on its own (StreamProfileFields.tsx). */
 .stream-quality-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.stream-quality-fields select {
-  width: 100%;
-  min-width: 0;
-}
-.stream-quality-budget {
-  color: var(--lr-subtle);
-  font: var(--lr-type-meta);
-}
-.stream-upload-mode {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-}
-.stream-upload-mode label {
-  display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius);
-  padding: 0 12px;
-  min-height: var(--lr-control-md);
-  font: var(--lr-type-ui);
-  cursor: pointer;
 }
-.stream-upload-mode label:has(:checked) {
-  border-color: var(--lr-accent);
-  background: var(--lr-selected);
+.stream-quality-fields > * {
+  flex: 1 1 96px;
 }
+.media-hint {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+/* The devices have no names until the browser may use them. */
 .media-settings-reveal {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
+  margin-bottom: 8px;
   padding: 10px 12px;
   border-radius: var(--lr-radius-md);
   background: var(--lr-surface);
+  font: var(--lr-type-ui);
 }
 .media-settings-reveal > p {
   flex: 1 1 220px;
 }
-/* The diagnostics after the audio form in Settings → Audio. */
-.settings-diagnostics {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 28px;
+.stream-upload-limit {
+  justify-content: flex-end;
+}
+.stream-upload-limit > input {
+  width: 8rem;
+  text-align: right;
 }
 
-/* The Audio & Video forms (settingsLayout.tsx): groups under a small
-   heading, rows with the name left and the control right. They stack when
-   the form is narrow. */
-.media-settings-form {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-.media-group-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 6px;
-}
-.media-group-head h3 {
-  color: var(--lr-subtle);
-  font: var(--lr-type-meta);
-  font-weight: 600;
-}
-/* The group's current choice: a quiet chip, the accent is for actions. */
-.media-group-head > span {
-  padding: 2px 8px;
-  border-radius: var(--lr-radius-small);
-  background: var(--lr-surface);
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
-.media-row {
-  display: grid;
-  grid-template-columns: 136px minmax(0, 1fr);
-  align-items: start;
-  column-gap: 16px;
-  row-gap: 6px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--lr-border);
-}
-.media-group > .media-row:last-child,
-.media-group > :last-child > .media-row:last-child,
-.media-disclosure-body > .media-row:last-child {
-  border-bottom: 0;
-}
-.media-row-label {
-  padding-top: 8px;
-  color: var(--lr-text);
-  font: var(--lr-type-ui);
-}
-.media-row-control {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.media-hint {
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
 /* The own camera before it goes on air: the picture in full, mirrored as
    the own tile shows it, and in its place what keeps it from showing. */
 .camera-preview {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 .camera-preview-picture {
@@ -141,91 +68,7 @@
   font: var(--lr-type-meta);
   text-align: center;
 }
-/* A text in place of a control lines up with the row's name. */
-.media-row-text {
-  padding-top: 9px;
-}
-.media-switch-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: var(--lr-control-md);
-}
-.media-slider {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 12px;
-  row-gap: 4px;
-  min-height: var(--lr-control-md);
-}
-.media-slider output {
-  min-width: 5ch;
-  color: var(--lr-muted);
-  font: var(--lr-type-ui);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.media-slider-scale {
-  display: flex;
-  justify-content: space-between;
-  color: var(--lr-subtle);
-  font: var(--lr-type-meta);
-  font-variant-numeric: tabular-nums;
-}
-.media-slider-hint {
-  grid-column: 1 / -1;
-}
-.media-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.media-field > label {
-  color: var(--lr-subtle);
-  font: var(--lr-type-meta);
-}
-/* A group of call sounds: its switch, then a button per sound. */
-.media-sounds {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.media-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.media-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.media-actions > p {
-  flex: 1 1 200px;
-}
-.stream-upload-limit {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
-.stream-upload-limit input {
-  width: 8rem;
-  text-align: right;
-}
-.stream-upload-limit-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--lr-space-1_5);
-}
-
-/* A closed part of a form or the diagnostics, opened on demand. */
+/* A closed part of the diagnostics, opened on demand. */
 .media-disclosure {
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-md);
@@ -276,19 +119,6 @@
   padding: 0 14px;
 }
 @container (max-width: 480px) {
-  .media-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .media-row-label,
-  .media-row-text {
-    padding-top: 0;
-  }
-  .media-row-label {
-    font-weight: 600;
-  }
-  .stream-quality-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .media-disclosure > summary small {
     display: none;
   }
@@ -299,7 +129,9 @@
    under it: the same columns, and half a thumb in from each end. */
 .media-gate {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  width: 300px;
+  max-width: 100%;
   align-items: center;
   column-gap: 12px;
   row-gap: 4px;
@@ -332,18 +164,73 @@
   border-radius: 1px;
   background: var(--lr-text);
 }
-.media-gate-value {
-  min-width: 5ch;
-  color: var(--lr-muted);
-  font: var(--lr-type-ui);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.media-gate-state {
-  grid-column: 1 / -1;
-}
-/* A shortcut's buttons (ShortcutSettings.tsx). */
-.shortcut-buttons {
+
+/* A call shortcut and what records it (ShortcutField.tsx). */
+.shortcut-field {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 100%;
+}
+.shortcut-field > p:empty {
+  display: none;
+}
+.shortcut-field__box {
+  position: relative;
+  width: 180px;
+  max-width: 100%;
+}
+.shortcut-field__box > .ui-field {
+  width: 100%;
+  padding-right: 34px;
+  text-align: left;
+  cursor: pointer;
+}
+.shortcut-field__box > .ui-field[aria-pressed="true"] {
+  border-color: var(--lr-focus);
+}
+.shortcut-field__box > .ui-icon-button {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  translate: 0 -50%;
+}
+.shortcut-field__none {
+  color: var(--lr-muted);
+}
+
+/* "Mikrofon testen" (MicrophoneTest.tsx). */
+.microphone-test {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: min(400px, 100%);
+}
+.microphone-test__level {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: var(--lr-type-ui);
+}
+/* Empty, they take no room and stay where screen readers hear them. */
+.microphone-test__silent:empty,
+.microphone-test > p:empty {
+  margin-top: -12px;
+}
+.microphone-test > .setting-row + .setting-row {
+  margin-top: -12px;
+}
+.microphone-test__clips {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  font: var(--lr-type-ui);
+}
+.microphone-test__clips > label,
+.microphone-test__clips audio {
+  display: block;
+  width: 100%;
 }

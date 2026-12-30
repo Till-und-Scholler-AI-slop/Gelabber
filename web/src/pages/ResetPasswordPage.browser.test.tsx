@@ -87,7 +87,7 @@ async function showResetPage() {
     </QueryClientProvider>,
   );
   await expect
-    .element(page.getByText(/Eine Anmeldung über einen Anbieter wie Google/))
+    .element(page.getByRole("heading", { name: "Neues Passwort" }))
     .toBeVisible();
 }
 
@@ -102,11 +102,11 @@ describe("a password reset (GEL-243)", () => {
     await resetWith(1);
 
     await expect
-      .element(
-        page.getByText(/Die Anmeldung über einen Anbieter wurde entfernt/),
-      )
+      .element(page.getByText(/Verbinde deinen Anbieter unter Anmeldung/))
       .toBeVisible();
-    await page.getByRole("button", { name: "Sicherheit öffnen" }).click();
+    await page
+      .getByRole("button", { name: "Anmeldung & Sicherheit öffnen" })
+      .click();
 
     await expect
       .element(page.getByRole("heading", { name: "Sicherheit" }))
@@ -117,9 +117,7 @@ describe("a password reset (GEL-243)", () => {
     await resetWith(1, { mfa_required: true, ticket: "ab".repeat(32) });
 
     await expect
-      .element(
-        page.getByText(/Die Anmeldung über einen Anbieter wurde entfernt/),
-      )
+      .element(page.getByText(/Verbinde deinen Anbieter unter Anmeldung/))
       .toBeVisible();
     expect(useToasts.getState().toasts[0]?.action).toBeUndefined();
   });

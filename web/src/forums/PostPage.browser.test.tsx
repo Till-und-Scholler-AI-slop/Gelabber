@@ -291,9 +291,7 @@ describe("the menu", () => {
     await item("Als gelesen markieren").click();
     await expect
       .poll(() => useToasts.getState().toasts.map(({ message }) => message))
-      .toEqual([
-        "Nicht als gelesen markiert. Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.",
-      ]);
+      .toEqual(["Nicht als gelesen markiert. Etwas ist schiefgelaufen."]);
     clearToasts();
     focus.mockRestore();
   });

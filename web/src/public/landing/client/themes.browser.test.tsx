@@ -46,7 +46,7 @@ describe("the themes on the landing page", () => {
   it("keeps every swatch in its own colours when a theme with dark sidebars is picked", async () => {
     const before = strips();
     const swatch = page.getByRole("button", {
-      name: /Gelabber Light with dark sidebars/,
+      name: /Gelabber Two-tone/,
     });
     await userEvent.click(swatch);
     await expect.element(swatch).toHaveAttribute("aria-pressed", "true");

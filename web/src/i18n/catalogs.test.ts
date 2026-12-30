@@ -86,7 +86,7 @@ it("says a German count of one in the singular", () => {
     translate(chat, "gif.trending", one),
     translate(emoji, "picker.found", one),
   ]).toEqual([
-    "Zu viele Versuche. Bitte 1 Sekunde warten.",
+    "Zu viele Versuche. Warte 1 Sekunde.",
     "Neuer Versuch in 1 Sekunde",
     "1 GIF zu „Katze“",
     "1 angesagtes GIF",

@@ -898,7 +898,7 @@ it("ends a theme tried on with the first Esc, from the card's button", async () 
     </>,
   );
   const tried = () => useThemePreview.getState().preview !== null;
-  const button = page.getByRole("button", { name: "Anprobieren" });
+  const button = page.getByRole("button", { name: "Vorschau" });
   await button.click();
   await expect.element(button).toHaveFocus();
   expect(tried()).toBe(true);

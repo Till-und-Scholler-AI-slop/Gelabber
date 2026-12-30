@@ -2230,7 +2230,7 @@ describe("voice session", () => {
       "Das Mikrofon ist gerade nicht verfügbar, du hörst nur zu.",
     ]);
     expect(useAudioProcessing.getState().message).toBe(
-      "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu",
+      "Mikrofon nicht eingeschaltet. Du hörst weiter zu.",
     );
     expect(loggedDetails("microphone")).toEqual([
       "NotReadableError: Could not start audio source",
@@ -2415,7 +2415,7 @@ describe("voice session", () => {
     expect(useVoice.getState().status).toBe("joined");
     expect(useVoice.getState().sharing).toBe(true);
     expect(errors.map((error) => (error as Error).message)).toContain(
-      "Dafür fehlt dir die Berechtigung.",
+      "Dafür fehlt dir das Recht.",
     );
   });
 

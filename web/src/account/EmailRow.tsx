@@ -23,6 +23,7 @@ import {
 import { StepUpCodeField } from "../auth/StepUpCodeField.tsx";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useStepUpCode } from "../auth/useStepUpCode.ts";
+import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -38,10 +39,7 @@ const strong = {
   b: (text: string) => <strong className="settings-strong">{text}</strong>,
 };
 
-/**
- * "Angemeldet als l•••@example.test" with "Anzeigen", masked again on every
- * visit, and "E-Mail ändern".
- */
+/** The address, masked again on every visit, and changing it. */
 export function EmailRow({ userId, email }: { userId: string; email: string }) {
   const t = useT(settings);
   const search = useSearch({ strict: false });
@@ -54,44 +52,45 @@ export function EmailRow({ userId, email }: { userId: string; email: string }) {
   // Decided as the dialog opens, so it does not change while typing.
   const [confirmFirst, setConfirmFirst] = useState(false);
   return (
-    <div className="settings-email">
-      <p className="settings-hint">
-        <T
-          catalog={settings}
-          k="security.signedInAs"
-          params={{ email: shown ? email : maskEmail(email) }}
-          tags={strong}
-        />
-      </p>
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-pressed={shown}
-        onClick={() => setShown(!shown)}
-      >
-        {shown ? t("security.email.hide") : t("security.email.show")}
-      </Button>
-      <Button
-        size="sm"
-        className="settings-email-change"
-        onClick={() => {
-          // Only an account without a password confirms with a sign-in.
-          setConfirmFirst(
-            methods?.password === false &&
-              needsFreshSignIn(sessions, Date.now()),
-          );
-          setOpen(true);
-        }}
-      >
-        {t("security.email.change")}
-      </Button>
+    <ActionRow
+      setting="email"
+      title={t("security.email.label")}
+      hint={shown ? email : maskEmail(email)}
+      action={(describedBy) => (
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={shown}
+            aria-describedby={describedBy}
+            onClick={() => setShown(!shown)}
+          >
+            {shown ? t("security.email.hide") : t("security.email.show")}
+          </Button>
+          <Button
+            size="sm"
+            aria-describedby={describedBy}
+            onClick={() => {
+              // Only an account without a password confirms with a sign-in.
+              setConfirmFirst(
+                methods?.password === false &&
+                  needsFreshSignIn(sessions, Date.now()),
+              );
+              setOpen(true);
+            }}
+          >
+            {t("security.email.changeShort")}
+          </Button>
+        </>
+      )}
+    >
       <ChangeEmailDialog
         userId={userId}
         open={open}
         confirmFirst={confirmFirst}
         onClose={() => setOpen(false)}
       />
-    </div>
+    </ActionRow>
   );
 }
 

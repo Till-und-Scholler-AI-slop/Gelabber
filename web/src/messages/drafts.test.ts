@@ -8,6 +8,8 @@ import {
 } from "./drafts.ts";
 import {
   forgetAccountHere,
+  keepAccountsHere,
+  noteAccountInUse,
   rememberAccountHere,
 } from "../auth/accountsHere.ts";
 import { stubLocalStorage } from "../storage.testing.ts";
@@ -60,6 +62,19 @@ describe("account and chat scoped drafts", () => {
     expect(loadDraft("b", "one")).toEqual({ text: "", files: [] });
     expect(Object.keys(stored)).toEqual([]);
   });
+  it("drops the drafts of a session that ended elsewhere, though the account was listed here", () => {
+    noteAccountInUse("a");
+    bindDraftAccount("a");
+    // The account menu asked who is signed in: also the one in use.
+    keepAccountsHere(["a", "b"]);
+    saveDraft("a", "one", { text: "club news", files: [] });
+    saveDraft("b", "one", { text: "personal", files: [] });
+    bindDraftAccount(null);
+    expect(Object.keys(stored)).not.toContain("gelabber:chat-draft:a:one");
+    // The other one still waits signed in.
+    expect(loadDraft("b", "one").text).toBe("personal");
+  });
+
   it("keeps the drafts of an account that waits signed in here (GEL-281)", () => {
     bindDraftAccount("a");
     saveDraft("a", "one", { text: "club news", files: [] });

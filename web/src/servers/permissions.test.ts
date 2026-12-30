@@ -77,13 +77,10 @@ describe("permissions", () => {
     );
   });
 
-  it("calls create_invites Einladen, and the invites hint names it (GEL-327)", () => {
+  it("calls create_invites Einladen (GEL-327)", () => {
     expect(translate(serverSettings, "permission.createInvites.label")).toBe(
       "Einladen",
     );
-    const hint = translate(serverSettings, "invites.hint");
-    expect(hint).toContain("„Einladen“");
-    expect(hint).not.toMatch(/Jedes Mitglied/);
   });
 
   it("lets reacting stand apart from writing (GEL-329)", () => {
@@ -107,7 +104,7 @@ describe("permissions", () => {
     expect(live?.key).toBe("goLive");
     const text = (key: (typeof PERMISSIONS)[number]["key"]) =>
       `${translate(serverSettings, `permission.${key}.label`)} ${translate(serverSettings, `permission.${key}.hint`)}`;
-    expect(text("goLive")).toMatch(/^Live gehen .*Sprachkanal/);
+    expect(text("goLive")).toMatch(/^Live gehen .*Bildschirm/);
     expect(PERMISSIONS.map((p) => text(p.key)).join(" ")).not.toMatch(
       /Go Live|Bildschirm teilen/,
     );

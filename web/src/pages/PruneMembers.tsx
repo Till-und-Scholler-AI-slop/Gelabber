@@ -11,28 +11,11 @@ import { confirmAction } from "../components/confirm.ts";
 import { Modal } from "../components/Modal.tsx";
 import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { PRUNE_DAYS, type PruneDays } from "../servers/api.ts";
 import { usePrunableCount, usePruneMembers } from "../servers/queries.ts";
 
 const DEFAULT_DAYS: PruneDays = 30;
-
-export function PruneMembersButton({ serverId }: { serverId: string }) {
-  const t = useT(serverSettings);
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="server-settings-members-prune">
-      <Button variant="danger-outline" size="sm" onClick={() => setOpen(true)}>
-        {t("prune.open")}
-      </Button>
-      <PruneMembersDialog
-        serverId={serverId}
-        open={open}
-        onClose={() => setOpen(false)}
-      />
-    </div>
-  );
-}
 
 export function PruneMembersDialog({
   serverId,
@@ -81,7 +64,7 @@ export function PruneMembersDialog({
         <p className="settings-hint">{t("prune.hint")}</p>
         <div className="settings-row settings-row--stacked">
           <span className="ui-choice-text">{t("prune.days")}</span>
-          <ChipGroup
+          <Strip
             label={t("prune.days")}
             options={PRUNE_DAYS.map((value) => ({
               value: String(value),

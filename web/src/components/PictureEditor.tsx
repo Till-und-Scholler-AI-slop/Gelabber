@@ -22,7 +22,7 @@ import { RotateIcon } from "./Icons.tsx";
 import { CropStage, CropZoom, type Change } from "./ImageCropDialog.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./imageCrop.css";
 
@@ -173,7 +173,7 @@ export function PictureEditor({
               {tc("crop.stageHint")}
             </p>
             <div className="image-crop__tools">
-              <ChipGroup
+              <Strip
                 label={t("picture.shape")}
                 value={edit.square ? "square" : "free"}
                 options={[

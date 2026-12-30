@@ -30,31 +30,21 @@ export const members = defineCatalog(
     // The card shows what they set for this server (GEL-94).
     "card.serverProfile": "Serverprofil",
     "card.copyUsername": "Benutzernamen kopieren",
-    "card.copyFailed": "Kopieren nicht möglich.",
+    "card.copyFailed": "Nicht kopiert.",
     "card.avatar.open": "Profilbild von {name} vergrößern",
     "card.avatar.title": "Profilbild von {name}",
 
     // The badges of a profile card (GEL-106): name, what it means on a
     // card, and in the settings how one gets it.
     "badge.title": "Abzeichen",
-    "badge.hint":
-      "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf.",
     "badge.operator": "Betreiber",
-    "badge.operator.meaning": "Betreibt diese Instanz.",
-    "badge.operator.how":
-      "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+    "badge.operator.meaning": "Betreibt Gelabber für euch.",
     "badge.owner": "Server-Inhaber",
     "badge.owner.meaning": "Inhaber dieses Servers.",
-    "badge.owner.how":
-      "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden.",
     "badge.age": { one: "{count} Jahr dabei", other: "{count} Jahre dabei" },
     "badge.age.meaning": {
       one: "Das Konto ist mindestens {count} Jahr alt.",
       other: "Das Konto ist mindestens {count} Jahre alt.",
-    },
-    "badge.age.how": {
-      one: "Für Konten, die mindestens {count} Jahr alt sind.",
-      other: "Für Konten, die mindestens {count} Jahre alt sind.",
     },
 
     "profile.title": "Profil von {name}",
@@ -75,7 +65,7 @@ export const members = defineCatalog(
     "profile.liveIn": "Live in {channel}",
     "profile.edit": "Profil bearbeiten",
     "profile.message": "Nachricht senden",
-    "profile.opening": "Unterhaltung wird geöffnet…",
+    "profile.opening": "Unterhaltung wird geöffnet …",
     // For moderators: the server's search for what the member wrote (GEL-144).
     "profile.messages": "Nachrichten von {name}",
 
@@ -89,7 +79,7 @@ export const members = defineCatalog(
     "moderation.timeoutLift": "Auszeit aufheben",
     // Clears the name the member gave themselves in the server (GEL-91).
     "moderation.nicknameReset": "Spitznamen zurücksetzen",
-    "moderation.transfer": "Besitz übertragen",
+    "moderation.transfer": "Server übergeben",
     "moderation.menuLabel": "Aktionen für {name}",
     "moderation.kickTitle": "{name} vom Server entfernen?",
     "moderation.kickMessage":
@@ -101,16 +91,16 @@ export const members = defineCatalog(
     "moderation.timeoutMessage":
       "Bis zum Ende kann {name} auf diesem Server nicht schreiben, reagieren oder Sprachkanälen beitreten.",
     "moderation.timeoutLength": "Dauer",
-    "moderation.timeout60s": "60 Sekunden",
-    "moderation.timeout5m": "5 Minuten",
-    "moderation.timeout10m": "10 Minuten",
-    "moderation.timeout1h": "1 Stunde",
+    "moderation.timeout60s": "1 Min.",
+    "moderation.timeout5m": "5 Min.",
+    "moderation.timeout10m": "10 Min.",
+    "moderation.timeout1h": "1 Std.",
     "moderation.timeout1d": "1 Tag",
     "moderation.timeout1w": "1 Woche",
     "moderation.timeoutSubmit": "Auszeit geben",
     // An optional reason, shown in the server's audit log (GEL-140).
     "moderation.reason": "Grund (optional)",
-    "moderation.reasonHint": "Steht im Audit-Log des Servers.",
+    "moderation.reasonHint": "Steht im Verlauf des Servers.",
     "moderation.reasonCount": "{length} / {max} Zeichen",
     // How far back a ban deletes the member's messages (GEL-118).
     "moderation.deleteMessages": "Nachrichten löschen",
@@ -142,21 +132,15 @@ export const members = defineCatalog(
     "card.about": "About me",
     "card.serverProfile": "Server profile",
     "card.copyUsername": "Copy username",
-    "card.copyFailed": "Could not copy.",
+    "card.copyFailed": "Not copied.",
     "card.avatar.open": "Enlarge {name}’s profile picture",
     "card.avatar.title": "{name}’s profile picture",
 
     "badge.title": "Badges",
-    "badge.hint":
-      "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.",
     "badge.operator": "Operator",
-    "badge.operator.meaning": "Runs this instance.",
-    "badge.operator.how":
-      "For operators of this instance who turn it on under “Operations”.",
+    "badge.operator.meaning": "Runs Gelabber for you.",
     "badge.owner": "Server owner",
     "badge.owner.meaning": "Owner of this server.",
-    "badge.owner.how":
-      "For the owner of a server, in profiles opened from there.",
     "badge.age": {
       one: "{count}-year account",
       other: "{count}-year account",
@@ -164,10 +148,6 @@ export const members = defineCatalog(
     "badge.age.meaning": {
       one: "The account is at least {count} year old.",
       other: "The account is at least {count} years old.",
-    },
-    "badge.age.how": {
-      one: "For accounts at least {count} year old.",
-      other: "For accounts at least {count} years old.",
     },
 
     "profile.title": "{name}’s profile",
@@ -197,10 +177,10 @@ export const members = defineCatalog(
     "moderation.title": "Moderation",
     "moderation.kick": "Remove from server",
     "moderation.ban": "Ban",
-    "moderation.timeout": "Timeout …",
+    "moderation.timeout": "Timeout…",
     "moderation.timeoutLift": "Lift timeout",
     "moderation.nicknameReset": "Reset nickname",
-    "moderation.transfer": "Transfer ownership",
+    "moderation.transfer": "Transfer server",
     "moderation.menuLabel": "Actions for {name}",
     "moderation.kickTitle": "Remove {name} from the server?",
     "moderation.kickMessage": "They can rejoin with a new invite link.",
@@ -210,15 +190,15 @@ export const members = defineCatalog(
     "moderation.timeoutMessage":
       "Until it ends, {name} can’t write, react or join voice channels on this server.",
     "moderation.timeoutLength": "Length",
-    "moderation.timeout60s": "60 seconds",
-    "moderation.timeout5m": "5 minutes",
-    "moderation.timeout10m": "10 minutes",
-    "moderation.timeout1h": "1 hour",
+    "moderation.timeout60s": "1 min",
+    "moderation.timeout5m": "5 min",
+    "moderation.timeout10m": "10 min",
+    "moderation.timeout1h": "1 h",
     "moderation.timeout1d": "1 day",
     "moderation.timeout1w": "1 week",
     "moderation.timeoutSubmit": "Give timeout",
     "moderation.reason": "Reason (optional)",
-    "moderation.reasonHint": "Shown in the server’s audit log.",
+    "moderation.reasonHint": "Shown in the server’s history.",
     "moderation.reasonCount": "{length} / {max} characters",
     "moderation.deleteMessages": "Delete messages",
     "moderation.deleteNone": "None",

@@ -41,7 +41,11 @@ import { isDoNotDisturb } from "../presence/mode.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import {
+  announces,
+  useMediaSettings,
+  type PushKind,
+} from "../voice/settings.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 
 export type JoinNotice = {
@@ -113,6 +117,7 @@ export function announceJoinRequests(
     return;
   const text = joinNoticeText(notice);
   present(context, {
+    kind: "server",
     serverId: server.id,
     path: joinRequestsPath(server.id),
     toast: {
@@ -140,6 +145,7 @@ export function announceDecline(
     date: formatDate(notice.retryAt),
   });
   present(context, {
+    kind: "request",
     serverId: notice.serverId,
     path: OWN_REQUESTS_PATH,
     toast: {
@@ -164,6 +170,7 @@ export function announceDecline(
 function present(
   { client, stamp, pathname, serverNow, open }: NoticeContext,
   notice: {
+    kind: PushKind;
     serverId: string;
     /** Where it leads. */
     path: string;
@@ -178,7 +185,7 @@ function present(
   const settings = useMediaSettings.getState();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify,
+    desktop: announces(notice.kind),
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -187,7 +194,7 @@ function present(
     ageMs: 0,
     announcedElsewhere: announcedElsewhere(serverId) !== null,
   });
-  if (decision.sound) noticeCue(stamp.userId);
+  if (decision.sound) noticeCue(stamp.userId, notice.kind);
   if (decision.toast)
     useMessageToasts.getState().push({ ...notice.toast, serverId, dm: false });
   if (!decision.desktop) return;
@@ -207,6 +214,7 @@ function present(
       icon: notice.icon,
     },
     () => open(path),
+    notice.kind,
   );
 }
 

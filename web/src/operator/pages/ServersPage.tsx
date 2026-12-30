@@ -7,7 +7,7 @@ import { useState } from "react";
 import { LoadError } from "../../components/LoadError.tsx";
 import { useDebouncedValue } from "../../components/useDebouncedValue.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
@@ -62,7 +62,7 @@ export function ServersPage({ q }: { q?: string }) {
           value={input}
           onChange={setInput}
         />
-        <ChipGroup
+        <Strip
           label={t("servers.filterLabel")}
           options={SERVER_FILTERS.map((value) => ({
             value,

@@ -40,8 +40,8 @@ vi.mock("../queries.ts", () => ({
   useOperatorOverview: () => ({ data: undefined }),
 }));
 // The chips' values are the API's filters; record what the page offers.
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: {
     label: string;
     options: { value: string; label: string }[];
   }) => {
@@ -205,7 +205,7 @@ describe("Server page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Server konnten nicht geladen werden.");
+    expect(html).toContain("Server nicht geladen.");
   });
 
   it("speaks English", () => {

@@ -12,7 +12,7 @@ import { LoadError } from "../../components/LoadError.tsx";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { Checkbox } from "../../components/ui/Checkbox.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { CopyButton } from "../../components/ui/CopyButton.tsx";
 import { Input } from "../../components/ui/Input.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
@@ -83,7 +83,7 @@ export function InvitationsPage() {
       {overview ? <ModeNotice registration={overview.registration} /> : null}
       <InvitationCreator mail={overview?.mail} refresh={refresh} />
       <div className="operator-toolbar">
-        <ChipGroup
+        <Strip
           label={t("invitations.filterLabel")}
           options={INVITATION_FILTERS.map((value) => ({
             value,
@@ -130,10 +130,10 @@ export function ModeNotice({
   const t = useT(operator);
   return (
     <p className="operator-notice">
-      <strong>{t(`invitations.mode.${registration}`)}</strong>
+      <strong>{t(`invitations.mode.${registration}`)}.</strong>
       {registration === "open" ? (
         <span className="operator-muted">
-          {" · "}
+          {" "}
           {t("invitations.mode.openHint")}
         </span>
       ) : null}
@@ -239,7 +239,7 @@ export function InvitationCreator({
           <span className="ui-label" aria-hidden="true">
             {t("invitations.form.expiresLabel")}
           </span>
-          <ChipGroup
+          <Strip
             label={t("invitations.form.expiresLabel")}
             options={EXPIRY_CHOICES.map((value) => ({
               value,

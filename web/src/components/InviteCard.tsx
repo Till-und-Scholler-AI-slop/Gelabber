@@ -11,8 +11,9 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { inviteCodesIn, ownOrigin } from "../messages/appLinks.ts";
 import { bannedReason } from "../servers/inviteCode.ts";
+import { openJoinDialog } from "../servers/joinDialog.ts";
 import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
-import { initials, tileTone } from "./initials.ts";
+import { tileInitials, tileTone } from "./initials.ts";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { notifyError } from "./toasts.ts";
 import { Button } from "./ui/Button.tsx";
@@ -93,7 +94,7 @@ function InviteCard({ code }: { code: string }) {
       >
         <ServerIconFace
           url={server.icon_url}
-          fallback={initials(server.name)}
+          fallback={tileInitials(server.name)}
         />
       </span>
       <span className="lr-invite-card-text">
@@ -105,13 +106,11 @@ function InviteCard({ code }: { code: string }) {
           {t("inviteCard.open")}
         </Button>
       ) : approval ? (
-        // The link's page has the form, or how the request stands (GEL-153).
+        // The dialog has the form, or how the request stands (GEL-153).
         <Button
           size="sm"
           variant={approval.request ? "secondary" : "primary"}
-          onClick={() =>
-            void navigate({ to: "/invite/$code", params: { code } })
-          }
+          onClick={() => openJoinDialog(code)}
         >
           {td(
             approval.request === "pending"

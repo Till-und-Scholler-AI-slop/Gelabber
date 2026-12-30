@@ -34,8 +34,6 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { useHasDraft } from "../messages/drafts.ts";
-import { useOpenJoinRequests } from "../discover/queries.ts";
-import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
@@ -57,7 +55,7 @@ import { sendCallStatus, statusRights } from "../voice/callStatus.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
 import { occupancyOf, type Occupancy } from "../voice/userLimit.ts";
 import { isAfkChannel } from "../voice/voicePolicy.ts";
-import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
+import { can, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys, useRowMenu } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
@@ -65,14 +63,20 @@ import { rowBell } from "./notificationActions.ts";
 import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
 import { useShownPerson } from "../people/shownPerson.ts";
-import { moveEntries, type MenuEntry, type Moves } from "./rowMenuEntries.ts";
+import {
+  grouped,
+  moveEntries,
+  type LeafEntry,
+  type MenuEntry,
+  type Moves,
+} from "./rowMenuEntries.ts";
+import { ServerMenu, useServerDialogs } from "./ServerMenu.tsx";
 import { useChannelMoves } from "./useChannelMoves.ts";
 import {
   HOVER_ACTIONS,
   RowActionButton as IconButton,
   TOUCH_ACTIONS,
 } from "./RowActionButton.tsx";
-import { useMenuDetails } from "./menuDetails.ts";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
 import {
   focusRowNear,
@@ -87,13 +91,7 @@ import {
   toggleCategory,
   useCollapsedCategories,
 } from "../servers/collapsedCategories.ts";
-import {
-  changeListOptions,
-  useListOptions,
-  type ListOptions,
-} from "../servers/listOptions.ts";
 import { endShowInList, useNewInList } from "../servers/newChannel.ts";
-import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
   useDeleteCategory,
@@ -104,32 +102,20 @@ import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
 import {
   ArrowDownIcon,
-  ArrowRightIcon,
-  BellIcon,
   BellOffIcon,
   CameraIcon,
   ChatIcon,
-  CheckIcon,
   ChevronIcon,
   EyeIcon,
-  FileIcon,
-  FlagIcon,
-  GearIcon,
   HeadsetOffIcon,
   LiveIcon,
   LockIcon,
   MicOffIcon,
-  LinkIcon,
   MoreIcon,
-  PauseIcon,
   PencilIcon,
   PhoneIcon,
   PlusIcon,
-  SearchIcon,
-  UserPlusIcon,
-  UsersIcon,
 } from "./Icons.tsx";
-import { ListedNotice } from "./ListedNotice.tsx";
 import { UserPanel } from "./UserPanel.tsx";
 import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
 import { Badge } from "./ui/Badge.tsx";
@@ -137,12 +123,6 @@ import { Button } from "./ui/Button.tsx";
 import { useTip } from "./ui/Tooltip.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
-import { InviteDialog } from "./InviteDialog.tsx";
-import { useLeaveFromMenu } from "../servers/leave.ts";
-import { PauseJoinsDialog } from "../servers/JoinsPause.tsx";
-import { RoleChoiceDialog } from "../servers/RoleChoice.tsx";
-import { openRules } from "../servers/rulesState.ts";
-import { selfAssignableRoles } from "../servers/roles.ts";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -150,15 +130,10 @@ import {
   type CategoryDialogState,
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
-import { ServerProfileDialog } from "./ServerProfileDialog.tsx";
 import { NAVIGATION_DRAWER_MAX_WIDTH } from "./WorkspaceNavigation.tsx";
-import { openSwitcher } from "./switcherOpen.ts";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { reports } from "../i18n/catalogs/reports.ts";
-import { useFlagCount } from "../reports/queries.ts";
-import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
@@ -197,216 +172,6 @@ function sidebarRowHeight(
   return target(sizes.row) + sizes.rowGap;
 }
 
-/**
- * The entries of the server menu: invite for those who may, notifications,
- * how the user wants the channel list (GEL-182), the user's own name in the
- * server (GEL-91, not from a preview), the roles members choose themselves
- * (GEL-163) and the rules (GEL-160), where there are any, creating channels
- * and categories for those who may, the settings (or the member list) with
- * the open flags for their moderators, the join requests that wait (GEL-146)
- * and pausing joins for moderators (GEL-157), and for everyone but the owner
- * reporting the server and, last and red, leaving.
- */
-export function ServerMenuItems({
-  server,
-  muted,
-  onInvite,
-  onNotifications,
-  onEditProfile,
-  onChooseRoles,
-  onShowRules,
-  onCreateChannel,
-  onCreateCategory,
-  onPauseJoins,
-  onReport,
-  onLeave,
-}: {
-  server: ServerDetail;
-  muted: boolean;
-  onInvite: () => void;
-  onNotifications: () => void;
-  onEditProfile: () => void;
-  onChooseRoles: () => void;
-  onShowRules: () => void;
-  onCreateChannel: () => void;
-  onCreateCategory: () => void;
-  onPauseJoins: () => void;
-  onReport: () => void;
-  onLeave: () => void;
-}) {
-  const t = useT(shell);
-  const tr = useT(reports);
-  const flags = useFlagCount(server);
-  const joinRequests = useOpenJoinRequests(server);
-  const manageServer = can(server, "manage_server");
-  // A role preview shows the server as a member, but the user stays who
-  // they are: the owner cannot leave, and nothing leaves from a preview
-  // (GEL-110).
-  const preview = usePreview(server.id) !== null;
-  return (
-    <>
-      {can(server, "create_invites") ? (
-        <button type="button" className="shell-menu-item" onClick={onInvite}>
-          <LinkIcon size={16} />
-          {t("serverMenu.invite")}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="shell-menu-item"
-        onClick={onNotifications}
-      >
-        {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-        {t("rowMenu.notificationSettings")}
-      </button>
-      <ListOption
-        serverId={server.id}
-        option="hideMuted"
-        label={t("serverMenu.hideMuted")}
-      />
-      <ListOption
-        serverId={server.id}
-        option="avatarsOnly"
-        label={t("serverMenu.avatarsOnly")}
-      />
-      {preview ? null : (
-        <button
-          type="button"
-          className="shell-menu-item"
-          onClick={onEditProfile}
-        >
-          <PencilIcon size={16} />
-          {t("serverMenu.editProfile")}
-        </button>
-      )}
-      {server.role !== "owner" &&
-      !preview &&
-      selfAssignableRoles(server).length > 0 ? (
-        <button
-          type="button"
-          className="shell-menu-item"
-          onClick={onChooseRoles}
-        >
-          <CheckIcon size={16} />
-          {t("serverMenu.chooseRoles")}
-        </button>
-      ) : null}
-      {server.rules ? (
-        <button type="button" className="shell-menu-item" onClick={onShowRules}>
-          <FileIcon size={16} />
-          {t("serverMenu.rules")}
-        </button>
-      ) : null}
-      {can(server, "manage_channels") ? (
-        <>
-          <button
-            type="button"
-            className="shell-menu-item"
-            onClick={onCreateChannel}
-          >
-            <PlusIcon size={16} />
-            {t("serverMenu.createChannel")}
-          </button>
-          <button
-            type="button"
-            className="shell-menu-item"
-            onClick={onCreateCategory}
-          >
-            <PlusIcon size={16} />
-            {t("serverMenu.createCategory")}
-          </button>
-        </>
-      ) : null}
-      <Link
-        to="/s/$serverId/settings"
-        params={{ serverId: server.id }}
-        className="shell-menu-item"
-      >
-        {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
-        {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
-        {flags > 0 ? (
-          <Badge tone="count" className="shell-menu-count">
-            <span aria-hidden="true">{flags}</span>
-            <span className="sr-only">
-              {tr("flags.count", { count: flags })}
-            </span>
-          </Badge>
-        ) : null}
-      </Link>
-      {joinRequests > 0 ? (
-        <Link
-          to="/s/$serverId/settings"
-          params={{ serverId: server.id }}
-          hash={JOIN_REQUESTS_FRAGMENT}
-          className="shell-menu-item"
-        >
-          <UserPlusIcon size={16} />
-          {t("serverMenu.joinRequests", { count: joinRequests })}
-        </Link>
-      ) : null}
-      {mayPauseJoins(server) ? (
-        <button
-          type="button"
-          className="shell-menu-item"
-          onClick={onPauseJoins}
-        >
-          <PauseIcon size={16} />
-          {t("serverMenu.pauseJoins")}
-        </button>
-      ) : null}
-      {server.role !== "owner" && !preview ? (
-        <>
-          <button type="button" className="shell-menu-item" onClick={onReport}>
-            <FlagIcon size={16} />
-            {t("serverMenu.report")}
-          </button>
-          <button
-            type="button"
-            className="shell-menu-item is-danger"
-            onClick={onLeave}
-          >
-            <ArrowRightIcon size={16} />
-            {t("serverMenu.leave")}
-          </button>
-        </>
-      ) : null}
-    </>
-  );
-}
-
-/** A check entry of the server menu: one of the user's own options for the
- * server's channel list. */
-function ListOption({
-  serverId,
-  option,
-  label,
-}: {
-  serverId: string;
-  option: Exclude<keyof ListOptions, "pinned">;
-  label: string;
-}) {
-  const userId = useUserId();
-  const checked = useListOptions(userId, serverId)[option];
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={checked}
-      className="shell-menu-item"
-      onClick={() =>
-        changeListOptions(userId, serverId, () => ({ [option]: !checked }))
-      }
-    >
-      {checked ? (
-        <CheckIcon size={16} />
-      ) : (
-        <span className="shell-menu-icon-space" aria-hidden="true" />
-      )}
-      {label}
-    </button>
-  );
-}
-
 export function ChannelSidebar({
   server,
   activeChannelId,
@@ -429,13 +194,10 @@ export function ChannelSidebar({
   );
   const [categoryDialog, setCategoryDialog] =
     useState<CategoryDialogState | null>(null);
-  const [inviting, setInviting] = useState(false);
-  const [pausing, setPausing] = useState(false);
-  const [editingProfile, setEditingProfile] = useState(false);
-  const [choosingRoles, setChoosingRoles] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [statusOf, setStatusOf] = useState<string | null>(null);
-  const serverMenu = useMenuDetails();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const serverMuted = useServerMuted(server.id);
   const { closeFirst: fromDrawer, show: openDrawer } = useNavigationDrawer();
   // A new voice channel is shown in the list: on a phone in its drawer. Not
@@ -446,12 +208,11 @@ export function ChannelSidebar({
     if (showing && phone) openDrawer();
   }, [showing, phone, openDrawer]);
   useEffect(() => endShowInList, [pathname]);
-  const invite = () => fromDrawer(() => setInviting(true));
-  const leave = useLeaveFromMenu();
   // A new channel goes where the user is: the category of the channel open.
   const viewedCategory =
     server.channels.find((channel) => channel.id === activeChannelId)
       ?.category_id ?? null;
+  const serverDialogs = useServerDialogs(server, viewedCategory);
 
   return (
     <aside aria-label={t("channels.label")} className="channel-sidebar">
@@ -467,9 +228,17 @@ export function ChannelSidebar({
             : undefined
         }
       >
-        <details ref={serverMenu} className="server-sidebar-menu">
-          <summary className="server-sidebar-menu-button" title={server.name}>
-            <h2 className="server-sidebar-name">{server.name}</h2>
+        <h2 className="server-sidebar-menu">
+          <button
+            ref={menuButton}
+            type="button"
+            className="server-sidebar-menu-button"
+            title={server.name}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            <span className="server-sidebar-name">{server.name}</span>
             {serverMuted ? (
               <span
                 className="server-sidebar-muted"
@@ -480,64 +249,15 @@ export function ChannelSidebar({
               </span>
             ) : null}
             <ChevronIcon size={16} className="server-sidebar-chevron" />
-          </summary>
-          <nav
-            aria-label={t("serverMenu.label", { name: server.name })}
-            className="shell-menu"
-          >
-            <ListedNotice server={server} className="shell-row-menu-intro" />
-            <ServerMenuItems
-              server={server}
-              muted={serverMuted}
-              onInvite={invite}
-              onNotifications={() =>
-                fromDrawer(() =>
-                  openNotificationSettings({
-                    scope: "server",
-                    id: server.id,
-                    name: server.name,
-                  }),
-                )
-              }
-              onEditProfile={() => fromDrawer(() => setEditingProfile(true))}
-              onChooseRoles={() => fromDrawer(() => setChoosingRoles(true))}
-              onShowRules={() => fromDrawer(() => openRules(server.id))}
-              onCreateChannel={() =>
-                fromDrawer(() =>
-                  setChannelDialog({
-                    mode: "create",
-                    categoryId: viewedCategory,
-                  }),
-                )
-              }
-              onCreateCategory={() =>
-                fromDrawer(() => setCategoryDialog({ mode: "create" }))
-              }
-              onPauseJoins={() => fromDrawer(() => setPausing(true))}
-              onReport={() =>
-                fromDrawer(() =>
-                  openReport({
-                    kind: "server",
-                    id: server.id,
-                    name: server.name,
-                  }),
-                )
-              }
-              onLeave={() => fromDrawer(() => void leave(server))}
-            />
-          </nav>
-        </details>
-        <IconButton
-          label={t("switcher.open")}
-          onClick={() => fromDrawer(openSwitcher)}
-        >
-          <SearchIcon />
-        </IconButton>
-        {can(server, "create_invites") ? (
-          <IconButton label={t("serverMenu.invite")} onClick={invite}>
-            <LinkIcon />
-          </IconButton>
-        ) : null}
+          </button>
+        </h2>
+        <ServerMenu
+          server={server}
+          anchor={menuButton}
+          open={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          onAsk={serverDialogs.show}
+        />
       </header>
 
       <Link
@@ -587,6 +307,7 @@ export function ChannelSidebar({
       />
 
       <UserPanel contextId={server.id} />
+      {serverDialogs.dialogs}
       {/* Outside the drawer, which closes as they open. */}
       {createPortal(
         <>
@@ -599,26 +320,6 @@ export function ChannelSidebar({
             server={server}
             state={categoryDialog}
             onClose={() => setCategoryDialog(null)}
-          />
-          <InviteDialog
-            server={server}
-            open={inviting}
-            onClose={() => setInviting(false)}
-          />
-          <PauseJoinsDialog
-            serverId={server.id}
-            open={pausing}
-            onClose={() => setPausing(false)}
-          />
-          <ServerProfileDialog
-            server={server}
-            open={editingProfile}
-            onClose={() => setEditingProfile(false)}
-          />
-          <RoleChoiceDialog
-            server={server}
-            open={choosingRoles}
-            onClose={() => setChoosingRoles(false)}
           />
           <CallStatusDialog
             serverId={server.id}
@@ -825,7 +526,7 @@ export function ChannelList({
           icon={<PlusIcon size={16} />}
           onClick={() => onCreateChannel(null)}
         >
-          {t("serverMenu.createChannel")}
+          {t("channels.create")}
         </Button>
       </div>
     );
@@ -1173,12 +874,9 @@ function EdgeBar({
 
 /**
  * A row's menu: from its "…" button, a right click, a long press or
- * Umschalt+F10. A voice channel's "Beitreten" and "Kanal öffnen" first, the
- * channel's notifications (a voice channel's are those of its chat), "Link
- * kopieren", "Kanal anheften", or "Lösen" with the moves among the pinned
- * channels (GEL-182), then what managers may do: editing, moving up and down
- * (GEL-174) and last deleting. The status of a
- * voice channel's call (GEL-162) comes after opening it.
+ * Umschalt+F10. What everyone does first: joining a voice channel, the
+ * notifications, pinning (GEL-182) and the link; then the voice channel's
+ * page and status (GEL-162); managing it is one entry with its own menu.
  */
 function SidebarRowMenu({
   menu,
@@ -1240,19 +938,29 @@ function SidebarRowMenu({
             onSelect: () => onAdd(category),
           },
           {
-            kind: "item",
-            label: t("rowMenu.editCategory"),
-            icon: "pencil",
-            onSelect: () => onEditCategory(category),
-          },
-          ...(moves ? moveEntries(moves) : []),
-          { kind: "separator" },
-          {
-            kind: "item",
-            label: t("channels.deleteCategory.confirm"),
-            icon: "trash",
-            danger: true,
-            onSelect: () => onDeleteCategory(category),
+            kind: "submenu",
+            label: t("rowMenu.manageCategory"),
+            icon: "gear",
+            entries: grouped<LeafEntry>(
+              [
+                {
+                  kind: "item",
+                  label: t("rowMenu.edit"),
+                  icon: "pencil",
+                  onSelect: () => onEditCategory(category),
+                },
+              ],
+              moves ? moveEntries(moves) : [],
+              [
+                {
+                  kind: "item",
+                  label: t("rowMenu.delete"),
+                  icon: "trash",
+                  danger: true,
+                  onSelect: () => onDeleteCategory(category),
+                },
+              ],
+            ),
           },
         ]
       : [];
@@ -1269,88 +977,91 @@ function SidebarRowMenu({
     );
   }
   const { channel } = menu;
-  const managing: MenuEntry[] = manage
-    ? [
-        {
-          kind: "item",
-          label: t("rowMenu.editChannel"),
-          icon: "pencil",
-          onSelect: () => onEditChannel(channel),
-        },
-        {
-          kind: "item",
-          label: t("rowMenu.duplicateChannel"),
-          icon: "copy",
-          onSelect: () => onDuplicateChannel(channel),
-        },
-        ...(moves && !pinned ? moveEntries(moves) : []),
-        { kind: "separator" },
-        {
-          kind: "item",
-          label: t("channels.deleteChannel.confirm"),
-          icon: "trash",
-          danger: true,
-          onSelect: () => onDeleteChannel(channel),
-        },
-      ]
-    : [];
-  const joining: MenuEntry[] = onJoin
-    ? [
-        {
-          kind: "item",
-          label: t("rowMenu.join"),
-          icon: "phone",
-          onSelect: () => onJoin(channel),
-        },
-      ]
-    : [];
-  const opening: MenuEntry[] =
-    channel.kind === "voice"
-      ? [
-          {
-            kind: "item",
-            label: t("rowMenu.openChannel"),
-            icon: "arrow-right",
-            onSelect: () => onOpen(channel),
-          },
-        ]
-      : [];
-  const statusEntries: MenuEntry[] = [];
-  if (status?.set)
-    statusEntries.push({
-      kind: "item",
-      label: tv("callStatus.set"),
-      icon: "smile",
-      onSelect: () => onSetStatus(channel),
-    });
-  if (status?.clear)
-    statusEntries.push({
-      kind: "item",
-      label: tv("callStatus.clear"),
-      icon: "trash",
-      onSelect: () => sendCallStatus(channel.server_id, channel.id, ""),
-    });
-  const sharing: MenuEntry = {
-    kind: "item",
-    label: t("rowMenu.copyLink"),
-    icon: "link",
-    onSelect: () =>
-      void copyLink(
-        conversationPath({
-          serverId: channel.server_id,
-          channelId: channel.id,
-        }),
-      ),
-  };
-  const pinning: MenuEntry[] = [
+  const everyday: MenuEntry[] = [
     {
       kind: "item",
       label: t(pinned ? "rowMenu.unpinChannel" : "rowMenu.pinChannel"),
       icon: "pin",
       onSelect: () => onPin(channel),
     },
-    ...(moves && pinned ? moveEntries(moves) : []),
+    ...(moves && pinned
+      ? [
+          {
+            kind: "submenu" as const,
+            label: t("rowMenu.move"),
+            icon: "arrow-down" as const,
+            entries: moveEntries(moves),
+          },
+        ]
+      : []),
+    {
+      kind: "item",
+      label: t("rowMenu.copyLink"),
+      icon: "link",
+      onSelect: () =>
+        void copyLink(
+          conversationPath({
+            serverId: channel.server_id,
+            channelId: channel.id,
+          }),
+        ),
+    },
   ];
+  const room: MenuEntry[] = [];
+  if (channel.kind === "voice")
+    room.push({
+      kind: "item",
+      label: t("rowMenu.openChannel"),
+      icon: "arrow-right",
+      onSelect: () => onOpen(channel),
+    });
+  if (status?.set)
+    room.push({
+      kind: "item",
+      label: tv("callStatus.set"),
+      icon: "smile",
+      onSelect: () => onSetStatus(channel),
+    });
+  if (status?.clear)
+    room.push({
+      kind: "item",
+      label: tv("callStatus.clear"),
+      icon: "close",
+      onSelect: () => sendCallStatus(channel.server_id, channel.id, ""),
+    });
+  if (manage)
+    room.push({
+      kind: "submenu",
+      label: t("rowMenu.manageChannel"),
+      icon: "gear",
+      entries: grouped<LeafEntry>(
+        [
+          {
+            kind: "item",
+            label: t("rowMenu.edit"),
+            icon: "pencil",
+            onSelect: () => onEditChannel(channel),
+          },
+          {
+            kind: "item",
+            label: t("rowMenu.duplicate"),
+            icon: "copy",
+            onSelect: () => onDuplicateChannel(channel),
+          },
+        ],
+        // A pinned channel moves among the pinned ones.
+        moves && !pinned ? moveEntries(moves) : [],
+        [
+          {
+            kind: "item",
+            label: t("rowMenu.delete"),
+            icon: "trash",
+            danger: true,
+            onSelect: () => onDeleteChannel(channel),
+          },
+        ],
+      ),
+    });
   return (
     <NotificationRowMenu
       target={{
@@ -1364,8 +1075,20 @@ function SidebarRowMenu({
       }}
       anchor={anchor}
       onClose={onClose}
-      lead={[...joining, ...opening, ...statusEntries]}
-      extra={[sharing, ...pinning, ...managing]}
+      lead={
+        onJoin
+          ? [
+              {
+                kind: "item",
+                label: t("rowMenu.join"),
+                icon: "phone",
+                onSelect: () => onJoin(channel),
+              },
+            ]
+          : []
+      }
+      everyday={everyday}
+      extra={room}
       onSettings={() => onNotifications(channel)}
     />
   );
@@ -1471,21 +1194,9 @@ export function ParticipantRowView({
       <span className="sidebar-participant-name">
         {shown({ id: member.user_id, name: member.name }).name}
       </span>
-      {/* The avatar ring alone is colour: the bars say it in shape, and
-          in words for screen readers. A speaker icon would read as "in
-          the channel", as in the member list. */}
+      {/* The ring says it; in words for screen readers. */}
       {speaking ? (
-        <span
-          className="sidebar-participant-speaking"
-          title={t("participant.speaking")}
-        >
-          <span className="speaking-bars" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          <span className="sr-only">{t("participant.speaking")}</span>
-        </span>
+        <span className="sr-only">{t("participant.speaking")}</span>
       ) : null}
       {live ? (
         <span
@@ -1890,7 +1601,7 @@ export function ChannelRow({
               duration && tv("callDuration.label", { time: duration }),
             ]
               .filter(Boolean)
-              .join(" · ") || undefined
+              .join(", ") || undefined
           }
           tabIndex={roving.tabIndex(0)}
           className="channel-row-link"

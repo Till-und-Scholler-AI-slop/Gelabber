@@ -1,19 +1,21 @@
-// The server settings section "Verzeichnis" (discovery, v0.10): the owner's
-// listing form with a preview. The join requests are in JoinRequests.tsx.
+// Server settings › Verzeichnis (discovery, v0.10): whether others find the
+// server, and as what. Choices apply at once; a server that is to be listed
+// says first what is still missing.
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MeasureDetails } from "../components/MeasureDetails.tsx";
-import { StandardEmojiButton } from "../components/StandardEmojiButton.tsx";
-import { fieldDescription } from "../components/ui/fieldDescription.ts";
-import { FormField } from "../components/ui/FormField.tsx";
-import { Input } from "../components/ui/Input.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { SaveBar } from "../components/SaveBar.tsx";
+import {
+  SettingRow,
+  StripRow,
+  SwitchRow,
+} from "../components/SettingsRows.tsx";
+import { Button } from "../components/ui/Button.tsx";
 import { Select } from "../components/ui/Select.tsx";
-import { Switch } from "../components/ui/Switch.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
   useListingSettings,
@@ -23,7 +25,6 @@ import {
   validateDescription,
   validateLanguage,
   validatePrompt,
-  validateTag,
   validateTopic,
 } from "../discover/rules.ts";
 import { TOPICS, topicName } from "../discover/topics.ts";
@@ -38,21 +39,23 @@ import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { peopleCount } from "../servers/roles.ts";
 import type { ServerDetail } from "../servers/types.ts";
-import { DiscoverRow } from "./DiscoverPage.tsx";
 import { descriptionMessage } from "./descriptionMessage.ts";
-import { FormActions } from "./FormActions.tsx";
+import { DiscoverRow } from "./DiscoverPage.tsx";
 import { JoinQuestionFields } from "./JoinQuestionFields.tsx";
 import { promptMessage } from "./promptMessage.ts";
-import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
+import { useUnsavedForm } from "./unsavedForms.ts";
 import "./serverDirectory.css";
 
-/** The listing form: the owner's alone. */
+/** The owner's alone. */
 export function ListingSettingsPanel({
   server,
   languages,
+  onEditDescription,
 }: {
   server: ServerDetail;
   languages: readonly DirectoryLanguage[];
+  /** To the page that has the server's description. */
+  onEditDescription: () => void;
 }) {
   const t = useT(serverSettings);
   const { data, error, isFetching, refetch } = useListingSettings(server.id);
@@ -66,136 +69,121 @@ export function ListingSettingsPanel({
     ) : (
       <p className="settings-hint">{t("directory.loading")}</p>
     );
-  return <ListingForm server={server} settings={data} languages={languages} />;
+  return (
+    <ListingForm
+      server={server}
+      settings={data}
+      languages={languages}
+      onEditDescription={onEditDescription}
+    />
+  );
 }
 
-type Form = {
+/** What applies as soon as it is chosen. */
+type Choices = {
   listed: boolean;
-  description: string;
   language: string;
   topic: string;
   join_mode: JoinMode;
-  tag: string;
-  tag_emoji: string;
-  request_prompt: string;
   message_required: boolean;
 };
-
-/** The description is the server's own, which "Allgemein" edits too, and so
- * is what a request is asked, which "Einladungen" does (GEL-153). */
-const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
-  // An 18+ server is never listed (GEL-264), whatever was read before.
-  listed: settings.listed && !server.adult,
-  description: server.description,
-  language: settings.language ?? "",
-  topic: settings.topic ?? "",
-  join_mode: settings.join_mode,
-  tag: settings.tag ?? "",
-  tag_emoji: settings.tag_emoji ?? "",
-  request_prompt: server.join_request_prompt ?? "",
-  message_required: server.join_message_required,
-});
 
 function ListingForm({
   server,
   settings,
   languages,
+  onEditDescription,
 }: {
   server: ServerDetail;
   settings: ListingSettings;
   languages: readonly DirectoryLanguage[];
+  onEditDescription: () => void;
 }) {
   const t = useT(serverSettings);
   const tc = useT(common);
   const ids = useId();
-  const formRef = useRef<HTMLFormElement>(null);
-  const saved = formOf(settings, server);
-  // What was edited; a field left alone follows what the server holds.
-  const [draft, setDraft] = useState<Partial<Form>>({});
-  // Nor does the wish to list it outlast the mark.
-  if (server.adult && draft.listed) {
-    const rest = { ...draft };
-    delete rest.listed;
-    setDraft(rest);
-  }
-  const form: Form = { ...saved, ...draft };
-  const { errors, clear, clearField, setFields, fromError } =
-    useFormErrors(formRef);
-  const save = useSaveListingSettings(server.id);
+  const { errors, clear, clearField, setFields, fromError } = useFormErrors();
+  const choice = useSaveListingSettings(server.id);
+  const question = useSaveListingSettings(server.id);
   const status = useInlineStatus();
-  // Only a listed server has a tag (GEL-98).
-  const offersTag = form.listed;
+  const saved: Choices = {
+    // An 18+ server is never listed (GEL-264), whatever was read before.
+    listed: settings.listed && !server.adult,
+    language: settings.language ?? "",
+    topic: settings.topic ?? "",
+    join_mode: settings.join_mode,
+    // Edited with "Beitritt nur mit Freigabe" too (GEL-153).
+    message_required: server.join_message_required,
+  };
+  // Chosen, but not sent yet: something is missing, or it is on its way.
+  const [draft, setDraft] = useState<Partial<Choices>>({});
+  // Marked 18+ meanwhile: the wish to be listed is gone for good.
+  if (server.adult && draft.listed) setDraft({ ...draft, listed: false });
+  const form: Choices = { ...saved, ...draft };
+  if (server.adult) form.listed = false;
+  const savedPrompt = server.join_request_prompt ?? "";
+  const [typed, setTyped] = useState<string | null>(null);
+  const prompt = typed ?? savedPrompt;
   // Every way in takes a request (GEL-153): the listing's own choice waits,
   // and what a request is asked is edited with that setting.
   const approval = server.join_approval;
   // What a request has to say (GEL-150): only where there are requests.
   const offersPrompt = !approval && form.join_mode === "request";
-  const dirty =
-    form.listed !== saved.listed ||
-    form.description.trim() !== saved.description ||
-    form.language !== saved.language ||
-    form.topic !== saved.topic ||
-    form.join_mode !== saved.join_mode ||
-    (offersTag &&
-      (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji)) ||
-    (offersPrompt &&
-      (form.request_prompt.trim() !== saved.request_prompt ||
-        form.message_required !== saved.message_required));
-  const languageId = `${ids}-language`;
-  const topicId = `${ids}-topic`;
-  const tagId = `${ids}-tag`;
+  const dirty = offersPrompt && prompt.trim() !== savedPrompt;
+  useUnsavedForm(dirty);
 
-  const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
-    setDraft((current) => ({ ...current, [field]: value }));
-    clearField(field);
-    // Only a listed server needs these two.
-    if (field === "listed") {
-      clearField("description");
-      clearField("topic");
-    }
-  };
-
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** What keeps `next` from being saved, by field. */
+  const missing = (next: Choices) => {
     const fields: Record<string, string> = {};
-    const description = validateDescription(form.description, form.listed);
+    const description = validateDescription(server.description, next.listed);
     if (description) fields.description = descriptionMessage(description);
-    if (validateLanguage(form.language, languages))
+    if (validateLanguage(next.language, languages))
       fields.language = t("directory.languageRequired");
-    if (validateTopic(form.topic, form.listed))
+    if (validateTopic(next.topic, next.listed))
       fields.topic = t("directory.topicRequired");
-    const tag = offersTag ? validateTag(form.tag, form.tag_emoji) : null;
-    if (tag)
-      fields.tag = t(
-        tag === "required" ? "directory.tagRequired" : "directory.tagInvalid",
-      );
-    const prompt = offersPrompt ? validatePrompt(form.request_prompt) : null;
-    if (prompt) fields.request_prompt = promptMessage(prompt);
+    return fields;
+  };
+  const inputOf = ({ message_required, ...choices }: Choices) => ({
+    ...choices,
+    description: server.description,
+    ...(!approval && choices.join_mode === "request"
+      ? { message_required }
+      : {}),
+  });
+  const choose = (change: Partial<Choices>) => {
+    const next = { ...form, ...change };
+    const now = { ...draft, ...change };
+    setDraft(now);
+    status.clear();
+    const fields = missing(next);
     if (Object.keys(fields).length > 0) {
       setFields(fields);
       return;
     }
-    status.clear();
-    save.mutate(
-      {
-        listed: form.listed,
-        description: form.description.trim(),
-        language: form.language,
-        topic: form.topic,
-        join_mode: form.join_mode,
-        ...(offersTag
-          ? { tag: form.tag.trim(), tag_emoji: form.tag_emoji }
-          : {}),
-        ...(offersPrompt
-          ? {
-              request_prompt: form.request_prompt.trim(),
-              message_required: form.message_required,
-            }
-          : {}),
+    clear();
+    choice.mutate(inputOf(next), {
+      onSuccess: () => setDraft((current) => (current === now ? {} : current)),
+      onError: (error) => {
+        setDraft((current) => (current === now ? {} : current));
+        fromError(error);
       },
+    });
+  };
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!dirty || question.isPending || choice.isPending) return;
+    const code = validatePrompt(prompt);
+    if (code) {
+      setFields({ request_prompt: promptMessage(code) });
+      return;
+    }
+    status.clear();
+    question.mutate(
+      { ...inputOf(saved), request_prompt: prompt.trim() },
       {
         onSuccess: () => {
-          setDraft((current) => (current === draft ? {} : current));
+          setTyped((current) => (current === typed ? null : current));
           status.show({ tone: "success", message: tc("saved") });
         },
         onError: fromError,
@@ -207,7 +195,7 @@ function ListingForm({
     server_id: server.id,
     name: server.name,
     icon_url: server.icon_url ?? null,
-    description: form.description.trim(),
+    description: server.description,
     language: form.language,
     topic: form.topic,
     member_count: peopleCount(server),
@@ -218,14 +206,47 @@ function ListingForm({
     request: null,
     retry_at: null,
   };
-  const tagError = errors.fields.tag ?? errors.fields.tag_emoji;
+  const busy = choice.isPending;
+  const pick = (
+    field: "language" | "topic",
+    options: readonly { value: string; label: string; lang?: string }[],
+  ) => {
+    const id = `${ids}-${field}`;
+    const error = errors.fields[field];
+    return (
+      <SettingRow
+        setting={field}
+        label={t(`directory.${field}`)}
+        htmlFor={id}
+        status={error ? { tone: "error", message: error } : undefined}
+      >
+        <Select
+          id={id}
+          value={form[field]}
+          disabled={busy}
+          invalid={Boolean(error)}
+          aria-describedby={error ? `${id}-status` : undefined}
+          onChange={(event) => choose({ [field]: event.target.value })}
+        >
+          <option value="" disabled>
+            {t(`directory.${field}Pick`)}
+          </option>
+          {options.map(({ value, label, lang }) => (
+            <option key={value} value={value} lang={lang}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </SettingRow>
+    );
+  };
 
   return (
     <form
-      ref={formRef}
       onSubmit={onSubmit}
       noValidate
-      className="settings-form server-directory-form"
+      className="server-form"
+      aria-label={t("page.verzeichnis")}
     >
       {settings.delisted ? (
         <div className="server-directory-delisted">
@@ -238,154 +259,91 @@ function ListingForm({
           ) : null}
         </div>
       ) : null}
-      {server.adult ? <p className="ui-hint">{t("directory.adult")}</p> : null}
-      <Switch
+      <SwitchRow
+        setting="listed"
         label={t("directory.listed")}
+        hint={server.adult ? t("directory.adult") : undefined}
         checked={form.listed}
-        disabled={server.adult}
-        onChange={(event) => edit("listed", event.target.checked)}
+        disabled={server.adult || busy}
+        onChange={(listed) => choose({ listed })}
       />
-      <ServerDescriptionField
-        value={form.description}
-        hint={t("directory.descriptionHint")}
-        error={errors.fields.description}
-        onChange={(value) => edit("description", value)}
-      />
-      <FormField
-        id={languageId}
-        label={t("directory.language")}
-        error={errors.fields.language}
-      >
-        <Select
-          id={languageId}
-          value={form.language}
-          onChange={(event) => edit("language", event.target.value)}
-          invalid={Boolean(errors.fields.language)}
-          aria-describedby={fieldDescription(languageId, {
-            error: errors.fields.language,
-          })}
-        >
-          <option value="" disabled>
-            {t("directory.languagePick")}
-          </option>
-          {languages.map((language) => (
-            <option
-              key={language.code}
-              value={language.code}
-              lang={language.code}
+      {form.listed ? (
+        <>
+          <div className="server-directory-preview">
+            {/* What others see in Entdecken; its buttons do nothing here. */}
+            <ul
+              className="discover-list"
+              inert
+              aria-label={t("directory.preview")}
             >
-              {language.name}
-            </option>
-          ))}
-        </Select>
-      </FormField>
-      <FormField
-        id={topicId}
-        label={t("directory.topic")}
-        error={errors.fields.topic}
-      >
-        <Select
-          id={topicId}
-          value={form.topic}
-          onChange={(event) => edit("topic", event.target.value)}
-          invalid={Boolean(errors.fields.topic)}
-          aria-describedby={fieldDescription(topicId, {
-            error: errors.fields.topic,
-          })}
-        >
-          <option value="" disabled>
-            {t("directory.topicPick")}
-          </option>
-          {TOPICS.map((topic) => (
-            <option key={topic} value={topic}>
-              {topicName(topic)}
-            </option>
-          ))}
-        </Select>
-      </FormField>
-      <fieldset className="server-directory-modes">
-        <legend className="ui-label">{t("directory.joinMode")}</legend>
-        {approval ? (
-          <p className="ui-hint">{t("directory.joinApproval")}</p>
-        ) : (
-          <>
-            <RadioCard
-              name={`${ids}-join-mode`}
-              value="open"
-              checked={form.join_mode === "open"}
-              onChange={() => edit("join_mode", "open")}
-              label={t("directory.joinOpen")}
-              description={t("directory.joinOpenHint")}
-            />
-            <RadioCard
-              name={`${ids}-join-mode`}
-              value="request"
-              checked={form.join_mode === "request"}
-              onChange={() => edit("join_mode", "request")}
-              label={t("directory.joinRequest")}
-              description={t("directory.joinRequestHint")}
-            />
-          </>
-        )}
-      </fieldset>
-      {offersPrompt ? (
-        <JoinQuestionFields
-          prompt={form.request_prompt}
-          required={form.message_required}
-          error={errors.fields.request_prompt}
-          onPrompt={(prompt) => edit("request_prompt", prompt)}
-          onRequired={(required) => edit("message_required", required)}
-        />
-      ) : null}
-      {offersTag ? (
-        <FormField
-          id={tagId}
-          label={t("directory.tag")}
-          hint={t("directory.tagHint")}
-          error={tagError}
-        >
-          <div className="server-directory-tag">
-            <StandardEmojiButton
-              title={t("directory.tagEmoji")}
-              value={form.tag_emoji}
-              onChange={(emoji) => {
-                edit("tag_emoji", emoji);
-                clearField("tag");
-              }}
-            />
-            <Input
-              id={tagId}
-              value={form.tag}
-              autoComplete="off"
-              onChange={(event) => edit("tag", event.target.value)}
-              invalid={Boolean(tagError)}
-              aria-describedby={fieldDescription(tagId, {
-                error: tagError,
-                hint: t("directory.tagHint"),
-              })}
-            />
+              <DiscoverRow
+                listing={preview}
+                languages={languages}
+                onRequest={() => undefined}
+              />
+            </ul>
+            <Button size="sm" onClick={onEditDescription}>
+              {t("directory.editDescription")}
+            </Button>
+            {errors.fields.description ? (
+              <p role="alert" className="ui-field-error">
+                {errors.fields.description}
+              </p>
+            ) : null}
           </div>
-        </FormField>
+          {pick(
+            "language",
+            languages.map(({ code, name }) => ({
+              value: code,
+              label: name,
+              lang: code,
+            })),
+          )}
+          {pick(
+            "topic",
+            TOPICS.map((topic) => ({ value: topic, label: topicName(topic) })),
+          )}
+          {approval ? (
+            <SettingRow
+              setting="join-mode"
+              label={t("directory.joinMode")}
+              hint={t("directory.joinApproval")}
+            />
+          ) : (
+            <StripRow<JoinMode>
+              setting="join-mode"
+              label={t("directory.joinMode")}
+              options={[
+                { value: "open", label: t("directory.joinOpen") },
+                { value: "request", label: t("directory.joinRequest") },
+              ]}
+              value={form.join_mode}
+              onChange={(join_mode) => choose({ join_mode })}
+            />
+          )}
+          {offersPrompt ? (
+            <JoinQuestionFields
+              prompt={prompt}
+              required={form.message_required}
+              error={errors.fields.request_prompt}
+              onPrompt={(value) => {
+                setTyped(value);
+                clearField("request_prompt");
+              }}
+              onRequired={(message_required) => choose({ message_required })}
+            />
+          ) : null}
+        </>
       ) : null}
-      <div className="server-directory-preview">
-        <h3 className="ui-label">{t("directory.preview")}</h3>
-        {/* What others see in Entdecken; its buttons do nothing here. */}
-        <ul className="discover-list" inert>
-          <DiscoverRow
-            listing={preview}
-            languages={languages}
-            onRequest={() => undefined}
-          />
-        </ul>
-      </div>
       <FormError message={errors.form} reference={errors.reference} />
-      <FormActions
+      <SaveBar
         dirty={dirty}
-        pending={save.isPending}
+        pending={question.isPending}
+        disabled={busy}
         status={status.status}
-        onReset={() => {
-          setDraft({});
-          clear();
+        onDiscard={() => {
+          setTyped(null);
+          clearField("request_prompt");
         }}
       />
     </form>

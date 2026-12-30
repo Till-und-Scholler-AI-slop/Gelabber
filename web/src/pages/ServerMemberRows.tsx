@@ -259,9 +259,9 @@ export const MemberRow = memo(function MemberRow({
       </div>
       {flagged ? <Badge tone="warning">{t("members.flagged")}</Badge> : null}
       {member.role === "owner" ? (
-        <Badge tone="accent">{t("members.owner")}</Badge>
+        <Badge>{t("members.owner")}</Badge>
       ) : (
-        <>
+        <span className="server-settings-row__roles">
           <RoleChips server={server} roleIds={member.role_ids} />
           {can(server, "manage_server") ? (
             <MemberRolePicker
@@ -270,7 +270,7 @@ export const MemberRow = memo(function MemberRow({
               onManage={onManageRoles}
             />
           ) : null}
-        </>
+        </span>
       )}
       <MemberActionsMenu
         server={server}
@@ -288,8 +288,8 @@ export const MemberRow = memo(function MemberRow({
 });
 
 /**
- * "Beigetreten am 03.05.2026", the exact time on hover and keyboard focus;
- * for moderators also how: `join` is the member's entry, `null` for one
+ * "Beigetreten am 03.05.2026", the exact time on hover and keyboard focus,
+ * and for moderators how: `join` is the member's entry, `null` for one
  * who joined before sources were kept, `undefined` without the list.
  */
 function JoinedLine({
@@ -300,7 +300,6 @@ function JoinedLine({
   join: MemberJoin | null | undefined;
 }) {
   const t = useT(serverSettings);
-  const tip = useTooltip({ label: formatFull(member.joined_at) });
   const source =
     join === undefined
       ? null
@@ -314,6 +313,8 @@ function JoinedLine({
               })
             : t("members.viaInvite", { code: join.invite_code })
           : t(VIA_LABEL[join.via]);
+  const at = formatFull(member.joined_at);
+  const tip = useTooltip({ label: source ? `${at}, ${source}` : at });
   return (
     <span className="settings-hint">
       <time
@@ -327,7 +328,6 @@ function JoinedLine({
         })}
       </time>
       {tip.tooltip}
-      {source ? <> · {source}</> : null}
     </span>
   );
 }

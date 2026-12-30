@@ -10,12 +10,15 @@ import type { Invite } from "./types.ts";
 const runsOut = (value: number, unit: Intl.RelativeTimeFormatUnit) =>
   translate(servers, "expiry.in", { when: formatRelative(value, unit) });
 
-/** "3/∞ benutzt", "1/5 benutzt". */
-export function inviteUses(invite: Pick<Invite, "uses" | "max_uses">): string {
-  return translate(servers, "expiry.uses", {
-    uses: invite.uses,
-    max: invite.max_uses ?? "∞",
-  });
+/** "Noch nicht benutzt", "4-mal benutzt", "1 von 5 benutzt". */
+export function inviteUses({
+  uses,
+  max_uses: max,
+}: Pick<Invite, "uses" | "max_uses">): string {
+  if (max !== null) return translate(servers, "expiry.usesOf", { uses, max });
+  return uses === 0
+    ? translate(servers, "expiry.unused")
+    : translate(servers, "expiry.uses", { count: uses });
 }
 
 /** "läuft in 6 Tagen ab", "läuft nie ab", "abgelaufen". */
@@ -31,10 +34,10 @@ export function inviteExpiry(expiresAt: string | null, now: number): string {
   return runsOut(Math.round(hours / 24), "day");
 }
 
-/** "3/∞ benutzt · läuft in 6 Tagen ab" */
+/** "4-mal benutzt, läuft in 6 Tagen ab" */
 export function inviteLine(
   invite: Pick<Invite, "uses" | "max_uses" | "expires_at">,
   now: number,
 ): string {
-  return `${inviteUses(invite)} · ${inviteExpiry(invite.expires_at, now)}`;
+  return `${inviteUses(invite)}, ${inviteExpiry(invite.expires_at, now)}`;
 }
