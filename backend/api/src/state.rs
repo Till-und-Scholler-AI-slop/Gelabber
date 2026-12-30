@@ -104,6 +104,8 @@ pub struct AppState {
     /// Wakes the purge of deleted accounts (`account::deletion`).
     pub(crate) account_purge: Arc<tokio::sync::Notify>,
     pub(crate) purge_worker_started: Arc<AtomicBool>,
+    /// Wakes the picture worker (`attachments::media`).
+    pub(crate) pictures_due: Arc<tokio::sync::Notify>,
     /// `API_EXPORT_RETENTION_HOURS`.
     pub export_retention: Duration,
     /// `API_EXPORT_MAX_BYTES`.
@@ -175,7 +177,7 @@ pub struct Workers {
     pub delivery: Option<Duration>,
     /// Object deletion and upload expiry (`attachments::cleanup`).
     pub storage_cleanup: Option<Duration>,
-    /// Picture metadata and thumbnails (`attachments::media`).
+    /// Picture metadata and thumbnails (`attachments::media`), between wakes.
     pub pictures: Option<Duration>,
     /// Purge of deleted accounts (`account::deletion`), between wakes.
     pub account_purge: Option<Duration>,
@@ -485,6 +487,7 @@ impl AppState {
             directory: config.directory,
             account_purge: Arc::new(tokio::sync::Notify::new()),
             purge_worker_started: Arc::new(AtomicBool::new(false)),
+            pictures_due: Arc::new(tokio::sync::Notify::new()),
             export_retention: config.export_retention,
             export_max_bytes: config.export_max_bytes,
             account_export: Arc::new(tokio::sync::Notify::new()),

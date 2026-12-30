@@ -1060,6 +1060,7 @@ pub(crate) async fn send_message(
     .await?;
     tx.commit().await?;
     info!(channel_id = %written_to, message_id = %message.id, "message created");
+    attachments::media::wake(&state, &message.attachments);
     if let (Some(_), Some(pick), Some(gifs)) = (&message.gif, &body.gif, &state.gifs) {
         // The slug as Klipy handed it out, search token included: the
         // token ties the share to the search that found it.

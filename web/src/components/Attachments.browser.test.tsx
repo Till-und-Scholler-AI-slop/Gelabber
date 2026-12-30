@@ -442,32 +442,35 @@ describe("a text file (GEL-128)", () => {
   });
 });
 
-describe("the speed of a video (GEL-128)", () => {
-  beforeAll(async () => {
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d")!;
-    const recorder = new MediaRecorder(canvas.captureStream(), {
-      mimeType: "video/webm",
-    });
-    const recorded = new Promise<Blob>((resolve) => {
-      recorder.ondataavailable = ({ data }) => {
-        if (data.size === 0) return;
-        resolve(data);
-        recorder.stop();
-      };
-    });
-    recorder.start(50);
-    // It records only what changes: draw until it has something.
-    let frame = 0;
-    const draw = () => {
-      if (recorder.state === "inactive") return;
-      context.fillStyle = frame++ % 2 ? "#246" : "#642";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      requestAnimationFrame(draw);
-    };
-    draw();
-    media.video = URL.createObjectURL(await recorded);
+/** Makes the video every player here plays. */
+async function recordClip() {
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d")!;
+  const recorder = new MediaRecorder(canvas.captureStream(), {
+    mimeType: "video/webm",
   });
+  const recorded = new Promise<Blob>((resolve) => {
+    recorder.ondataavailable = ({ data }) => {
+      if (data.size === 0) return;
+      resolve(data);
+      recorder.stop();
+    };
+  });
+  recorder.start(50);
+  // It records only what changes: draw until it has something.
+  let frame = 0;
+  const draw = () => {
+    if (recorder.state === "inactive") return;
+    context.fillStyle = frame++ % 2 ? "#246" : "#642";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    requestAnimationFrame(draw);
+  };
+  draw();
+  media.video = URL.createObjectURL(await recorded);
+}
+
+describe("the speed of a video (GEL-128)", () => {
+  beforeAll(recordClip);
   afterEach(() => setPlaybackSpeed(1));
 
   const clip = (id: string): Attachment => ({
@@ -533,6 +536,53 @@ describe("the speed of a video (GEL-128)", () => {
     await expect
       .element(page.getByRole("button", { name: /Wiedergabegeschwindigkeit/ }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("a video off screen (GEL-1023)", () => {
+  beforeAll(recordClip);
+  const video = (id: string) =>
+    document.querySelector<HTMLVideoElement>(`video[aria-label="${id}.webm"]`)!;
+  /** Two videos in a list 300 px high, the second far below. */
+  async function open() {
+    const list = (id: string) => (
+      <AttachmentList
+        attachments={[
+          {
+            id,
+            filename: `${id}.webm`,
+            content_type: "video/webm",
+            size: 2048,
+          },
+        ]}
+      />
+    );
+    const { container } = await render(
+      <div style={{ height: 300, overflow: "auto" }}>
+        {list("oben")}
+        <div style={{ height: 2000 }} />
+        {list("unten")}
+      </div>,
+    );
+    await expect
+      .poll(() => video("oben").readyState)
+      .toBeGreaterThanOrEqual(HTMLMediaElement.HAVE_CURRENT_DATA);
+    return container.firstElementChild!;
+  }
+
+  it("loads its first picture shortly before it is in view", async () => {
+    const scroller = await open();
+    // Not `readyState`: Chromium loads a blob: address whatever this says.
+    expect([video("oben").preload, video("unten").preload]).toEqual([
+      "metadata",
+      "none",
+    ]);
+    const below = () =>
+      video("unten").getBoundingClientRect().top -
+      scroller.getBoundingClientRect().bottom;
+    scroller.scrollTop += below() - 200;
+    expect(below()).toBeCloseTo(200, 0);
+    await expect.poll(() => video("unten").preload).toBe("metadata");
   });
 });
 

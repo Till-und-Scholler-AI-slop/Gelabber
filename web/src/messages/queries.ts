@@ -25,6 +25,7 @@ import { startReread } from "./reread.ts";
 import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
+import { awaitThumbnails, thumbnailsCame } from "./freshPictures.ts";
 import { isSpoiler } from "./spoilers.ts";
 import { voiceOf } from "./voiceMessage.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
@@ -1406,10 +1407,12 @@ export function applyChannelEvent(
       : { previews: asPreviewList(event.d.previews) }),
   };
   if (event.t === "c") {
+    awaitThumbnails(message);
     applyMessageCreated(client, userId, generation, channelId, message);
     applyDmMessageCreated(client, userId, generation, channelId, message);
     confirmEcho(channelId, userId, message);
   } else {
+    thumbnailsCame(message);
     applyMessageEdited(client, userId, generation, channelId, message);
     applyDmMessageEdited(client, userId, generation, channelId, message);
   }
