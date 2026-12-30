@@ -183,6 +183,15 @@ export function JoinServerForm({
       ) : null}
       {shown ? (
         <InvitedServer preview={shown} />
+      ) : invite !== null && preview.isPending ? (
+        // Its room is kept: the button must not move away under a press.
+        <div className="join-server__preview ui-skeleton" aria-hidden="true">
+          <span className="ui-skeleton-block join-server__tile" />
+          <span className="join-server__about flex-1 gap-2">
+            <span className="ui-skeleton-block ui-skeleton-line w-2/5" />
+            <span className="ui-skeleton-block ui-skeleton-line w-3/5" />
+          </span>
+        </div>
       ) : directory?.enabled ? (
         <Link
           to="/discover"
@@ -257,8 +266,10 @@ function InvitedServer({ preview }: { preview: InvitePreview }) {
         />
       </span>
       <span className="join-server__about">
-        <strong>{server.name}</strong>
-        {server.description ? <span>{server.description}</span> : null}
+        <strong className="truncate">{server.name}</strong>
+        {server.description ? (
+          <span className="truncate">{server.description}</span>
+        ) : null}
         <small>{expiry ? `${people}, ${expiry}` : people}</small>
       </span>
     </div>
