@@ -970,7 +970,7 @@ describe("a row that cannot be drawn", () => {
     const failed = screen.getByText(notice);
     await expect.element(failed).toBeVisible();
     // Who wrote it and when, as far as they are readable.
-    await expect.element(screen.getByText(/^Bea · \d/)).toBeVisible();
+    await expect.element(screen.getByText(/^Bea, \d/)).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Erneut versuchen" }))
       .toBeVisible();
@@ -2095,7 +2095,7 @@ describe("forwarding (GEL-151)", () => {
   it("says where a forwarded message is from and leads there", async () => {
     const screen = await render(inPane({ ...message, forward }));
     await expect
-      .element(screen.getByText(/^Weitergeleitet · #spiele · /))
+      .element(screen.getByText(/^Weitergeleitet, #spiele, /))
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Zum Original" }))
@@ -2108,7 +2108,7 @@ describe("forwarding (GEL-151)", () => {
       inPane({ ...message, forward: { created_at } }),
     );
     await expect
-      .element(screen.getByText(/^Weitergeleitet · \d/))
+      .element(screen.getByText(/^Weitergeleitet, \d/))
       .toBeVisible();
     expect(
       screen.getByRole("button", { name: "Zum Original" }).query(),

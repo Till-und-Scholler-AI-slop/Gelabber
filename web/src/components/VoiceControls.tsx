@@ -189,7 +189,7 @@ function MicrophoneButton({
   );
   const tip = useTooltip(
     marked
-      ? { label: call.label, detail: [...marks, call.detail].join(" · ") }
+      ? { label: call.label, detail: [...marks, call.detail].join(", ") }
       : call,
   );
   const policy = useVoicePolicy();

@@ -17,7 +17,7 @@ import { fieldDescription } from "./ui/fieldDescription.ts";
 import { Input } from "./ui/Input.tsx";
 import { Select } from "./ui/Select.tsx";
 
-/** "Clear after" in its order: today first, never last. */
+/** "Status entfernen" in its order: today first, never last. */
 const ENDS = [
   "today",
   ...MUTES.flatMap(({ duration }) =>
@@ -61,7 +61,7 @@ export function StatusEditor({
   /** In place on the profile card: what an empty text is for, and "Clear
    * after" only once there is a status. */
   placeholder?: string;
-  /** Next to "Clear after", such as a save button. */
+  /** Next to "Status entfernen", such as a save button. */
   action?: ReactNode;
 }) {
   const t = useT(shell);

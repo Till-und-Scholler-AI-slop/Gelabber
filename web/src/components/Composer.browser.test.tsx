@@ -1537,7 +1537,7 @@ describe("composer attachment names (GEL-307)", () => {
     await dialog().getByRole("button", { name: "Speichern" }).click();
     await expect
       .element(page.getByRole("listitem").filter({ hasText: "ende.pdf" }))
-      .toMatchTextContent(/ · Spoiler/);
+      .toMatchTextContent(/, Spoiler/);
     await edit("b.pdf").click();
     await expect.element(mark()).not.toBeChecked();
     await dialog().getByRole("button", { name: "Abbrechen" }).click();

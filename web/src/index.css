@@ -1939,7 +1939,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   white-space: nowrap;
 }
 /* The status editor (GEL-111), here and in Settings › Profil: the emoji
-   button before the text, "Clear after" below with an action beside it. */
+   button before the text, "Status entfernen" below with an action beside it. */
 .status-editor {
   display: flex;
   flex-direction: column;

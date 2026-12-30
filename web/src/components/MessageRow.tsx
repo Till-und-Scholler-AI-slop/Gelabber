@@ -244,7 +244,7 @@ function MessageRowFailed({
         {typeof author === "string" && author ? (
           <span className="lr-message-failed-meta">
             {author}
-            {time ? ` · ${time}` : ""}
+            {time ? `, ${time}` : ""}
           </span>
         ) : null}
         <span>{t("row.failed")}</span>
@@ -1420,7 +1420,6 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
       <p className="lr-reply-header is-blocked">
         <ReplyIcon size={13} />
         <span>{tb("quote.folded")}</span>
-        {" · "}
         <button
           type="button"
           className="lr-blocked-fold__show"
@@ -1519,8 +1518,8 @@ function ForwardHeader({ forward }: { forward: Forward }) {
       <ForwardIcon size={13} />
       <span className="lr-reply-excerpt">
         {t("forward.label")}
-        {origin ? ` · ${originName(origin, hidden) ?? t("forward.dm")}` : null}
-        {" · "}
+        {origin ? `, ${originName(origin, hidden) ?? t("forward.dm")}` : null}
+        {", "}
         <MessageTime at={created_at}>{formatWhen(created_at)}</MessageTime>
       </span>
       {origin ? (

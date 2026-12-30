@@ -139,7 +139,7 @@ describe("before the content warning of its forum is confirmed (GEL-264)", () =>
           : undefined;
       await world.open("allgemein");
       await expect
-        .element(page.getByText(new RegExp(`^Weitergeleitet · ${named} · \\d`)))
+        .element(page.getByText(new RegExp(`^Weitergeleitet, ${named}, \\d`)))
         .toBeVisible();
     },
   );

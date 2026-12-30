@@ -245,8 +245,7 @@ function PollVoters({ message, answer }: { message: Message; answer: number }) {
       />
       {folded.length > 0 && !unfolded ? (
         <p className="lr-poll-blocked">
-          <span>{t("poll.votersBlocked", { count: folded.length })}</span>
-          {" · "}
+          <span>{t("poll.votersBlocked", { count: folded.length })}</span>{" "}
           <button
             type="button"
             className="lr-blocked-fold__show"

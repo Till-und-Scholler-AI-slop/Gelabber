@@ -945,10 +945,6 @@ html[data-density="compact"] .voice-room-avatar {
   width: 64px;
   height: 64px;
 }
-html[data-density="compact"] .voice-room-participants {
-  gap: 12px;
-  margin-block: 16px;
-}
 @container app (max-width: 1130px) {
   /* Room for the members button, fixed at the bar's right end. */
   .community-overview-layout:has(> .member-drawer-trigger)

@@ -348,7 +348,6 @@ export const settings = defineCatalog(
     "about.legal.terms": "Nutzungsbedingungen",
     "about.legal.none": "Nichts veröffentlicht.",
     "about.licences.title": "Lizenzen Dritter",
-    "about.licences.emoji": "Emoji",
 
     "privacy.requests.title": "Wer dich erreicht",
     "privacy.requests.messages": "Nachrichtenanfragen von Servermitgliedern",
@@ -704,7 +703,6 @@ export const settings = defineCatalog(
     "about.legal.terms": "Terms",
     "about.legal.none": "Nothing published.",
     "about.licences.title": "Third-party licences",
-    "about.licences.emoji": "Emoji",
 
     "privacy.requests.title": "Who can reach you",
     "privacy.requests.messages": "Message requests from server members",

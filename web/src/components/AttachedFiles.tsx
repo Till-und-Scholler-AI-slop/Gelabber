@@ -49,7 +49,7 @@ export function AttachedFiles({
               <p>{name}</p>
               <p>
                 {formatSize(attached.size)}
-                {isSpoiler(attached) ? ` · ${t("attachment.spoiler")}` : null}
+                {isSpoiler(attached) ? `, ${t("attachment.spoiler")}` : null}
               </p>
             </div>
             <button

@@ -320,7 +320,7 @@ describe("profile settings", () => {
         .getByRole("button", { name: "grinsendes Gesicht", exact: true }),
     );
     await userEvent.selectOptions(
-      form.getByRole("combobox", { name: "Löschen nach" }),
+      form.getByRole("combobox", { name: "Status entfernen" }),
       "Nicht löschen",
     );
     session.refusal = new ApiError("validation_failed", 422, "", {
@@ -328,7 +328,7 @@ describe("profile settings", () => {
     });
     await save();
     await expect
-      .element(form.getByRole("combobox", { name: "Löschen nach" }))
+      .element(form.getByRole("combobox", { name: "Status entfernen" }))
       .toHaveAccessibleDescription(
         "Der Status muss in den nächsten 7 Tagen enden.",
       );
