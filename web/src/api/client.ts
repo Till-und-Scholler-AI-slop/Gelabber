@@ -6,6 +6,7 @@ import type { SessionStamp } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { reportServerVersion } from "../serverVersion.ts";
+import { takeEarlyRead } from "./earlyReads.ts";
 import { isUser, reportMalformed } from "./shapes.ts";
 
 export type FieldCode =
@@ -941,6 +942,13 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   );
 
   try {
+    const early =
+      method === "GET"
+        ? takeEarlyRead(path, () => readCookieState()?.generation)
+        : null;
+    // Its `Date` sets no clock: the answer may have waited for this script.
+    const answered = early && (await early);
+    if (answered) return answered;
     const response = await fetch(`${API_BASE}${path}`, {
       method,
       headers,
