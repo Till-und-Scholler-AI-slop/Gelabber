@@ -1,0 +1,505 @@
+//! More unread messages than the server counts (GEL-1048): #allgemein
+//! opens around the first of them, and reads on to the newest one.
+
+use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+use crate::app::testkit::{
+    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, draws_on, gone, launcher, painted_texts,
+    query, wait_for, wait_for_label, wait_until_idle, wait_until_still, workspace,
+};
+use crate::platform::paths::testing::TempConfig;
+use crate::setup::Launcher;
+
+type Harness = egui_kittest::Harness<'static, Launcher>;
+
+const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
+const TO_NEWEST: &str = "Zu den neuesten Nachrichten";
+/// Message n was written n minutes later.
+const START: i64 = 1_760_000_000;
+const NEW: &str = "Neue Nachrichten";
+
+/// #allgemein at the stand-in: messages 1 to `newest`, Lena read up to
+/// `read`, or joined at the first one and read nothing.
+struct Room {
+    newest: i64,
+    read: Option<i64>,
+    deleted: Vec<i64>,
+    /// Lena's messages, by number.
+    sent: Vec<(i64, Value)>,
+    /// Requests that contain it fail.
+    fails: &'static str,
+    /// The requests for messages, oldest first: "newest", "around 250",
+    /// "before 220", "after 280".
+    asked: Vec<String>,
+}
+
+type Shared = Arc<Mutex<Room>>;
+
+fn id(n: i64) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
+fn time(n: i64) -> String {
+    let at = chrono::DateTime::from_timestamp(START + n * 60, 0).expect("a time");
+    at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn number(text: &str) -> i64 {
+    let tail = &text[text.len() - 12..];
+    tail.parse().expect("a message number")
+}
+
+fn row(n: i64) -> Value {
+    json!({
+        "id": id(n), "channel_id": ALLGEMEIN,
+        "author": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
+        "content": format!("Nachricht {n}"), "created_at": time(n), "edited_at": null,
+        "revision": 0, "created_order": n,
+    })
+}
+
+impl Room {
+    fn rows(&self, range: std::ops::RangeInclusive<i64>) -> Vec<Value> {
+        range
+            .filter(|n| (1..=self.newest).contains(n) && !self.deleted.contains(n))
+            .map(|n| {
+                let sent = self.sent.iter().find(|(at, _)| *at == n);
+                sent.map_or_else(|| row(n), |(_, sent)| sent.clone())
+            })
+            .collect()
+    }
+
+    fn page(&self) -> Value {
+        let q = query();
+        let limit = q.split('&').find_map(|p| p.strip_prefix("limit="));
+        let limit: i64 = limit.map_or(50, |n| n.parse().expect("a limit"));
+        if let Some(before) = cursor(&q, "before=") {
+            let rows = self.rows(before - limit..=before - 1);
+            json!({"messages": rows, "has_more": before - limit > 1})
+        } else if let Some(after) = cursor(&q, "after=") {
+            let to = after + limit;
+            json!({"messages": self.rows(after + 1..=to), "has_more": to < self.newest})
+        } else {
+            let rows = self.rows(self.newest - limit + 1..=self.newest);
+            json!({"messages": rows, "has_more": self.newest > limit})
+        }
+    }
+
+    fn answer(&mut self, method: &str, path: &str, body: &str) -> Option<Reply> {
+        let messages = format!("/channels/{ALLGEMEIN}/messages");
+        if (method, path) == ("GET", "/messages/unread") {
+            let unread = self.newest - self.read.unwrap_or(0);
+            return Some(Reply::json(json!([{
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": self.read.map(id), "read_at": self.read.map(time),
+                "read_order": self.read.unwrap_or(0),
+                "membership_at": time(0), "latest_order": self.newest,
+                "suppress_everyone": false, "content_hidden": false,
+                "unread_count": unread.min(100), "mention_count": 0,
+            }])));
+        }
+        if method == "GET" && path.starts_with(&messages) {
+            let at = path.strip_suffix("/context").map(number);
+            let q = query();
+            let what = match (at, cursor(&q, "before="), cursor(&q, "after=")) {
+                (Some(n), ..) => format!("around {n}"),
+                (_, Some(n), _) => format!("before {n}"),
+                (.., Some(n)) => format!("after {n}"),
+                _ => "newest".into(),
+            };
+            let fails = !self.fails.is_empty() && what.contains(self.fails);
+            self.asked.push(what);
+            if fails {
+                return Some(Reply::error(503, "internal"));
+            }
+            return Some(match at {
+                Some(n) if self.deleted.contains(&n) => Reply::error(404, "not_found"),
+                Some(n) => Reply::json(json!({
+                    "target_id": id(n), "messages": self.rows(n - 30..=n + 30),
+                    "before": "", "after": "",
+                })),
+                None => Reply::json(self.page()),
+            });
+        }
+        if (method, path) == ("POST", &*messages) {
+            let body: Value = serde_json::from_str(body).ok()?;
+            self.newest += 1;
+            let mut sent = row(self.newest);
+            sent["author"] = json!({"id": LENA, "name": "Lena", "avatar_url": null});
+            sent["content"] = body["content"].clone();
+            sent["nonce"] = body["nonce"].clone();
+            self.sent.push((self.newest, sent.clone()));
+            return Some(Reply::json(sent));
+        }
+        let mut reply = workspace(method, path)?;
+        let rights = reply.body.get_mut("permissions");
+        if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
+            list.push(json!("send_messages"));
+        }
+        Some(reply)
+    }
+}
+
+/// The message a cursor `<time>|<id>` stands at. With the nil id it stands
+/// before the message of that time.
+fn cursor(query: &str, side: &str) -> Option<i64> {
+    let at = query.split('&').find_map(|p| p.strip_prefix(side))?;
+    let at = at.replace("%3A", ":").replace("%7C", "|");
+    let (at, id) = at.split_once('|').expect("a cursor");
+    let at = chrono::DateTime::parse_from_rfc3339(at).expect("its time");
+    let n = (at.timestamp() - START) / 60;
+    let nil = number(id) == 0;
+    Some(if nil && side == "after=" { n - 1 } else { n })
+}
+
+fn room(newest: i64, read: Option<i64>) -> Shared {
+    Arc::new(Mutex::new(Room {
+        newest,
+        read,
+        deleted: vec![],
+        sent: vec![],
+        fails: "",
+        asked: vec![],
+    }))
+}
+
+fn api(room: &Shared) -> FakeApi {
+    let room = room.clone();
+    FakeApi::with_gateway(true, move |method, path, body| {
+        room.lock().answer(method, path, body)
+    })
+}
+
+/// The app in #musik goes to #allgemein: open, live, and settled.
+fn open(api: &FakeApi) -> Harness {
+    let mut harness = launcher(api, &format!("/s/{HOME}/c/{MUSIK}"));
+    wait_until_idle(&mut harness);
+    go(&mut harness, ALLGEMEIN);
+    wait_for(&mut harness, "the subscription", |_| {
+        api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+    });
+    wait_until_idle(&mut harness);
+    harness
+}
+
+fn go(harness: &mut Harness, channel: &str) {
+    let app = harness.state_mut().app().expect("the app");
+    app.navigate(&format!("/s/{HOME}/c/{channel}"));
+    wait_until_idle(harness);
+}
+
+fn asked(room: &Shared) -> Vec<String> {
+    std::mem::take(&mut room.lock().asked)
+}
+
+/// The messages the list holds, by number.
+fn held(harness: &mut Harness) -> Vec<i64> {
+    let app = harness.state_mut().app().expect("the app");
+    app.client().with_state(|s| {
+        let history = s.messages(ALLGEMEIN.parse().expect("id")).expect("rows");
+        history.messages.iter().map(|m| m.created_order).collect()
+    })
+}
+
+fn top(harness: &Harness, n: i64) -> f32 {
+    let label = format!("Nachricht {n}");
+    let row = harness.query_by_label(&label);
+    row.unwrap_or_else(|| panic!("message {n} is in view"))
+        .rect()
+        .top()
+}
+
+/// The line stands over message `n`, the first unread one.
+#[track_caller]
+fn stands_at(harness: &Harness, n: i64) {
+    let line = harness.get_by_label(NEW).rect();
+    assert!(line.bottom() <= top(harness, n), "the line is above {n}");
+    if let Some(before) = harness.query_by_label(&format!("Nachricht {}", n - 1)) {
+        assert!(
+            before.rect().bottom() <= line.top(),
+            "{} is above it",
+            n - 1
+        );
+    }
+}
+
+fn read_marks(api: &FakeApi) -> usize {
+    let read = format!("PUT /channels/{ALLGEMEIN}/read");
+    api.seen.lock().iter().filter(|s| **s == read).count()
+}
+
+/// Wheels by `dy` over the rows until `done`.
+fn scroll_until(harness: &mut Harness, dy: f32, what: &str, done: impl Fn(&Harness) -> bool) {
+    for _ in 0..200 {
+        if done(harness) {
+            return;
+        }
+        let at = harness.ctx.content_rect().center();
+        harness.event(egui::Event::PointerMoved(at));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        wait_until_idle(harness);
+    }
+    panic!("scrolled and never saw {what}");
+}
+
+fn arrives(api: &FakeApi, room: &Shared, n: u64) {
+    let mut room = room.lock();
+    room.newest += 1;
+    let message = row(room.newest);
+    api.gateway.push(json!({
+        "op": "e", "t": "c", "s": HOME, "c": ALLGEMEIN, "n": n, "ep": EPOCH,
+        "i": message["id"], "d": message, "r": 0
+    }));
+}
+
+/// One request however far back it is, the same place on the next visit
+/// without one, nothing marked read, and a window that rests.
+#[test]
+fn it_opens_at_the_first_unread_message() {
+    let _config = TempConfig::new("many-unread-open");
+    let room = room(3000, Some(1000));
+    let api = api(&room);
+    let mut harness = open(&api);
+    stands_at(&harness, 1001);
+    harness.get_by_label(TO_NEWEST);
+    assert_eq!(asked(&room), ["around 1000"]);
+    let was = top(&harness, 1001);
+
+    go(&mut harness, MUSIK);
+    go(&mut harness, ALLGEMEIN);
+    stands_at(&harness, 1001);
+    assert!((top(&harness, 1001) - was).abs() < 1.0, "the same place");
+    assert_eq!(asked(&room), [""; 0]);
+    assert_eq!(read_marks(&api), 0);
+    // Without the field's blinking caret.
+    harness.ctx.memory_mut(|m| {
+        if let Some(field) = m.focused() {
+            m.surrender_focus(field);
+        }
+    });
+    wait_until_still(&mut harness);
+    harness.run_steps(5);
+    assert!(!draws_on(&harness), "the window rests");
+}
+
+/// The app starts there, before it knows how much is unread.
+#[test]
+fn the_app_starts_at_the_first_unread_message() {
+    let _config = TempConfig::new("many-unread-start");
+    let room = room(3000, Some(1000));
+    let api = api(&room);
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, NEW);
+    wait_until_idle(&mut harness);
+    stands_at(&harness, 1001);
+    let asked = asked(&room);
+    assert!(asked.contains(&"around 1000".into()), "{asked:?}");
+    assert!(!asked.iter().any(|a| a.starts_with("before")), "{asked:?}");
+    assert_eq!(read_marks(&api), 0);
+}
+
+/// Below what the server counts, pages lead back to it as before.
+#[test]
+fn a_counted_number_opens_page_by_page() {
+    let _config = TempConfig::new("many-unread-few");
+    let room = room(400, Some(301));
+    let api = api(&room);
+    let harness = open(&api);
+    stands_at(&harness, 302);
+    let asked = asked(&room);
+    assert_eq!(asked[..2], ["newest", "before 351"]);
+    assert!(!asked.iter().any(|a| a.starts_with("around")), "{asked:?}");
+}
+
+/// Down to the newest message no row is missing, and only there the
+/// channel counts as read.
+#[test]
+fn reading_on_reaches_the_newest_message() {
+    let _config = TempConfig::new("many-unread-down");
+    let room = room(400, Some(250));
+    let api = api(&room);
+    let mut harness = open(&api);
+    stands_at(&harness, 251);
+    scroll_until(&mut harness, -400.0, "message 340", |h| {
+        h.query_by_label("Nachricht 340").is_some()
+    });
+    assert_eq!(read_marks(&api), 0, "read in the middle");
+    scroll_until(&mut harness, -400.0, "the newest message", |h| {
+        h.query_by_label("Nachricht 400").is_some()
+    });
+    wait_for(&mut harness, "the read mark", |_| read_marks(&api) > 0);
+    assert_eq!(held(&mut harness), (220..=400).collect::<Vec<_>>());
+    assert_eq!(
+        asked(&room),
+        ["around 250", "after 280", "after 330", "after 380"]
+    );
+    gone(&mut harness, TO_NEWEST);
+}
+
+#[test]
+fn reading_back_from_there_loads_older_messages() {
+    let _config = TempConfig::new("many-unread-up");
+    let room = room(400, Some(250));
+    let api = api(&room);
+    let mut harness = open(&api);
+    scroll_until(&mut harness, 400.0, "message 200", |h| {
+        h.query_by_label("Nachricht 200").is_some()
+    });
+    let held = held(&mut harness);
+    assert_eq!(held, (held[0]..=280).collect::<Vec<_>>());
+    assert_eq!(read_marks(&api), 0);
+}
+
+/// The button to the end asks once, and the keys lead back.
+#[test]
+fn the_button_goes_to_the_newest_message() {
+    let _config = TempConfig::new("many-unread-newest");
+    let room = room(3000, Some(1000));
+    let api = api(&room);
+    let mut harness = open(&api);
+    asked(&room);
+    click(&mut harness, TO_NEWEST);
+    wait_for_label(&mut harness, "Nachricht 3000");
+    wait_until_idle(&mut harness);
+    assert_eq!(asked(&room), ["newest"]);
+    assert_eq!(held(&mut harness), (2951..=3000).collect::<Vec<_>>());
+
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::PageUp);
+    wait_for_label(&mut harness, NEW);
+    wait_until_idle(&mut harness);
+    stands_at(&harness, 1001);
+}
+
+/// What comes in meanwhile is counted at the button and moves no row, and
+/// is there after the last page.
+#[test]
+fn new_messages_move_nothing() {
+    let _config = TempConfig::new("many-unread-live");
+    let room = room(400, Some(250));
+    let api = api(&room);
+    let mut harness = open(&api);
+    let was = top(&harness, 251);
+    arrives(&api, &room, 1);
+    wait_for_label(&mut harness, "1 neue Nachricht");
+    arrives(&api, &room, 2);
+    wait_for_label(&mut harness, "2 neue Nachrichten");
+    assert!((top(&harness, 251) - was).abs() < 0.5, "nothing moved");
+    assert_eq!(held(&mut harness), (220..=280).collect::<Vec<_>>());
+    assert_eq!(read_marks(&api), 0);
+    scroll_until(&mut harness, -400.0, "the newest message", |h| {
+        h.query_by_label("Nachricht 402").is_some()
+    });
+    assert_eq!(held(&mut harness), (220..=402).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_own_message_leads_to_the_end() {
+    let _config = TempConfig::new("many-unread-own");
+    let room = room(3000, Some(1000));
+    let api = api(&room);
+    let mut harness = open(&api);
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.event(egui::Event::Text("Bin wieder da".into()));
+    harness.run_steps(3);
+    harness.key_press(Key::Enter);
+    wait_for_label(&mut harness, "Bin wieder da");
+    wait_until_idle(&mut harness);
+    harness.get_by_label("Nachricht 3000");
+    let held = held(&mut harness);
+    // The page came before or after the message was there.
+    assert!(held[0] == 2951 || held[0] == 2952, "{held:?}");
+    assert_eq!(held, (held[0]..=3001).collect::<Vec<_>>());
+}
+
+/// Without an answer around the read position the pages lead back to it.
+#[test]
+fn a_failed_request_falls_back_to_the_pages() {
+    let _config = TempConfig::new("many-unread-fallback");
+    let room = room(400, Some(250));
+    room.lock().fails = "around";
+    let api = api(&room);
+    let harness = open(&api);
+    stands_at(&harness, 251);
+    let asked = asked(&room);
+    let pages: Vec<_> = asked.iter().filter(|a| !a.starts_with("around")).collect();
+    assert_eq!(pages[..3], ["newest", "before 351", "before 301"]);
+}
+
+#[test]
+fn a_deleted_read_message_still_marks_the_place() {
+    let _config = TempConfig::new("many-unread-deleted");
+    let room = room(3000, Some(1000));
+    room.lock().deleted.push(1000);
+    let api = api(&room);
+    let harness = open(&api);
+    stands_at(&harness, 1001);
+    let mut asked = asked(&room);
+    asked[1..].sort();
+    assert_eq!(asked, ["around 1000", "after 1000", "before 1000"]);
+}
+
+#[test]
+fn a_member_who_read_nothing_starts_at_the_first_message() {
+    let _config = TempConfig::new("many-unread-joined");
+    let room = room(3000, None);
+    let api = api(&room);
+    let harness = open(&api);
+    stands_at(&harness, 1);
+}
+
+/// A failed page says so under the last row; asked again, it goes on.
+#[test]
+fn a_failed_newer_page_can_be_asked_again() {
+    let _config = TempConfig::new("many-unread-newer-failed");
+    let room = room(400, Some(250));
+    room.lock().fails = "after";
+    let api = api(&room);
+    let mut harness = open(&api);
+    let failed = "Neuere Nachrichten nicht geladen.";
+    scroll_until(&mut harness, -400.0, "the failure", |h| {
+        painted_texts(h).iter().any(|(text, _)| text == failed)
+    });
+    assert_eq!(asked(&room), ["around 250", "after 280"], "asked once");
+    assert_eq!(read_marks(&api), 0);
+    room.lock().fails = "";
+    click(&mut harness, "Erneut laden");
+    gone(&mut harness, "Erneut laden");
+    wait_until_idle(&mut harness);
+    assert_eq!(asked(&room), ["after 280"]);
+    assert_eq!(held(&mut harness), (220..=330).collect::<Vec<_>>());
+}
+
+/// After missed events the rows are read again where they are, without a
+/// message deleted meanwhile.
+#[test]
+fn missed_events_keep_the_place() {
+    let _config = TempConfig::new("many-unread-gap");
+    let room = room(3000, Some(1000));
+    let api = api(&room);
+    let mut harness = open(&api);
+    asked(&room);
+    room.lock().deleted.push(1020);
+    api.gateway
+        .push(json!({"op": "gap", "s": HOME, "c": ALLGEMEIN, "ep": EPOCH}));
+    wait_for(&mut harness, "the rows read again", |_| {
+        room.lock().asked.len() >= 2
+    });
+    wait_until_idle(&mut harness);
+    stands_at(&harness, 1001);
+    let asked = asked(&room);
+    assert!(asked.iter().all(|a| a.starts_with("after")), "{asked:?}");
+    let held = held(&mut harness);
+    assert!(!held.contains(&1020) && held.contains(&1021), "{held:?}");
+    assert_eq!(read_marks(&api), 0);
+}

@@ -2839,3 +2839,69 @@ fn a_withheld_message_comes_back_as_it_is_now() {
     c.remove(id(1));
     assert!(!c.give_back(id(1)));
 }
+
+fn orders(rows: &[Message]) -> Vec<i64> {
+    rows.iter().map(|m| m.created_order).collect()
+}
+
+fn rows(range: std::ops::RangeInclusive<u128>) -> Vec<Message> {
+    range.map(|n| message(n, n as i64 * 10, 0)).collect()
+}
+
+fn more(messages: Vec<Message>) -> MessagePage {
+    let mut page = page(messages);
+    page.has_more = true;
+    page
+}
+
+/// Rows 10 to 15 of a conversation whose newest message is 30.
+fn apart() -> ChannelMessages {
+    let mut c = ChannelMessages::default();
+    c.set_apart(more(rows(10..=15)), 30);
+    c
+}
+
+/// What comes live waits past the hole until the last page closes it; an
+/// edit of a message in the hole is no new one.
+#[test]
+fn live_messages_wait_behind_the_hole() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.upsert(message(20, 200, 4));
+    assert_eq!(orders(&c.messages), [10, 11, 12, 13, 14, 15]);
+    assert_eq!(orders(c.latest()), [31]);
+
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(more(rows(16..=25)), from, c.gaps);
+    assert_eq!(orders(c.latest()), [31]);
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(page(rows(26..=30)), from, c.gaps);
+    assert!(c.apart.is_none());
+    assert_eq!(
+        orders(&c.messages),
+        [(10..=30).collect(), vec![31]].concat()
+    );
+}
+
+/// Deleted while its page was on the way or while it waited: it stays away.
+#[test]
+fn deleted_messages_do_not_come_with_a_newer_page() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.remove(id(31));
+    c.remove(id(17));
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(page(rows(16..=18)), from, c.gaps);
+    assert_eq!(orders(&c.messages), [10, 11, 12, 13, 14, 15, 16, 18]);
+}
+
+/// To the newest: its page takes the place of the rows, with what came
+/// live after it.
+#[test]
+fn the_newest_page_replaces_rows_apart_from_it() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.merge_latest(more(rows(25..=30)), c.gaps);
+    assert!(c.apart.is_none() && c.has_more);
+    assert_eq!(orders(&c.messages), [25, 26, 27, 28, 29, 30, 31]);
+}
