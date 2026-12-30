@@ -143,7 +143,7 @@ describe("a message in a server (GEL-136)", () => {
   });
 
   it("goes to the operator when chosen", async () => {
-    await report(target, "Betreiber");
+    await report(target, "Betreiber von Gelabber");
     await expect.element(thanks()).toBeVisible();
     expect(sent.api).toHaveBeenCalledWith("/messages/m1/reports", {
       method: "POST",

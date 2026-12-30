@@ -230,7 +230,7 @@ describe("a poll", () => {
     await answerButton(/^Nein/).click();
     await vi.waitFor(() =>
       expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual(
-        ["Deine Stimme wurde nicht gespeichert. Diese Umfrage ist beendet."],
+        ["Stimme nicht gespeichert. Diese Umfrage ist beendet."],
       ),
     );
     expect(calls().at(-1)).toBe("DELETE /messages/m1/poll/votes/1");

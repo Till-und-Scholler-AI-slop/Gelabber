@@ -147,7 +147,7 @@ it("says so when no post has the chosen tags", async () => {
   await page.getByRole("button", { name: "Regeln", exact: true }).click();
   await expect
     .element(
-      page.getByRole("heading", { name: "Keine Beiträge mit diesen Tags" }),
+      page.getByRole("heading", { name: "Keine Beiträge mit diesen Tags." }),
     )
     .toBeVisible();
 });
@@ -155,7 +155,7 @@ it("says so when no post has the chosen tags", async () => {
 it("offers the first post in an empty forum", async () => {
   await world.open("hilfe");
   await expect
-    .element(page.getByRole("heading", { name: "Noch keine Beiträge" }))
+    .element(page.getByRole("heading", { name: "Noch keine Beiträge." }))
     .toBeVisible();
   await page.getByRole("button", { name: "Neuer Beitrag" }).click();
   await expect

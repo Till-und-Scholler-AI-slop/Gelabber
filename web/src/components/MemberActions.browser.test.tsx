@@ -94,7 +94,7 @@ afterEach(() => {
 
 async function open(
   action:
-    "Vom Server entfernen" | "Sperren" | "Auszeit …" | "Besitz übertragen",
+    "Vom Server entfernen" | "Sperren" | "Auszeit …" | "Server übergeben",
 ) {
   await render(
     <QueryClientProvider client={new QueryClient()}>
@@ -197,14 +197,14 @@ it("gives a timeout of the length picked, with the reason typed", async () => {
       .elements()
       .map((chip) => chip.textContent),
   ).toEqual([
-    "60 Sekunden",
-    "5 Minuten",
-    "10 Minuten",
-    "1 Stunde",
+    "1 Min.",
+    "5 Min.",
+    "10 Min.",
+    "1 Std.",
     "1 Tag",
     "1 Woche",
   ]);
-  await lengths.getByRole("radio", { name: "1 Stunde" }).click();
+  await lengths.getByRole("radio", { name: "1 Std." }).click();
   await dialog
     .getByRole("textbox", { name: "Grund (optional)" })
     .fill(" Streit ");
@@ -283,7 +283,7 @@ it("resets the member's nickname in the server at once (GEL-91)", async () => {
 });
 
 it("transfers the ownership to the member once the server's name is typed (GEL-134)", async () => {
-  await open("Besitz übertragen");
+  await open("Server übergeben");
   const dialog = page.getByRole("dialog", { name: "Server übergeben" });
   // Whom it goes to is said, and is not up for choice.
   await expect.element(dialog.getByText("Jonas")).toBeVisible();

@@ -683,7 +683,7 @@ describe("settings in the quick switcher", () => {
   const microphone = { kind: "setting", area: "audio", section: "input" };
 
   it("are found by the words of both languages, named in the shown one", () => {
-    for (const query of ["Mikrofon", "microphone", "Rauschunterdrückung"])
+    for (const query of ["Mikrofon", "microphone", "Rauschfilter"])
       expect(find(query)).toContainEqual([
         "Mikrofon",
         "Einstellungen › Audio",

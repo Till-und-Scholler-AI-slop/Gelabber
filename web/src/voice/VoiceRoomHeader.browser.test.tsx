@@ -162,7 +162,7 @@ describe("the stage's header in a call", () => {
     const screen = await stage(900);
     const live = () =>
       screen
-        .getByText("Mitglied — Live")
+        .getByText("Live von Mitglied")
         .element()
         .closest("li")!
         .getBoundingClientRect().width;

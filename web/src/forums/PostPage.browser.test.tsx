@@ -428,7 +428,7 @@ describe("a post that goes away", () => {
       .element(page.getByText("Der Beitrag „frage“ wurde gelöscht."))
       .toBeVisible();
     await expect
-      .element(page.getByRole("heading", { name: "Noch keine Beiträge" }))
+      .element(page.getByRole("heading", { name: "Noch keine Beiträge." }))
       .toBeVisible();
   });
 

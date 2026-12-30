@@ -422,7 +422,7 @@ function loggedDetails(step: string): unknown[] {
     );
 }
 
-const CAPTURE_FAILED = "Die Bildschirmaufnahme konnte nicht gestartet werden.";
+const CAPTURE_FAILED = "Live nicht gestartet.";
 const BALANCED_CEILING = videoBitrateCeiling(1280, 720, 30);
 const ECONOMY_CEILING = videoBitrateCeiling(854, 480, 15);
 
@@ -2954,7 +2954,7 @@ describe("voice session", () => {
       k: "s",
     });
     expect(messages(errors)).toEqual([
-      "In diesem Server darfst du nicht live gehen.",
+      "Auf diesem Server darfst du nicht live gehen.",
     ]);
     // The seat stays.
     expect(useVoice.getState().status).toBe("joined");
@@ -2977,7 +2977,7 @@ describe("voice session", () => {
     emitErr({ op: "err", e: "forbidden", s: "srv", c: "voice" });
     expect(useVoice.getState().sharing).toBe(true);
     expect(messages(errors)).not.toContain(
-      "In diesem Server darfst du nicht live gehen.",
+      "Auf diesem Server darfst du nicht live gehen.",
     );
   });
 

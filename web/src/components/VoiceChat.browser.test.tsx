@@ -509,7 +509,7 @@ describe("the chat of a voice channel (GEL-211)", () => {
     // Only the tooltip is left to describe it.
     await expect
       .element(toggle())
-      .toHaveAccessibleDescription("Chat schließen (C)");
+      .toHaveAccessibleDescription("Chat schließen");
     await expect
       .element(
         page.getByRole("img", { name: "2 ungelesene Benachrichtigungen" }),

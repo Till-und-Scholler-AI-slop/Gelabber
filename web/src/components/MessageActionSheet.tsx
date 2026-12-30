@@ -320,7 +320,7 @@ export function MessageActionItems({
           <TrashIcon size={16} />
           <span className="shell-menu-label">
             {tc("delete")}
-            {held ? null : <small>{t("menu.shift")}</small>}
+            {held ? null : <small aria-hidden="true">{t("menu.shift")}</small>}
           </span>
         </button>
       ) : null}

@@ -134,7 +134,7 @@ describe("watching full size", () => {
     renderToStaticMarkup(
       <StreamViewer
         stream={null}
-        label="Mia — Live"
+        label="Live von Mia"
         screen
         sourceWatch={{ watching: true, toggle: () => undefined }}
         onClose={() => undefined}
@@ -143,7 +143,7 @@ describe("watching full size", () => {
 
   it("brings its own strip, since the call bar is out of sight", () => {
     const html = viewer();
-    expect(html).toContain('aria-label="Steuerung: Mia — Live"');
+    expect(html).toContain('aria-label="Steuerung: Live von Mia"');
     expect(html).toContain("<span>Vollbild beenden</span>");
     expect(html).toContain("<span>Nicht mehr zuschauen</span>");
     expect(html).toContain('aria-label="Live-Ton-Lautstärke"');
@@ -179,7 +179,7 @@ describe("a Live's caption on the stage (#521)", () => {
     renderToStaticMarkup(
       <VoiceTile
         stream={null}
-        label="Jonas — Live"
+        label="Live von Jonas"
         screen
         liveCaption={{ name: "Jonas", watchers: <b data-count="">3</b> }}
         {...props}

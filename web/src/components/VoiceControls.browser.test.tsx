@@ -206,7 +206,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         input().getByText(
-          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen. Versuche es erneut.",
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen. Versuche es noch einmal.",
         ),
       )
       .toBeVisible();
@@ -274,7 +274,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         notice().getByText(
-          "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
+          "Dein Mikrofon ist still. Wähle ein anderes.",
         ),
       )
       .toBeVisible();
@@ -319,7 +319,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(region)
       .toHaveTextContent(
-        "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
+        "Dein Mikrofon ist still. Wähle ein anderes.",
       );
   });
 
@@ -339,7 +339,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(region)
       .toHaveTextContent(
-        "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
+        "Dein Mikrofon ist still. Wähle ein anderes.",
       );
     useSilentMic.setState({ silent: false, back: true });
     await expect.element(region).toHaveTextContent("Mikrofon sendet wieder");
@@ -535,7 +535,7 @@ describe("the call bar in a server that allows less", () => {
     await expect
       .element(mute())
       .toHaveAccessibleDescription(
-        "Du darfst in diesem Server nicht sprechen.",
+        "Du darfst auf diesem Server nicht sprechen.",
       );
 
     // The role gives speaking back: the microphone is the user's again.

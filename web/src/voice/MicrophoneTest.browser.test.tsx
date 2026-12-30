@@ -47,8 +47,7 @@ const { IDLE_VOICE, useVoice } = await import("./voiceStore.ts");
 
 /** The line that says which filter runs. */
 const runs = () => page.getByRole("status").filter({ hasText: /^Standard$/ });
-const SILENT =
-  "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
+const SILENT = "Dein Mikrofon ist still. Wähle ein anderes.";
 const levels = (silent: boolean): MicrophoneLevels => ({
   before: 0,
   after: 0,
@@ -138,7 +137,7 @@ describe("the microphone test", () => {
     try {
       const dialog = await render(<MicrophoneTest onClose={() => {}} />);
       await expect
-        .element(page.getByText(/bist du im Anruf stummgeschaltet/))
+        .element(page.getByText(/bist du im Anruf stumm/))
         .toBeVisible();
       expect(seen).toEqual([]);
       await userEvent.click(page.getByRole("button", { name: "Test starten" }));

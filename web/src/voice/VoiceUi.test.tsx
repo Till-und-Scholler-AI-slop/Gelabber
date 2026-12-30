@@ -540,7 +540,7 @@ describe("active media UI", () => {
   it("respects join rights, and offers no watching from outside", () => {
     const html = renderRoom({ server: { ...server, permissions: [] } });
     expect(html).not.toContain('aria-label="Beitreten"');
-    expect(html).toContain("Keine Berechtigung für Sprachkanäle.");
+    expect(html).toContain("Dir fehlt das Recht für Sprachkanäle.");
     expect(html).not.toMatch(/zuschauen|Zuschauen/);
   });
 
@@ -550,7 +550,7 @@ describe("active media UI", () => {
     const html = renderRoom({ server: { ...server, timeout_until: until } });
     expect(html).not.toMatch(/>Beitreten<\/button>/);
     expect(html).toContain(`Du hast eine Auszeit bis ${formatUntil(until)}.`);
-    expect(html).not.toContain("Keine Berechtigung für Sprachkanäle.");
+    expect(html).not.toContain("Dir fehlt das Recht für Sprachkanäle.");
   });
 
   // GEL-157: and a new member's waiting period how long it still runs.
@@ -614,10 +614,10 @@ describe("active media UI", () => {
     );
     expect(denied).toContain("opacity-50");
     expect(denied).toContain(
-      'aria-description="In diesem Server darfst du nicht live gehen."',
+      'aria-description="Auf diesem Server darfst du nicht live gehen."',
     );
     expect(liveMenu(false)).toContain(
-      "In diesem Server darfst du nicht live gehen.",
+      "Auf diesem Server darfst du nicht live gehen.",
     );
     fixture.server.permissions = ["go_live"];
     expect(
@@ -882,12 +882,12 @@ describe("active media UI", () => {
     // Away from a live connection the button names the state it shows,
     // not the last measurement.
     expect(render()).toContain(
-      'aria-label="Verbindung wird wiederhergestellt … – Details anzeigen"',
+      'aria-label="Verbindung wird wiederhergestellt …. Details anzeigen"',
     );
     // A good connection needs no word beside its bars.
     fixture.voice.connection = "connected";
     expect(render()).toContain(
-      'aria-label="Wird gemessen … – Details anzeigen"',
+      'aria-label="Wird gemessen …. Details anzeigen"',
     );
     expect(render()).not.toContain("<strong>");
     // The bars open the connection at a glance; the name beside them stays
@@ -900,9 +900,7 @@ describe("active media UI", () => {
       'aria-haspopup="dialog" aria-expanded="false"',
     );
     expect(status?.[1]).toContain('class="voice-quality-bars"');
-    expect(render()).toMatch(
-      /<a [^>]*><span>Zocken<\/span><\/a>/,
-    );
+    expect(render()).toMatch(/<a [^>]*><span>Zocken<\/span><\/a>/);
     fixture.voice.connection = "failed";
     expect(render()).toContain("Verbindung verloren");
     expect(render()).toContain("Erneut versuchen");
@@ -1131,18 +1129,18 @@ describe("active media UI", () => {
     } as unknown as ServerDetail;
     const page = (of: ServerDetail = lounge) => renderRoom({ server: of });
     // Who rings sits in the channel.
-    expect(page()).not.toContain("Leute holen");
+    expect(page()).not.toContain("Mitglieder anrufen");
 
     Object.assign(fixture.voice, {
       status: "joined",
       serverId: "a",
       channelId: "stage",
     });
-    expect(control(page(), "Leute holen")).not.toBeNull();
+    expect(control(page(), "Mitglieder anrufen")).not.toBeNull();
     fixture.roster = {
       a: { alice: { channelId: "stage", muted: false, deafened: false } },
     };
-    expect(control(page(), "Leute holen")).not.toBeNull();
+    expect(control(page(), "Mitglieder anrufen")).not.toBeNull();
     // The dialog does not hang on the button: whoever its link brings in
     // must not close it under the hand that copies the link.
     expect(page()).toContain('data-invite-dialog="closed"');
@@ -1180,7 +1178,7 @@ describe("active media UI", () => {
     // The caption: the owner's name and the count, a button for the list.
     expect(html).toContain('data-caption="Jonas"');
     expect(html).toMatch(
-      /<button type="button" class="voice-live-count" aria-label="2 schauen zu – Liste anzeigen" aria-haspopup="dialog" aria-expanded="false">/,
+      /<button type="button" class="voice-live-count" aria-label="2 schauen zu. Liste anzeigen" aria-haspopup="dialog" aria-expanded="false">/,
     );
     // The own Live: its button counts who watches, still "Live gehen".
     fixture.watches = { a: { sofa: { jonas: ["self"], mira: ["self"] } } };

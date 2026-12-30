@@ -134,6 +134,11 @@ function NewPostForm({
   const gallery = forum.kind === "media";
   const needsTag = forum.require_tag === true && tags.length > 0;
 
+  const missing =
+    (!gallery && !title.trim()) ||
+    (files.files.length === 0 && (gallery || text.draft.trim() === "")) ||
+    (needsTag && tagIds.length === 0);
+
   const dirty =
     title.trim() !== "" ||
     text.dirty ||
@@ -381,6 +386,8 @@ function NewPostForm({
                     : t("new.submitting")
                 }
                 cooldown={cooldown}
+                // Not `disabled`: Enter still says what is missing.
+                aria-disabled={missing || undefined}
               >
                 {t("new.submit")}
               </SubmitButton>

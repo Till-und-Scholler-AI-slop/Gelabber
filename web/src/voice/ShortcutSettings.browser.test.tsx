@@ -40,7 +40,7 @@ it("lists the seven call actions with their keys and where they work", async () 
     "Kamera",
     "Live gehen oder beenden",
     "Anruf verlassen",
-    "Sprachübertragung wechseln",
+    "Push-to-Talk ein oder aus",
   ]);
   await shows("Stummschalten", mac ? "⌘⇧M" : "Strg+Umschalt+M");
   await shows("Kamera", "Keine");

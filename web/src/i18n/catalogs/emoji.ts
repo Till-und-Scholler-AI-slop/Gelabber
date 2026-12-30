@@ -22,7 +22,7 @@ export const emoji = defineCatalog(
     "picker.gridLabel": "Emoji-Auswahl",
     "picker.server": "Emojis dieses Servers",
     "picker.frequent": "Häufig verwendet",
-    "picker.loading": "Emoji-Auswahl wird geladen…",
+    "picker.loading": "Emojis werden geladen …",
     "picker.loadFailed": "Emoji nicht geladen.",
   },
   {

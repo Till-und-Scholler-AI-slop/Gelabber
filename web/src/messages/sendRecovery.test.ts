@@ -165,7 +165,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     });
     await expect(
       sendMessageAttempt("c", author, { content: "", attemptId: failed.id }),
-    ).rejects.toThrow("läuft bereits");
+    ).rejects.toThrow("Wird schon gesendet.");
     bind.resolve(
       json(200, {
         ...row("server"),
@@ -358,7 +358,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     const failed = attempts()[0]!;
     expect(failed).toMatchObject({
       status: "failed",
-      error: "Nachricht speichern fehlgeschlagen.",
+      error: "Nachricht nicht gespeichert.",
       retry: true,
     });
     await sendMessageAttempt("c", author, {

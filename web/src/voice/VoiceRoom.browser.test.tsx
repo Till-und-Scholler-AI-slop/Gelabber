@@ -123,7 +123,7 @@ describe("the own place in a voice channel before joining", () => {
   it("is not there without the permission to join", async () => {
     const screen = await room([]);
     await expect
-      .element(screen.getByText("Keine Berechtigung für Sprachkanäle."))
+      .element(screen.getByText("Dir fehlt das Recht für Sprachkanäle."))
       .toBeVisible();
     expect(place(screen.container)).toBeNull();
     expect(
@@ -145,7 +145,7 @@ describe("joining a voice channel without speak", () => {
     await expect
       .element(mute)
       .toHaveAccessibleDescription(
-        "Du darfst in diesem Server nicht sprechen.",
+        "Du darfst auf diesem Server nicht sprechen.",
       );
   });
 
@@ -220,7 +220,7 @@ describe('"Beitreten" while the account is in a call on another device', () => {
 
   it("asks, then moves the call here, joins as well, or does nothing", async () => {
     for (const [choice, joins] of [
-      ["Hierher holen", [[{ ...SOFA, takeOver: true }]]],
+      ["Hierher wechseln", [[{ ...SOFA, takeOver: true }]]],
       ["Zusätzlich beitreten", [[{ ...SOFA, takeOver: false }]]],
       ["Abbrechen", []],
     ] as const) {
@@ -239,10 +239,14 @@ describe('"Beitreten" while the account is in a call on another device', () => {
         screen.getByRole("button", { name: "Beitreten", exact: true }),
       );
       const dialog = screen.getByRole("alertdialog", {
-        name: "Du bist auf einem anderen Gerät im Sprachkanal Lounge.",
+        name: "Anruf auf einem anderen Gerät: Lounge",
       });
       await expect.element(dialog).toBeVisible();
-      for (const name of ["Hierher holen", "Zusätzlich beitreten", "Abbrechen"])
+      for (const name of [
+        "Hierher wechseln",
+        "Zusätzlich beitreten",
+        "Abbrechen",
+      ])
         await expect
           .element(dialog.getByRole("button", { name }))
           .toBeVisible();
@@ -383,7 +387,7 @@ describe("a moderator's entries in a participant's menu", () => {
   });
 });
 
-describe('"Leute holen" in the call (GEL-202)', () => {
+describe('"Mitglieder anrufen" in the call (GEL-202)', () => {
   const member = (user_id: string, name: string) => ({
     user_id,
     name,
@@ -440,8 +444,10 @@ describe('"Leute holen" in the call (GEL-202)', () => {
         </div>
       </QueryClientProvider>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Leute holen" }));
-    const dialog = screen.getByRole("dialog", { name: "Leute holen" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mitglieder anrufen" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mitglieder anrufen" });
     const options = dialog.getByRole("option");
     await expect.poll(() => options.elements()).toHaveLength(2);
     expect(options.elements().map((row) => row.textContent)).toEqual([

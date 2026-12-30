@@ -52,7 +52,7 @@ it("shows the channel's lines at the start of an empty channel", async () => {
   await expect.element(page.getByText("Leer")).toBeVisible();
   expect(start().textContent).toContain("Leer");
   await expect
-    .element(page.getByText("Noch keine Nachrichten. Schreib die erste."))
+    .element(page.getByText("Noch keine Nachrichten."))
     .toBeVisible();
 });
 

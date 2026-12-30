@@ -136,11 +136,11 @@ describe("composer", () => {
     gifs.status = { enabled: false };
     const off = button(markup({ channelName: "allgemein", mention: "#" }));
     expect(off).toContain(
-      'title="Dein Betreiber hat GIFs ausgeschaltet."',
+      'title="GIFs sind hier ausgeschaltet."',
     );
     expect(off).toContain('aria-disabled="true"');
     expect(off).toContain(
-      'aria-description="Dein Betreiber hat GIFs ausgeschaltet."',
+      'aria-description="GIFs sind hier ausgeschaltet."',
     );
     expect(off).not.toContain(" disabled=");
     gifs.status = { enabled: true };

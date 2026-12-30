@@ -128,16 +128,16 @@ describe("who watches a Live", () => {
 
   it("names the count's button by how many watch, from nobody up", () => {
     expect(count("jonas")).toContain(
-      'aria-label="2 schauen zu – Liste anzeigen"',
+      'aria-label="2 schauen zu. Liste anzeigen"',
     );
     expect(count("jonas")).toContain("<span>2</span>");
     fixture.watches = { home: { sofa: { tom: ["jonas"] } } };
     expect(count("jonas")).toContain(
-      'aria-label="1 schaut zu – Liste anzeigen"',
+      'aria-label="1 schaut zu. Liste anzeigen"',
     );
     fixture.watches = {};
     expect(count("jonas")).toContain(
-      'aria-label="Niemand schaut zu – Liste anzeigen"',
+      'aria-label="Niemand schaut zu. Liste anzeigen"',
     );
     expect(count("jonas")).toContain("<span>0</span>");
     // Closed until pressed.

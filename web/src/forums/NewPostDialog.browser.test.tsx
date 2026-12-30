@@ -148,7 +148,7 @@ it("says so when the server refuses the files as a whole", async () => {
   await publish.click();
   await expect
     .element(dialog.getByRole("alert"))
-    .toHaveTextContent("Dateiübertragung fehlgeschlagen.");
+    .toHaveTextContent("Datei nicht hochgeladen.");
   await expect.element(title).toHaveValue("Eins");
 });
 

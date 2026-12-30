@@ -92,7 +92,7 @@ describe("a ring into a voice channel", () => {
     expect(deps.sound).toHaveBeenCalledOnce();
     expect(deps.notify.mock.calls[0]?.[0]).toMatchObject({
       title: "Ada · Runde",
-      body: "Ada holt dich in Lounge",
+      body: "Ada ruft dich in Lounge",
       // The push of the same ring names it so, and leads there too.
       messageId: "r1",
       createdAt: "2026-12-20T10:00:00Z",
@@ -143,7 +143,7 @@ describe("a ring into a voice channel", () => {
     const { deps, rings } = setup({ hideContent: true });
     await rings.handle(ring("r1"));
     expect(deps.notify.mock.calls[0]?.[0]).toMatchObject({
-      title: "Ada holt dich in einen Sprachkanal",
+      title: "Ada ruft dich in einen Sprachkanal",
       body: "",
     });
   });

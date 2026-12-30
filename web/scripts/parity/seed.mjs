@@ -287,7 +287,7 @@ const posts = {
 };
 await say(jonas, posts.closed, "Fünf, das Video zeigt eine ältere Auflage.");
 await say(tom, posts.closed, "Danke, dann passt es ja.");
-await say(lena, posts.followed, "Hast du die Rauschunterdrückung an?");
+await say(lena, posts.followed, "Hast du die Rauschfilter an?");
 await say(tom, posts.followed, "Ja, auf **Stark**.");
 await say(jonas, posts.followed, "Stell sie mal auf *Standard*, bei mir war es dann weg.");
 await jonas.call("PATCH", `/posts/${posts.closed}`, { closed: true });

@@ -244,12 +244,12 @@ describe("a message's menu", () => {
   it("saves the message with a reminder in three hours, and changes it", async () => {
     await open();
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
-    for (const name of ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"])
+    await entry("Erinnern …").click();
+    for (const name of ["In 30 Min.", "In 1 Std.", "Morgen um 09:00"])
       await expect
         .element(question().getByRole("button", { name }))
         .toBeVisible();
-    await question().getByRole("button", { name: "In 3 Stunden" }).click();
+    await question().getByRole("button", { name: "In 3 Std." }).click();
     await expect.element(question()).not.toBeInTheDocument();
     await expect.poll(marks).toBe(1);
     expect(Math.abs(ahead(rows[0]!.remind_at) - 3 * HOUR)).toBeLessThan(60_000);
@@ -257,7 +257,7 @@ describe("a message's menu", () => {
     const later = new Date(Date.now() + 48 * HOUR);
     later.setSeconds(0, 0);
     await menuOf("Wer kommt mit?");
-    await entry("Erinnerung ändern…").click();
+    await entry("Erinnerung ändern …").click();
     await question()
       .getByLabelText("Datum und Uhrzeit")
       .fill(localDateTime(later));
@@ -273,7 +273,7 @@ describe("a message's menu", () => {
     setTimeFormat("h12");
     await open();
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
+    await entry("Erinnern …").click();
     await expect
       .element(question().getByRole("button", { name: "Morgen um 9:00 AM" }))
       .toBeVisible();
@@ -291,15 +291,15 @@ describe("a message's menu", () => {
 
     refusal = { status: 409, error: "bookmarks_full" };
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
-    await question().getByRole("button", { name: "In 1 Stunde" }).click();
+    await entry("Erinnern …").click();
+    await question().getByRole("button", { name: "In 1 Std." }).click();
     await expect.element(question().getByRole("alert")).toHaveTextContent(full);
   });
 
   it("refuses a time that is past or over a year ahead", async () => {
     await open();
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
+    await entry("Erinnern …").click();
     const when = question().getByLabelText("Datum und Uhrzeit");
     const confirm = question().getByRole("button", {
       name: "Erinnern",
@@ -434,9 +434,9 @@ describe("the Saved list", () => {
     await open();
     await panelButton().click();
     await inList("Wer kommt mit?")
-      .getByRole("button", { name: "Erinnern…" })
+      .getByRole("button", { name: "Erinnern …" })
       .click();
-    await question().getByRole("button", { name: "In 30 Minuten" }).click();
+    await question().getByRole("button", { name: "In 30 Min." }).click();
     await expect
       .element(inList("Wer kommt mit?").getByText(/^Erinnerung: /))
       .toBeVisible();

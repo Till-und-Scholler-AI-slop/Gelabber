@@ -129,7 +129,7 @@ describe("the sound of one watched Live (GEL-215)", () => {
     await expect.element(speaker).toHaveAttribute("aria-pressed", "true");
     await expect
       .element(speaker)
-      .toHaveAttribute("title", "Live-Ton für alle Lives wieder einschalten");
+      .toHaveAttribute("title", "Ton aller Lives einschalten");
     await speaker.click();
     await expect.element(speaker).toHaveAttribute("aria-pressed", "false");
     expect(useMediaSettings.getState().sourceAudioMuted).toBe(false);
@@ -151,7 +151,7 @@ describe("the sound of one watched Live (GEL-215)", () => {
     expect(liveVolumeOf("mia")).toEqual({ volume: 2, muted: true });
 
     const quality = menu.getByRole("group", {
-      name: "Bei schlechter Verbindung",
+      name: "Bei schwacher Verbindung",
     });
     await expect
       .element(quality.getByRole("menuitemradio", { name: /^Automatisch/ }))

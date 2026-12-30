@@ -87,7 +87,11 @@ function ReportQuestion({
   const tc = useT(common);
   const formId = useId();
   const [thanked, setThanked] = useState<ReportedPerson | null>(null);
-  const [foot, setFoot] = useState({ pending: false, cooldown: 0 });
+  const [foot, setFoot] = useState({
+    pending: false,
+    cooldown: 0,
+    ready: false,
+  });
   const words = target ? heading(target, t) : { title: "", about: "" };
   return (
     <Modal
@@ -106,6 +110,8 @@ function ReportQuestion({
               pending={foot.pending}
               pendingLabel={t("sending")}
               cooldown={foot.cooldown}
+              // Not `disabled`: Enter still says what is missing.
+              aria-disabled={!foot.ready || undefined}
             >
               {t("submit")}
             </SubmitButton>
@@ -149,7 +155,11 @@ function ReportForm({
   id: string;
   target: ReportTarget;
   /** What the button in the dialog's foot shows. */
-  onFoot: (foot: { pending: boolean; cooldown: number }) => void;
+  onFoot: (foot: {
+    pending: boolean;
+    cooldown: number;
+    ready: boolean;
+  }) => void;
   onSent: (to: ReportTo) => void;
 }) {
   const t = useT(reports);
@@ -169,9 +179,11 @@ function ReportForm({
     mutationFn: (input: ReportInput) => fileReport(target, input, to),
   });
   const { isPending } = report;
+  const ready =
+    reason !== null && validateReportDetails(details, reason) !== "required";
   useEffect(() => {
-    onFoot({ pending: isPending, cooldown });
-  }, [onFoot, isPending, cooldown]);
+    onFoot({ pending: isPending, cooldown, ready });
+  }, [onFoot, isPending, cooldown, ready]);
   const detailsError = errors.fields.details;
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {

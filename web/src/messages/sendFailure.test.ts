@@ -40,7 +40,7 @@ describe("sendFailure (#581)", () => {
         "bind",
         true,
       ),
-    ).toBe("Your operator has switched GIFs off.");
+    ).toBe("GIFs are switched off here.");
   });
 
   // GEL-113: a send while the server refuses it for a timeout.
@@ -84,10 +84,10 @@ describe("sendFailure (#581)", () => {
     setLocale("en", { persist: false });
     expect(
       sendFailureText(refused(429, "rate_limited", {}, 42), "bind", true),
-    ).toBe("Too many GIFs. Try again in 42 seconds.");
+    ).toBe("Too many GIFs. Wait 42 seconds.");
     expect(
       sendFailureText(refused(429, "rate_limited", {}, 1), "bind", false),
-    ).toBe("Too many messages. Try again in 1 second.");
+    ).toBe("Too many messages. Wait 1 second.");
     expect(
       sendFailureText(refused(429, "rate_limited"), "presign", false),
     ).toBe("Too many messages. Wait a moment.");
@@ -106,11 +106,11 @@ describe("sendFailure (#581)", () => {
   it("keeps the generic text with status and code for other refusals", () => {
     setLocale("en", { persist: false });
     expect(sendFailure(refused(409, "theme_conflict"), "bind", false)).toEqual({
-      text: "Saving the message failed. (409 theme_conflict)",
+      text: "Message not saved. (409 theme_conflict)",
       retry: true,
     });
     expect(sendFailure(refused(400, "bad_request"), "presign", false)).toEqual({
-      text: "Preparing the upload failed. (400 bad_request)",
+      text: "File not uploaded. (400 bad_request)",
       retry: true,
     });
   });
@@ -118,9 +118,9 @@ describe("sendFailure (#581)", () => {
   it("keeps the generic text without a server answer", () => {
     setLocale("en", { persist: false });
     expect(sendFailureText(new Error("offline"), "bind", true)).toBe(
-      "Saving the message failed.",
+      "Message not saved.",
     );
-    expect(sendFailureText(null, "upload", false)).toBe("File upload failed.");
+    expect(sendFailureText(null, "upload", false)).toBe("File not uploaded.");
   });
 });
 
@@ -196,15 +196,15 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
       });
     const at = formatTime(new Date("2026-12-10T19:15:00Z"));
     expect(sendFailure(uploads(2700), "presign", false, now)).toEqual({
-      text: `Upload limit reached. Try again at ${at}.`,
+      text: `Too many files. Possible again at ${at}.`,
       retry: true,
     });
     expect(sendFailureText(uploads(null), "presign", false, now)).toBe(
-      "Upload limit reached. Try again later.",
+      "Too many files. Try again later.",
     );
     setLocale("de", { persist: false });
     expect(sendFailureText(uploads(2700), "presign", false, now)).toBe(
-      `Upload-Limit erreicht. Versuch es um ${formatTime(new Date("2026-12-10T19:15:00Z"))} noch mal.`,
+      `Zu viele Dateien. Wieder möglich um ${formatTime(new Date("2026-12-10T19:15:00Z"))}.`,
     );
   });
 
@@ -307,14 +307,14 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
     expect(
       sendFailure(fault(500, "internal", "0123456789abcdef"), "upload", false),
     ).toEqual({
-      text: "Dateiübertragung fehlgeschlagen. Referenz: 0123456789abcdef",
+      text: "Datei nicht hochgeladen. Referenz: 0123456789abcdef",
       retry: true,
     });
     setLocale("en", { persist: false });
     expect(
       sendFailure(fault(500, "internal", "0123456789abcdef"), "presign", false)
         .text,
-    ).toBe("Preparing the upload failed. Reference: 0123456789abcdef");
+    ).toBe("File not uploaded. Reference: 0123456789abcdef");
   });
 
   it("keeps the stage's text without an answer or a reference", () => {
@@ -325,7 +325,7 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
       null,
     ])
       expect(sendFailure(error, "upload", false)).toEqual({
-        text: "Dateiübertragung fehlgeschlagen.",
+        text: "Datei nicht hochgeladen.",
         retry: true,
       });
   });

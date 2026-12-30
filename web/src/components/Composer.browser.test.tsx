@@ -667,7 +667,7 @@ it("keeps the switched-off GIF button focusable, with its reason, and inert", as
   await expect.element(gif).toHaveAttribute("aria-disabled", "true");
   await expect
     .element(gif)
-    .toHaveAccessibleDescription("Dein Betreiber hat GIFs ausgeschaltet.");
+    .toHaveAccessibleDescription("GIFs sind hier ausgeschaltet.");
   (gif.element() as HTMLElement).focus();
   expect(document.activeElement).toBe(gif.element());
   // (Playwright clicks nothing aria-disabled: the page's own click.)
@@ -683,7 +683,7 @@ describe("emoji picker (GEL-181)", () => {
     bindEmojiUsageAccount("u1");
   });
 
-  const dialog = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const dialog = page.getByRole("group", { name: "Emoji einfügen" });
   const emoji = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
 

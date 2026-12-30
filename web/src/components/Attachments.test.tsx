@@ -64,7 +64,7 @@ describe("attachment list (#255)", () => {
   });
 
   it("previews small text and only downloads large text", () => {
-    expect(html.match(/Vorschau wird geladen…/g)).toHaveLength(1);
+    expect(html.match(/Vorschau wird geladen …/g)).toHaveLength(1);
     expect(html).toContain('href="/api/attachments/t?download=1"');
     expect(html).toMatch(
       /<a href="\/api\/attachments\/big\?download=1"[^>]*>(?:(?!<\/a>).)*log\.txt/,

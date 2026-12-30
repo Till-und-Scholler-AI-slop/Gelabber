@@ -322,8 +322,7 @@ function watchingJonas(): MediaStream {
   return watching("jonas")[0]!;
 }
 
-const view = () =>
-  page.getByRole("region", { name: /in der schwebenden Ansicht$/ });
+const view = () => page.getByRole("region", { name: /^Schwebendes Live von/ });
 /** Where the view went; the picture's hint is a status of its own. */
 const said = () => view().getByRole("status").last();
 /** The view's way back, named after the call's channel. */
@@ -435,7 +434,7 @@ describe("the floating view of a watched Live", () => {
     const hide = view().getByRole("button", { name: "Ausblenden" });
     await expect
       .element(hide)
-      .toHaveAttribute("title", "Bild ausblenden, der Ton läuft weiter");
+      .toHaveAttribute("title", "Bild ausblenden, Ton läuft weiter");
     await userEvent.click(hide);
     await expect.element(view()).not.toBeInTheDocument();
     // The button went with the view: the page has the focus.
@@ -854,7 +853,7 @@ describe("the floating view's bar, motion and reports", () => {
     await expect
       .element(
         page.getByRole("region", {
-          name: "Live von Jonas in der schwebenden Ansicht",
+          name: "Schwebendes Live von Jonas",
         }),
       )
       .toBeVisible();

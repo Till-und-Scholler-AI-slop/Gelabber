@@ -147,7 +147,7 @@ describe("Qualität in the Live menu", () => {
     measure("screen", 2_430_000);
     await expect
       .element(
-        quality.getByText("Sendet 1280×720 · 30 fps · niemand empfängt es"),
+        quality.getByText("Sendet 1280×720 · 30 fps, niemand empfängt es"),
       )
       .toBeVisible();
   });

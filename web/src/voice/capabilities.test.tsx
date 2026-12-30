@@ -174,7 +174,7 @@ describe("capture controls", () => {
     await cases.desktopBrowser();
     const button = control(controls(false), "Live gehen");
     expect(button).toContain("opacity-50");
-    expect(button).toContain("In diesem Server darfst du nicht live gehen.");
+    expect(button).toContain("Auf diesem Server darfst du nicht live gehen.");
     // Its menu stays, for when the right comes.
     expect(button).toContain('aria-haspopup="dialog"');
     expect(menu()).toContain("Ton mitsenden");

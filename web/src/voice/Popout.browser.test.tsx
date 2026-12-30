@@ -47,7 +47,7 @@ function App({ stage = true }: { stage?: boolean }) {
         <div style={{ width: 480 }}>
           <VoiceTile
             stream={voice.remote.jonas?.s ?? null}
-            label="Jonas — Live"
+            label="Live von Jonas"
             picture={{ userId: "jonas", kind: "s" }}
             caption={false}
             screen
@@ -162,20 +162,20 @@ describe("a picture in a window of its own (GEL-238)", () => {
   it("moves a watched Live there and back, and goes on watching it", async () => {
     await render(<App />);
     const watches = useVoice.getState().sourceSubscriptions;
-    await popOutFrom("Jonas — Live");
+    await popOutFrom("Live von Jonas");
     await expect
       .poll(() => shown())
       .toEqual({
-        text: "Jonas — Live",
+        text: "Live von Jonas",
         // The call's stream itself: no second connection.
         stream: live,
-        title: "Jonas — Live – Gelabber",
+        title: "Live von Jonas – Gelabber",
       });
-    const stage = tile("Jonas — Live");
+    const stage = tile("Live von Jonas");
     await expect
       .element(stage.getByText("Läuft im eigenen Fenster."))
       .toBeVisible();
-    expect(playsIn("Jonas — Live")).toBeNull();
+    expect(playsIn("Live von Jonas")).toBeNull();
     // Its sound stays in the tab, and so does the way to turn it down.
     await expect
       .element(stage.getByRole("button", { name: "Ton aus" }))
@@ -184,13 +184,13 @@ describe("a picture in a window of its own (GEL-238)", () => {
       .element(stage.getByRole("button", { name: "Vollbild" }))
       .not.toBeInTheDocument();
 
-    await back("Jonas — Live").click();
+    await back("Live von Jonas").click();
     await expect.poll(() => frames[0]!.isConnected).toBe(false);
-    await expect.element(back("Jonas — Live")).not.toBeInTheDocument();
-    expect(playsIn("Jonas — Live")).toBe(live);
+    await expect.element(back("Live von Jonas")).not.toBeInTheDocument();
+    expect(playsIn("Live von Jonas")).toBe(live);
     // The button went; the keyboard is still on the picture.
     expect(
-      tile("Jonas — Live").element().contains(document.activeElement),
+      tile("Live von Jonas").element().contains(document.activeElement),
     ).toBe(true);
     expect(useVoice.getState().sourceSubscriptions).toBe(watches);
   });
@@ -212,25 +212,25 @@ describe("a picture in a window of its own (GEL-238)", () => {
 
   it("has one window: a second picture takes it, the first goes back", async () => {
     await render(<App />);
-    await popOutFrom("Jonas — Live");
-    await expect.element(back("Jonas — Live")).toBeVisible();
+    await popOutFrom("Live von Jonas");
+    await expect.element(back("Live von Jonas")).toBeVisible();
     await popOutFrom("Mira");
     await expect
       .poll(() => shown())
       .toEqual({ text: "Mira", stream: camera, title: "Mira – Gelabber" });
     expect(requestWindow).toHaveBeenCalledOnce();
-    expect(playsIn("Jonas — Live")).toBe(live);
+    expect(playsIn("Live von Jonas")).toBe(live);
     await expect.element(back("Mira")).toBeVisible();
   });
 
   it("stays over other channels, where the floating view does not repeat it", async () => {
     const floating = page.getByRole("region", {
-      name: "Live von Jonas in der schwebenden Ansicht",
+      name: "Schwebendes Live von Jonas",
     });
     const screen = await render(<App stage={false} />);
     await expect.element(floating).toBeVisible();
     await screen.rerender(<App />);
-    await popOutFrom("Jonas — Live");
+    await popOutFrom("Live von Jonas");
     await expect.poll(() => shown()?.stream).toBe(live);
     await screen.rerender(<App stage={false} />);
     await expect.element(tile("Mira")).not.toBeInTheDocument();
@@ -245,7 +245,7 @@ describe("a picture in a window of its own (GEL-238)", () => {
     [
       "the viewer stops watching",
       async () => {
-        await openMenu("Jonas — Live");
+        await openMenu("Live von Jonas");
         await page
           .getByRole("menuitem", { name: "Nicht mehr zuschauen" })
           .click();
@@ -254,16 +254,16 @@ describe("a picture in a window of its own (GEL-238)", () => {
     ["the call ends", () => useVoice.setState({ ...IDLE_VOICE })],
   ])("closes when %s", async (_, end) => {
     await render(<App />);
-    await popOutFrom("Jonas — Live");
-    await expect.element(back("Jonas — Live")).toBeVisible();
+    await popOutFrom("Live von Jonas");
+    await expect.element(back("Live von Jonas")).toBeVisible();
     await end();
     await expect.poll(() => frames[0]!.isConnected).toBe(false);
   });
 
   it("closes when the app behind it goes, as on signing out", async () => {
     const screen = await render(<App />);
-    await popOutFrom("Jonas — Live");
-    await expect.element(back("Jonas — Live")).toBeVisible();
+    await popOutFrom("Live von Jonas");
+    await expect.element(back("Live von Jonas")).toBeVisible();
     await screen.unmount();
     expect(frames[0]!.isConnected).toBe(false);
   });
@@ -282,21 +282,21 @@ describe("a picture in a window of its own (GEL-238)", () => {
       return opened;
     });
     await render(<App />);
-    await popOutFrom("Jonas — Live");
+    await popOutFrom("Live von Jonas");
     await expect.poll(() => request.mock.calls).toEqual([["screen"]]);
   });
 
   it("leaves full screen, where the picture has nothing left to show", async () => {
     await render(<App />);
-    await tile("Jonas — Live")
+    await tile("Live von Jonas")
       .getByRole("button", { name: "Vollbild" })
       .click();
     await expect
       .poll(() => document.fullscreenElement)
-      .toBe(tile("Jonas — Live").element());
-    await popOutFrom("Jonas — Live");
+      .toBe(tile("Live von Jonas").element());
+    await popOutFrom("Live von Jonas");
     await expect.poll(() => document.fullscreenElement).toBeNull();
-    await expect.element(back("Jonas — Live")).toBeVisible();
+    await expect.element(back("Live von Jonas")).toBeVisible();
     expect(shown()?.stream).toBe(live);
   });
 
@@ -317,11 +317,11 @@ describe("a picture in a window of its own (GEL-238)", () => {
       new DOMException("no", "NotAllowedError"),
     );
     await render(<App />);
-    await popOutFrom("Jonas — Live");
+    await popOutFrom("Live von Jonas");
     await expect
       .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
       .toEqual(["Videofenster nicht geöffnet."]);
-    expect(playsIn("Jonas — Live")).toBe(live);
+    expect(playsIn("Live von Jonas")).toBe(live);
   });
 });
 
@@ -374,8 +374,8 @@ describe("a browser with the video's own window only (GEL-238)", () => {
   it("uses that, with the same way back", async () => {
     supported(true);
     const screen = await render(<App />);
-    await popOutOnceReady("Jonas — Live");
-    await expect.element(back("Jonas — Live")).toBeVisible();
+    await popOutOnceReady("Live von Jonas");
+    await expect.element(back("Live von Jonas")).toBeVisible();
     expect(inWindow?.srcObject).toBe(live);
 
     // The window is not the stage's video: other channels keep it.
@@ -388,7 +388,7 @@ describe("a browser with the video's own window only (GEL-238)", () => {
     await popOutFrom("Mira");
     await expect.poll(() => inWindow?.srcObject).toBe(camera);
     expect(inWindow).toBe(video);
-    expect(playsIn("Jonas — Live")).toBe(live);
+    expect(playsIn("Live von Jonas")).toBe(live);
 
     await back("Mira").click();
     expect(inWindow).toBeNull();
@@ -424,7 +424,7 @@ describe("a browser with the video's own window only (GEL-238)", () => {
   it("offers nothing where there is neither", async () => {
     supported(false);
     await render(<App />);
-    await openMenu("Jonas — Live");
+    await openMenu("Live von Jonas");
     await expect
       .element(page.getByRole("menuitem", { name: "Nicht mehr zuschauen" }))
       .toBeVisible();

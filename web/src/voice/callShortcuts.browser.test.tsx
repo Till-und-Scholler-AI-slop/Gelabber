@@ -77,7 +77,9 @@ describe("Strg+Umschalt+L (GEL-234)", () => {
     await render(<Bar canLive={false} />);
     await press();
     await expect
-      .element(menu().getByText("In diesem Server darfst du nicht live gehen."))
+      .element(
+        menu().getByText("Auf diesem Server darfst du nicht live gehen."),
+      )
       .toBeVisible();
     expect(session.toggleShare).not.toHaveBeenCalled();
     // Its first entry has the focus, and Esc closes it.

@@ -91,7 +91,7 @@ describe("voice policy in a channel that lets only some roles speak (GEL-92)", (
     const policy = voicePolicy(listener, "activity", others);
     expect(policy).toMatchObject({ speak: false, speakers: null });
     expect(speakLockHint(policy)).toBe(
-      "Du darfst in diesem Server nicht sprechen.",
+      "Du darfst auf diesem Server nicht sprechen.",
     );
   });
 });
@@ -109,7 +109,7 @@ describe("voice policy in the AFK channel (GEL-198)", () => {
       channelTalk(server, "pause"),
     );
     expect(policy).toMatchObject({ speak: false, camera: true });
-    expect(speakLockHint(policy)).toBe("Im AFK-Kanal kann niemand sprechen.");
+    expect(speakLockHint(policy)).toBe("Im Kanal für Abwesende kann niemand sprechen.");
     expect(
       voicePolicy(server, "activity", channelTalk(server, "lounge")).speak,
     ).toBe(true);

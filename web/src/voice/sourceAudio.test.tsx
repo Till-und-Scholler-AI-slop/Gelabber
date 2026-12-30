@@ -156,7 +156,12 @@ afterEach(() => {
 
 const choose = (settings: Partial<MediaSettings>) =>
   useMediaSettings.getState().patch(settings);
-const liveMenu = { canLive: true, watchers: 0, onLevel: () => {}, onDone: () => {} };
+const liveMenu = {
+  canLive: true,
+  watchers: 0,
+  onLevel: () => {},
+  onDone: () => {},
+};
 const menu = () => renderToStaticMarkup(<LiveMenuItems {...liveMenu} />);
 const session = () => renderToStaticMarkup(<VoiceSessionControls />);
 const form = () => renderToStaticMarkup(<MediaSettingsForm />);
@@ -468,7 +473,7 @@ describe("the own Live's tile", () => {
       null
     );
   }
-  const LIVE = "Rafi \\(du\\) — Live";
+  const LIVE = "Live von Rafi \\(du\\)";
   const running = { id: "capture" } as MediaStream;
 
   it("browser: a picker gave no sound", async () => {
@@ -478,6 +483,6 @@ describe("the own Live's tile", () => {
     fixture.voice.sourceAudio = { s: "sharing" };
     expect(tile(LIVE)).toBe("");
     fixture.voice.sourceAudio = { s: "unavailable" };
-    expect(tile(LIVE)).toBe("Kein Live-Ton freigegeben · Video läuft weiter");
+    expect(tile(LIVE)).toBe("Ohne Ton: Der Browser hat keinen freigegeben.");
   });
 });
