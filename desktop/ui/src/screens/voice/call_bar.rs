@@ -1105,25 +1105,19 @@ fn microphone_menu(ui: &mut Ui, app: &mut AppCtx, on: &Running) -> Option<Option
             float::note(ui, mic_problem_text(denied), egui::Role::Status);
             let settings = denied && crate::platform::has_microphone_settings();
             float::inset(ui, |ui| {
-                let row = vec2(ui.available_width(), crate::theme::control::FLOAT);
                 ui.spacing_mut().item_spacing.y = space::S1;
-                if settings
-                    && ui
-                        .add_sized(
-                            row,
-                            Button::new(texts::mic_open_settings()).small().primary(),
-                        )
-                        .clicked()
-                {
+                ui.add_space(space::S1);
+                let open = Button::new(texts::mic_open_settings()).primary().fill();
+                if settings && ui.add(open).clicked() {
                     crate::platform::open_microphone_settings();
                 }
-                let again = Button::new(shared::try_again()).small();
+                let again = Button::new(shared::try_again()).fill();
                 let again = if settings {
                     again.ghost()
                 } else {
                     again.primary()
                 };
-                if ui.add_sized(row, again).clicked() {
+                if ui.add(again).clicked() {
                     app.call.retry_microphone();
                 }
             });
