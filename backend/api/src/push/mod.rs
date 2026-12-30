@@ -148,6 +148,16 @@ const EVERYONE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// `push_dropped`): pushes are best effort, and the pages show everything on
 /// their own.
 const MAX_DELIVERIES: usize = 16;
+/// Pushes of one delivery on their way at once. Each holds a connection of
+/// its own (HTTP/1.1), for up to ten seconds where the service hangs.
+const AT_ONCE: usize = 8;
+/// The same for a delivery that got a share of [`WIDE_CONNECTIONS`], for each
+/// push service on its own: one that hangs does not hold up the others.
+const AT_ONCE_WIDE: usize = 32;
+/// Connections all wide deliveries of the process may hold together. A
+/// delivery that finds too few left sends as one always could, [`AT_ONCE`].
+/// The API's sockets share the container's limit of open files, often 1,024.
+const WIDE_CONNECTIONS: usize = 128;
 /// The ordinary messages of one channel push at most once in this time: a
 /// lively conversation is one buzz on a phone, not one per line. Mentions
 /// are not held back by it.
@@ -167,6 +177,8 @@ pub struct Push {
     server_deliveries: std::sync::Arc<tokio::sync::Semaphore>,
     /// Server messages that name nobody.
     channel_deliveries: std::sync::Arc<tokio::sync::Semaphore>,
+    /// [`WIDE_CONNECTIONS`] not taken.
+    wide_connections: std::sync::Arc<tokio::sync::Semaphore>,
     /// When this process last dropped expired receipts (Unix seconds).
     pruned_at: std::sync::Arc<std::sync::atomic::AtomicI64>,
     /// The [`last_call`] worker runs once per process.
@@ -221,6 +233,7 @@ impl Push {
             dm_deliveries: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_DELIVERIES)),
             server_deliveries: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_DELIVERIES)),
             channel_deliveries: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_DELIVERIES)),
+            wide_connections: std::sync::Arc::new(tokio::sync::Semaphore::new(WIDE_CONNECTIONS)),
             pruned_at: Default::default(),
             last_call_started: Default::default(),
             recalls: Default::default(),
@@ -1075,24 +1088,50 @@ impl Urgency {
 }
 
 /// Sends `pushes`, each an encoded payload with its urgency and topic
-/// ([`send`]), eight at a time; returns the endpoints that took theirs.
+/// ([`send`]), [`AT_ONCE_WIDE`] at a time to each push service, or
+/// [`AT_ONCE`] in all while other deliveries hold the connections for that;
+/// returns the endpoints that took theirs.
 async fn send_all(
     state: &AppState,
     push: &Push,
     ttl: u64,
     pushes: impl Iterator<Item = (Target, Vec<u8>, Urgency, Uuid)>,
 ) -> Vec<String> {
-    let results = futures_util::stream::iter(pushes)
-        .map(|(target, raw, urgency, topic)| async move {
-            (
-                send(push, &target, &raw, urgency.as_str(), topic, ttl).await,
-                target.endpoint,
-            )
-        })
-        .buffer_unordered(8)
-        .collect()
-        .await;
-    settle(state, push, results).await
+    let mut services: HashMap<Option<String>, Vec<_>> = HashMap::new();
+    for item in pushes {
+        let service = push.audience(&item.0.endpoint);
+        services.entry(service).or_default().push(item);
+    }
+    let mut lanes: Vec<Vec<_>> = services.into_values().collect();
+    let total: usize = lanes.iter().map(Vec::len).sum();
+    let connections: usize = lanes.iter().map(|lane| lane.len().min(AT_ONCE_WIDE)).sum();
+    let wide = if total > AT_ONCE {
+        push.wide_connections
+            .try_acquire_many(connections.try_into().unwrap_or(u32::MAX))
+            .ok()
+    } else {
+        None
+    };
+    let at_once = if wide.is_some() {
+        AT_ONCE_WIDE
+    } else {
+        lanes = vec![lanes.into_iter().flatten().collect()];
+        AT_ONCE
+    };
+    let sending = lanes.into_iter().map(|lane| {
+        futures_util::stream::iter(lane)
+            .map(|(target, raw, urgency, topic)| async move {
+                (
+                    send(push, &target, &raw, urgency.as_str(), topic, ttl).await,
+                    target.endpoint,
+                )
+            })
+            .buffer_unordered(at_once)
+            .collect::<Vec<_>>()
+    });
+    let results = futures_util::future::join_all(sending).await;
+    drop(wide);
+    settle(state, push, results.into_iter().flatten().collect()).await
 }
 
 /// Records what the push services answered; returns the endpoints that took
