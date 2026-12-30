@@ -225,12 +225,12 @@ fn volume_and_local_mute_reach_the_voice() {
     // A click a quarter along the slider (0..200, 100 % in the middle) is
     // 50 %; the thumb's centre runs from 7 px in at either end.
     press(&mut h, "Optionen für Jonas");
+    let volume = gelabber_i18n::voice::mixer_volume("Jonas");
     wait_for(&mut h, "the volume slider", |h| {
-        h.query_by_role_and_label(Role::Slider, "Lautstärke")
-            .is_some()
+        h.query_by_role_and_label(Role::Slider, &volume).is_some()
     });
     let track = h
-        .query_by_role_and_label(Role::Slider, "Lautstärke")
+        .query_by_role_and_label(Role::Slider, &volume)
         .expect("the volume slider")
         .rect();
     let at = egui::pos2(
@@ -248,15 +248,10 @@ fn volume_and_local_mute_reach_the_voice() {
         h.step();
     }
     wait_until(&mut h, "Jonas' voice at 50 %", |h| near(played(h), 0.5));
-    let mute = |h: &mut App| {
-        click_now(h, "Lokal stummschalten", |h| {
-            h.query_by_role_and_label(Role::CheckBox, "Lokal stummschalten")
-                .map(id_of)
-        });
-    };
-    mute(&mut h);
+    let mute = gelabber_i18n::voice::mixer_mute("Jonas");
+    press(&mut h, &mute);
     wait_until(&mut h, "Jonas muted for Lena", |h| near(played(h), 0.0));
-    mute(&mut h);
+    press(&mut h, &mute);
     wait_until(&mut h, "Jonas at 50 % again", |h| near(played(h), 0.5));
     h.key_press(egui::Key::Escape);
     leave(&mut h);
@@ -271,16 +266,7 @@ fn going_live_without_a_screen_picker_says_why() {
     let stack = Stack::new();
     let mut h = stack.lena_at_sofa();
     join(&mut h);
-    // The call bar's "Live gehen" opens its menu, whose entry starts it.
     press(&mut h, "Live gehen");
-    wait_for(&mut h, "the Live menu", |h| {
-        h.query_by_role_and_label(Role::MenuItem, "Live gehen")
-            .is_some()
-    });
-    click_now(&mut h, "the Live menu's entry", |h| {
-        h.query_by_role_and_label(Role::MenuItem, "Live gehen")
-            .map(id_of)
-    });
     // The web's text, with the core's reason after it.
     let failed = "Die Bildschirmaufnahme konnte nicht gestartet werden";
     wait_for(&mut h, "the failure", |h| {
