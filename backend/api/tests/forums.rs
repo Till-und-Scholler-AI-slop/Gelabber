@@ -1,7 +1,7 @@
 //! Forum channels (GEL-272): posts with a title and tags, their replies as
 //! messages of a channel of their own, and who follows them.
 
-use crate::common;
+use crate::common::{self, person};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -32,14 +32,6 @@ async fn patch(client: &mut Client, path: &str, body: Value) -> Response {
 
 fn id(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
-}
-
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.test", name.to_lowercase());
-    fine(client.register(&email, "test-pass-123", name).await);
-    client
 }
 
 /// The owner Ada, the members Bob and Cem, and the forum "hilfe" with the

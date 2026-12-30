@@ -1,8 +1,11 @@
 //! Adversarial authorization transitions with sockets deliberately left open.
-use crate::common;
+use crate::common::{
+    self, create_server, invite, join_by_code as join, new_channel, redis_get, registered,
+    set_roles, ticket_claim as claim,
+};
 
 use axum::http::{Method, StatusCode};
-use common::ws::{self, Ws, connect, send, until};
+use common::ws::{self, Ws, connect, send, subscribe, until, voice_join};
 use common::{Client, SESSION, Wait};
 use futures_util::{SinkExt, StreamExt};
 use gelabber_api::auth::{device::Device, session};
@@ -17,13 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 async fn register(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(state, &format!("{name}@example.test"), name).await
 }
 fn duplicate(client: &Client) -> Client {
     Client {
@@ -36,52 +33,11 @@ fn duplicate(client: &Client) -> Client {
     }
 }
 async fn server(client: &mut Client, name: &str) -> (Uuid, Uuid, Uuid, String) {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({"name":name})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let sid: Uuid = res.body["id"].as_str().unwrap().parse().unwrap();
-    let text = res.body["channels"][0]["id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let voice = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/channels"),
-            Some(json!({"name":"Voice", "kind":"voice"})),
-        )
-        .await;
-    assert_eq!(voice.status, StatusCode::CREATED, "{}", voice.body);
-    let invite = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED);
-    (
-        sid,
-        text,
-        voice.body["id"].as_str().unwrap().parse().unwrap(),
-        invite.body["code"].as_str().unwrap().to_owned(),
-    )
-}
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-async fn subscribe(ws: &mut Ws, sid: Uuid, cid: Uuid) {
-    send(ws, json!({"op":"s", "s":sid, "c":cid})).await;
-    until(ws, |f| f["op"] == "ok" && f["c"] == cid.to_string()).await;
-}
-async fn voice_join(ws: &mut Ws, sid: Uuid, cid: Uuid) {
-    send(ws, json!({"op":"sig", "t":"j", "s":sid, "c":cid})).await;
-    until(ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let made = create_server(client, name).await;
+    let sid: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let text = made["channels"][0]["id"].as_str().unwrap().parse().unwrap();
+    let voice = new_channel(client, sid, "Voice", "voice").await;
+    (sid, text, voice.parse().unwrap(), invite(client, sid).await)
 }
 async fn closed_without_events(ws: &mut Ws) {
     let before = ws::closed(ws).await;
@@ -89,39 +45,6 @@ async fn closed_without_events(ws: &mut Ws) {
         before.iter().all(|frame| frame["op"] != "e"),
         "data after revoke: {before:?}"
     );
-}
-async fn claim(client: &mut Client, cid: Uuid) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{cid}/media-ticket"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let mut redis = redis::Client::open(common::redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    let raw: String = redis::cmd("GET")
-        .arg(format!("gb:mt:{}", res.body["ticket"].as_str().unwrap()))
-        .query_async(&mut redis)
-        .await
-        .unwrap();
-    serde_json::from_str(&raw).unwrap()
-}
-async fn redis_get(key: String) -> Option<String> {
-    let mut redis = redis::Client::open(common::redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("GET")
-        .arg(key)
-        .query_async(&mut redis)
-        .await
-        .unwrap()
 }
 async fn publish(state: &AppState, sid: Uuid, cid: Uuid) {
     publish_channel(state, sid, cid, EventKind::C, Some(Uuid::new_v4()), None)
@@ -430,11 +353,7 @@ async fn server_delete_revokes_every_member(pool: PgPool) {
         assert!(generation.is_string(), "{generation}");
         generations.push((uid, generation));
     }
-    let mut redis = redis::Client::open(common::redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let presence = format!("gb:p:s:{sid}");
     let mut sockets = Vec::new();
     for member in &members[..2] {
@@ -653,7 +572,7 @@ async fn logout_stays_revoked_when_redis_cleanup_fails(pool: PgPool) {
     session::revoke_current(&unavailable, Some(&raw))
         .await
         .unwrap();
-    assert!(session::resolve(&pool, &raw).await.unwrap().is_none());
+    assert!(session::lookup(&pool, &raw).await.unwrap().is_none());
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -821,16 +740,6 @@ async fn role(owner: &mut Client, sid: Uuid, name: &str, permissions: Value) -> 
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     res.body["id"].as_str().unwrap().parse().unwrap()
 }
-async fn set_roles(owner: &mut Client, sid: Uuid, user: &str, roles: Value) {
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{sid}/members/{user}/roles"),
-            Some(json!({"role_ids": roles})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
 
 /// v0.10: the same as above when the voice flags come from a custom role.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -975,18 +884,7 @@ async fn losing_sight_of_a_voice_room_leaves_it(pool: PgPool) {
     join(&mut member, &code).await;
     join(&mut other, &code).await;
     let rid = role(&mut owner, sid, "Stammgäste", json!([])).await;
-    sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
-        .bind(voice)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO channel_roles (server_id, channel_id, role_id) VALUES ($1, $2, $3)")
-        .bind(sid)
-        .bind(voice)
-        .bind(rid)
-        .execute(&pool)
-        .await
-        .unwrap();
+    crate::roles::limit(&pool, sid, voice, &[rid]).await;
     set_roles(&mut owner, sid, member.user_id(), json!([rid])).await;
     let mut ws = connect(addr, &member).await;
     voice_join(&mut ws, sid, voice).await;
@@ -1020,18 +918,7 @@ async fn leaving_a_role_in_bulk_leaves_its_voice_room(pool: PgPool) {
     join(&mut member, &code).await;
     join(&mut other, &code).await;
     let rid = role(&mut owner, sid, "Stammgäste", json!([])).await;
-    sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
-        .bind(voice)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO channel_roles (server_id, channel_id, role_id) VALUES ($1, $2, $3)")
-        .bind(sid)
-        .bind(voice)
-        .bind(rid)
-        .execute(&pool)
-        .await
-        .unwrap();
+    crate::roles::limit(&pool, sid, voice, &[rid]).await;
     let (member_id, other_id) = (member.user_id().to_owned(), other.user_id().to_owned());
     let path = format!("/api/roles/{rid}/members");
     let res = owner
@@ -1460,11 +1347,7 @@ async fn losing_view_channels_leaves_voice_and_the_channels(pool: PgPool) {
 }
 
 async fn redis_set(key: String, value: &str) {
-    let mut redis = redis::Client::open(common::redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     redis::cmd("SET")
         .arg(key)
         .arg(value)

@@ -2,7 +2,7 @@
 //! the notice asks, and what a confirmation changes. The directory's side is
 //! in `directory.rs`, the pushes' in `push.rs`.
 
-use crate::common;
+use crate::common::{self, person as register};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -11,15 +11,6 @@ use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, Ws, until};
-
-async fn register(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{name}@example.test");
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// Ada's server with Bob as a member, and its first text channel.
 struct Team {

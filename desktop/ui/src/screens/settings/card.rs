@@ -99,6 +99,8 @@ pub(super) const ABOUT: TextStyle = text::BODY;
 
 /// The banner's height, and where the name starts below it.
 pub(super) const BANNER: f32 = 96.0;
+/// The same without a banner.
+const BARE: f32 = 50.0;
 pub(super) const HEAD: f32 = 46.0;
 /// The disc the picture sits on, and how far down the card it is.
 pub(super) const DISC: f32 = 72.0;
@@ -150,6 +152,8 @@ pub struct LaidCard<'a> {
     person: &'a CardPerson,
     presence: Option<Presence>,
     width: f32,
+    /// Down to the middle of the picture: the banner's height.
+    head: f32,
     pub height: f32,
     name: Block,
     /// The role's dot and icon after the name's last line.
@@ -167,6 +171,16 @@ pub struct LaidCard<'a> {
     status: Option<Block>,
     about: Option<Laid>,
     preview: bool,
+}
+
+/// Whether the person gave the card a banner, or a colour or an effect that
+/// needs one. Without, the card starts with the picture.
+fn has_banner(person: &CardPerson) -> bool {
+    let uploaded = |url: &str| is_uploaded_banner(url.trim());
+    person.banner_url.as_deref().is_some_and(uploaded)
+        || safe_color(person.banner_color.as_deref()).is_some()
+        || safe_color(person.accent_color.as_deref()).is_some()
+        || person.style.profile_effect.is_some()
 }
 
 /// Lays out the card `width` wide. `presence` adds the dot and the presence
@@ -246,11 +260,13 @@ pub fn lay_card<'a>(
     let about_h = about
         .as_ref()
         .map_or(0.0, |b| 12.0 + ABOUT_HEAD.line_px() + 4.0 + b.height);
+    let head = if has_banner(person) { BANNER } else { BARE };
     LaidCard {
         person,
         presence,
         width,
-        height: 1.0 + BANNER + HEAD + h + status_h + about_h + PAD + 1.0,
+        head,
+        height: 1.0 + head + HEAD + h + status_h + about_h + PAD + 1.0,
         name,
         styled,
         bot,
@@ -280,6 +296,7 @@ impl LaidCard<'_> {
             person,
             presence,
             width,
+            head,
             height,
             name,
             styled,
@@ -320,7 +337,7 @@ impl LaidCard<'_> {
             StrokeKind::Inside,
         );
         // Banner: the image, else banner colour, else accent, else the mix.
-        let banner = Rect::from_min_max(face.min, pos2(face.right(), rect.top() + 1.0 + BANNER));
+        let banner = Rect::from_min_max(face.min, pos2(face.right(), rect.top() + 1.0 + head));
         let fill = safe_color(person.banner_color.as_deref())
             .or(accent)
             .unwrap_or_else(|| mix(surface.background, c.accent, 0.65));
@@ -346,9 +363,10 @@ impl LaidCard<'_> {
                         .with_texture(t.id(), uv),
                 );
             }
-            None => {
+            None if has_banner(person) => {
                 painter.rect_filled(banner, banner_radius, fill);
             }
+            None => {}
         }
         // The effect runs once when the card opens, never under reduced
         // motion, and takes no clicks.
@@ -370,9 +388,13 @@ impl LaidCard<'_> {
                 StrokeKind::Inside,
             );
         }
-        // The picture on a disc of the card's own colour.
+        // The picture on a disc of the card's own colour, over the banner's
+        // end.
         let disc = Rect::from_min_size(
-            pos2(rect.left() + 1.0 + PAD, rect.top() + 1.0 + DISC_TOP),
+            pos2(
+                rect.left() + 1.0 + PAD,
+                rect.top() + 1.0 + head - (BANNER - DISC_TOP),
+            ),
             vec2(DISC, DISC),
         );
         painter.circle_filled(disc.center(), 36.0, surface.background);
@@ -391,7 +413,7 @@ impl LaidCard<'_> {
         if person.server_profile {
             // Beside the picture, under the banner (`.profile-card__server`).
             let label = gelabber_i18n::members::card_server_profile();
-            let right = pos2(rect.right() - 1.0 - PAD, rect.top() + 1.0 + 108.0);
+            let right = pos2(rect.right() - 1.0 - PAD, rect.top() + 1.0 + head + 12.0);
             let area = Rect::from_min_max(pos2(disc.right(), right.y), right + vec2(0.0, 20.0));
             let layout = egui::Layout::right_to_left(egui::Align::Min);
             controls::place(ui, UiBuilder::new().max_rect(area).layout(layout), |ui| {
@@ -400,7 +422,7 @@ impl LaidCard<'_> {
             });
         }
         let x = rect.left() + 1.0 + PAD;
-        let mut y = rect.top() + 1.0 + BANNER + HEAD;
+        let mut y = rect.top() + 1.0 + head + HEAD;
         let username = username.map(|line| line.translate(vec2(x, y)));
         let deactivated = deactivated.map(|line| line.translate(vec2(x, y)));
         name.paint(&painter, pos2(x, y));

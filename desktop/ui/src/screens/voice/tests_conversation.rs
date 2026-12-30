@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, id_of, launcher, wait_for,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, gone, id_of, launcher, wait_for,
     wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -107,10 +107,6 @@ fn ring(api: &FakeApi, id: u8) {
 }
 
 const CARD: &str = "Jonas ruft an";
-
-fn gone(h: &mut Harness<'_, Launcher>, label: &str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
-}
 
 fn has(h: &Harness<'_, Launcher>, role: Role, label: &str) -> bool {
     h.query_all(By::new().role(role))

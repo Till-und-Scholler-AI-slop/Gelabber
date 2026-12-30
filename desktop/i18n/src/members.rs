@@ -26,12 +26,8 @@ crate::strings! {
     badge_owner_meaning = "Inhaber dieses Servers." | "Owner of this server.";
 
     profile_own = "Dein Profil" | "Your profile";
-    profile_server = "Server" | "Server";
     /// On the card: it shows values set for this server (GEL-94).
     card_server_profile = "Serverprofil" | "Server profile";
-    profile_membership = "Mitgliedschaft" | "Membership";
-    profile_owner = "Inhaber" | "Owner";
-    profile_member = "Mitglied" | "Member";
     profile_since = "Dabei seit" | "Member since";
     profile_roles = "Rollen" | "Roles";
     profile_created = "Konto erstellt" | "Account created";
@@ -39,16 +35,14 @@ crate::strings! {
     profile_friends_since = "Befreundet seit" | "Friends since";
     profile_mutual_servers = "Gemeinsame Server" | "Mutual servers";
     profile_mutual_friends = "Gemeinsame Freunde" | "Mutual friends";
+    profile_whole = "Ganzes Profil" | "Full profile";
     profile_edit_roles = "Rollen bearbeiten" | "Edit roles";
     profile_edit = "Profil bearbeiten" | "Edit profile";
-    profile_message = "Nachricht senden" | "Send message";
-    profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
     profile_report = "Melden" | "Report";
     profile_copy_username = "Benutzernamen kopieren" | "Copy username";
     /// An uploaded picture on a profile card, which opens it large (GEL-332).
     profile_enlarge_picture = "Profilbild vergrößern" | "Enlarge profile picture";
 
-    moderation_title = "Moderation" | "Moderation";
     moderation_kick = "Vom Server entfernen" | "Remove from server";
     moderation_ban = "Sperren" | "Ban";
     moderation_kick_message = "Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich."
@@ -188,6 +182,14 @@ pub fn profile_in_room(channel: &str) -> String {
     match get() {
         Locale::De => format!("In {channel}"),
         Locale::En => format!("In {channel}"),
+    }
+}
+
+/// Who sits there with them: "mit Mira und Tom".
+pub fn profile_with(names: &str) -> String {
+    match get() {
+        Locale::De => format!("mit {names}"),
+        Locale::En => format!("with {names}"),
     }
 }
 

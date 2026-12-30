@@ -79,7 +79,8 @@ mod tests {
         for bad in ["", "abc", &KEY[..63], &format!("{KEY}0"), &"g".repeat(64)] {
             assert!(TotpKey::parse(bad).is_none(), "{bad:?}");
         }
-        assert!(!format!("{:?}", TotpKey::parse(KEY)).contains("0102"));
+        let shown = format!("{:?}", TotpKey::parse(KEY));
+        assert_eq!(shown, "Some(TotpKey(<redacted>))");
     }
 
     #[test]

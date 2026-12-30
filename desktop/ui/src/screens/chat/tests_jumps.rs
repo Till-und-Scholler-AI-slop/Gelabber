@@ -9,9 +9,10 @@ use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::small_row::testing;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click_role, launcher, query, wait_for, wait_for_label,
-    wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click_role, focused_label, launcher, query, wait_for,
+    wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -98,6 +99,13 @@ fn api(links: &'static [(i64, i64)], hold: Option<std::sync::mpsc::Receiver<()>>
                     "target_id": id(n),
                     "messages": page,
                     "before": "", "after": ""
+                })))
+            }
+            // The search finds two the list has not loaded.
+            "GET" if path == format!("/servers/{HOME}/messages/search") => {
+                Some(Reply::json(json!({
+                    "messages": [row("", 15, links), row("", 40, links)],
+                    "has_more": false, "total": 2, "matched": ["nachricht"],
                 })))
             }
             _ => workspace(method, path),
@@ -349,4 +357,70 @@ fn the_list_comes_back_where_the_reader_left_it() {
             .query_by_label("Zurück zur vorherigen Stelle")
             .is_none()
     );
+}
+
+/// The app with the two hits of "Nachricht" beside the chat, and where the
+/// newest message stands in it.
+fn looked_up(api: &FakeApi) -> (Harness<'static>, egui::Rect) {
+    let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht 120");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Nachschlagen");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
+    harness.event(egui::Event::Text("Nachricht".into()));
+    wait_for(&mut harness, "the hits", |h| testing::rows(h).len() == 2);
+    wait_until_idle(&mut harness);
+    let was = rect(&harness, Role::Label, "Nachricht 120");
+    (harness, was)
+}
+
+/// The chat shows the hit under the pointer among its neighbours, one after
+/// another; Esc closes the look-up and the chat stands where it did.
+#[test]
+fn the_chat_follows_the_hits_until_esc_goes_back() {
+    let _config = TempConfig::new("lookup-follow");
+    let api = api(&[], None);
+    let (mut harness, was) = looked_up(&api);
+    for (hit, neighbour) in [
+        ("#allgemein: Nachricht 40", "Nachricht 41"),
+        ("#allgemein: Nachricht 15", "Nachricht 16"),
+    ] {
+        testing::point(&mut harness, hit);
+        wait_for_label(&mut harness, neighbour);
+        assert_eq!(testing::rows(&harness).len(), 2, "the hits stay");
+    }
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the look-up to close", |h| {
+        h.query_by_label("Suchen").is_none()
+    });
+    wait_for_label(&mut harness, "Nachricht 120");
+    wait_until_idle(&mut harness);
+    assert!(harness.query_by_label("Nachricht 16").is_none());
+    same_top(rect(&harness, Role::Label, "Nachricht 120"), was);
+    assert!(
+        harness
+            .query_by_label("Zurück zur vorherigen Stelle")
+            .is_none()
+    );
+}
+
+/// A press stays: Esc closes the look-up alone, and the way back is offered
+/// in the chat.
+#[test]
+fn a_pressed_hit_stays_after_the_look_up_closes() {
+    let _config = TempConfig::new("lookup-stay");
+    let api = api(&[], None);
+    let (mut harness, _) = looked_up(&api);
+    testing::press(&mut harness, "#allgemein: Nachricht 40");
+    wait_for_label(&mut harness, "Nachricht 41");
+    wait_until_idle(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the look-up to close", |h| {
+        h.query_by_label("Suchen").is_none()
+    });
+    wait_until_idle(&mut harness);
+    assert!(harness.query_by_label("Nachricht 41").is_some());
+    harness.get_by_role_and_label(Role::Button, "Zurück zur vorherigen Stelle");
 }

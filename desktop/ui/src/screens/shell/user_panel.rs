@@ -620,7 +620,7 @@ pub(super) fn run(ctx: &egui::Context, app: &mut AppCtx, act: Act) {
         }
         Act::Saved => {
             opened();
-            super::overlays::open_saved(ctx, app.client);
+            super::overlays::open_saved(ctx);
         }
         Act::Scheduled => {
             opened();
@@ -1691,10 +1691,6 @@ mod tests {
         let _config = TempConfig::new("presence-mode");
         let until = (chrono::Utc::now() + chrono::Duration::hours(8)).to_rfc3339();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("PUT", "/me/presence") => Some(Reply::json(
                 serde_json::json!({"mode": "dnd", "until": until}),
             )),

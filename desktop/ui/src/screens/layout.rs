@@ -5,12 +5,19 @@
 //! dragged them to (GEL-34, components/sidebarLayout.ts): kept in the
 //! context, stored across restarts by the platform (`native-state.json`).
 //! A narrow window (as drawn: points at the text size) has no room for
-//! them beside the page, as the web's drawers (GEL-259): there their
-//! buttons open them for now, one at a time, and the stored choice comes
-//! back once the window is wider.
+//! them beside the page (GEL-259): there their buttons open them for now,
+//! one at a time, and the stored choice comes back once the window is wider.
+//!
+//! Right of the page is one place with one thing in it at a time
+//! ([`Right`]). It never lies over the text: the page gives way to it, then
+//! the channel list, and up to [`NAVIGATION_BREAKPOINT`] it is a view of its
+//! own with a way back.
 
 use egui::{Context, Id, Rect, pos2};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::theme::motion::{PANEL, PANEL_EXIT};
 
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 224.0;
@@ -22,9 +29,12 @@ pub const WIDTH_MAX: f32 = 360.0;
 /// Up to this width the channel list is folded (sidebarLayout.ts
 /// `NAVIGATION_BREAKPOINT`); the rail stays.
 pub const NAVIGATION_BREAKPOINT: f32 = 800.0;
-/// Up to this width the member list is no column beside the page
-/// (`MEMBERS_BREAKPOINT`); it opens over the page's right end.
+/// Up to this width the member list stands beside the page only once its
+/// button asked for it.
 pub const MEMBERS_BREAKPOINT: f32 = 1130.0;
+/// What is looked up in a conversation, beside it.
+pub const LOOKUP_WIDTH: f32 = 320.0;
+const LOOKUP_MIN: f32 = 280.0;
 /// A drag this far below the minimum folds the sidebar away.
 pub const COLLAPSE_BELOW: f32 = WIDTH_MIN - 60.0;
 /// The page between the sidebars keeps at least this much.
@@ -176,16 +186,14 @@ fn chat_panel_id() -> Id {
 }
 
 /// Whether the chat of `channel` shows in this layout (`chatShown`).
-pub fn chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout) -> bool {
+pub fn chat_shown(ctx: &Context, channel: Uuid, layout: ChatLayout) -> bool {
     match layout {
         ChatLayout::Column { .. } => sidebars(ctx).chat_open,
-        ChatLayout::Panel => {
-            ctx.data(|d| d.get_temp::<uuid::Uuid>(chat_panel_id())) == Some(channel)
-        }
+        ChatLayout::Panel => ctx.data(|d| d.get_temp::<Uuid>(chat_panel_id())) == Some(channel),
     }
 }
 
-pub fn set_chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout, shown: bool) {
+pub fn set_chat_shown(ctx: &Context, channel: Uuid, layout: ChatLayout, shown: bool) {
     match layout {
         ChatLayout::Column { .. } => {
             let mut s = sidebars(ctx);
@@ -196,7 +204,7 @@ pub fn set_chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout, sh
             if shown {
                 d.insert_temp(chat_panel_id(), channel);
             } else {
-                d.remove::<uuid::Uuid>(chat_panel_id());
+                d.remove::<Uuid>(chat_panel_id());
             }
         }),
     }
@@ -205,7 +213,7 @@ pub fn set_chat_shown(ctx: &Context, channel: uuid::Uuid, layout: ChatLayout, sh
 /// Closes the chat that covers a stage: the page left that voice channel,
 /// and a narrow window opens a voice channel on its stage.
 pub fn close_chat_panel(ctx: &Context) {
-    ctx.data_mut(|d| d.remove::<uuid::Uuid>(chat_panel_id()));
+    ctx.data_mut(|d| d.remove::<Uuid>(chat_panel_id()));
 }
 
 /// Which sidebar an edge belongs to.
@@ -240,6 +248,157 @@ pub fn set_width(ctx: &Context, side: Side, width: Option<f32>) {
         Side::Members => s.members = width,
     }
     set_sidebars(ctx, s);
+}
+
+/// What stands right of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Right {
+    Members,
+    /// The peer of a DM (GEL-324).
+    Profile,
+    /// Someone's whole profile, asked for on their card.
+    Person {
+        server: Option<Uuid>,
+        user: Uuid,
+    },
+    /// What this conversation holds: its search, pins and files.
+    Lookup(Uuid),
+}
+
+impl Right {
+    /// The width it takes, and the least it can do with.
+    fn widths(self, sidebars: Sidebars) -> (f32, f32) {
+        match self {
+            Self::Lookup(_) => (LOOKUP_WIDTH, LOOKUP_MIN),
+            _ => (sidebars.members.unwrap_or(MEMBERS_WIDTH), WIDTH_MIN),
+        }
+    }
+}
+
+fn asked_id() -> Id {
+    Id::unique("gelabber-right-asked")
+}
+
+/// What was asked for in the place right of the page, over the member list
+/// or profile that stands there otherwise. Not stored.
+pub fn asked(ctx: &Context) -> Option<Right> {
+    ctx.data(|d| d.get_temp(asked_id()))
+}
+
+/// Shows `right` in that place, or with `None` what stood there before.
+pub fn ask(ctx: &Context, right: Option<Right>) {
+    ctx.data_mut(|d| match right {
+        Some(right) => {
+            d.insert_temp(asked_id(), right);
+        }
+        None => d.remove::<Right>(asked_id()),
+    });
+    if right.is_some() {
+        close_drawer(ctx);
+    }
+}
+
+/// Whether the place right of the page is a view of its own here.
+pub fn right_full(ctx: &Context) -> bool {
+    channels_narrow(ctx.content_rect().width())
+}
+
+fn right_id() -> Id {
+    Id::unique("gelabber-right")
+}
+
+/// The shell says what stands right of its page in this frame.
+pub fn set_right(ctx: &Context, right: Option<Right>) {
+    ctx.data_mut(|d| d.insert_temp(right_id(), right));
+}
+
+fn place_id() -> Id {
+    Id::unique("gelabber-right-place")
+}
+
+/// The shell says where that is drawn in this frame, for what draws itself.
+pub fn set_place(ctx: &Context, place: Option<(Right, Rect)>) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(place_id(), (place, frame)));
+}
+
+/// Where to draw the look-up of `channel` in this frame.
+pub fn lookup_place(ctx: &Context, channel: Uuid) -> Option<Rect> {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<(Option<(Right, Rect)>, u64)>(place_id()))
+        .filter(|(_, at)| *at == frame)
+        .and_then(|(place, _)| place)
+        .filter(|(right, _)| *right == Right::Lookup(channel))
+        .map(|(_, rect)| rect)
+}
+
+fn covered_id() -> Id {
+    Id::unique("gelabber-page-covered")
+}
+
+/// The shell says whether something else has its page's place.
+pub fn set_page_covered(ctx: &Context, covered: bool) {
+    ctx.data_mut(|d| d.insert_temp(covered_id(), covered));
+}
+
+/// Whether the page stays as it is under a view of its own: it neither
+/// draws nor reads anything.
+pub fn page_covered(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(covered_id())).unwrap_or(false)
+}
+
+/// The way back from what stands right of the page.
+pub fn close_right(ctx: &Context) {
+    if asked(ctx).is_some() {
+        ask(ctx, None);
+    } else if matches!(drawer(ctx), Some(Drawer::Members | Drawer::Profile)) {
+        close_drawer(ctx);
+    }
+}
+
+/// The page something stood beside last, and how wide it was drawn.
+#[derive(Clone, Copy, Default)]
+struct Drawn {
+    page: u64,
+    window: f32,
+    /// Counts the pages and window sizes: each starts where it stands.
+    turn: u8,
+    width: f32,
+}
+
+/// How wide the place right of the page is drawn on its way to `target`.
+/// Beside another `page`, in a window of another size and under a drag it
+/// is there at once.
+pub fn right_drawn(ctx: &Context, page: impl std::hash::Hash, target: f32) -> f32 {
+    let id = Id::unique("gelabber-right-drawn");
+    let mut drawn: Drawn = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let (page, window) = (egui::util::hash(page), ctx.content_rect().width());
+    if (drawn.page, drawn.window) != (page, window) {
+        (drawn.page, drawn.window) = (page, window);
+        drawn.turn = (drawn.turn + 1) % 4;
+        drawn.width = target;
+    }
+    let seconds = if ctx.input(|i| i.pointer.any_down()) {
+        0.0
+    } else if target < drawn.width {
+        PANEL_EXIT
+    } else {
+        PANEL
+    };
+    drawn.width = crate::widgets::motion::settle(ctx, id.with(drawn.turn), target, seconds);
+    ctx.data_mut(|d| d.insert_temp(id, drawn));
+    drawn.width
+}
+
+/// The channel list folds away for what stands right of a page that would
+/// otherwise get too narrow.
+fn squeezed(ctx: &Context) -> bool {
+    let right = ctx.data(|d| d.get_temp::<Option<Right>>(right_id()));
+    let width = ctx.content_rect().width();
+    right.flatten().is_some_and(|right| {
+        let (_, least) = right.widths(sidebars(ctx));
+        !channels_narrow(width) && RAIL_WIDTH + WIDTH_MIN + least + PAGE_MIN > width
+    })
 }
 
 /// A side column a narrow window shows for now (the web's drawers): not
@@ -287,8 +446,7 @@ pub fn settle_drawer(ctx: &Context) {
     let roomy = match drawer(ctx) {
         Some(Drawer::Channels) => !channels_narrow(width),
         Some(Drawer::Members) => members_beside(width),
-        // Up to NAVIGATION_BREAKPOINT its toggle is gone.
-        Some(Drawer::Profile) => members_beside(width) || channels_narrow(width),
+        Some(Drawer::Profile) => members_beside(width),
         None => false,
     };
     if roomy {
@@ -301,7 +459,8 @@ pub fn channels_narrow(width: f32) -> bool {
     width <= NAVIGATION_BREAKPOINT
 }
 
-/// Whether a window `width` wide has the member list beside the page.
+/// Whether a window `width` wide has the member list beside the page
+/// without being asked.
 pub fn members_beside(width: f32) -> bool {
     width > MEMBERS_BREAKPOINT
 }
@@ -312,18 +471,23 @@ pub fn collapsed(ctx: &Context) -> bool {
     if channels_narrow(ctx.content_rect().width()) {
         return drawer(ctx) != Some(Drawer::Channels);
     }
-    sidebars(ctx).collapsed
+    sidebars(ctx).collapsed || squeezed(ctx)
 }
 
 /// Folds or opens the channel list; in a narrow window for now only.
 pub fn set_collapsed(ctx: &Context, collapsed: bool) {
     if channels_narrow(ctx.content_rect().width()) {
         if !collapsed {
+            ask(ctx, None);
             set_drawer(ctx, Some(Drawer::Channels));
         } else if drawer(ctx) == Some(Drawer::Channels) {
             close_drawer(ctx);
         }
         return;
+    }
+    if !collapsed && squeezed(ctx) {
+        // One of the two: the list comes back in its place.
+        close_right(ctx);
     }
     let mut s = sidebars(ctx);
     s.collapsed = collapsed;
@@ -331,12 +495,13 @@ pub fn set_collapsed(ctx: &Context, collapsed: bool) {
 }
 
 /// The widths the columns get in a window `viewport` wide (`fitWidths`):
-/// the chosen ones, unless the page would drop under PAGE_MIN. Then the
-/// member list gives way first, then the channel list, each down to
-/// WIDTH_MIN. [`columns`] leaves out what a narrow window folds.
-pub fn fit(viewport: f32, sidebars: Sidebars, members_shown: bool) -> (f32, f32) {
+/// the chosen ones, unless the page would drop under PAGE_MIN. Then what
+/// stands right of it gives way first, then the channel list, each down to
+/// its least. [`columns`] leaves out what a narrow window folds.
+pub fn fit(viewport: f32, sidebars: Sidebars, right: Option<Right>) -> (f32, f32) {
     let sidebar = sidebars.sidebar.unwrap_or(SIDEBAR_WIDTH);
-    let members = sidebars.members.unwrap_or(MEMBERS_WIDTH);
+    let members_shown = right.is_some();
+    let (members, least) = right.unwrap_or(Right::Members).widths(sidebars);
     let sidebar_takes = !sidebars.collapsed;
     let mut over = RAIL_WIDTH
         + if sidebar_takes { sidebar } else { 0.0 }
@@ -346,7 +511,7 @@ pub fn fit(viewport: f32, sidebars: Sidebars, members_shown: bool) -> (f32, f32)
     let mut fitted_members = members;
     let mut fitted_sidebar = sidebar;
     if over > 0.0 && members_shown {
-        let give = over.min((members - WIDTH_MIN).max(0.0));
+        let give = over.min((members - least).max(0.0));
         fitted_members -= give;
         over -= give;
     }
@@ -362,7 +527,7 @@ pub fn fit(viewport: f32, sidebars: Sidebars, members_shown: bool) -> (f32, f32)
 pub struct Columns {
     /// The channel list's width; 0 while it is folded away.
     pub sidebar: f32,
-    /// The member list's width where one is shown.
+    /// The width of what stands right of the page, where something does.
     pub members: f32,
     /// The sidebar's width as its edge reports it (folded: the one it
     /// comes back with).
@@ -379,15 +544,15 @@ impl Columns {
     }
 }
 
-/// The columns in `screen`, with or without a member list beside the page
-/// (none in a narrow window).
-pub fn columns(ctx: &Context, screen: Rect, members_shown: bool) -> Columns {
+/// The columns in `screen` with `right` beside the page (nothing in a
+/// narrow window, where it is a view of its own).
+pub fn columns(ctx: &Context, screen: Rect, right: Option<Right>) -> Columns {
     let s = Sidebars {
         collapsed: collapsed(ctx),
         ..sidebars(ctx)
     };
-    let members_shown = members_shown && members_beside(screen.width());
-    let (sidebar, members) = fit(screen.width(), s, members_shown);
+    let right = right.filter(|_| !channels_narrow(screen.width()));
+    let (sidebar, members) = fit(screen.width(), s, right);
     Columns {
         sidebar: if s.collapsed { 0.0 } else { sidebar },
         members,
@@ -396,15 +561,11 @@ pub fn columns(ctx: &Context, screen: Rect, members_shown: bool) -> Columns {
     }
 }
 
-/// The page column between the sidebar and the member panel; none wide in
-/// a window narrower than the columns beside it. Under a channel list that
-/// lies over it, it starts at the rail.
-pub fn page_rect(screen: Rect, columns: Columns, members: bool) -> Rect {
-    let right = if members {
-        screen.right() - columns.members
-    } else {
-        screen.right()
-    };
+/// The page column between the sidebar and the `right` points of what
+/// stands beside it; none wide in a window narrower than the columns. Under
+/// a channel list that lies over it, it starts at the rail.
+pub fn page_rect(screen: Rect, columns: Columns, right: f32) -> Rect {
+    let right = screen.right() - right;
     let left = if columns.over {
         screen.left() + RAIL_WIDTH
     } else {
@@ -461,11 +622,15 @@ fn kept_id() -> Id {
     Id::unique("gelabber-members-kept-over-chat")
 }
 
-/// Whether the member panel is open (the header's members button). A voice
-/// channel's open chat folds it away where only its room lets the chat stand beside the
+/// Whether the member panel is open (the header's members button): not
+/// while something else has its place. A voice channel's open
+/// chat folds it away where only its room lets the chat stand beside the
 /// stage, until its button shows it again; neither is remembered. A narrow
 /// window shows it only while its button opened it there.
 pub fn members_visible(ctx: &Context) -> bool {
+    if asked(ctx).is_some() {
+        return false;
+    }
     if !members_beside(ctx.content_rect().width()) {
         return drawer(ctx) == Some(Drawer::Members);
     }
@@ -489,8 +654,15 @@ pub fn set_members_visible(ctx: &Context, visible: bool) {
 /// The member list's button (`toggleMemberPanel`). Over the chat that
 /// folded it, or back to the chat: not remembered. Shown from the user's
 /// own choice, it stays shown over the chat too. In a narrow window it
-/// opens or closes the list for now.
+/// opens or closes the list for now. Over what has the list's place, it
+/// brings the list back.
 pub fn toggle_members(ctx: &Context) {
+    if asked(ctx).is_some() {
+        ask(ctx, None);
+        if members_visible(ctx) {
+            return;
+        }
+    }
     if !members_beside(ctx.content_rect().width()) {
         let open = drawer(ctx) == Some(Drawer::Members);
         set_drawer(ctx, (!open).then_some(Drawer::Members));
@@ -518,6 +690,9 @@ pub fn toggle_members(ctx: &Context) {
 /// the stored choice, in a window without room for the column only while
 /// its toggle opened it there.
 pub fn profile_visible(ctx: &Context) -> bool {
+    if asked(ctx).is_some() {
+        return false;
+    }
     if !members_beside(ctx.content_rect().width()) {
         return drawer(ctx) == Some(Drawer::Profile);
     }
@@ -526,6 +701,12 @@ pub fn profile_visible(ctx: &Context) -> bool {
 
 /// The profile's toggle: the stored choice, in a narrow window for now.
 pub fn toggle_profile(ctx: &Context) {
+    if asked(ctx).is_some() {
+        ask(ctx, None);
+        if profile_visible(ctx) {
+            return;
+        }
+    }
     if !members_beside(ctx.content_rect().width()) {
         let open = drawer(ctx) == Some(Drawer::Profile);
         set_drawer(ctx, (!open).then_some(Drawer::Profile));
@@ -570,17 +751,29 @@ mod tests {
     #[test]
     fn fits_like_the_web() {
         // The same cases as sidebarLayout.test.ts, without drawers.
-        assert_eq!(fit(1440.0, Sidebars::default(), true), (224.0, 248.0));
-        assert_eq!(fit(1160.0, chosen(360.0, 360.0), true), (360.0, 296.0));
-        assert_eq!(fit(1000.0, chosen(360.0, 360.0), true), (296.0, 200.0));
-        assert_eq!(fit(1000.0, chosen(360.0, 360.0), false), (360.0, 360.0));
+        assert_eq!(
+            fit(1440.0, Sidebars::default(), Some(Right::Members)),
+            (224.0, 248.0)
+        );
+        assert_eq!(
+            fit(1160.0, chosen(360.0, 360.0), Some(Right::Members)),
+            (360.0, 296.0)
+        );
+        assert_eq!(
+            fit(1000.0, chosen(360.0, 360.0), Some(Right::Members)),
+            (296.0, 200.0)
+        );
+        assert_eq!(fit(1000.0, chosen(360.0, 360.0), None), (360.0, 360.0));
         let folded = Sidebars {
             collapsed: true,
             ..chosen(360.0, 360.0)
         };
-        assert_eq!(fit(1000.0, folded, true), (360.0, 360.0));
+        assert_eq!(fit(1000.0, folded, Some(Right::Members)), (360.0, 360.0));
         // Never under the minimum.
-        assert_eq!(fit(600.0, chosen(360.0, 360.0), true), (200.0, 200.0));
+        assert_eq!(
+            fit(600.0, chosen(360.0, 360.0), Some(Right::Members)),
+            (200.0, 200.0)
+        );
     }
 
     /// The smallest window at 125 % is 384 points: the rail and both
@@ -588,14 +781,14 @@ mod tests {
     #[test]
     fn a_window_narrower_than_the_columns_leaves_the_page_empty() {
         let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(384.0, 288.0));
-        let (sidebar, members) = fit(screen.width(), Sidebars::default(), true);
+        let (sidebar, members) = fit(screen.width(), Sidebars::default(), Some(Right::Members));
         let columns = Columns {
             sidebar,
             members,
             sidebar_open: sidebar,
             over: false,
         };
-        let page = page_rect(screen, columns, true);
+        let page = page_rect(screen, columns, members);
         assert_eq!(page.left(), RAIL_WIDTH + WIDTH_MIN);
         assert_eq!(page.width(), 0.0);
     }
@@ -676,7 +869,7 @@ mod tests {
     fn the_chat_is_a_column_while_the_stage_keeps_its_minimum() {
         // The same cases as voiceChatState.test.ts. A window 1280 wide
         // with both sidebars at their defaults leaves a page of 744.
-        let (sidebar, members) = fit(1280.0, Sidebars::default(), true);
+        let (sidebar, members) = fit(1280.0, Sidebars::default(), Some(Right::Members));
         let page = 1280.0 - RAIL_WIDTH - sidebar - members;
         assert_eq!(page, 744.0);
         assert_eq!(chat_layout(page, None, STAGE_MIN), ChatLayout::Panel);
@@ -774,7 +967,7 @@ mod tests {
     #[test]
     fn the_column_is_remembered_and_the_panel_is_one_channels() {
         let ctx = Context::default();
-        let (lobby, other) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+        let (lobby, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let column = ChatLayout::Column {
             chat: 340.0,
             max: 560.0,

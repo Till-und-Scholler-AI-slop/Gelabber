@@ -13,7 +13,7 @@ use gelabber_shared::ice::{self, IceServer};
 
 use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
-use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
+use crate::gateway::{ConnTable, EventLog, Gateway};
 use crate::gifs::Gifs;
 use crate::limits::{Limiter, Limits};
 use crate::metrics::HttpMetrics;
@@ -31,7 +31,7 @@ pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 /// reports the live state instead.
 #[derive(Clone)]
 pub struct AppState {
-    /// Connection pool for domain queries (later issues).
+    /// Connection pool for domain queries.
     pub db: PgPool,
     /// The gateway's per-socket session and access checks (every frame in
     /// but heartbeats and cursors, every delivered batch, the timers). A pool
@@ -57,8 +57,6 @@ pub struct AppState {
     pub connections: ConnTable,
     /// Sequenced chat log (`publish` / `catch_up_epoch`).
     pub events: EventLog,
-    /// Voice roster: seats and publications.
-    pub voice: VoiceRoster,
     pub ws_heartbeat: Duration,
     pub ws_dead: Duration,
     pub ws_idle: Duration,
@@ -454,7 +452,6 @@ impl AppState {
             session_idle: config.session_idle,
             connections: gateway.connections.clone(),
             events: gateway.events.clone(),
-            voice: gateway.voice.clone(),
             gateway,
             ws_heartbeat: config.ws_heartbeat,
             ws_dead: config.ws_dead,

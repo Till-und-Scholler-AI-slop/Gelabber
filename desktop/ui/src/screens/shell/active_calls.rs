@@ -232,8 +232,8 @@ mod tests {
     use uuid::Uuid;
 
     use crate::app::testkit::{
-        FakeApi, HOME, LENA, Reply, click_role, launcher, wait_for, wait_for_path, wait_until_idle,
-        workspace,
+        FakeApi, HOME, LENA, Reply, add_members, click_role, launcher, wait_for, wait_for_path,
+        wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::shell::overlays;
@@ -277,14 +277,10 @@ mod tests {
                     if p == format!("/servers/{HOME}") || p == format!("/servers/{EVENING}") =>
                 {
                     let mut detail = workspace(method, &format!("/servers/{HOME}"))?.body;
-                    for (id, name) in [(JONAS, "Jonas"), (MIRA, "Mira"), (KIRA, "Kira")] {
-                        let mut member = detail["members"][0].clone();
-                        member["user_id"] = json!(id);
-                        member["name"] = json!(name);
-                        member["username"] = json!(name.to_lowercase());
-                        member["role"] = json!("member");
-                        detail["members"].as_array_mut()?.push(member);
-                    }
+                    add_members(
+                        &mut detail,
+                        [(JONAS, "Jonas"), (MIRA, "Mira"), (KIRA, "Kira")],
+                    );
                     if p.ends_with(EVENING) {
                         as_evening(&mut detail, may_join);
                         let voice = detail["channels"][1].clone();
@@ -506,24 +502,24 @@ mod tests {
         let (mut h, call) = open(&api);
         seated(&api, HOME, &[(JONAS, LOUNGE, false)]);
         overlays::open_user(&h.ctx.clone(), id(JONAS));
-        let place = "In Wohnzimmer · Wohnzimmer";
+        let place = "In Wohnzimmer";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         seated(&api, EVENING, &[(JONAS, KINO, true)]);
-        let place = "Live in Kino · Spieleabend";
+        let place = "Live in Kino";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         seated(&api, EVENING, &[]);
-        let place = "In Wohnzimmer · Wohnzimmer";
+        let place = "In Wohnzimmer";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         wait_until_idle(&mut h);
         let link = h.get_by_role_and_label(Role::Link, place).rect();
         let button = h
-            .query_all_by_role_and_label(Role::Button, "Beitreten")
+            .query_all_by_role_and_label(Role::Button, "Dazukommen")
             .map(|n| n.rect())
             .find(|r| (r.center().y - link.center().y).abs() < 2.0)
             .expect("beside the channel");

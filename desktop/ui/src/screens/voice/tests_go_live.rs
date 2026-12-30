@@ -10,13 +10,13 @@ use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use gelabber_call::{Call, CallState, CallStatus, LiveSeat, MicStatus, Participant};
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::drawn::{H, bar, harness, in_sofa, offline, push_to_talk_key};
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, focused_label, launcher, lena,
-    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, add_members, click, click_role, focused_label, launcher,
+    servers_of, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::shell::overlays;
@@ -181,32 +181,17 @@ pub(super) fn home_with(
         if let Some(reply) = first(method, path) {
             return Some(reply);
         }
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         let mut reply = workspace(method, path)?;
         let mut permissions = vec!["view_channels"];
         permissions.extend(may_join.then_some("join_voice"));
         permissions.extend(may_go_live.load(Ordering::SeqCst).then_some("go_live"));
-        let servers = match &mut reply.body {
-            Value::Array(list) => list.iter_mut().collect(),
-            one => vec![one],
-        };
-        for server in servers {
+        for server in servers_of(&mut reply) {
             if server.get("permissions").is_some() {
                 server["role"] = json!("member");
                 server["permissions"] = json!(permissions);
             }
-            if let Some(members) = server.get_mut("members").and_then(Value::as_array_mut) {
-                let mut jonas = members[0].clone();
-                jonas["user_id"] = json!(JONAS);
-                jonas["name"] = json!("Jonas");
-                jonas["username"] = json!("jonas");
-                jonas["role"] = json!("member");
-                members.push(jonas);
+            if server.get("members").is_some() {
+                add_members(server, [(JONAS, "Jonas")]);
             }
         }
         Some(reply)

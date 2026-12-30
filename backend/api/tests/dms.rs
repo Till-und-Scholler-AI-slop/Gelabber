@@ -1,6 +1,6 @@
 //! 1:1 DMs as a channel kind: pair uniqueness, same message paths (issue #9).
 
-use crate::common;
+use crate::common::{self, create_server, join, post_for_id as say, registered};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -10,36 +10,19 @@ use sqlx::PgPool;
 use common::Client;
 
 async fn two_users(pool: PgPool) -> (Client, Client) {
-    two_users_of(common::state(pool)).await
+    two_users_of(&common::state(pool)).await
 }
 
-async fn two_users_of(state: AppState) -> (Client, Client) {
-    let mut ada = Client::with_state(state.clone());
-    ada.bootstrap().await;
-    let res = ada
-        .register("ada@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut bob = Client::with_state(state);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+async fn two_users_of(state: &AppState) -> (Client, Client) {
+    let ada = registered(state, "ada@example.com", "Ada").await;
+    let bob = registered(state, "bob@example.com", "Bob").await;
     // Friends since #563, so their DM opens as an ordinary one.
     ada.befriend(bob.user_id()).await;
     (ada, bob)
 }
 
 async fn third_user(pool: PgPool) -> Client {
-    let mut cara = Client::new(pool);
-    cara.bootstrap().await;
-    let res = cara
-        .register("cara@example.com", "test-pass-123", "Cara")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    cara
+    registered(&common::state(pool), "cara@example.com", "Cara").await
 }
 
 async fn open_dm(client: &mut Client, user_id: &str) -> (StatusCode, Value) {
@@ -284,18 +267,6 @@ async fn dm_is_not_a_server_channel_kind(pool: PgPool) {
         .map(|ch| ch["kind"].as_str().unwrap())
         .collect();
     assert!(!kinds.contains(&"dm"));
-}
-
-async fn say(client: &mut Client, channel: &str, content: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
 }
 
 /// The caller's row for DM `channel` in `GET /api/dms`.
@@ -728,7 +699,7 @@ async fn a_closed_dm_is_back_before_its_message(pool: PgPool) {
     let mut state = common::state(pool.clone());
     // The events stay in the outbox.
     state.workers.delivery = None;
-    let (mut ada, mut bob) = two_users_of(state).await;
+    let (mut ada, mut bob) = two_users_of(&state).await;
     let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
     let channel = dm["id"].as_str().unwrap().to_owned();
     say(&mut bob, &channel, "hallo").await;
@@ -806,28 +777,10 @@ async fn pin_close_and_reopen_tell_the_own_sockets(pool: PgPool) {
 async fn club(pool: PgPool) -> (Client, Client, Client, String) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let mut cara = third_user(pool).await;
-    let res = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(&mut ada, "Club").await;
+    let server = res["id"].as_str().unwrap().to_owned();
     for member in [&mut bob, &mut cara] {
-        let invite = ada
-            .send(
-                Method::POST,
-                &format!("/api/servers/{server}/invites"),
-                Some(json!({})),
-            )
-            .await;
-        let code = invite.body["code"].as_str().unwrap();
-        let res = member
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        join(&mut ada, member, &server).await;
     }
     (ada, bob, cara, server)
 }
@@ -849,12 +802,7 @@ async fn no_new_request_from_a_shared_server_while_requests_are_off(pool: PgPool
     take_message_requests(&mut ada, false).await;
 
     // Cara hears what a stranger hears.
-    let mut dan = Client::new(pool.clone());
-    dan.bootstrap().await;
-    let res = dan
-        .register("dan@example.com", "test-pass-123", "Dan")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut dan = registered(&common::state(pool.clone()), "dan@example.com", "Dan").await;
     let (status, stranger) = open_dm(&mut dan, ada.user_id()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{stranger}");
     let (status, refused) = open_dm(&mut cara, ada.user_id()).await;

@@ -1,11 +1,12 @@
 //! Roles that members pick for themselves (GEL-163): only roles without a
 //! flag, and what holding one opens and does not give.
 
-use crate::common;
+use crate::common::ws::before_marker;
+use crate::common::{self, join};
 use crate::moderation::{idle_for, prunable, time_out};
 use crate::roles::{
-    Ranked, access_changed, before_marker, create_role, duplicate, field, join, limit, owner_role,
-    patch_role, ranked, refused, reorder, role_row, roles_of, set_roles, user, watched,
+    Ranked, access_changed, create_role, duplicate, field, limit, owner_role, patch_role, ranked,
+    refused, reorder, role_row, roles_of, set_roles, user, watched,
 };
 use crate::server_audit::entries;
 

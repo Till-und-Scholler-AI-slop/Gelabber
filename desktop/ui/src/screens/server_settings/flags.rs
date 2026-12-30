@@ -346,7 +346,7 @@ mod tests {
     use serde_json::json;
 
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, Reply, click_role, launcher, lena, wait_for, wait_for_label,
+        ALLGEMEIN, FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label,
         wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
@@ -383,10 +383,6 @@ mod tests {
         // Two hours ago, for a stable "vor 2 Stunden".
         let flagged_at = (chrono::Utc::now() - chrono::Duration::minutes(125)).to_rfc3339();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("GET", p) if p == format!("/servers/{HOME}/flags") => Some(Reply::json(json!({
                 "total": 1,
                 "flags": [flagged(json!({"id": ALLGEMEIN, "name": "allgemein"}), &flagged_at)]
@@ -425,10 +421,6 @@ mod tests {
         let _config = TempConfig::new("flags-post");
         let post = "00000000-0000-4000-8000-0000000000f3";
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("GET", p) if p == format!("/servers/{HOME}/flags") => {
                 let from = |id: &str, title: &str, forum: &str| {
                     let channel = json!({"id": post, "name": title, "forum_name": forum});

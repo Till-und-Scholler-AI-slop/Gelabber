@@ -7,7 +7,6 @@ The Stryker report below has the shape Stryker 10.1.1 writes
 """
 import contextlib
 import html
-import importlib.util
 import io
 import json
 import os
@@ -17,20 +16,14 @@ import tempfile
 import unittest
 from unittest import mock
 
+from script_module import load_script
 from workflow_data import load, writes
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/mutation_web.py'
 
 
-def load_script():
-    spec = importlib.util.spec_from_file_location('mutation_web', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-mutation_web = load_script()
+mutation_web = load_script('mutation_web', SCRIPT)
 SHA = 'a' * 40
 
 

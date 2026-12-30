@@ -330,7 +330,12 @@ impl Popover {
                         && !nested.iter().any(|r| r.contains(p))
                 })
         });
-        if escape || outside { None } else { out }
+        // Esc closes the innermost.
+        if (escape && nested.is_empty()) || outside {
+            None
+        } else {
+            out
+        }
     }
 }
 
@@ -452,7 +457,13 @@ pub fn autofocus(response: &Response) {
 pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, label: &str, danger: bool) -> Response {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let width = ui.available_width().max(160.0);
+    let tone = if danger { c.danger } else { c.text };
+    let block = Block::single(ui, label, text::UI, tone);
+    let lead = if icon.is_some() { 32.0 } else { 8.0 };
+    let width = ui
+        .available_width()
+        .max(160.0)
+        .max(lead + block.width() + 12.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     focus_first(&response);
@@ -466,23 +477,12 @@ pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, label: &str, danger: bool) -> 
         );
         let painter = ui.painter();
         painter.rect_filled(rect, corner(theme.radius.sm), fill);
-        let color = if danger { c.danger } else { c.text };
-        let mut x = rect.left() + 8.0;
         if let Some(icon) = icon {
-            icons::paint(
-                painter,
-                icon,
-                Pos2::new(x, rect.center().y - 8.0),
-                16.0,
-                color,
-            );
-            x += 16.0 + 8.0;
+            let at = Pos2::new(rect.left() + 8.0, rect.center().y - 8.0);
+            icons::paint(painter, icon, at, 16.0, tone);
         }
-        let block = Block::single(ui, label, text::UI, color);
-        block.paint(
-            painter,
-            Pos2::new(x, rect.center().y - block.height() / 2.0),
-        );
+        let mid = rect.center().y - block.height() / 2.0;
+        block.paint(painter, Pos2::new(rect.left() + lead, mid));
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

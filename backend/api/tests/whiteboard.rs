@@ -1,7 +1,7 @@
 //! A server's whiteboard (GEL-284): what is drawn, by whom, how much, and
 //! who hears of it. The requests go to another API process than the sockets.
 
-use crate::common;
+use crate::common::{self, ok, registered};
 
 use std::time::Duration;
 
@@ -24,19 +24,12 @@ struct Team {
 }
 
 async fn register(pool: &PgPool, name: &str) -> Client {
-    let mut client = Client::with_redis(pool.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-async fn ok(client: &mut Client, method: Method, path: &str, body: Value) -> Value {
-    let res = client.send(method, path, Some(body)).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
+    registered(
+        &common::ws_state(pool.clone()),
+        &format!("{name}@example.test"),
+        name,
+    )
+    .await
 }
 
 async fn team(pool: &PgPool) -> Team {

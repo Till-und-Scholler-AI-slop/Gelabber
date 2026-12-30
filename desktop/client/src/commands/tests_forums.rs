@@ -497,11 +497,8 @@ fn a_refused_close_or_pin_says_what_failed() {
         ..PostPatch::default()
     };
     client.update_post(POST, patch);
-    let mut notices = Vec::new();
-    let start = std::time::Instant::now();
-    while notices.is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
-        notices = client.take_notices();
-    }
+    wait("the refusal", || !client.inner.notices.lock().is_empty());
+    let notices = client.take_notices();
     assert!(
         matches!(&notices[..], [Notice::Failed { failed, error, .. }]
             if *failed == gelabber_i18n::forums::post_not_saved()

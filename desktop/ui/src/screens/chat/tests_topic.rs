@@ -96,15 +96,15 @@ fn the_header_shows_the_first_line() {
     wait_for_line(&mut h, Some("Neues Thema"));
 }
 
-/// A long line ends before the search field and leaves the name whole.
+/// A long line ends before the header's buttons and leaves the name whole.
 #[test]
 fn a_long_line_is_cut_off() {
     let _config = TempConfig::new("topic-long");
     let (mut h, _api, _) = opened(json!("Sehr lang ".repeat(60)), vec2(1000.0, 700.0));
     wait_for(&mut h, "the line", |h| line(h).is_some());
     let end = line(&h).unwrap().rect().right();
-    let search = h.get_by_role_and_label(Role::TextInput, "Suchen").rect();
-    assert!(end <= search.left(), "{end} {search:?}");
+    let button = h.get_by_role_and_label(Role::Button, "Nachschlagen").rect();
+    assert!(end <= button.left(), "{end} {button:?}");
     assert!(painted(&h, "allgemein"));
 }
 

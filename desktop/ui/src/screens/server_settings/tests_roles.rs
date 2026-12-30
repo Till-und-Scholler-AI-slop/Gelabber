@@ -183,14 +183,7 @@ fn the_owner_switches_administrator_on_after_asking() {
     let _config = TempConfig::new("roles-administrator");
     let log = Log::default();
     let roles_api = with_roles(log.clone());
-    // The server of this version: no notice about its age covers the page.
     let api = FakeApi::start(true, move |method, path, body| {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(crate::app::testkit::Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         roles_api(method, path, body)
     });
     let mut harness = launcher(&api, &at("rollen"));

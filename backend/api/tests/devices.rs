@@ -6,7 +6,7 @@
 //! device the account did not use before is marked new and mailed to its
 //! owner (GEL-254).
 
-use crate::common;
+use crate::common::{self, assert_near};
 
 use axum::http::request::Builder;
 use axum::http::{Method, StatusCode};
@@ -265,7 +265,7 @@ async fn live(pool: &PgPool, device: &Device) -> bool {
 }
 
 /// A stolen session cannot sign the owner out: another device needs the
-/// current password, missing (as from an app of v0.14) or wrong.
+/// current password, missing or wrong.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_another_device_needs_the_password(pool: PgPool) {
     let state = common::state(pool.clone());
@@ -590,11 +590,6 @@ async fn age(pool: &PgPool, used_ago: i64, expires_in: i64) {
     .execute(pool)
     .await
     .unwrap();
-}
-
-fn assert_near(actual: DateTime<Utc>, expected: DateTime<Utc>) {
-    let off = (actual - expected).num_seconds().abs();
-    assert!(off <= 5, "expected about {expected}, got {actual}");
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

@@ -139,7 +139,7 @@ pub fn run(ctx: &egui::Context, app: &mut AppCtx, post: Uuid, act: PostAct) {
             ctx,
             overlays::Question::danger(
                 texts::post_delete_title(),
-                Some(&texts::post_delete_text(&title)),
+                Some(texts::post_delete_text()),
                 texts::post_delete(),
                 overlays::ConfirmAction::DeletePost {
                     forum: card.forum_id,

@@ -1,7 +1,9 @@
 //! Native WS gateway (issue #6): session auth, subscribe, compact events,
 //! heartbeat, Redis Pub/Sub fan-out, reconnect catch-up.
 
-use crate::common;
+use crate::common::{
+    self, create_server, join as join_member, registered, text_channel_id, two_users,
+};
 
 use std::time::Duration;
 
@@ -16,52 +18,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{COOKIE, HOST, ORIGIN};
 use uuid::Uuid;
 
-use common::ws::{self, Ws, recv, send, until};
+use common::ws::{self, Ws, before_marker, recv, send, subscribe, until};
 use common::{Client, SESSION};
-
-async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut owner = Client::new(pool.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::new(pool);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
-async fn join_member(owner: &mut Client, member: &mut Client, server_id: &str) {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = member
-        .send(
-            Method::POST,
-            &format!("/api/invites/{}/join", res.body["code"].as_str().unwrap()),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
 
 fn session_cookie(client: &Client) -> String {
     client
@@ -130,24 +88,6 @@ async fn publish(
     event.n
 }
 
-/// Publishes a marker on the server topic, which `ws` follows, and returns
-/// the frames that reached `ws` before it. Events go out in the order they
-/// were published, so one published earlier for this socket is among them.
-async fn before_marker(state: &AppState, ws: &mut Ws, server_id: Uuid) -> Vec<Value> {
-    publish_server(
-        state,
-        server_id,
-        EventKind::C,
-        None,
-        Some(json!({ "marker": true })),
-    )
-    .await
-    .unwrap();
-    ws::until_skipping(ws, |f| f["op"] == "e" && f["d"]["marker"] == true)
-        .await
-        .1
-}
-
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upgrade_requires_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
@@ -181,7 +121,6 @@ async fn foreign_origin_is_rejected(pool: PgPool) {
 
     // Same-origin Origin (Vite/Caddy keep Host as the page host) is fine.
     let _ws = connect(addr, &cookie, Some(&format!("http://{addr}"))).await;
-    let _ = owner;
 }
 
 /// A proxy in front may write the scheme's default port into `Host`, and
@@ -217,24 +156,29 @@ async fn default_port_in_host_is_the_same_origin(pool: PgPool) {
     }
 }
 
+/// Removes all that Redis keeps of the channel's events.
+async fn delete_topic(state: &AppState, channel: Uuid) {
+    let topic = gelabber_api::gateway::Topic::Channel(channel);
+    let mut redis = state
+        .redis
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    redis::cmd("DEL")
+        .arg(topic.seq_key())
+        .arg(topic.log_key())
+        .arg(topic.epoch_key())
+        .arg(topic.delivery_key())
+        .query_async::<i32>(&mut redis)
+        .await
+        .unwrap();
+}
+
 /// A gateway of a deployment behind TLS: `API_COOKIE_SECURE=true`.
 async fn serve_behind_tls(pool: PgPool) -> std::net::SocketAddr {
     let mut state = common::ws_state(pool);
     state.cookie_secure = true;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind test listener");
-    let addr = listener.local_addr().expect("local addr");
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .expect("redis pub/sub");
-    addr
+    common::serve_ws_state(state).await
 }
 
 /// Behind TLS the app has no `http://` pages. One under the same host name
@@ -450,12 +394,7 @@ async fn subscribe_failures_name_the_scope_and_spare_a_live_subscription(pool: P
         .query_async::<()>(&mut redis)
         .await
         .unwrap();
-    send(
-        &mut ws,
-        json!({ "op": "s", "s": server_id, "c": channel_id }),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, server_id, channel_id).await;
     let n = publish(&state, server_id, channel_id, EventKind::C, "still here").await;
     let event = until(&mut ws, |f| f["op"] == "e" || f["op"] == "err").await;
     assert_eq!(event["op"], "e", "{event}");
@@ -498,12 +437,7 @@ async fn reconnect_replays_the_gap_without_duplicates(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
 
     let mut ws = connect(addr, &cookie, None).await;
-    send(
-        &mut ws,
-        json!({ "op": "s", "s": server_id, "c": channel_id }),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, server_id, channel_id).await;
 
     let first = publish(&state, server_id, channel_id, EventKind::C, "one").await;
     let second = publish(&state, server_id, channel_id, EventKind::C, "two").await;
@@ -753,20 +687,7 @@ async fn a_replay_past_its_deadline_ends_the_socket(pool: PgPool) {
     })
     .await;
 
-    let topic = gelabber_api::gateway::Topic::Channel(c);
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("DEL")
-        .arg(topic.seq_key())
-        .arg(topic.log_key())
-        .arg(topic.epoch_key())
-        .arg(topic.delivery_key())
-        .query_async::<i32>(&mut redis)
-        .await
-        .unwrap();
+    delete_topic(&state, c).await;
     assert!(
         gave_up.is_ok(),
         "the server kept a socket that stopped reading during its replay"
@@ -826,20 +747,7 @@ async fn a_stalled_subscribe_does_not_hold_off_a_kick(pool: PgPool) {
     .await
     .expect("the kick does not wait for the stalled socket's write");
 
-    let topic = gelabber_api::gateway::Topic::Channel(c);
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("DEL")
-        .arg(topic.seq_key())
-        .arg(topic.log_key())
-        .arg(topic.epoch_key())
-        .arg(topic.delivery_key())
-        .query_async::<i32>(&mut redis)
-        .await
-        .unwrap();
+    delete_topic(&state, c).await;
     // The subscribe's checks hold the lock briefly; its write must not.
     assert_eq!(kicked.status, StatusCode::NO_CONTENT, "{}", kicked.body);
     drop(ws);
@@ -1013,12 +921,7 @@ async fn concurrent_publish_keeps_seq_and_arrival_ordered(pool: PgPool) {
     let (server_id, channel_id) = ids(&server);
     let (addr, state) = common::serve_ws(pool).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
-    send(
-        &mut ws,
-        json!({ "op": "s", "s": server_id, "c": channel_id }),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, server_id, channel_id).await;
 
     let mut tasks = Vec::new();
     for i in 0..16 {
@@ -1168,10 +1071,7 @@ async fn presence_snapshot_lists_only_members_with_a_status(pool: PgPool) {
     join_member(&mut owner, &mut bob, &server_id.to_string()).await;
     let mut more = Vec::new();
     for (email, name) in [("cem@example.com", "Cem"), ("dora@example.com", "Dora")] {
-        let mut client = Client::new(pool.clone());
-        client.bootstrap().await;
-        let res = client.register(email, "test-pass-123", name).await;
-        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let mut client = registered(&common::state(pool.clone()), email, name).await;
         join_member(&mut owner, &mut client, &server_id.to_string()).await;
         more.push(client);
     }
@@ -1380,8 +1280,7 @@ async fn typing_carries_the_style_the_account_chose(pool: PgPool) {
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
     let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     for ws in [&mut owner_ws, &mut member_ws] {
-        send(ws, json!({ "op": "s", "s": server_id, "c": channel_id })).await;
-        until(ws, |f| f["op"] == "ok").await;
+        subscribe(ws, server_id, channel_id).await;
     }
 
     let path = "/api/me/typing-style";
@@ -1553,12 +1452,7 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
-    let mut bob = Client::with_state(state.clone());
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob-ws@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bob = registered(&state, "bob-ws@example.com", "Bob").await;
 
     ada.befriend(bob.user_id()).await;
     let opened = ada
@@ -1615,12 +1509,7 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
     assert_eq!(typing["s"], channel_id);
     assert_eq!(typing["c"], channel_id);
 
-    let mut cara = Client::with_state(state);
-    cara.bootstrap().await;
-    let res = cara
-        .register("cara-ws@example.com", "test-pass-123", "Cara")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let cara = registered(&state, "cara-ws@example.com", "Cara").await;
     let mut cara_ws = connect(addr, &session_cookie(&cara), None).await;
     send(
         &mut cara_ws,
@@ -1642,12 +1531,7 @@ async fn dm_presence_arrives_live(pool: PgPool) {
         .register("ada-dmp@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut bob = Client::with_state(state.clone());
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob-dmp@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bob = registered(&state, "bob-dmp@example.com", "Bob").await;
     ada.befriend(bob.user_id()).await;
     let opened = ada
         .send(
@@ -1689,20 +1573,7 @@ async fn redis_topic_reset_changes_epoch_and_old_cursor_gets_gap(pool: PgPool) {
         publish(&state, s, c, EventKind::C, "before").await;
         until(&mut ws, |f| f["op"] == "e").await;
     }
-    let topic = gelabber_api::gateway::Topic::Channel(c);
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("DEL")
-        .arg(topic.seq_key())
-        .arg(topic.log_key())
-        .arg(topic.epoch_key())
-        .arg(topic.delivery_key())
-        .query_async::<i32>(&mut redis)
-        .await
-        .unwrap();
+    delete_topic(&state, c).await;
     send(&mut ws, json!({"op":"s","s":s,"c":c,"n":3,"ep":epoch})).await;
     let gap = until(&mut ws, |f| f["op"] == "gap").await;
     assert_ne!(gap["ep"], epoch);
@@ -1817,7 +1688,7 @@ async fn a_deleted_channel_keeps_no_realtime_keys(pool: PgPool) {
         .await;
     assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
     // Delivered by now, by this pass or an app's worker.
-    delivery::deliver_pending(&state, 32).await.unwrap();
+    delivery::deliver_pending(&state).await.unwrap();
     let topic = Topic::Channel(c);
     let mut redis = state
         .redis
@@ -1976,18 +1847,12 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     // Only the test's own passes deliver: no app's worker takes the row.
     let mut state = common::ws_state(pool.clone());
     state.workers.delivery = None;
-    let mut owner = Client::from_state(state.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut owner = registered(&state, "owner@example.com", "Ada").await;
     let server = create_server(&mut owner, "Outbox").await;
     let (s, c) = ids(&server);
     let addr = common::serve_ws_state(state.clone()).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
-    send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, s, c).await;
     let mut redis = state
         .redis
         .get_multiplexed_async_connection()
@@ -2012,7 +1877,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     assert!(revision > 0);
     let recovery = common::ws_state(pool.clone());
     assert!(
-        delivery::deliver_pending(&recovery, 32).await.is_err(),
+        delivery::deliver_pending(&recovery).await.is_err(),
         "the publish fails"
     );
     let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_outbox WHERE id=$1")
@@ -2031,7 +1896,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(delivery::deliver_pending(&recovery, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&recovery).await.unwrap(), 1);
     let event = until(&mut ws, |f| f["op"] == "e").await;
     assert_eq!(event["r"], revision);
     assert_eq!(event["d"], created.body);
@@ -2039,7 +1904,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     // Simulate process death after Redis publication but before DB acknowledgement.
     sqlx::query("INSERT INTO gateway_outbox(id,channel_id,server_id,kind,entity_id,delta) VALUES($1,$2,$3,'c',$4,$5) ON CONFLICT(id) DO UPDATE SET next_attempt=now()")
         .bind(revision).bind(c).bind(s).bind(created.body["id"].as_str().unwrap().parse::<Uuid>().unwrap()).bind(created.body.clone()).execute(&pool).await.unwrap();
-    assert_eq!(delivery::deliver_pending(&recovery, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&recovery).await.unwrap(), 1);
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_outbox")
         .fetch_one(&pool)
         .await
@@ -2100,8 +1965,7 @@ async fn parallel_message_edits_deliver_in_database_revision_order(pool: PgPool)
     let (s, c) = ids(&server);
     let (addr, _) = common::serve_ws(pool).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
-    send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, s, c).await;
     let created = owner
         .send(
             Method::POST,
@@ -2205,7 +2069,6 @@ async fn serve_with_pubsub_proxy(
     let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
     state.connections = gateway.connections.clone();
     state.events = gateway.events.clone();
-    state.voice = gateway.voice.clone();
     state.gateway = gateway;
     let addr = common::serve_ws_state(state.clone()).await;
     (addr, state, paused)
@@ -2321,15 +2184,7 @@ async fn a_read_position_reaches_the_readers_other_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Gelesen").await;
     let s = server["id"].as_str().unwrap().to_owned();
-    let c = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let c = text_channel_id(&server);
     join_member(&mut owner, &mut member, &s).await;
     let posted = owner
         .send(

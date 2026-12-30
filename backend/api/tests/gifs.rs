@@ -3,7 +3,7 @@
 //! allowlisted origin, GIFs as ordinary messages in channels and DMs, and
 //! the GIFs an account keeps (GEL-351).
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as user, text_channel_id};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,16 +15,14 @@ use axum::http::header::{CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, LOCATION};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use futures_util::{SinkExt, StreamExt};
 use gelabber_api::config::GifConfig;
 use gelabber_api::{AppState, Config};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 use common::Client;
+use common::ws::{connect, send, until};
 
 const KEY: &str = "test-klipy-key";
 const WEBP: &[u8] = b"RIFF\x10\x00\x00\x00WEBPVP8 fake";
@@ -219,32 +217,9 @@ fn app_state_with_cache(
     AppState::with_pool(&config, pool).expect("state")
 }
 
-async fn user(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn text_channel(client: &mut Client) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    let res = create_server(client, "Team").await;
+    text_channel_id(&res)
 }
 
 fn media_path(url: &str) -> String {
@@ -864,33 +839,8 @@ async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
         .await;
     let server = res.body;
     let server_id = server["id"].as_str().unwrap();
-    let channel = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let res = member
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let channel = text_channel_id(&server);
+    join(&mut owner, &mut member, &server_id).await;
     let res = owner
         .send(
             Method::PATCH,
@@ -1116,10 +1066,7 @@ async fn the_101st_favourite_is_refused_and_none_is_dropped(pool: PgPool) {
 async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let addr = common::serve_ws_state(state.clone()).await;
 
     let mut ada = user(&state, "ada@example.com", "Ada").await;
     let bob = user(&state, "bob@example.com", "Bob").await;
@@ -1133,38 +1080,9 @@ async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
         .await;
     let dm = res.body["id"].as_str().unwrap().to_owned();
 
-    let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
-    let cookie = format!("{}={}", common::SESSION, bob.jar[common::SESSION]);
-    request
-        .headers_mut()
-        .insert(COOKIE, cookie.parse().unwrap());
-    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    let subscribe = json!({ "op": "s", "s": dm, "c": dm }).to_string();
-    ws.send(WsMessage::Text(subscribe.into())).await.unwrap();
-    let mut next = async || -> Value {
-        loop {
-            let frame = tokio::time::timeout(Duration::from_secs(5), ws.next())
-                .await
-                .expect("ws frame")
-                .expect("ws open")
-                .expect("ws ok");
-            if let WsMessage::Text(text) = frame {
-                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-                if frame["op"] == "h" {
-                    let pong = json!({ "op": "h" }).to_string();
-                    ws.send(WsMessage::Text(pong.into())).await.unwrap();
-                    continue;
-                }
-                return frame;
-            }
-        }
-    };
-    loop {
-        let frame = next().await;
-        if frame["op"] == "ok" && frame["c"] == dm {
-            break;
-        }
-    }
+    let mut ws = connect(addr, &bob).await;
+    send(&mut ws, json!({ "op": "s", "s": dm, "c": dm })).await;
+    until(&mut ws, |f| f["op"] == "ok" && f["c"] == dm).await;
 
     let posted = ada
         .send(
@@ -1174,12 +1092,7 @@ async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
         )
         .await;
     assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
-    let event = loop {
-        let frame = next().await;
-        if frame["op"] == "e" && frame["t"] == "c" && frame["c"] == dm {
-            break frame;
-        }
-    };
+    let event = until(&mut ws, |f| f["op"] == "e" && f["t"] == "c" && f["c"] == dm).await;
     assert_eq!(event["i"], posted.body["id"]);
     assert_eq!(event["d"]["content"], "");
     assert_eq!(event["d"]["gif"], posted.body["gif"]);

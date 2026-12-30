@@ -971,17 +971,7 @@ pub(super) mod tests {
 
     /// A refusal from the server with `code`.
     fn refused(code: &str) -> gelabber_client::ApiError {
-        gelabber_client::ApiError::Api {
-            status: 403,
-            code: code.into(),
-            message: "refused".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        }
+        gelabber_client::ApiError::api(403, code, "refused", serde_json::Value::Null)
     }
 
     fn with(extra: &[Permission]) -> Vec<Permission> {
@@ -1194,17 +1184,7 @@ pub(super) mod tests {
                     gelabber_client::NetworkFault::Interrupted,
                     "connection reset",
                 ),
-                gelabber_client::ApiError::Api {
-                    status: 504,
-                    code: "internal".into(),
-                    message: "gateway".into(),
-                    fields: serde_json::Value::Null,
-                    retry_after: None,
-                    request_id: None,
-                    scope: None,
-                    limit: None,
-                    measure: None,
-                },
+                gelabber_client::ApiError::api(504, "internal", "gateway", serde_json::Value::Null),
             ]
         };
         for rename in [false, true] {

@@ -1390,17 +1390,7 @@ mod tests {
     }
 
     fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
-        ApiError::Api {
-            status,
-            code: code.into(),
-            message: String::new(),
-            fields,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        }
+        ApiError::api(status, code, String::new(), fields)
     }
 
     /// GEL-154: a send or edit over the server's mention limit names the

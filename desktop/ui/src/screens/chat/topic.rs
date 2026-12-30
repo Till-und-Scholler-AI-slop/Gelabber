@@ -172,50 +172,58 @@ pub fn above(topic: &Topic, images: &Images) -> Above {
     }))
 }
 
-/// Over the details' lists, from the top of `rect`; returns its bottom.
-pub fn details(ui: &mut Ui, rect: Rect, topic: &Topic) -> (f32, Option<ContentAction>) {
+/// The whole topic at the cursor, `inset` from the sides: it scrolls with
+/// what stands under it.
+pub fn inline(ui: &mut Ui, topic: &Topic, inset: f32) -> Option<ContentAction> {
     let c = Theme::of(ui.ctx()).c;
-    let id = Id::unique(("gelabber-topic-details", topic.channel));
-    let heading = Block::single(ui, topic.label(), text::UI, c.text);
-    let laid = topic.lay_out(ui, rect.width() - 40.0);
+    let id = Id::unique(("gelabber-topic-lookup", topic.channel));
+    let width = ui.available_width();
+    let heading = Block::single(ui, topic.label(), text::GROUP, c.muted);
+    let laid = topic.lay_out(ui, width - 2.0 * inset);
     let head = heading.height() + 4.0;
-    let full = 12.0 + head + outer_height(&laid) + 12.0;
-    let bottom = rect.top() + full.min(0.4 * rect.height());
-    let area = rect.with_max_y(bottom);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    child.set_clip_rect(area.intersect(ui.clip_rect()));
-    let action = scrolled(&mut child, id, area.height(), |ui| {
-        let (all, _) = ui.allocate_exact_size(vec2(area.width(), full), Sense::hover());
-        let at = all.min + vec2(20.0, 12.0);
-        let title = Rect::from_min_size(at, heading.size());
-        let title = ui.interact(title, id.with("title"), Sense::hover());
-        announce(&title, egui::Role::Heading, topic.label());
-        heading.paint(ui.painter(), at);
-        paint(ui, topic, &laid, at + vec2(0.0, head), id)
-    });
-    crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), bottom);
-    (bottom + 1.0, action)
+    let full = 4.0 + head + outer_height(&laid) + 8.0;
+    let (all, _) = ui.allocate_exact_size(vec2(width, full), Sense::hover());
+    let at = all.min + vec2(inset, 4.0);
+    let title = Rect::from_min_size(at, heading.size());
+    let title = ui.interact(title, id.with("title"), Sense::hover());
+    announce(&title, egui::Role::Heading, topic.label());
+    heading.paint(ui.painter(), at);
+    paint(ui, topic, &laid, at + vec2(0.0, head), id)
 }
 
 /// In a frame of its own at the cursor, at most `tallest` high.
 pub fn framed(ui: &mut Ui, topic: &Topic, tallest: f32) -> Option<ContentAction> {
+    whole(ui, topic, tallest, true)
+}
+
+/// The same without a frame, over what it is about: a dialog has its own.
+pub fn plain(ui: &mut Ui, topic: &Topic, tallest: f32) -> Option<ContentAction> {
+    whole(ui, topic, tallest, false)
+}
+
+fn whole(ui: &mut Ui, topic: &Topic, tallest: f32, frame: bool) -> Option<ContentAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     // The page and the dialog over it can both show it.
     let id = ui.scope_id().with(("topic-framed", topic.channel));
-    let pad = vec2(14.0, 12.0);
+    let (pad, color) = match frame {
+        true => (vec2(14.0, 12.0), c.text),
+        false => (vec2(1.0, 1.0), c.muted),
+    };
     let width = ui.available_width();
-    let heading = Block::single(ui, topic.label(), text::UI, c.text);
+    let heading = Block::single(ui, topic.label(), text::UI, color);
     let head = heading.height() + 4.0;
     let laid = topic.lay_out(ui, width - 2.0 * pad.x);
     let full = pad.y + head + outer_height(&laid) + pad.y;
     let (rect, _) = ui.allocate_exact_size(vec2(width, full.min(tallest)), Sense::hover());
-    ui.painter().rect_stroke(
-        rect,
-        crate::theme::corner(theme.radius.sm),
-        egui::Stroke::new(1.0, c.border),
-        egui::StrokeKind::Inside,
-    );
+    if frame {
+        ui.painter().rect_stroke(
+            rect,
+            crate::theme::corner(theme.radius.sm),
+            egui::Stroke::new(1.0, c.border),
+            egui::StrokeKind::Inside,
+        );
+    }
     let area = rect.shrink(1.0);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
     child.set_clip_rect(area.intersect(ui.clip_rect()));

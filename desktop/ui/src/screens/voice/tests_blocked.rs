@@ -7,8 +7,8 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use crate::app::testkit::{
-    FakeApi, HOME, LENA, Reply, click_role, launcher, wait_for, wait_for_label, wait_until,
-    wait_until_idle, workspace,
+    FakeApi, HOME, LENA, Reply, click_role, launcher, servers_of, wait_for, wait_for_label,
+    wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -93,11 +93,7 @@ fn a_full_channel_is_not_joined() {
     let api = FakeApi::with_gateway(true, |method, path, _| {
         let mut reply = workspace(method, path)?;
         if path == "/servers" || path == format!("/servers/{HOME}") {
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(["view_channels", "join_voice", "speak"]);
                 for ch in server

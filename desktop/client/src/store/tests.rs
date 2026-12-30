@@ -257,18 +257,10 @@ fn calls_state() -> State {
 }
 
 fn seat(s: &mut State, user: u128, channel: u128) {
-    s.voice.entry(id(1)).or_default().insert(
-        id(user),
-        VoiceOccupant {
-            channel_id: id(channel),
-            muted: false,
-            deafened: false,
-            moderator_muted: false,
-            moderator_deafened: false,
-            camera: false,
-            seat: None,
-        },
-    );
+    s.voice
+        .entry(id(1))
+        .or_default()
+        .insert(id(user), seat_in(id(channel)));
 }
 
 /// `railCalls`: one per occupied channel, a Live first, then the fuller.
@@ -522,17 +514,7 @@ fn a_blocked_server_stays_listed_and_marked() {
 }
 
 fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
-    ApiError::Api {
-        status,
-        code: code.into(),
-        message: String::new(),
-        fields,
-        retry_after: None,
-        request_id: None,
-        scope: None,
-        limit: None,
-        measure: None,
-    }
+    ApiError::api(status, code, String::new(), fields)
 }
 
 /// GEL-306: a send the missing connection stopped waits for it, a bind
@@ -895,22 +877,11 @@ fn frames_queue_only_new_lives_of_others() {
     // The open server: its Lives are announced.
     s.view.server = Some(srv);
     let frame = |t, u: Uuid, c: Uuid, replay| SigFrame {
-        t,
-        s: srv,
         c: Some(c),
         u: Some(u),
         k: Some(TrackKind::S),
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
         replay,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     let at = chrono::Utc::now();
     let roster = SigFrame {
@@ -956,22 +927,10 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
     let (open, last, call, other) = (id(1), id(11), id(12), id(13));
     let (lounge, ada) = (id(2), id(3));
     let start = |s: Uuid| SigFrame {
-        t: SigKind::P,
-        s,
         c: Some(lounge),
         u: Some(ada),
         k: Some(TrackKind::S),
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(SigKind::P, s)
     };
     let stop = |s: Uuid| SigFrame {
         t: SigKind::U,
@@ -1139,18 +1098,9 @@ fn presence_snapshot_and_updates() {
 #[test]
 fn someone_blocked_is_inside_their_own_channel_only() {
     let (home, club, sofa, kino, max, ada) = (id(1), id(2), id(3), id(4), id(7), id(8));
-    let seat = |channel_id| VoiceOccupant {
-        channel_id,
-        muted: false,
-        deafened: false,
-        moderator_muted: false,
-        moderator_deafened: false,
-        camera: false,
-        seat: None,
-    };
     let mut s = State::default();
     s.voice
-        .insert(home, [(max, seat(sofa)), (ada, seat(kino))].into());
+        .insert(home, [(max, seat_in(sofa)), (ada, seat_in(kino))].into());
     assert!(!s.blocked_inside(home, sofa), "the blocks are not read yet");
     s.blocks = Some(
         serde_json::from_value(serde_json::json!([{
@@ -1259,17 +1209,8 @@ fn a_full_channel_keeps_others_out() {
 #[test]
 fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
     let (home, club, sofa, kino, bar, me, ada) = (id(1), id(2), id(3), id(4), id(5), id(7), id(8));
-    let seat = |channel_id| VoiceOccupant {
-        channel_id,
-        muted: false,
-        deafened: false,
-        moderator_muted: false,
-        moderator_deafened: false,
-        camera: false,
-        seat: None,
-    };
     let mut s = State::default();
-    s.voice.insert(home, [(me, seat(sofa))].into());
+    s.voice.insert(home, [(me, seat_in(sofa))].into());
     assert_eq!(s.seat_elsewhere(None), None, "signed out");
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
@@ -1288,10 +1229,10 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
     assert_eq!(s.seat_elsewhere(Some((club, sofa))), Some((home, sofa)));
     // This device's seat on one server, the other device's on another.
     s.voice
-        .insert(club, [(me, seat(bar)), (ada, seat(kino))].into());
+        .insert(club, [(me, seat_in(bar)), (ada, seat_in(kino))].into());
     assert_eq!(s.seat_elsewhere(Some((home, sofa))), Some((club, bar)));
     // Someone else's seat is no call of mine.
-    s.voice.insert(club, [(ada, seat(bar))].into());
+    s.voice.insert(club, [(ada, seat_in(bar))].into());
     assert_eq!(s.seat_elsewhere(Some((home, sofa))), None);
     s.voice.clear();
     assert_eq!(s.seat_elsewhere(None), None);
@@ -1302,35 +1243,14 @@ fn voice_roster_follows_sig() {
     let mut s = State::default();
     let (srv, a, b, u) = (id(1), id(2), id(3), id(4));
     let sig = |t, c: Option<Uuid>| SigFrame {
-        t,
-        s: srv,
         c,
         u: Some(u),
-        k: None,
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
-            u,
-            c: a,
             m: true,
-            d: false,
-            s: true,
-            ls: None,
-            sm: false,
-            sd: false,
-            v: false,
-            seat: None,
+            ..live(u, a)
         }]),
         u: None,
         ..sig(SigKind::R, None)
@@ -1400,22 +1320,10 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
     let mut s = State::default();
     let (srv, room, u) = (id(1), id(2), id(4));
     let sig = |t, on| SigFrame {
-        t,
-        s: srv,
         c: Some(room),
         u: Some(u),
-        k: None,
         on,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     let flags = |s: &State| {
         let o = s.voice_occupants(srv, room)[0].1;
@@ -1423,16 +1331,9 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
-            u,
-            c: room,
-            m: false,
-            d: false,
             s: false,
-            ls: None,
             sm: true,
-            sd: false,
-            v: false,
-            seat: None,
+            ..live(u, room)
         }]),
         c: None,
         u: None,
@@ -1496,34 +1397,12 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
     let mut s = State::default();
     let (srv, room) = (id(1), id(2));
     let entry = |u, ls| VoiceEntry {
-        u,
-        c: room,
-        m: false,
-        d: false,
-        s: true,
         ls,
-        sm: false,
-        sd: false,
-        v: false,
-        seat: None,
+        ..live(u, room)
     };
     let snap = |entries| SigFrame {
-        t: SigKind::R,
-        s: srv,
-        c: None,
-        u: None,
-        k: None,
-        on: None,
-        m: None,
-        d: None,
         snap: Some(entries),
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(SigKind::R, srv)
     };
     // id(9) went live first, id(5) after.
     s.apply_sig(&snap(vec![
@@ -1561,22 +1440,9 @@ fn watches_follow_sig_and_split_the_room() {
     let (srv, room, other) = (id(1), id(2), id(3));
     let (owner, ada, bea, cid) = (id(10), id(11), id(12), id(13));
     let sig = |t, u: Uuid, c: Uuid| SigFrame {
-        t,
-        s: srv,
         c: Some(c),
         u: Some(u),
-        k: None,
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
         w: Some(owners),
@@ -1610,16 +1476,8 @@ fn watches_follow_sig_and_split_the_room() {
     assert!(!s.watches[&srv][&room].contains_key(&ada));
     // A snapshot keeps the watches of those still in a call.
     let entry = |u| VoiceEntry {
-        u,
-        c: room,
-        m: false,
-        d: false,
         s: u == owner,
-        ls: None,
-        sm: false,
-        sd: false,
-        v: false,
-        seat: None,
+        ..live(u, room)
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
     s.apply_sig(&SigFrame {
@@ -1634,19 +1492,19 @@ fn watches_follow_sig_and_split_the_room() {
     assert!(s.watches.is_empty());
 }
 
-#[test]
-fn badges_follow_the_web_rules() {
-    let now = chrono::Utc::now();
-    let row = |channel: u128, server: Option<Uuid>, unread, mentions| ReadState {
+/// A read state of channel `channel` with nothing unread; `now` is when the
+/// account joined.
+fn read_row(channel: u128, now: chrono::DateTime<chrono::Utc>) -> ReadState {
+    ReadState {
         channel_id: id(channel),
-        server_id: server,
+        server_id: None,
         read_message_id: None,
         read_at: None,
         read_order: None,
         membership_at: now,
         latest_order: None,
-        unread_count: unread,
-        mention_count: mentions,
+        unread_count: 0,
+        mention_count: 0,
         level: NotificationLevel::All,
         muted: false,
         muted_until: None,
@@ -1655,6 +1513,17 @@ fn badges_follow_the_web_rules() {
         forum_id: None,
         title: None,
         following: false,
+    }
+}
+
+#[test]
+fn badges_follow_the_web_rules() {
+    let now = chrono::Utc::now();
+    let row = |channel: u128, server: Option<Uuid>, unread, mentions| ReadState {
+        server_id: server,
+        unread_count: unread,
+        mention_count: mentions,
+        ..read_row(channel, now)
     };
     let mut s = State::default();
     s.apply_read_states(vec![
@@ -1692,23 +1561,11 @@ fn badges_follow_the_web_rules() {
 fn only_mentions_stays_out_of_the_tray_without_a_mention() {
     let now = chrono::Utc::now();
     let row = |channel: u128, server: Option<Uuid>, mentions| ReadState {
-        channel_id: id(channel),
         server_id: server,
-        read_message_id: None,
-        read_at: None,
-        read_order: None,
-        membership_at: now,
-        latest_order: None,
         unread_count: 3,
         mention_count: mentions,
         level: NotificationLevel::Mentions,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(channel, now)
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
@@ -1744,23 +1601,11 @@ fn only_mentions_stays_out_of_the_tray_without_a_mention() {
 fn a_muted_dm_counts_its_mentions() {
     let now = chrono::Utc::now();
     let row = |mentions, level| ReadState {
-        channel_id: id(3),
-        server_id: None,
-        read_message_id: None,
-        read_at: None,
-        read_order: None,
-        membership_at: now,
-        latest_order: None,
         unread_count: 4,
         mention_count: mentions,
         level,
         muted: true,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(3, now)
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, NotificationLevel::All)]);
@@ -1783,23 +1628,9 @@ fn a_muted_dm_counts_its_mentions() {
 fn the_rail_shows_unread_dms_newest_first() {
     let now = chrono::Utc::now();
     let row = |channel: u128, unread, latest: Option<i64>| ReadState {
-        channel_id: id(channel),
-        server_id: None,
-        read_message_id: None,
-        read_at: None,
-        read_order: None,
-        membership_at: now,
         latest_order: latest,
         unread_count: unread,
-        mention_count: 0,
-        level: NotificationLevel::All,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(channel, now)
     };
     let dm = |channel: u128| DirectMessage {
         id: id(channel),
@@ -1874,23 +1705,10 @@ fn the_rail_shows_unread_dms_newest_first() {
 fn read_rows_apply_by_position_not_arrival() {
     let now = chrono::Utc::now();
     let row = |channel: u128, read: i64, latest: i64, unread| ReadState {
-        channel_id: id(channel),
-        server_id: None,
-        read_message_id: None,
-        read_at: None,
         read_order: Some(read),
-        membership_at: now,
         latest_order: Some(latest),
         unread_count: unread,
-        mention_count: 0,
-        level: NotificationLevel::All,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(channel, now)
     };
     let mut s = State::default();
     s.replace_read_states(vec![row(1, 3, 10, 7), row(2, 1, 1, 0)]);
@@ -1911,23 +1729,11 @@ fn a_rewound_read_sync_moves_the_position_back() {
     let now = chrono::Utc::now();
     let mut s = State::default();
     s.replace_read_states(vec![ReadState {
-        channel_id: id(1),
-        server_id: None,
         read_message_id: Some(id(10)),
         read_at: Some(now),
         read_order: Some(10),
-        membership_at: now,
         latest_order: Some(10),
-        unread_count: 0,
-        mention_count: 0,
-        level: NotificationLevel::All,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(1, now)
     }]);
     let back = |rewound| ReadSync {
         channel_id: id(1),
@@ -2091,6 +1897,24 @@ fn an_ownership_move_names_the_new_owner() {
     assert_eq!(s.servers[0].owner_id, id(5));
 }
 
+/// The names in the member list of server 1.
+fn names(s: &State) -> Vec<String> {
+    s.server_details[&id(1)]
+        .members
+        .iter()
+        .map(|m| m.name.clone())
+        .collect()
+}
+
+/// DM `n` with `peer`.
+fn dm(n: u128, peer: Uuid, name: &str) -> DirectMessage {
+    serde_json::from_value(serde_json::json!({
+        "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
+        "peer": {"id": peer, "name": name, "avatar_url": null},
+    }))
+    .unwrap()
+}
+
 /// `t: "c"`, `k: "j"` (#621): a new member enters the list once, not
 /// the own account, and not from a row that is not the event's.
 #[test]
@@ -2101,13 +1925,6 @@ fn a_join_adds_the_member_once() {
             "avatar_url": null, "joined_at": "2026-11-17T10:00:00Z",
             "status_text": "neu hier", "accent_color": null,
             "avatar_decoration": null, "role": "member", "role_ids": []}})
-    };
-    let names = |s: &State| -> Vec<String> {
-        s.server_details[&id(1)]
-            .members
-            .iter()
-            .map(|m| m.name.clone())
-            .collect()
     };
     assert_eq!(
         s.apply_event(&server_event(EventKind::C, Some(id(7)), row(7, "Tom"))),
@@ -2139,13 +1956,6 @@ fn a_join_adds_the_member_once() {
 fn a_leave_drops_the_member_and_is_no_removal() {
     let mut s = workspace();
     let left = || serde_json::json!({"k": "l"});
-    let names = |s: &State| -> Vec<String> {
-        s.server_details[&id(1)]
-            .members
-            .iter()
-            .map(|m| m.name.clone())
-            .collect()
-    };
     let kai = id(3);
     s.presence
         .entry(id(1))
@@ -2176,13 +1986,6 @@ fn a_leave_drops_the_member_and_is_no_removal() {
 fn a_profile_change_carries_the_status_emoji() {
     let mut s = workspace();
     let (jonas, kai) = (id(1), id(3));
-    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
-        serde_json::from_value(serde_json::json!({
-            "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
-            "peer": {"id": peer, "name": name, "avatar_url": null},
-        }))
-        .unwrap()
-    };
     s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
     s.blocks = Some(
         serde_json::from_value(serde_json::json!([
@@ -2248,13 +2051,6 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         bot: false,
         webhook: false,
     });
-    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
-        serde_json::from_value(serde_json::json!({
-            "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
-            "peer": {"id": peer, "name": name, "avatar_url": null},
-        }))
-        .unwrap()
-    };
     s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
     s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
     let card = |user: Uuid, name: &str| -> PublicProfile {
