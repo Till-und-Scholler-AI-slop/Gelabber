@@ -18,6 +18,8 @@ import { selection, wanted, requiredCase, gate } from "./selection.mjs";
 import { browserLaunchOptions, iceAdapterOptions } from "./browser-options.mjs";
 import {
   createServer,
+  endLive,
+  joinButton,
   openInvite,
   openNewChannel,
   register,
@@ -954,10 +956,6 @@ export async function confirmDialog(actor, label) {
     .getByRole("button", { name: label, exact: true })
     .click();
 }
-// "Live gehen" is the call bar's Live control: a menu where a Live can carry
-// sound, a single toggle elsewhere. While live it opens the list of who
-// watches, which holds the button "Live beenden".
-const LIVE_ENTRIES = new Set(["Live gehen", "Live beenden"]);
 /** A Live's tile on the channel page's stage, where Lives are watched: its
  * caption has the LIVE badge. */
 export function liveTiles(page) {
@@ -965,34 +963,25 @@ export function liveTiles(page) {
     .locator("figure")
     .filter({ has: page.locator("figcaption.voice-live-caption") });
 }
-// Scenarios say "Beitreten" for the voice room's join control, which reads
-// so, or "Hierher wechseln" from another call. Only the room's: the Live
-// hint and the live toast offer their own "Zuschauen" from elsewhere.
-const VOICE_JOIN = /^(Beitreten|Hierher wechseln)$/;
 /** Opens the microphone and headset beside the room's join control. A join
  * starts as the last call left them (GEL-114), so a scenario that muted an
  * actor would otherwise hand the next one a muted microphone. */
 export async function openJoinAudio(actor) {
-  const room = actor.page.locator(".voice-room");
-  await room.getByRole("button", { name: VOICE_JOIN }).first().waitFor();
+  const bar = actor.page.locator(".voice-join-bar");
+  await joinButton(actor.page).waitFor();
   const closed = (name) =>
-    room.getByRole("button", { name, exact: true, pressed: true });
+    bar.getByRole("button", { name, exact: true, pressed: true });
   // The headset first: turning it on brings back the microphone choice.
   for (const name of ["Taubschalten", "Stummschalten"])
     if (await closed(name).count()) await closed(name).first().click();
   for (const name of ["Taubschalten", "Stummschalten"])
     await closed(name).first().waitFor({ state: "hidden" });
 }
-async function joinVoiceRoom(actor) {
-  await actor.page
-    .locator(".voice-room")
-    .getByRole("button", { name: VOICE_JOIN })
-    .first()
-    .click();
-}
 export async function click(actor, name) {
+  // Scenarios say "Beitreten" for the voice room's join control, whatever it
+  // reads.
   if (name === "Beitreten") {
-    await joinVoiceRoom(actor);
+    await joinButton(actor.page).click();
     return;
   }
   if (name === "Kamera") {
@@ -1009,36 +998,20 @@ export async function click(actor, name) {
         .click();
     return;
   }
-  if (LIVE_ENTRIES.has(name)) {
-    const control = actor.page
-      .getByRole("button", { name: "Live gehen", exact: true })
-      .first();
-    const popup = await control.getAttribute("aria-haspopup");
-    const live = (await control.getAttribute("aria-pressed")) === "true";
-    await control.click();
-    if (popup === null) return;
-    if (live) {
-      // Live: the press lists who watches; "Live gehen" only opens it.
-      if (name === "Live beenden")
-        await actor.page
-          .locator(".voice-watchers")
-          .getByRole("button", { name, exact: true })
-          .click();
-      return;
-    }
-    await actor.page.getByRole("menuitem", { name, exact: true }).click();
+  if (name === "Live beenden") {
+    await endLive(actor.page);
     return;
   }
   if (name === "Zuschauen") {
     // A Live is watched in its voice channel: join the call first, then
-    // the tile's button, not the hint's or a toast's.
+    // the tile's button. The Live hint and the live toast offer their own.
     const room = actor.page.locator(".voice-room");
-    const join = room.getByRole("button", { name: VOICE_JOIN });
+    const join = joinButton(actor.page);
     const watch = room.getByRole("button", { name, exact: true });
     // Right after a navigation the room is not drawn yet: decide only once
     // it shows the join control or a Live to watch.
     await join.or(watch).first().waitFor();
-    if (await join.count()) await joinVoiceRoom(actor);
+    if (await join.count()) await join.click();
     await watch.first().click();
     return;
   }

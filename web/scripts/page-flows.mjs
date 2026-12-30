@@ -56,3 +56,34 @@ export async function openInvite(page) {
     .click();
   return page.getByRole("dialog", { name: /einladen$/ });
 }
+
+/** The button that enters the open voice channel's call, in the bar under
+ * its stage: "Beitreten", or "Hierher wechseln" from another call. */
+export const joinButton = (page) =>
+  page
+    .locator(".voice-join-bar")
+    .getByRole("button", { name: /^(Beitreten|Hierher wechseln)$/ });
+
+/** The menu of the call bar's "Live gehen": what a Live carries, and while
+ * live who watches and "Live beenden". */
+export async function openLiveMenu(page) {
+  const live = page
+    .getByRole("button", { name: "Live gehen", exact: true })
+    .first();
+  // Not live, the press itself starts one, and the menu is the angle's.
+  const starts = (await live.getAttribute("aria-haspopup")) === null;
+  await (
+    starts
+      ? page.getByRole("button", { name: "Live-Einstellungen", exact: true })
+      : live
+  ).click();
+  return page.getByRole("dialog", { name: "Live-Einstellungen", exact: true });
+}
+
+/** Ends the own Live from its menu. */
+export async function endLive(page) {
+  const menu = await openLiveMenu(page);
+  await menu
+    .getByRole("menuitem", { name: "Live beenden", exact: true })
+    .click();
+}

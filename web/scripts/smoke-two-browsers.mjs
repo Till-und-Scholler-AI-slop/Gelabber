@@ -13,6 +13,7 @@ import { withUdpLoss } from "./smoke-netem.mjs";
 import { missing } from "./prerequisite.mjs";
 import {
   createServer,
+  joinButton,
   openInvite,
   openNewChannel,
   register,
@@ -284,14 +285,8 @@ try {
   await b.page.waitForURL(/\/s\//);
   await b.page.goto(voiceUrl);
 
-  await a.page
-    .locator(".voice-room")
-    .getByRole("button", { name: "Beitreten", exact: true })
-    .click();
-  await b.page
-    .locator(".voice-room")
-    .getByRole("button", { name: "Beitreten", exact: true })
-    .click();
+  await joinButton(a.page).click();
+  await joinButton(b.page).click();
   // The camera and Live profiles are in Settings → Ton & Video (#570); the call
   // goes on meanwhile.
   await a.page
@@ -319,9 +314,9 @@ try {
   await settings
     .getByLabel("Eigenes gemeinsames Video-Limit (Mbit/s)", { exact: true })
     .fill("4");
-  // Back to the voice room, past the settings' two pages.
+  // Back to the voice room.
   await a.page.goBack();
-  await a.page.goBack();
+  await a.page.waitForURL(voiceUrl);
 
   await a.page
     .getByRole("button", { name: "Kamera", exact: true })
@@ -369,14 +364,9 @@ try {
     );
   }
 
-  // "Live gehen" in the call bar opens the Live menu where a Live can carry
-  // sound.
   await a.page
     .getByRole("button", { name: "Live gehen", exact: true })
     .first()
-    .click();
-  await a.page
-    .getByRole("menuitem", { name: "Live gehen", exact: true })
     .click();
   const liveTile = b.page
     .locator("figure")
@@ -429,10 +419,15 @@ try {
     null,
     { timeout: 20_000 },
   );
-  // The diagnostics close Settings → Audio, where the gear leads in a call.
+  // The diagnostics are a page behind Settings → Ton & Video, where the gear
+  // leads in a call.
   await a.page
     .locator(".user-panel")
     .getByRole("link", { name: "Einstellungen", exact: true })
+    .click();
+  await a.page
+    .locator(".settings-area--media")
+    .getByRole("link", { name: /Diagnose/ })
     .click();
   await a.page.getByRole("region", { name: "Sprachdiagnose" }).waitFor();
   await a.page.goBack();
