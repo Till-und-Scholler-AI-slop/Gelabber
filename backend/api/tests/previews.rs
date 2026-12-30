@@ -4,7 +4,7 @@
 //! not holding up sending, removal by the author and the off switch. Each
 //! link's outcome is counted for `/metrics` (#349).
 
-use crate::common;
+use crate::common::{self, create_server, post_message as post, registered, text_channel_id};
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -290,56 +290,15 @@ async fn signed_in(pool: PgPool, previews: Option<LinkPreviews>) -> (Client, Str
 }
 
 async fn signed_in_with(state: AppState) -> (Client, String) {
-    let mut client = Client::from_state(state);
-    client.bootstrap().await;
-    let res = client
-        .register("ada@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let channel = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let mut client = registered(&state, "ada@example.com", "Ada").await;
+    let res = create_server(&mut client, "Team").await;
+    let channel = text_channel_id(&res);
     (client, channel)
 }
 
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
 async fn message(client: &mut Client, channel: &str, id: &str) -> Value {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    messages
         .iter()
         .find(|m| m["id"] == id)
         .cloned()
@@ -1265,12 +1224,7 @@ async fn strangers_cannot_remove_previews(pool: PgPool) {
     let sent = post(&mut ada, &channel, &format!("{}/page", site.origin)).await;
     let id = sent["id"].as_str().unwrap();
 
-    let mut bob = Client::new(pool);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut bob = registered(&common::state(pool), "bob@example.com", "Bob").await;
     let res = bob
         .send(
             Method::DELETE,
@@ -1306,27 +1260,11 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
     let (mut ada, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
     let servers = ada.send(Method::GET, "/api/servers", None).await;
     let server = servers.body[0]["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
+    let code = common::invite(&mut ada, &server).await;
     let mut state = common::state(pool);
     state.previews = Some(previews.clone());
-    let mut bob = Client::from_state(state);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut bob = registered(&state, "bob@example.com", "Bob").await;
+    common::join_by_code(&mut bob, &code).await;
     let res = ada
         .send(
             Method::PATCH,

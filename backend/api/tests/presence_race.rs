@@ -8,6 +8,7 @@
 //! expired after a deploy, set kept alive by other announces): the announce
 //! SADD is a no-op, so only the snapshot's own cleanup can avoid removing a
 //! user whose status was written after the snapshot read it.
+use crate::common::{self};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -53,11 +54,7 @@ async fn concurrent_snapshots_never_drop_users_left_in_the_set() {
 /// `left_in_set` puts every user in the server set without a status first.
 async fn lost_users(left_in_set: bool) -> usize {
     let g = gateway();
-    let mut raw = redis::Client::open(std::env::var("REDIS_URL").unwrap())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut raw = common::redis().await;
     let mut lost = 0;
     for _ in 0..ROUNDS {
         let server_id = Uuid::new_v4();

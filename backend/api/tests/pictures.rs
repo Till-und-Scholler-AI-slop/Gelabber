@@ -2,7 +2,8 @@
 //! shown in the JSON, thumbnails and placeholder from the media worker.
 //! Bytes go through the in-memory store.
 
-use crate::common;
+use crate::common::pictures::upload;
+use crate::common::{self, join, registered, text_channel_id};
 
 use std::time::Duration;
 
@@ -19,18 +20,8 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
     let mut shared = common::state(pool);
     // The tests wait for the media worker; it looks every 2 s in production.
     shared.workers.pictures = Some(Duration::from_millis(50));
-    let mut owner = Client::from_state(shared.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut member = Client::from_state(shared);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut owner = registered(&shared, "owner@example.com", "Ada").await;
+    let mut member = registered(&shared, "member@example.com", "Bob").await;
 
     let server = owner
         .send(
@@ -41,27 +32,8 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
         .await
         .body;
     let id = server["id"].as_str().unwrap();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-    let channel = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    join(&mut owner, &mut member, &id).await;
+    let channel = text_channel_id(&server);
     (owner, member, channel)
 }
 
@@ -98,30 +70,6 @@ fn phone_photo() -> Vec<u8> {
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
-}
-
-async fn upload(
-    client: &mut Client,
-    channel: &str,
-    name: &str,
-    kind: &str,
-    bytes: &[u8],
-) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/attachments"),
-            Some(json!({ "filename": name, "content_type": kind, "size": bytes.len() })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id = res.body["id"].as_str().unwrap().to_owned();
-    client
-        .store
-        .put(&format!("att/{id}"), kind, bytes.to_vec())
-        .await
-        .unwrap();
-    id
 }
 
 async fn post(client: &mut Client, channel: &str, ids: &[&str]) -> Value {

@@ -2,7 +2,8 @@
 //! conversation, what the copy carries, and who learns where the original is.
 //! The files' lifetime is `storage_lifecycle.rs`.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, ok, person};
 
 use axum::http::{Method, StatusCode};
 use common::ws::{connect, send, until};
@@ -10,22 +11,6 @@ use common::{Client, Response};
 use gelabber_api::AppState;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.com"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-async fn ok(client: &mut Client, method: Method, path: &str, body: Option<Value>) -> Value {
-    let res = client.send(method, path, body).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
-}
 
 fn id(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
@@ -119,7 +104,6 @@ async fn newest(client: &mut Client, channel: &str) -> Value {
     page["messages"].as_array().unwrap().last().unwrap().clone()
 }
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 const TEXT: &[u8] = b"hallo";
 
 async fn upload(client: &mut Client, channel: &str, name: &str, bytes: &[u8]) -> String {
