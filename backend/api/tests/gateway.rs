@@ -2193,25 +2193,31 @@ async fn pubsub_proxy() -> (redis::Client, tokio::sync::watch::Sender<bool>) {
     )
 }
 
+/// Serves `state` with its Pub/Sub connection behind a [`pubsub_proxy`].
+async fn serve_with_pubsub_proxy(
+    mut state: AppState,
+) -> (
+    std::net::SocketAddr,
+    AppState,
+    tokio::sync::watch::Sender<bool>,
+) {
+    let (proxy, paused) = pubsub_proxy().await;
+    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
+    state.connections = gateway.connections.clone();
+    state.events = gateway.events.clone();
+    state.voice = gateway.voice.clone();
+    state.gateway = gateway;
+    let addr = common::serve_ws_state(state.clone()).await;
+    (addr, state, paused)
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Subscriber outage").await;
     let (s, c) = ids(&server);
-    let (proxy, paused) = pubsub_proxy().await;
-    let mut state = common::ws_state(pool);
-    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
-    state.gateway = gateway.clone();
-    state.connections = gateway.connections.clone();
-    state.events = gateway.events.clone();
-    state.voice = gateway.voice.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
-    });
-    gateway.wait_ready(Duration::from_secs(2)).await.unwrap();
+    let (addr, state, paused) = serve_with_pubsub_proxy(common::ws_state(pool)).await;
+    let gateway = state.gateway.clone();
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
     send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
     let previous = until(&mut ws, |f| f["op"] == "ok").await;
@@ -2739,6 +2745,182 @@ async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     assert!(answered[1] < Duration::from_millis(2500), "{answered:?}");
     assert!(answered[2] >= Duration::from_secs(5), "{answered:?}");
     assert!(rate_limited(&state, "ws_frames") >= 1);
+}
+
+/// A member's socket that follows the channel and has ten more subscribes
+/// waiting, the first of them held up by the server row lock in the returned
+/// transaction, while `events` channel events are queued for the socket. The
+/// server sends its heartbeat every `heartbeat_ms`.
+async fn events_behind_subscribes(
+    pool: &PgPool,
+    events: usize,
+    heartbeat_ms: u64,
+) -> (Ws, Client, sqlx::Transaction<'static, sqlx::Postgres>) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Turns").await;
+    let (s, c) = ids(&server);
+    join_member(&mut owner, &mut member, &s.to_string()).await;
+    let settings = [
+        ("API_WS_HEARTBEAT_MS", heartbeat_ms.to_string()),
+        ("API_WS_DEAD_MS", "60000".to_owned()),
+    ];
+    let state = common::ws_state_with(pool.clone(), &settings);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ws = connect(addr, &session_cookie(&member), None).await;
+    send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
+    until(&mut ws, |f| {
+        f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
+    })
+    .await;
+    // Follows the channel too, to tell when the events have gone out.
+    let topic = gelabber_api::gateway::Topic::Channel(c);
+    let (tx, mut witness) = tokio::sync::mpsc::channel(1024);
+    let conn = state.gateway.attach(Uuid::from_u128(1), tx).await;
+    state.gateway.begin_catch_up(conn, topic).await;
+    state.gateway.finish_catch_up(conn, topic, 0).await;
+
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(s)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        send(&mut ws, json!({ "op": "s", "s": s })).await;
+    }
+    let mut last = 0;
+    for _ in 0..events {
+        last = publish(&state, s, c, EventKind::C, "live").await;
+    }
+    tokio::time::timeout(ws::WAIT, async {
+        loop {
+            let frame = witness.recv().await.expect("witness open");
+            let frame = serde_json::to_value(&frame).expect("json");
+            if frame["op"] == "e" && frame["n"] == last {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the events go out");
+    // Waits for the fan-out to let go of the sockets: all have the event.
+    state.gateway.detach(conn).await;
+    (ws, member, lock)
+}
+
+async fn take_turns(pool: PgPool, heartbeat_ms: u64) {
+    // More than two batches, so events still wait at the second answer.
+    let (mut ws, _member, lock) = events_behind_subscribes(&pool, 200, heartbeat_ms).await;
+    lock.rollback().await.unwrap();
+
+    let (mut answers, mut events) = (0, 0);
+    let (mut events_at_last_answer, mut answers_at_last_event) = (0, 0);
+    let all = tokio::time::timeout(ws::WAIT, async {
+        while answers < 10 || events < 200 {
+            let frame = recv(&mut ws).await;
+            if frame["op"] == "ok" {
+                answers += 1;
+                events_at_last_answer = events;
+            } else if frame["op"] == "e" {
+                events += 1;
+                answers_at_last_event = answers;
+            }
+        }
+    })
+    .await;
+    assert!(all.is_ok(), "{answers} answers and {events} events came");
+    assert!(
+        events_at_last_answer > 0,
+        "no event came before the last subscribe's answer"
+    );
+    assert!(
+        answers_at_last_event > 1,
+        "the events held the subscribes back"
+    );
+}
+
+/// GEL-848: queued events and waiting client frames take turns, so neither
+/// a client's many subscribes nor a flood of events holds the other back.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn events_and_waiting_subscribes_take_turns(pool: PgPool) {
+    take_turns(pool, 1_000).await;
+}
+
+/// They still do while a heartbeat of the server is always due, as it is
+/// when checks are slower than its interval.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_due_heartbeat_holds_back_neither_events_nor_subscribes(pool: PgPool) {
+    take_turns(pool, 1).await;
+}
+
+/// A `resync` waits for the subscribes sent before it: a client subscribes
+/// anew on it, for a topic without an answer yet from no position, and would
+/// miss the events queued behind that second answer.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Resync").await;
+    let (s, c) = ids(&server);
+    let state = common::ws_state_with_dead(pool.clone(), 60_000);
+    let (addr, state, paused) = serve_with_pubsub_proxy(state).await;
+    let mut ws = connect(addr, &session_cookie(&owner), None).await;
+    send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
+    until(&mut ws, |f| {
+        f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
+    })
+    .await;
+
+    // The first of the subscribes waits for this lock, the others behind it.
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(s)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        send(&mut ws, json!({ "op": "s", "s": s })).await;
+    }
+    paused.send_replace(true);
+    tokio::time::timeout(ws::WAIT, async {
+        while state.gateway.is_ready() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the subscriber notices the outage");
+    paused.send_replace(false);
+    // Ready again once every socket has its `resync` queued.
+    state.gateway.wait_ready(ws::WAIT).await.unwrap();
+    lock.rollback().await.unwrap();
+
+    let (_, before) = ws::until_skipping(&mut ws, |f| f["op"] == "resync").await;
+    let answers = before.iter().filter(|f| f["op"] == "ok").count();
+    assert_eq!(answers, 10, "{before:?}");
+}
+
+/// An event that gets its turn between subscribes is checked like any other:
+/// a member removed while it waited does not receive it.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_removal_between_waiting_subscribes_stops_the_events(pool: PgPool) {
+    let (mut ws, member, mut lock) = events_behind_subscribes(&pool, 5, 1_000).await;
+    let removed = sqlx::query("DELETE FROM server_members WHERE user_id = $1::uuid")
+        .bind(member.user_id())
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(removed.rows_affected(), 1);
+    lock.commit().await.unwrap();
+
+    let mut refused = 0;
+    while refused < 10 {
+        let frame = recv(&mut ws).await;
+        assert_ne!(frame["op"], "e", "{frame}");
+        assert_ne!(frame["op"], "ok", "{frame}");
+        if frame["op"] == "err" {
+            assert_eq!(frame["e"], "not_found");
+            refused += 1;
+        }
+    }
 }
 
 /// Who announces the account's messages (GEL-125): every socket of the

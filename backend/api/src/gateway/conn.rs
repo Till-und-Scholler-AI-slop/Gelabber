@@ -14,8 +14,8 @@ use super::budget::{Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
-    CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame, SigKind,
-    Topic,
+    CallEntry, CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame,
+    SigKind, Topic, VoiceEntry,
 };
 use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
@@ -252,6 +252,16 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut close = None;
     let mut budget = FrameBudget::new(&state.limits, Instant::now());
     let mut held = None;
+    // Waiting client frames and queued events take turns (GEL-848): a client
+    // that subscribes to hundreds of topics at once gets events meanwhile.
+    // On the events' turn a due heartbeat waits too: with slow checks one is
+    // always due, and would keep both from their turn.
+    let mut events_turn = false;
+    // A `resync` off the queue, held with all events behind it until no
+    // client frame waits. The client answers it with a new subscribe per
+    // topic: for one whose first answer it does not have yet that names no
+    // position, so events queued behind the second answer would be lost.
+    let mut resync = false;
     if person && greet(&state, user.id, &mut sink).await.is_err() {
         return detach(&state, conn, user.id).await;
     }
@@ -320,7 +330,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             }
             // The budget comes before the session lock: a frame over it
             // costs no database or Redis work.
-            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics) => {
+            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics), if !events_turn || resync || rx.is_empty() => {
+                events_turn = true;
                 let incoming = match read {
                     Read::Frame(incoming) => incoming,
                     Read::Alive => {
@@ -432,7 +443,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     crate::auth::session::used(&state.db, session.user.id).await;
                 }
             }
-            _ = beat.tick() => {
+            _ = beat.tick(), if !events_turn || resync || rx.is_empty() => {
                 let mut session_guard = match session.lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT).await {
                     Ok(Some(guard)) => guard,
                     Ok(None) => { close = Some(ended(&state, &session).await); break; }
@@ -467,9 +478,17 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     break;
                 }
             }
-            frame = rx.recv() => {
+            // Last in order, so a held `resync` goes out only once no client
+            // frame is ready.
+            frame = next_event(&mut rx, resync) => {
+                events_turn = false;
                 let Some(frame) = frame else { break };
-                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
+                if matches!(frame, ServerFrame::Resync) && !resync {
+                    resync = true;
+                    continue;
+                }
+                resync = false;
+                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers, &mut resync) else { break };
                 // Redis lost its state (GEL-164) or notices were lost: read
                 // whom the account is blocked by again, since a lost `bb`
                 // frame is one of those notices (GEL-709), and announce the
@@ -1067,7 +1086,9 @@ async fn subscribe(
     };
     let roster = match state.gateway.voice_roster(server_id).await {
         Ok(roster) => Some(if in_server {
-            visible(roster, &hidden_rooms(&mut *db, server_id, user.id).await?)
+            let rooms = rooms_of(&roster.seats, &roster.calls).collect();
+            let hidden = hidden_rooms(&mut *db, user.id, rooms).await?;
+            visible(roster, &hidden)
         } else {
             roster
         }),
@@ -1132,24 +1153,41 @@ async fn write_reply(
     Ok(())
 }
 
-/// The channels of `server_id` that `user_id` cannot see, open ones
-/// included without `view_channels` (GEL-103). Their seats and calls leave
-/// the voice roster, so nobody learns who sits or is live there.
+/// Those of `rooms` that `user_id` cannot see, open ones included without
+/// `view_channels` (GEL-103). Their seats and calls leave the voice roster,
+/// so nobody learns who sits or is live there.
 async fn hidden_rooms(
     db: &mut sqlx::PgConnection,
-    server_id: Uuid,
     user_id: Uuid,
+    rooms: HashSet<Uuid>,
 ) -> Result<HashSet<Uuid>, ApiError> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM channels \
-         WHERE server_id = $1 AND parent_id IS NULL AND NOT channel_visible_to(id, $2)",
-    )
-    .bind(server_id)
-    .bind(user_id)
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .collect())
+    if rooms.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rooms: Vec<Uuid> = rooms.into_iter().collect();
+    Ok(membership::channel_access(db, user_id, &rooms)
+        .await?
+        .into_iter()
+        .filter(|room| !room.sees)
+        .map(|room| room.id)
+        .collect())
+}
+
+fn snapshot_rooms(frame: &ServerFrame) -> Vec<Uuid> {
+    match frame {
+        ServerFrame::Sig {
+            t: SigKind::R,
+            snap: Some(seats),
+            calls,
+            ..
+        } => rooms_of(seats, calls.as_deref().unwrap_or_default()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn rooms_of(seats: &[VoiceEntry], calls: &[CallEntry]) -> impl Iterator<Item = Uuid> {
+    let seats = seats.iter().map(|seat| seat.c);
+    seats.chain(calls.iter().map(|call| call.c))
 }
 
 fn visible(mut roster: Roster, hidden: &HashSet<Uuid>) -> Roster {
@@ -1307,22 +1345,32 @@ type Scope = (Uuid, Option<Uuid>);
 /// something happened there.
 type Rosters = HashMap<Uuid, Roster>;
 
+/// The next queued frame, or at once the `resync` the socket holds.
+async fn next_event(rx: &mut mpsc::Receiver<ServerFrame>, resync: bool) -> Option<ServerFrame> {
+    if resync {
+        return Some(ServerFrame::Resync);
+    }
+    rx.recv().await
+}
+
 /// Frames queued for the socket of `user`, whom `blockers` block, each as
 /// they may read it, without those not for them ([`ServerFrame::for_user`]):
 /// possibly none. A block change updates `blockers` where it stands in the
-/// queue and adds the frames it brings. A `resync` ends the batch, so that
-/// the frames after it pass the blockers the caller reads again.
+/// queue and adds the frames it brings. A `resync` is a batch of its own, so
+/// that the frames after it pass the blockers the caller reads again: one
+/// behind `first` ends the batch and is left to the caller in `resync`.
 fn take_batch(
     first: ServerFrame,
     rx: &mut mpsc::Receiver<ServerFrame>,
     user: Uuid,
     blockers: &mut HashSet<Uuid>,
+    resync: &mut bool,
 ) -> Result<Vec<(ServerFrame, String)>, ApiError> {
     let mut batch = Vec::new();
     let mut bytes = 0;
     let mut next = Some(first);
     while let Some(frame) = next {
-        let resync = matches!(frame, ServerFrame::Resync);
+        let alone = matches!(frame, ServerFrame::Resync);
         let frames = match frame {
             ServerFrame::BlockedBy(change) => change.apply(blockers),
             frame => vec![frame],
@@ -1334,10 +1382,14 @@ fn take_batch(
                 batch.push((frame, json));
             }
         }
-        if resync || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
+        if alone || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
             break;
         }
         next = rx.try_recv().ok();
+        if matches!(next, Some(ServerFrame::Resync)) {
+            *resync = true;
+            break;
+        }
     }
     Ok(batch)
 }
@@ -1370,7 +1422,8 @@ async fn deliver(
         state.gateway.reconcile_access(conn, &mut db).await?;
         checked = true;
         let mut allowed = HashMap::new();
-        let mut hidden: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        let rooms = run.iter().flat_map(|(frame, _)| snapshot_rooms(frame));
+        let hidden = hidden_rooms(&mut db, user_id, rooms.collect()).await?;
         let owners: Vec<Uuid> = run
             .iter()
             .filter_map(|(frame, _)| frame.card_owner())
@@ -1426,12 +1479,6 @@ async fn deliver(
                     calls,
                     ..
                 } => {
-                    let hidden = match hidden.entry(s) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert(hidden_rooms(&mut db, s, user_id).await?)
-                        }
-                    };
                     let roster = Roster {
                         seats,
                         calls: calls.unwrap_or_default(),
@@ -1439,7 +1486,7 @@ async fn deliver(
                     let (roster, json) = if hidden.is_empty() {
                         (roster, json)
                     } else {
-                        let roster = visible(roster, hidden);
+                        let roster = visible(roster, &hidden);
                         let json = to_json(&ServerFrame::voice_snap(s, roster.clone()))?;
                         (roster, json)
                     };
