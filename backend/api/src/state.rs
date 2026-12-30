@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
+use crate::attachments::thumbs::Thumbnails;
 use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
 use crate::gateway::{ConnTable, EventLog, Gateway};
@@ -68,6 +69,7 @@ pub struct AppState {
     pub media_ticket_ttl: Duration,
     /// MinIO (or in-memory in tests) for attachment bytes.
     pub store: ObjectStore,
+    pub(crate) thumbnails: Arc<Thumbnails>,
     pub(crate) storage_worker_started: Arc<AtomicBool>,
     pub(crate) media_worker_started: Arc<AtomicBool>,
     pub limits: Limits,
@@ -464,6 +466,7 @@ impl AppState {
             turn_cred_ttl: config.turn_cred_ttl,
             media_ticket_ttl: config.media_ticket_ttl,
             store,
+            thumbnails: Arc::default(),
             storage_worker_started: Arc::new(AtomicBool::new(false)),
             media_worker_started: Arc::new(AtomicBool::new(false)),
             limits: config.limits,

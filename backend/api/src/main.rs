@@ -25,6 +25,10 @@ async fn main() -> ExitCode {
     {
         tracing::warn!(error = %err, "could not start returning freed memory");
     }
+    // Every client and store connection is an open file (GEL-1034).
+    if let Err(err) = gelabber_shared::files::raise_limit() {
+        tracing::warn!(error = %err, "could not raise the limit of open files");
+    }
 
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
