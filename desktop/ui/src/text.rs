@@ -682,8 +682,6 @@ mod tests {
     /// moves one of them to the scale takes it off; nothing is added.
     const NOT_YET: &[&str] = &[
         "platform/update.rs",
-        "screens/settings/appearance.rs",
-        "screens/settings/themes.rs",
         "screens/shell/channel_sidebar.rs",
         "screens/shell/events.rs",
         "screens/shell/members.rs",

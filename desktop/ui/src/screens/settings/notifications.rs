@@ -131,8 +131,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) -> Option<String> {
     if controls::action_row(ui, texts::alerts_sound(), "", None, Some(listen)) {
         app.call.preview_sound(gelabber_call::Sound::Message);
     }
-    if controls::page_row(ui, texts::alerts_call_sounds_link(), None) {
-        to = Some(search::href(Page::Media, "call-sounds"));
+    if controls::page_row(ui, Page::Sounds.label(), None) {
+        to = Some(Page::Sounds.href());
     }
     account(ui, app, s);
 

@@ -769,13 +769,16 @@ fn the_microphone_test_speaks_as_the_desktop_app() {
     let mut h = harness(client, call.clone(), dialogs::show);
     dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(6);
-    assert_eq!(h.query_all_by_label("WebRTC-Filter").count(), 1);
-    assert!(h.query_by_label("Browserfilter").is_none());
+    // Three steps in plain words (GEL-911); WebRTC's filter is in the
+    // settings' "Fehlerbehebung".
+    for step in ["Aus", "Standard", "Stark"] {
+        h.get_by_role_and_label(egui::accesskit::Role::RadioButton, step);
+    }
+    assert!(h.query_by_label("WebRTC-Filter").is_none());
 }
 
 /// GEL-515: a microphone that delivers nothing is said under the input
-/// level it explains, with the warning mark, while the line under the
-/// filters keeps saying which filter runs.
+/// level it explains, with the warning mark.
 #[test]
 fn the_microphone_test_says_silence_under_the_input_level() {
     use crate::screens::voice::dialogs;
@@ -791,16 +794,8 @@ fn the_microphone_test_says_silence_under_the_input_level() {
     });
     h.run_steps(4);
     let silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
-    // Both say what they say as it comes; the one under the filters still
-    // names the filter that runs.
     assert_eq!(
         h.get_by_label(silent).accesskit_node().role(),
-        egui::accesskit::Role::Status
-    );
-    assert_eq!(
-        h.get_by_label("Desktop-App: RNNoise im nativen Kern")
-            .accesskit_node()
-            .role(),
         egui::accesskit::Role::Status
     );
     let line = h.get_by_label(silent).rect();
@@ -1098,7 +1093,7 @@ fn the_media_form_lists_devices_as_it_opens_and_on_focus() {
     let on = shown.clone();
     let mut h = harness(client, call.clone(), move |ui, app| {
         if on.load(Ordering::Relaxed) {
-            crate::screens::settings::media::video(ui, app, &mut form);
+            crate::screens::settings::media::area(ui, app, &mut form);
         }
     });
     h.run_steps(3);
@@ -1792,15 +1787,14 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
     ]
     .map(|label| h.get_by_label(label).rect().left());
     assert!(lefts.is_sorted(), "{lefts:?}");
-    let level = "Pegel, den die anderen hören";
+    let level = "Eingangspegel";
     assert!(h.query_by_label(level).is_none());
 
     // The microphone's: device, level, gain, how it opens, noise filter
     // and its test.
     h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
-    // The level under its caption, the meter named by it.
-    assert_eq!(h.query_all_by_label(level).count(), 2);
+    h.get_by_role_and_label(egui::accesskit::Role::Meter, level);
     for field in [
         "Mikrofon",
         "Mikrofonverstärkung",
@@ -1808,7 +1802,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
         "Sprachaktivierung",
         "Rauschfilter",
         "Mikrofon testen",
-        "Alle Audioeinstellungen →",
+        "Alle Audioeinstellungen",
     ] {
         h.get_by_label(field);
     }
@@ -1830,7 +1824,7 @@ fn the_arrows_beside_microphone_and_headset_open_their_settings() {
         "Anrufe",
         "Live-Ton",
         "Live-Ton stummschalten",
-        "Alle Audioeinstellungen →",
+        "Alle Audioeinstellungen",
     ] {
         h.get_by_label(field);
     }
@@ -1891,23 +1885,25 @@ fn the_call_settings_choose_the_noise_filter() {
     let label = h.get_by_label("Rauschfilter").rect();
     click_at(&mut h, pos2(label.center().x, label.bottom() + 6.0 + 18.0));
     h.run_steps(4);
-    // One name for the setting (GEL-515): the options say only which.
-    for mode in ["Stark", "WebRTC-Filter"] {
-        h.get_by_label(mode);
-    }
-    assert!(
-        h.query(egui_kittest::kittest::By::new().label_contains("Verbesserte Sprache"))
-            .is_none()
-    );
-    h.get_by_label("Aus (Original / Musik)").click();
+    // One name for the setting (GEL-515): the options say only which. The
+    // filter of WebRTC is one more only for whoever uses it (GEL-911).
+    h.get_by_label("Stark");
+    assert!(h.query_by_label("WebRTC-Filter").is_none());
+    h.get_by_label("Aus").click();
     h.run_steps(4);
     assert_eq!(prefs::get(&h.ctx).processing_mode, "original");
     // The settings stay open for the next change.
     h.get_by_label("Rauschfilter");
+    prefs::update(&h.ctx, |p| p.processing_mode = "browser".into());
+    h.run_steps(2);
+    let shown = h.output().shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(t) if t.galley.job.text == "WebRTC-Filter")
+    });
+    assert!(shown);
 }
 
-/// GEL-169: under the noise filter a line says what runs: the chosen
-/// filter's cost while it runs, and which runs instead when Strong fell
+/// GEL-169: under the noise filter a line says what the chosen filter does
+/// while it runs, and which runs instead when Strong fell
 /// back, why and what to do (GEL-233), with the select still on the
 /// chosen one.
 #[test]
@@ -1922,9 +1918,8 @@ fn the_call_settings_say_under_the_noise_filter_what_runs() {
             max_ms: 7.0,
         })
     };
-    let cost =
-        "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.";
-    let slow = "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.";
+    let cost = "Filtert auch Tippen und Klicken.";
+    let slow = "Statt „Stark“ läuft „Standard“. Dein Gerät ist gerade zu langsam dafür.";
     let (client, call) = offline();
     let mut state = in_sofa(MicStatus::Live);
     state.noise_filter = filter(NoiseFilterUsed::Strong, StrongFilterState::Active);
@@ -2033,9 +2028,7 @@ fn a_filter_not_running_as_chosen_is_marked_with_the_way_back() {
     state.noise_filter = noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Unavailable);
     call.set_state(state.clone());
     h.run_steps(4);
-    h.get_by_label(
-        "Statt „Stark“ läuft „Standard“. Diese Version der App enthält ihn nicht. Installiere die aktuelle Version.",
-    );
+    h.get_by_label("Statt „Stark“ läuft „Standard“. Dafür brauchst du die neueste Version.");
     assert!(h.query_by_label(retry).is_none());
 
     // While it loads it is on its way: the bar has no mark.
@@ -2054,7 +2047,7 @@ fn a_filter_not_running_as_chosen_is_marked_with_the_way_back() {
     h.get_by_label("Input settings").click();
     h.run_steps(4);
     h.get_by_label(
-        "“Standard” is running instead of “Strong”. This device is too slow for it. Close other programs and try again.",
+        "“Standard” is running instead of “Strong”. Your device is too slow for it right now.",
     );
     h.get_by_label("Try again");
 }

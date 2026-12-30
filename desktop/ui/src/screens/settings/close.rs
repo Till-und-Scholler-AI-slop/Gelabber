@@ -81,7 +81,7 @@ mod tests {
     use super::*;
     use crate::app::testkit::{
         ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, click_last, click_role, launcher, open_account,
-        press_at, wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
+        wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::route::Route;
@@ -202,11 +202,12 @@ mod tests {
         let (mut harness, channel) = opened_from_allgemein(&api);
         click_role(&mut harness, Role::Link, "Alle Themes");
         wait_for_path(&mut harness, "/settings/themes");
-        // The gallery's cards have no name in the tree: by their id.
-        wait_until_idle(&mut harness);
-        let card = egui::Id::unique(("gelabber-theme-card", "light"));
-        let card = harness.ctx.read_response(card).expect("the light theme");
-        press_at(&mut harness, card.rect.center());
+        // A theme is chosen in the gallery at once, and tried on only from
+        // the editor's menu.
+        click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
+        click_role(&mut harness, Role::RadioButton, "Hell");
+        click_role(&mut harness, Role::Button, "Weitere Aktionen");
+        click_role(&mut harness, Role::MenuItem, "Anprobieren");
         wait_until(&mut harness, "the preview", |h| {
             !crate::theme::Theme::of(&h.ctx).is_dark()
         });
@@ -221,6 +222,15 @@ mod tests {
         harness.key_press(Key::Escape);
         wait_until(&mut harness, "the preview to end", |h| {
             crate::theme::Theme::of(&h.ctx).is_dark()
+        });
+        assert_eq!(path(&mut harness), "/settings/themes");
+        // Then the editor, which asks about what it would lose, then the
+        // settings.
+        harness.key_press(Key::Escape);
+        wait_for_label(&mut harness, "Ungespeicherten Theme-Entwurf verwerfen?");
+        controls::answer_for_test(&harness.ctx.clone(), "theme-discard", true);
+        wait_until(&mut harness, "the gallery", |h| {
+            h.query_by_label("Eigenes Theme erstellen").is_some()
         });
         assert_eq!(path(&mut harness), "/settings/themes");
         harness.key_press(Key::Escape);

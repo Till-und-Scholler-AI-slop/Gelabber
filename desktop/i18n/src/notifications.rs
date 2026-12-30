@@ -25,7 +25,6 @@ crate::strings! {
     /// Plays the message cue once (GEL-514).
     alerts_sound_listen = "Anhören" | "Listen";
     /// The link to Settings › Sound & video under the message sound (GEL-247).
-    alerts_call_sounds_link = "Töne im Anruf" | "Sounds in calls";
     /// The desktop app's line under its notification switch where it has a
     /// tray: closed without one, the app ends (GEL-247).
     alerts_tray_hint = "Kommen nur, solange Gelabber im Hintergrund läuft."

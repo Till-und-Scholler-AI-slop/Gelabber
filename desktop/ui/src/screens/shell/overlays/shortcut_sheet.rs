@@ -656,7 +656,7 @@ mod tests {
         );
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
         // Strg+Umschalt+M, D and L (⌘ for Strg on a Mac).
-        let default = |a| default_shortcut(a).unwrap().text();
+        let default = |a| default_shortcut(a).unwrap().parts().join("+");
         assert_eq!(
             voice,
             [
@@ -722,6 +722,11 @@ mod tests {
             Keys::new(Binding::parse("Alt+F13").unwrap(), "F13"),
         );
         keys.clear(CallAction::Deafen);
+        let own_camera = keys
+            .effective(CallAction::Camera)
+            .unwrap()
+            .parts()
+            .join("+");
         let rows = |groups: &[(&str, Vec<super::Shortcut>)]| -> Vec<(String, &'static str)> {
             groups[1]
                 .1
@@ -735,7 +740,7 @@ mod tests {
             [
                 ("F".into(), "Zum Sprechen gedrückt halten"),
                 (default(CallAction::Mute), "Stummschaltung ein oder aus"),
-                ("Alt+F13".into(), "Kamera ein oder aus"),
+                (own_camera.clone(), "Kamera ein oder aus"),
                 (default(CallAction::Live), "Live gehen oder Live beenden"),
             ]
         );
