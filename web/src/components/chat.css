@@ -757,6 +757,9 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
 .lr-poll-answer[data-won] > .lr-poll-bar {
   background: color-mix(in srgb, var(--lr-text) 20%, transparent);
 }
+.lr-poll-answer[data-mine] > .lr-poll-bar {
+  background: color-mix(in srgb, var(--lr-accent) 30%, transparent);
+}
 .lr-poll-vote {
   display: flex;
   flex: 1;

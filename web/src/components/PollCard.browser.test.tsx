@@ -1,6 +1,14 @@
 // Polls and the line at their end in the message list (GEL-90).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -164,6 +172,18 @@ describe("a poll", () => {
     expect(
       page.getByRole("menuitem", { name: /bearbeiten/i }).query(),
     ).toBeNull();
+  });
+
+  it("draws only the bar of the own vote in the accent", async () => {
+    document.documentElement.style.setProperty("--lr-accent", "rgb(255 0 0)");
+    document.documentElement.style.setProperty("--lr-text", "rgb(255 255 255)");
+    onTestFinished(() => document.documentElement.removeAttribute("style"));
+    await show(message({ poll: poll([1, 3, 0], 4, { mine: [0] }) }));
+    const [own, other] = [...document.querySelectorAll(".lr-poll-bar")].map(
+      (bar) => getComputedStyle(bar).backgroundColor,
+    );
+    expect(own).toBe("color(srgb 1 0 0 / 0.3)");
+    expect(other).toBe("color(srgb 1 1 1 / 0.12)");
   });
 
   it("shows once it ended who won, all of a tie, or that nobody voted", async () => {
