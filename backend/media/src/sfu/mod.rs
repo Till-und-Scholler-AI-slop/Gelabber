@@ -39,6 +39,7 @@ mod codecs;
 mod estimate;
 mod layers;
 mod recover;
+mod rest;
 mod rpc;
 mod sharp;
 mod stats;
@@ -96,6 +97,8 @@ struct Peer {
     grant: Arc<Grant>,
     out: mpsc::Sender<ServerFrame>,
     rpc_gate: Mutex<()>,
+    /// What its receive transport is known to carry.
+    line: Arc<estimate::Line>,
     attach_scheduled: AtomicBool,
     attach_dirty: AtomicBool,
     retry_scheduled: AtomicBool,
@@ -155,6 +158,8 @@ struct Subscription {
     /// Rounds the SFU asked for, and the end of each wait.
     layer_nudges: AtomicU32,
     layer_wait_ended: Notify,
+    /// Its viewer cannot see it now and has it paused (rest.rs).
+    unseen: AtomicBool,
 }
 impl Subscription {
     fn valid(&self) -> bool {
@@ -731,6 +736,7 @@ impl Sfu {
             grant: Grant::new(),
             out,
             rpc_gate: Mutex::new(()),
+            line: Arc::default(),
             attach_scheduled: AtomicBool::new(false),
             attach_dirty: AtomicBool::new(false),
             retry_scheduled: AtomicBool::new(false),

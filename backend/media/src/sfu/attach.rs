@@ -277,6 +277,7 @@ impl Sfu {
                 awaiting_layer: AtomicBool::new(false),
                 layer_nudges: AtomicU32::new(0),
                 layer_wait_ended: Notify::new(),
+                unseen: AtomicBool::new(false),
             }))
         }
         .await;

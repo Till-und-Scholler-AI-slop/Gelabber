@@ -190,6 +190,7 @@ fn test_peer(channel: Uuid, out: mpsc::Sender<ServerFrame>) -> Arc<Peer> {
         grant: Grant::new(),
         out,
         rpc_gate: Mutex::new(()),
+        line: Arc::default(),
         attach_scheduled: AtomicBool::new(false),
         attach_dirty: AtomicBool::new(false),
         retry_scheduled: AtomicBool::new(false),
@@ -1269,11 +1270,15 @@ async fn layer_fixture() -> LayerFixture {
 }
 impl LayerFixture {
     async fn ready(&self, sub: &Arc<Subscription>) {
-        let frame = ClientFrame::ConsumerReady {
+        self.send(ClientFrame::ConsumerReady {
             id: 1,
             consumer_id: sub.consumer.id().to_string(),
             generation: sub.generation,
-        };
+        })
+        .await
+        .expect("consumerReady resumes the consumer");
+    }
+    async fn send(&self, frame: ClientFrame) -> Result<Value, SfuError> {
         self.sfu
             .dispatch(
                 self.room.clone(),
@@ -1283,7 +1288,6 @@ impl LayerFixture {
                 frame,
             )
             .await
-            .expect("consumerReady resumes the consumer");
     }
     async fn leave(self) {
         self.sfu.leave(self.viewer.id, self.channel).await;
@@ -1319,6 +1323,37 @@ async fn a_layered_consumer_without_a_layer_awaits_one_and_a_nudge_keeps_its_pri
     // Its native handle gone, before the close is confirmed: nothing to ask.
     f.video.consumer.resource.close();
     assert!(f.video.consumer.settled());
+    f.leave().await;
+}
+
+/// GEL-1033: a viewer whose page is hidden pauses the cameras, never sound.
+#[tokio::test]
+async fn a_viewer_pauses_a_camera_until_it_is_ready_for_it_again() {
+    let f = layer_fixture().await;
+    f.ready(&f.video).await;
+    f.ready(&f.audio).await;
+    let pause = |sub: &Arc<Subscription>, generation| ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: sub.consumer.id().to_string(),
+        generation,
+    };
+    let refused = f.send(pause(&f.video, Uuid::new_v4())).await;
+    assert!(matches!(refused, Err(SfuError::Forbidden)));
+    assert!(!f.video.consumer.paused());
+    // Twice, as after a lost answer.
+    for _ in 0..2 {
+        f.send(pause(&f.video, f.video.generation)).await.unwrap();
+        assert!(f.video.consumer.paused());
+    }
+    let refused = f.send(pause(&f.audio, f.audio.generation)).await;
+    assert!(matches!(refused, Err(SfuError::Forbidden)));
+    assert!(!f.audio.consumer.paused());
+    // Back, on a line whose estimate is held at what it was.
+    let line = &f.viewer_peer.line;
+    assert!(!line.held());
+    f.ready(&f.video).await;
+    assert!(!f.video.consumer.paused());
+    assert!(line.held());
     f.leave().await;
 }
 

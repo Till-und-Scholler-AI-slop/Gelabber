@@ -134,6 +134,15 @@ pub enum ClientFrame {
         consumer_id: String,
         generation: Uuid,
     },
+    /// GEL-1033: a camera nobody can see now, such as in a hidden tab, stops
+    /// arriving until the next `consumerReady`.
+    #[serde(rename = "pauseConsumer")]
+    PauseConsumer {
+        id: u32,
+        #[serde(rename = "consumerId")]
+        consumer_id: String,
+        generation: Uuid,
+    },
     #[serde(rename = "consumerFailed")]
     ConsumerFailed {
         id: u32,
@@ -183,6 +192,7 @@ impl ClientFrame {
             | Self::ResumeProducer { id, .. }
             | Self::CloseProducer { id, .. }
             | Self::ConsumerReady { id, .. }
+            | Self::PauseConsumer { id, .. }
             | Self::ConsumerFailed { id, .. }
             | Self::Watch { id, .. }
             | Self::ScreenMode { id, .. }
