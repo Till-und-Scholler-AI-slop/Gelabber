@@ -119,6 +119,9 @@ export function presenceStatusOf(raw: unknown): PresenceStatus {
 
 export type ClientFrame =
   | { op: "h" }
+  /** No server knows this one: each answers `err` `bad_request`, and nothing
+   * else happens. The server never answers `h`. */
+  | { op: "?" }
   | { op: "s"; s: string; c?: string; n?: number; ep?: string }
   | { op: "u"; s: string; c?: string }
   /** `a`: input or speech on this device in the last seconds, for the AFK

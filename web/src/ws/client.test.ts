@@ -421,12 +421,116 @@ describe("gateway client", () => {
       target.dispatchEvent(new Event("online"));
       expect(sockets.length).toBe(3);
       sockets[2]?.emit("open");
-      // An open socket is left alone.
-      target.dispatchEvent(new Event("online"));
-      expect(sockets.length).toBe(3);
       gateway.stop();
       target.dispatchEvent(new Event("online"));
       expect(sockets.length).toBe(3);
+    } finally {
+      gateway.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe("an open socket when the browser comes back online", () => {
+    const refused = '{"op":"err","e":"bad_request"}';
+    function online() {
+      vi.useFakeTimers();
+      const target = new EventTarget();
+      vi.stubGlobal("window", target);
+      const { gateway, sockets } = connect({
+        heartbeatMs: 15_000,
+        deadMs: 30_000,
+        probeMs: 2_500,
+        holdClose: true,
+      });
+      gateway.start();
+      sockets[0]?.emit("open");
+      return {
+        gateway,
+        sockets,
+        back: () => target.dispatchEvent(new Event("online")),
+        probes: (i: number) =>
+          sockets[i]?.sent.filter((frame) => frame === '{"op":"?"}').length,
+      };
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("is replaced within seconds when it does not answer", async () => {
+      const { gateway, sockets, back } = online();
+      gateway.setTopics([{ s: "s", c: "c" }]);
+      sockets[0]?.emit("message", '{"op":"ok","s":"s","c":"c","n":7}');
+      await vi.advanceTimersByTimeAsync(5_000);
+      back();
+      await vi.advanceTimersByTimeAsync(2_499);
+      expect(sockets[0]?.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(sockets[0]?.closed).toBe(true);
+      expect(sockets).toHaveLength(2);
+      sockets[1]?.emit("open");
+      // It carries on from the last event it saw.
+      expect(sockets[1]?.sent[0]).toBe('{"op":"s","s":"s","c":"c","n":7}');
+      gateway.stop();
+    });
+
+    it("is left alone when it answers", async () => {
+      const { gateway, sockets, back } = online();
+      const errors: unknown[] = [];
+      gateway.onErr((err) => errors.push(err));
+      back();
+      await vi.advanceTimersByTimeAsync(2_000);
+      sockets[0]?.emit("message", refused);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets).toHaveLength(1);
+      expect(errors).toEqual([]);
+      gateway.stop();
+    });
+
+    it("is left alone while other frames come, and asked again", async () => {
+      const { gateway, sockets, back, probes } = online();
+      back();
+      await vi.advanceTimersByTimeAsync(100);
+      // Perhaps from before the network went.
+      sockets[0]?.emit("message", '{"op":"h"}');
+      await vi.advanceTimersByTimeAsync(2_400);
+      expect(sockets).toHaveLength(1);
+      expect(probes(0)).toBe(2);
+      await vi.advanceTimersByTimeAsync(2_501);
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+
+    it("is asked once at a time while the network flaps", async () => {
+      const { gateway, sockets, back, probes } = online();
+      for (let i = 0; i < 10; i++) {
+        back();
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      expect(probes(0)).toBe(1);
+      await vi.advanceTimersByTimeAsync(501);
+      expect(sockets).toHaveLength(2);
+      // The new socket owes no answer to the old one's question.
+      sockets[1]?.emit("open");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+  });
+
+  it("probes an open socket when a phone changes its network without going offline", async () => {
+    vi.useFakeTimers();
+    const connection = Object.assign(new EventTarget(), { type: "wifi" });
+    vi.stubGlobal("navigator", { connection });
+    const { gateway, sockets } = connect({ probeMs: 2_500, holdClose: true });
+    try {
+      gateway.start();
+      sockets[0]?.emit("open");
+      // Only a new estimate of the speed.
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sockets).toHaveLength(1);
+      connection.type = "cellular";
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(2_501);
+      expect(sockets).toHaveLength(2);
     } finally {
       gateway.stop();
       vi.unstubAllGlobals();
