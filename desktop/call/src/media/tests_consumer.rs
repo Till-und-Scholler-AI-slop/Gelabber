@@ -315,22 +315,39 @@ async fn a_dropped_connection_leaves_no_voice_behind() {
 /// Set in the child process, which quits in a call.
 const QUITS: &str = "GELABBER_TEST_QUITS_IN_A_CALL";
 
-/// Keeps a child that quits alive for a moment once every library's
-/// destructors ran, for the threads it leaves behind to go on: registered
-/// before any library registers its own, so it runs after them.
+/// Keeps a child that quits alive once every library's destructors ran, until
+/// the threads it left behind are done: registered before any library
+/// registers its own, so it runs after them.
 #[cfg(target_os = "linux")]
 #[used]
 #[unsafe(link_section = ".preinit_array")]
 static LINGER: extern "C" fn() = {
+    use std::sync::atomic::AtomicUsize;
+
     unsafe extern "C" {
         fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
     }
+    /// The threads before the program's own: more than one in an emulator.
+    static AT_START: AtomicUsize = AtomicUsize::new(0);
+    fn threads() -> usize {
+        std::fs::read_dir("/proc/self/task").map_or(0, Iterator::count)
+    }
     extern "C" fn linger() {
-        if std::env::var_os(QUITS).is_some() {
-            std::thread::sleep(Duration::from_millis(500));
+        if std::env::var_os(QUITS).is_none() {
+            return;
+        }
+        let start = std::time::Instant::now();
+        while threads() > AT_START.load(Ordering::Relaxed) {
+            if start.elapsed() > Duration::from_secs(10) {
+                eprintln!("threads are left");
+                std::process::abort();
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
     extern "C" fn register() {
+        // The environment cannot be read this early.
+        AT_START.store(threads(), Ordering::Relaxed);
         // SAFETY: a plain handler that lives as long as the process.
         unsafe { atexit(linger) };
     }
