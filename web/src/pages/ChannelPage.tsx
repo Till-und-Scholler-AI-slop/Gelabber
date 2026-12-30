@@ -1,7 +1,7 @@
 // `/s/$serverId/c/$channelId`: header, virtualised messages, members.
 
 import { useParams } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { LockIcon } from "../components/Icons.tsx";
@@ -90,6 +90,15 @@ export function ChannelPage() {
     if (place && userId) remember(userId, serverId, place.id);
   }, [place, serverId, remember, userId]);
 
+  const callId = place?.kind === "voice" ? place.id : undefined;
+  const ring = useMemo(
+    () =>
+      callId === undefined ? null : (
+        <RingButton serverId={serverId} channelId={callId} />
+      ),
+    [serverId, callId],
+  );
+
   // It may be newer than what this device kept of the server.
   if (error && (!server || (server.saved && !channel)))
     return (
@@ -113,12 +122,9 @@ export function ChannelPage() {
         {page}
         <MemberPanel
           server={server}
-          channel={of}
-          action={
-            of.kind === "voice" ? (
-              <RingButton serverId={server.id} channelId={of.id} />
-            ) : null
-          }
+          // The same in every open channel: the panel stays as it is.
+          channel={of.limited ? of : undefined}
+          action={ring}
         />
       </div>
     </InServer>

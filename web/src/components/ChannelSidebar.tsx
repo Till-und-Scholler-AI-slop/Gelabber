@@ -18,6 +18,7 @@ import {
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -172,7 +173,18 @@ function sidebarRowHeight(
   return target(sizes.row) + sizes.rowGap;
 }
 
-export function ChannelSidebar({
+/** What the list had pointed at goes with the page. Apart from the list, which
+ * need not draw again for every address. */
+function EndShownWithPage() {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+  useEffect(() => endShowInList, [pathname]);
+  return null;
+}
+
+/** Drawn when its props or its own state change, as ServerRail.tsx. */
+export const ChannelSidebar = memo(function ChannelSidebar({
   server,
   activeChannelId,
 }: {
@@ -180,8 +192,8 @@ export function ChannelSidebar({
   activeChannelId: string | undefined;
 }) {
   const t = useT(shell);
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
+  const onOverview = useRouterState({
+    select: (state) => state.location.pathname === `/s/${server.id}`,
   });
   const manageChannels = can(server, "manage_channels");
   const voiceChannelId = useVoice((s) =>
@@ -207,7 +219,6 @@ export function ChannelSidebar({
   useEffect(() => {
     if (showing && phone) openDrawer();
   }, [showing, phone, openDrawer]);
-  useEffect(() => endShowInList, [pathname]);
   // A new channel goes where the user is: the category of the channel open.
   const viewedCategory =
     server.channels.find((channel) => channel.id === activeChannelId)
@@ -216,6 +227,7 @@ export function ChannelSidebar({
 
   return (
     <aside aria-label={t("channels.label")} className="channel-sidebar">
+      <EndShownWithPage />
       <header
         className="server-sidebar-heading"
         // Behind the name, under a dark layer (index.css).
@@ -263,8 +275,8 @@ export function ChannelSidebar({
       <Link
         to="/s/$serverId"
         params={{ serverId: server.id }}
-        className={`sidebar-overview ${pathname === `/s/${server.id}` ? "is-active" : ""}`}
-        aria-current={pathname === `/s/${server.id}` ? "page" : undefined}
+        className={`sidebar-overview ${onOverview ? "is-active" : ""}`}
+        aria-current={onOverview ? "page" : undefined}
         activeOptions={{ exact: true }}
       >
         <ChatIcon size={20} />
@@ -340,7 +352,7 @@ export function ChannelSidebar({
       )}
     </aside>
   );
-}
+});
 
 type RowMenu =
   | { kind: "channel"; channel: Channel }
