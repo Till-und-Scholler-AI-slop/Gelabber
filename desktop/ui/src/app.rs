@@ -523,6 +523,9 @@ impl GelabberApp {
     /// or a closed conversation ("Rückgängig").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
+        let client = &self.client;
+        self.toasts
+            .while_deletable(|id| client.with_state(|s| s.can_undo_delete(id)));
         match self.toasts.show(ui, !is_workspace(self.nav.route())) {
             Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
@@ -544,6 +547,13 @@ impl GelabberApp {
             Some(crate::toasts::Acted::ShowSteps(server)) => {
                 screens::shell::first_steps::show_again(ui.ctx(), &self.client, server);
             }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Deleted(id))) => {
+                self.client.undo_delete(id)
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Pinned {
+                channel,
+                message,
+            })) => self.client.set_pin(channel, message, false),
             None => {}
         }
     }

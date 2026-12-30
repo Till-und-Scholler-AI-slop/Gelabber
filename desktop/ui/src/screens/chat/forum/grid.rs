@@ -20,8 +20,8 @@ const TILE_MIN: f32 = 180.0;
 const GAP: f32 = 12.0;
 /// Between a tile's square and the line under it.
 const LINE_GAP: f32 = 6.0;
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0, 1.5);
-const SMALL: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+const TITLE: TextStyle = text::BODY.weight(600.0);
+const SMALL: TextStyle = text::UI.weight(400.0);
 /// What lies over a picture.
 const VEIL: Color32 = Color32::from_rgba_premultiplied(12, 12, 13, 214);
 const ON_VEIL: Color32 = Color32::from_rgb(242, 242, 242);
@@ -177,7 +177,10 @@ fn tile(
             let words = Block::wrapped(ui, texts::card_blocked(), SMALL, c.muted, room);
             words.paint(ui.painter(), square.center() - words.size() / 2.0);
         }
-        Some(_) if hidden => attachments::paint_spoiler(ui, square, round),
+        Some(file) if hidden => {
+            let label = chat::attachment_spoiler();
+            attachments::paint_spoiler(ui, app.images, file, (square, round), label);
+        }
         Some(file) => face(ui, app, square, file, round),
         None => {}
     }

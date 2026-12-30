@@ -363,27 +363,18 @@ mod tests {
         assert_eq!(get(), Locale::En);
     }
 
-    /// GEL-826: German said "1 Sekunden", "1 GIFs" and "1 Emojis".
+    /// GEL-826: German said "1 Sekunden".
     #[test]
     fn german_counts_of_one_are_singular() {
         let _german = on_this_thread(Locale::De);
-        for (one, text) in [
-            (
-                auth::form_rate_limited(1),
-                "Zu viele Versuche. Bitte 1 Sekunde warten.",
-            ),
-            (chat::gif_found(1, "Katze"), "1 GIF zu „Katze“"),
-            (chat::gif_trending(1), "1 angesagtes GIF"),
-            (emoji::picker_found(1), "1 Emoji gefunden"),
-        ] {
-            assert_eq!(one, text);
-        }
+        assert_eq!(
+            auth::form_rate_limited(1),
+            "Zu viele Versuche. Bitte 1 Sekunde warten."
+        );
         assert_eq!(
             auth::form_rate_limited(2),
             "Zu viele Versuche. Bitte 2 Sekunden warten."
         );
-        assert_eq!(chat::gif_found(2, "Katze"), "2 GIFs zu „Katze“");
-        assert_eq!(chat::gif_trending(2), "2 angesagte GIFs");
     }
 
     #[test]

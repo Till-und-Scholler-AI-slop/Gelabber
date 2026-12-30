@@ -498,7 +498,7 @@ pub fn close_invite(client: &Client, s: &InviteState) {
     }
 }
 
-/// The line under the link, also what "Link kopiert · …" names: what is
+/// The line under the link, also what "Link kopiert: …" names: what is
 /// left of a link from before, the terms of one made here.
 fn link_line(s: &InviteState, now_ms: f64) -> String {
     match &s.invite {

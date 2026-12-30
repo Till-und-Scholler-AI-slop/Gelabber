@@ -50,6 +50,9 @@ fn instance(http: &Http) -> String {
     http.base().origin().ascii_serialization()
 }
 
+/// The terms of the emoji's names and search words.
+const UNICODE_LICENCE: &str = "https://www.unicode.org/license.txt";
+
 /// The licence notices shipped with `version`.
 fn notices_url(version: &str) -> String {
     format!(
@@ -126,6 +129,8 @@ fn about(ui: &mut Ui, app: &AppCtx) {
         links.extend(legal_links(pages, http));
     }
     links.push((texts::about_licences_title(), notices_url(VERSION)));
+    let emoji = crate::screens::chat::emoji::licence();
+    links.push((&emoji, UNICODE_LICENCE.to_owned()));
     ui.add_space(space::S2);
     // As tall as the links, not as a control; only this row.
     let drawn = ui
@@ -271,6 +276,10 @@ mod tests {
             (
                 "Ältere Versionen",
                 format!("{}/releases", update::REPOSITORY),
+            ),
+            (
+                &crate::screens::chat::emoji::licence(),
+                UNICODE_LICENCE.to_owned(),
             ),
             ("Lizenzen Dritter", notices_url(VERSION)),
         ] {

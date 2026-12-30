@@ -104,7 +104,7 @@ impl Edit {
         };
         let list = self.ui.suggestions(ui.ctx(), &self.draft, &source);
         let width = ui.available_width();
-        let above = row::list_space(list.len());
+        let above = row::list_space(ui.ctx(), list.len());
         let picked = self.ui.picked.clone();
         let drawn = draft_look::Names {
             members: &names.members,

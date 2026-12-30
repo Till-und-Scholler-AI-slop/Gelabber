@@ -916,7 +916,7 @@ fn the_preview_counts_a_burst_and_stays_under_the_pointer() {
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     api.gateway.push(message_event(2, "Ich bin gleich da", &[]));
-    let label = "Chat öffnen: Jonas · 2 neu: Ich bin gleich da";
+    let label = "Chat öffnen: Jonas, 2 neu: Ich bin gleich da";
     wait_for_label(&mut harness, label);
     let at = harness.get_by_label(label).rect().center();
     harness.event(egui::Event::PointerMoved(at));

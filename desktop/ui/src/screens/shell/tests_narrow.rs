@@ -155,8 +155,16 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
         .iter()
         .filter(|(_, r)| r.top() < layout::HEADER_HEIGHT)
         .collect();
-    // The channel list's button, search, pins, details, bell, members.
-    assert!(header.len() >= 6, "{header:?}");
+    let named = |name: &str| header.iter().any(|(label, _)| label == name);
+    for name in [
+        shell::channel_list_toggle(),
+        "allgemein",
+        "Suchen",
+        "Nachschlagen",
+        chat::header_members_show(),
+    ] {
+        assert!(named(name), "{name}: {header:?}");
+    }
     for (i, (a, ra)) in header.iter().enumerate() {
         for (b, rb) in &header[i + 1..] {
             let overlap = ra.intersect(*rb);

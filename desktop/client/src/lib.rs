@@ -141,6 +141,8 @@ struct Inner {
     runtime: Option<tokio::runtime::Runtime>,
     http: Http,
     busy: AtomicUsize,
+    /// How long a deleted message can be brought back.
+    undo_time: Mutex<std::time::Duration>,
     /// Timers set for later work (a retry, a debounce), see [`Client::scheduled`].
     scheduled: AtomicUsize,
     repaint: RwLock<Option<Repaint>>,
@@ -231,6 +233,7 @@ impl Client {
                 runtime: Some(runtime),
                 http,
                 busy: AtomicUsize::new(0),
+                undo_time: Mutex::new(commands::UNDO_TIME),
                 scheduled: AtomicUsize::new(0),
                 repaint: RwLock::new(None),
                 voice_hook: RwLock::new(None),

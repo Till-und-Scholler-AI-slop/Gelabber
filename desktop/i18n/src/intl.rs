@@ -654,8 +654,6 @@ mod tests {
         assert_eq!(count(999), "999");
         assert_eq!(count(3963), "3.963");
         assert_eq!(count(1_234_567), "1.234.567");
-        assert_eq!(crate::emoji::picker_found(3963), "3.963 Emojis gefunden");
-        assert_eq!(crate::emoji::picker_found(12), "12 Emojis gefunden");
         assert_eq!(
             crate::chat::composer_chars_left(1200),
             "1.200 Zeichen übrig"
@@ -668,7 +666,6 @@ mod tests {
         let _en = on_this_thread(Locale::En);
         assert_eq!(count(3963), "3,963");
         assert_eq!(count(1_234_567), "1,234,567");
-        assert_eq!(crate::emoji::picker_found(3963), "3,963 emoji found");
         assert_eq!(
             crate::chat::composer_chars_over(1200),
             "1,200 characters too many"

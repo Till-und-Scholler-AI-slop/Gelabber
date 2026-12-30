@@ -3,7 +3,7 @@
 //! button, so the opener is the widget clicked (or focused) as the dialog
 //! first shows.
 
-use egui::{Context, Id, LayerId};
+use egui::{Context, Id, LayerId, Rect, Vec2};
 
 #[derive(Clone, Copy)]
 struct Open {
@@ -20,6 +20,36 @@ fn clicked_key() -> Id {
     Id::unique("gelabber-last-clicked")
 }
 
+/// The control that asks for what first shows in this frame: the one
+/// clicked, or the one with the keyboard.
+fn asker(ctx: &Context) -> Option<Id> {
+    let frame = ctx.cumulative_frame_nr();
+    // What is asked for in a click handler may first show a frame later.
+    let last = ctx
+        .data(|d| d.get_temp::<(Id, u64)>(clicked_key()))
+        .filter(|(_, f)| f + 1 >= frame);
+    // Named in this frame, it is the menu's button, not the item clicked.
+    let named = last.filter(|(_, f)| *f > frame);
+    named
+        .map(|(id, _)| id)
+        .or_else(|| ctx.interaction_snapshot(|s| s.clicked))
+        .or(last.map(|(id, _)| id))
+        .or_else(|| ctx.memory(|m| m.focused()))
+}
+
+/// Where that control is, for a popover that belongs to it; the pointer's
+/// place when it is gone, as a menu's item is.
+pub fn place(ctx: &Context) -> Rect {
+    asker(ctx)
+        .and_then(|id| ctx.read_response(id))
+        .map(|response| response.rect)
+        .or_else(|| {
+            let at = ctx.input(|i| i.pointer.latest_pos())?;
+            Some(Rect::from_center_size(at, Vec2::ZERO))
+        })
+        .unwrap_or_else(|| Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO))
+}
+
 /// Called by a dialog every frame it is drawn on `layer`.
 pub fn dialog_shown(ctx: &Context, layer: LayerId) {
     let frame = ctx.cumulative_frame_nr();
@@ -27,19 +57,7 @@ pub fn dialog_shown(ctx: &Context, layer: LayerId) {
         d.get_temp::<Vec<Open>>(key())
             .is_some_and(|v| v.iter().any(|o| o.layer == layer))
     });
-    // A dialog asked for in a click handler may first show a frame later.
-    let opener = (!known).then(|| {
-        let last = ctx
-            .data(|d| d.get_temp::<(Id, u64)>(clicked_key()))
-            .filter(|(_, f)| f + 1 >= frame);
-        // Named in this frame, it is the menu's button, not the item clicked.
-        let named = last.filter(|(_, f)| *f > frame);
-        named
-            .map(|(id, _)| id)
-            .or_else(|| ctx.interaction_snapshot(|s| s.clicked))
-            .or(last.map(|(id, _)| id))
-            .or_else(|| ctx.memory(|m| m.focused()))
-    });
+    let opener = (!known).then(|| asker(ctx));
     ctx.data_mut(|d| {
         let open = d.get_temp_mut_or_default::<Vec<Open>>(key());
         match open.iter_mut().find(|o| o.layer == layer) {

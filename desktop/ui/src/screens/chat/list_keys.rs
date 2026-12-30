@@ -1000,10 +1000,9 @@ mod tests {
         assert_eq!(on(&h), "Ja, um acht");
     }
 
-    /// Entf asks first and Esc comes back to the message; with Umschalt it
-    /// deletes at once, and the focus stays in the list.
+    /// Entf takes my message out of the list, where the focus stays.
     #[test]
-    fn delete_asks_and_shift_delete_does_not() {
+    fn delete_keeps_the_focus_in_the_list() {
         let all = vec![message(1, "Erste"), mine(2, "Zweite"), message(3, "Dritte")];
         let kept = parking_lot::Mutex::new(all);
         let (_config, api, mut h) = open_with("list-delete", Vec::new(), move |method, path| {
@@ -1022,18 +1021,12 @@ mod tests {
         into_list(&mut h);
         press(&mut h, egui::Key::ArrowUp);
         assert_eq!(on(&h), "Zweite");
+        super::super::tests_menu::set_undo_time(&mut h, 0);
         press(&mut h, egui::Key::Backspace);
-        wait_for_label(&mut h, "Nachricht löschen?");
-        press(&mut h, egui::Key::Escape);
-        assert!(h.query_by_label("Nachricht löschen?").is_none());
-        assert_eq!(on(&h), "Zweite");
-        assert_eq!(deleted(&api), 0);
-        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Delete);
         wait_for(&mut h, "the message to go", |h| {
             h.query_by_label("Zweite").is_none() && on(h) != "Zweite"
         });
-        h.run_steps(3);
-        assert_eq!(deleted(&api), 1);
+        wait_for(&mut h, "the request", |_| deleted(&api) == 1);
         assert!(["Erste", "Dritte"].contains(&on(&h).as_str()), "{}", on(&h));
     }
 
@@ -1042,8 +1035,11 @@ mod tests {
     fn plus_opens_the_reaction_picker() {
         let (_config, _api, mut h) = open("list-plus", numbered(2));
         into_list(&mut h);
+        h.event(egui::Event::Text("+".into()));
         press(&mut h, egui::Key::Plus);
         wait_for_label(&mut h, "Reaktion auswählen");
+        // The key itself searches for nothing.
+        h.get_by_label("Mehr");
         press(&mut h, egui::Key::Escape);
         assert!(h.query_by_label("Reaktion auswählen").is_none());
         assert_eq!(on(&h), "Nachricht 2");
@@ -1063,10 +1059,14 @@ mod tests {
         assert_eq!(on(&h), "MenuItem Mit 👍 reagieren");
         press(&mut h, egui::Key::Escape);
         assert_eq!(on(&h), "Nachricht 2");
-        assert!(h.query_by_label("Nachricht melden").is_none());
+        assert!(h.query_by_label("Mehr").is_none());
         menu(&mut h);
         press(&mut h, egui::Key::ArrowUp);
-        assert_eq!(on(&h), "MenuItem Nachricht melden");
+        assert_eq!(on(&h), "MenuItem Mehr");
+        press(&mut h, egui::Key::ArrowRight);
+        assert_eq!(on(&h), "MenuItem Als ungelesen markieren");
+        press(&mut h, egui::Key::Escape);
+        assert_eq!(on(&h), "MenuItem Mehr");
         for _ in 0..20 {
             if on(&h) == "MenuItem Antworten" {
                 break;
@@ -1074,7 +1074,7 @@ mod tests {
             press(&mut h, egui::Key::ArrowDown);
         }
         press(&mut h, egui::Key::Enter);
-        assert!(h.query_by_label("Nachricht melden").is_none());
+        assert!(h.query_by_label("Mehr").is_none());
         assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
     }
 

@@ -87,7 +87,7 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
 
     const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
-    const SENDS_NOTHING: &str = "Vorschau: Hier wird nichts gesendet.";
+    const SENDS_NOTHING: &str = "Vorschau, nichts wird gesendet.";
 
     fn id(text: &str) -> Uuid {
         text.parse().expect("an id")
