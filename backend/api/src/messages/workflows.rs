@@ -109,6 +109,7 @@ const FOLLOWED_MAX: i64 = 200;
 // The chats of voice channels count like text channels (GEL-211). The forums
 // (GEL-272) are there for their settings, and of the posts those the account
 // follows ([`FOLLOWED_MAX`], `$4`) and any asked for by its id (`$2`, `$3`).
+// Nothing of the server `$6`.
 pub(crate) const UNREAD: &str = concat!(
     "WITH visible AS (
     SELECT c.id AS channel_id, c.id AS settings_id, c.server_id, c.category_id, sm.joined_at,
@@ -118,6 +119,7 @@ pub(crate) const UNREAD: &str = concat!(
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
     WHERE c.parent_id IS NULL AND c.kind IN ('text','voice','forum','media')
       AND ($2::uuid IS NULL OR c.id=$2) AND ($3::uuid[] IS NULL OR c.id=ANY($3))
+      AND ($6::uuid IS NULL OR c.server_id<>$6)
       AND channel_visible_to(c.id, $1)
     UNION ALL
     SELECT c.id, f.id, c.server_id, f.category_id, sm.joined_at, f.id, c.name, pf.following IS TRUE
@@ -133,7 +135,7 @@ pub(crate) const UNREAD: &str = concat!(
     LEFT JOIN post_follows pf ON pf.post_id=c.id AND pf.user_id=$1
     -- By the asked id, so that only the posts asked for are checked: a plan
     -- may read every post of the account's servers before this join.
-    WHERE channel_visible_to(asked.id, $1)
+    WHERE ($6::uuid IS NULL OR c.server_id<>$6) AND channel_visible_to(asked.id, $1)
     UNION ALL
     SELECT c.id, c.id, c.server_id, c.category_id, cm.joined_at, NULL, NULL, false
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -231,11 +233,13 @@ pub(crate) const UNREAD: &str = concat!(
     AND r.membership_at=v.joined_at"
 );
 
-/// Whose [`UNREAD`] rows, of which conversations.
+/// Whose [`UNREAD`] rows, of which conversations, without those of which
+/// server.
 fn read_states<'q>(
     user: Uuid,
     channel: Option<Uuid>,
     channels: Option<&'q [Uuid]>,
+    except_server: Option<Uuid>,
 ) -> sqlx::query::QueryAs<'q, sqlx::Postgres, ReadState, sqlx::postgres::PgArguments> {
     sqlx::query_as(UNREAD)
         .bind(user)
@@ -243,6 +247,7 @@ fn read_states<'q>(
         .bind(channels)
         .bind(FOLLOWED_MAX)
         .bind(QUIET_DAYS as i32)
+        .bind(except_server)
 }
 
 /// Most conversations one read names; a client with more reads them all.
@@ -253,6 +258,9 @@ struct UnreadParams {
     /// Only the rows of these conversations, ids separated by commas. One the
     /// caller cannot see, or that does not exist, has no row in the answer.
     channels: Option<String>,
+    /// Not the rows of this server: a client that gets all its events reads
+    /// the others alone.
+    except_server: Option<Uuid>,
 }
 
 impl UnreadParams {
@@ -283,7 +291,7 @@ async fn unread(
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let channels = params.channels()?;
     Ok(Json(
-        read_states(user.id, None, channels.as_deref())
+        read_states(user.id, None, channels.as_deref(), params.except_server)
             .fetch_all(&state.db)
             .await?,
     ))
@@ -298,7 +306,7 @@ pub(crate) async fn unread_counts(
     if channels.is_empty() {
         return Ok(HashMap::new());
     }
-    Ok(read_states(user, None, Some(channels))
+    Ok(read_states(user, None, Some(channels), None)
         .fetch_all(db)
         .await?
         .into_iter()
@@ -411,7 +419,7 @@ async fn read(
     };
     // Nothing to read in an empty conversation.
     let Some((message_id, at, created_order)) = newest else {
-        let row = read_states(user.id, Some(channel_id), None)
+        let row = read_states(user.id, Some(channel_id), None, None)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -430,7 +438,7 @@ async fn read(
             false => err.into(),
         })?
         .rows_affected() > 0;
-    let mut row = read_states(user.id, Some(channel_id), None)
+    let mut row = read_states(user.id, Some(channel_id), None, None)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -441,7 +449,7 @@ async fn read(
         if row.unread_count > 0 || !written_since(&mut conn, user.id, &row).await? {
             break;
         }
-        match read_states(user.id, Some(channel_id), None)
+        match read_states(user.id, Some(channel_id), None, None)
             .fetch_optional(&mut *conn)
             .await?
         {
@@ -738,7 +746,7 @@ async fn finish_bulk_read(
         Vec::new()
     } else {
         // `moved` holds a group only where the client may hear of it.
-        read_states(user, None, Some(&moved))
+        read_states(user, None, Some(&moved), None)
             .fetch_all(&mut *tx)
             .await?
     };
@@ -890,7 +898,7 @@ async fn mark_unread(
             true => ApiError::NotFound,
             false => err.into(),
         })?;
-    let row = read_states(user.id, Some(channel_id), None)
+    let row = read_states(user.id, Some(channel_id), None, None)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -1083,7 +1091,7 @@ mod tests {
         .unwrap();
         let mut conn = db.acquire().await.unwrap();
         sqlx::raw_sql(AssertSqlSafe(format!(
-            "PREPARE snapshot (uuid, uuid, uuid[], bigint, int) AS {UNREAD}"
+            "PREPARE snapshot (uuid, uuid, uuid[], bigint, int, uuid) AS {UNREAD}"
         )))
         .execute(&mut *conn)
         .await
@@ -1093,7 +1101,8 @@ mod tests {
                 .execute(&mut *conn)
                 .await
                 .unwrap();
-            let call = format!("snapshot ('{reader}', NULL, NULL, {FOLLOWED_MAX}, {QUIET_DAYS})");
+            let call =
+                format!("snapshot ('{reader}', NULL, NULL, {FOLLOWED_MAX}, {QUIET_DAYS}, NULL)");
             let counts: Vec<ReadState> = sqlx::query_as(AssertSqlSafe(format!("EXECUTE {call}")))
                 .persistent(false)
                 .fetch_all(&mut *conn)
