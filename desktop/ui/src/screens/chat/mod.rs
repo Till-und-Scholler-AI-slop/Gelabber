@@ -1244,7 +1244,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let view = match chat.contexts.get(&channel).map(|view| view.turn % 2) {
         None => "list",
         Some(0) => "context",
-        Some(_) => "next context",
+        Some(_) => "context-next",
     };
     let entrance = page_nav::enter(ui.ctx(), ("chat-place", channel), view, None);
     let mut area = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
