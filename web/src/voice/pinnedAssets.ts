@@ -74,25 +74,34 @@ export async function fetchVerified(
  * with the same error until the retry delay has passed. */
 export function onceWithRetry<T>(load: () => Promise<T>): {
   get: () => Promise<T>;
+  /** Starts the load ahead of the `get` that needs it. A failure that no
+   * `get` waited for starts no delay: that `get` tries for itself. */
+  preload: () => void;
   reset: () => void;
   /** Whether the last try failed and the delay still holds. */
   failed: () => boolean;
   /** Ends the delay after a failure: the next `get` tries again. */
   clearFailure: () => void;
 } {
-  let pending: Promise<T> | null = null;
+  let pending: { result: Promise<T>; wanted: boolean } | null = null;
   let failure: { error: unknown; count: number; until: number } | null = null;
-  return {
-    get() {
-      if (failure && Date.now() < failure.until)
-        return Promise.reject(failure.error);
-      pending ??= load().then(
+  const start = (wanted: boolean): Promise<T> => {
+    if (failure && Date.now() < failure.until)
+      return Promise.reject(failure.error);
+    if (pending) {
+      pending.wanted ||= wanted;
+      return pending.result;
+    }
+    const attempt = {
+      wanted,
+      result: load().then(
         (value) => {
           failure = null;
           return value;
         },
         (error: unknown) => {
           pending = null;
+          if (!attempt.wanted) throw error;
           const count = (failure?.count ?? 0) + 1;
           failure = {
             error,
@@ -101,8 +110,15 @@ export function onceWithRetry<T>(load: () => Promise<T>): {
           };
           throw error;
         },
-      );
-      return pending;
+      ),
+    };
+    pending = attempt;
+    return attempt.result;
+  };
+  return {
+    get: () => start(true),
+    preload() {
+      void start(false).catch(() => {});
     },
     reset() {
       pending = null;

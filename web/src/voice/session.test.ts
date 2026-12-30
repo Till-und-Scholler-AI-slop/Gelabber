@@ -1,5 +1,9 @@
 import * as callSounds from "./callSounds.ts";
-import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
+import {
+  resetNoiseModelForTests,
+  retryNoiseFilter,
+  useAudioProcessing,
+} from "./audioProcessing.ts";
 import {
   afterEach,
   beforeEach,
@@ -137,7 +141,9 @@ class FakeConnection implements MediaConnection {
   ) {
     this.iceServers = options.iceServers;
   }
-  async start(): Promise<void> {
+  startedToSend: boolean | undefined;
+  async start(_capabilities: unknown, sends?: boolean): Promise<void> {
+    this.startedToSend = sends;
     if (this.holdStart) await this.holdStart;
     this.started = true;
   }
@@ -7234,6 +7240,39 @@ describe("what the call's server allows (GEL-84)", () => {
     // The choice for the next join stays the user's.
     expect(useMediaSettings.getState().joinMuted).toBe(false);
     expect(f.getUserMediaCalls()).toBe(0);
+  });
+
+  it("prepares the microphone while the ticket is requested, only for someone who may speak", async () => {
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("AudioWorkletNode", class {});
+    const loads = vi.fn<typeof fetch>(async () => new Response(null));
+    vi.stubGlobal("fetch", loads);
+    resetNoiseModelForTests();
+    try {
+      allow("join_voice", "camera", "voice_activity");
+      const listener = install();
+      joinVoice(LOUNGE);
+      await until(() => expect(listener.peers[0]?.started).toBe(true));
+      expect(loads).not.toHaveBeenCalled();
+      expect(listener.peers[0]!.startedToSend).toBe(false);
+      resetVoiceForTests();
+
+      allow(...ALL);
+      const ticket = Promise.withResolvers<void>();
+      const speaker = installCall({ gateTicket: () => ticket.promise });
+      joinVoice(LOUNGE);
+      expect(loads.mock.calls.map(([url]) => url)).toEqual([
+        expect.stringContaining("/audio/rnnoise.wasm"),
+      ]);
+      expect(speaker.peers).toEqual([]);
+      ticket.resolve();
+      await until(() => expect(speaker.peers[0]?.started).toBe(true));
+      expect(speaker.peers[0]!.startedToSend).toBe(true);
+    } finally {
+      resetVoiceForTests();
+      resetNoiseModelForTests();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("drops the microphone when speak is taken mid-call, and captures it again muted", async () => {

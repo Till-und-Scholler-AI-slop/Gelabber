@@ -192,6 +192,15 @@ const ASSET_HASH =
 const rnnoise = onceWithRetry(async () =>
   WebAssembly.compile(await fetchVerified("audio/rnnoise.wasm", ASSET_HASH)),
 );
+/** Whether this browser cannot run a filter of ours. */
+const filtersUnavailable = (): boolean =>
+  typeof AudioContext === "undefined" ||
+  typeof AudioWorkletNode === "undefined" ||
+  typeof globalThis.crypto?.subtle === "undefined";
+/** Starts the noise filter's download, e.g. while a call connects. */
+export function preloadNoiseFilter(mode: AudioProcessingMode): void {
+  if (isLocalFilter(mode) && !filtersUnavailable()) rnnoise.preload();
+}
 export function resetNoiseModelForTests(): void {
   rnnoise.reset();
 }
@@ -643,10 +652,7 @@ export async function captureMicrophone(
   } = { current: () => true, acquired() {}, discarded() {} },
   onState?: (info: ProcessingInfo) => void,
 ): Promise<{ raw: MediaStream; processor: MicProcessor }> {
-  const unavailable =
-    typeof AudioContext === "undefined" ||
-    typeof AudioWorkletNode === "undefined" ||
-    typeof globalThis.crypto?.subtle === "undefined";
+  const unavailable = filtersUnavailable();
   const local = isLocalFilter(settings.processingMode);
   const actual =
     (forceBrowser || unavailable) && local
