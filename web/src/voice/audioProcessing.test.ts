@@ -5,7 +5,6 @@ import {
   filterMismatch,
   noteAudioProcessing,
   onNoiseFilterRetry,
-  preloadNoiseFilter,
   resetNoiseModelForTests,
   retryNoiseFilter,
   useInputGate,
@@ -491,73 +490,6 @@ describe("noise model download", () => {
     const third = captureMicrophone(getMedia, DEFAULT_MEDIA_SETTINGS);
     await vi.advanceTimersByTimeAsync(100);
     expect((await third).processor.info.actual).toBe("enhanced");
-  });
-
-  it("gives a capture the download started before it", async () => {
-    vi.useFakeTimers();
-    enhancedGraph();
-    const loads = trickle(100, MODEL);
-    vi.stubGlobal("fetch", loads);
-    preloadNoiseFilter("enhanced");
-    await vi.advanceTimersByTimeAsync(300);
-    const result = captureMicrophone(
-      async () => stream().raw,
-      DEFAULT_MEDIA_SETTINGS,
-    );
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect((await result).processor.info.actual).toBe("enhanced");
-    expect(loads).toHaveBeenCalledOnce();
-  });
-
-  it("tries again for the capture when the early download failed", async () => {
-    vi.useFakeTimers();
-    enhancedGraph();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(null, { status: 503 })),
-    );
-    preloadNoiseFilter("enhanced");
-    await vi.advanceTimersByTimeAsync(10);
-    vi.stubGlobal("fetch", trickle(1, MODEL));
-    const result = captureMicrophone(
-      async () => stream().raw,
-      DEFAULT_MEDIA_SETTINGS,
-    );
-    await vi.advanceTimersByTimeAsync(100);
-    expect((await result).processor.info.actual).toBe("enhanced");
-  });
-
-  it("runs the browser's filters and waits when the download a capture waits for fails", async () => {
-    vi.useFakeTimers();
-    enhancedGraph();
-    const stalled = trickle(100, MODEL, 2);
-    vi.stubGlobal("fetch", stalled);
-    preloadNoiseFilter("enhanced");
-    const getMedia = vi.fn(async () => stream().raw);
-    const first = captureMicrophone(getMedia, DEFAULT_MEDIA_SETTINGS);
-    await vi.advanceTimersByTimeAsync(9_000);
-    expect((await first).processor.info).toMatchObject({
-      actual: "browser",
-      standIn: "load",
-    });
-    // Neither the next call's early download nor its capture asks again yet.
-    preloadNoiseFilter("enhanced");
-    await captureMicrophone(getMedia, DEFAULT_MEDIA_SETTINGS);
-    expect(stalled).toHaveBeenCalledOnce();
-  });
-
-  it("starts early only where the filter will run", async () => {
-    const loads = vi.fn(async () => new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", loads);
-    // No worklet in this browser.
-    vi.stubGlobal("AudioWorkletNode", undefined);
-    preloadNoiseFilter("enhanced");
-    enhancedGraph();
-    preloadNoiseFilter("browser");
-    preloadNoiseFilter("original");
-    expect(loads).not.toHaveBeenCalled();
-    preloadNoiseFilter("enhanced");
-    expect(loads).toHaveBeenCalledOnce();
   });
 
   it("loads Standard again at once when the user tries again (GEL-233)", async () => {

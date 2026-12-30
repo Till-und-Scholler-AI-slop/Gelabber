@@ -1,9 +1,5 @@
 import * as callSounds from "./callSounds.ts";
-import {
-  resetNoiseModelForTests,
-  retryNoiseFilter,
-  useAudioProcessing,
-} from "./audioProcessing.ts";
+import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
 import {
   afterEach,
   beforeEach,
@@ -7242,37 +7238,19 @@ describe("what the call's server allows (GEL-84)", () => {
     expect(f.getUserMediaCalls()).toBe(0);
   });
 
-  it("prepares the microphone while the ticket is requested, only for someone who may speak", async () => {
-    vi.stubGlobal("AudioContext", class {});
-    vi.stubGlobal("AudioWorkletNode", class {});
-    const loads = vi.fn<typeof fetch>(async () => new Response(null));
-    vi.stubGlobal("fetch", loads);
-    resetNoiseModelForTests();
-    try {
-      allow("join_voice", "camera", "voice_activity");
-      const listener = install();
-      joinVoice(LOUNGE);
-      await until(() => expect(listener.peers[0]?.started).toBe(true));
-      expect(loads).not.toHaveBeenCalled();
-      expect(listener.peers[0]!.startedToSend).toBe(false);
-      resetVoiceForTests();
+  it("asks for a way to send along with the join, only for someone who may speak", async () => {
+    allow("join_voice", "camera", "voice_activity");
+    const listener = install();
+    joinVoice(LOUNGE);
+    await until(() => expect(listener.peers[0]?.started).toBe(true));
+    expect(listener.peers[0]!.startedToSend).toBe(false);
+    resetVoiceForTests();
 
-      allow(...ALL);
-      const ticket = Promise.withResolvers<void>();
-      const speaker = installCall({ gateTicket: () => ticket.promise });
-      joinVoice(LOUNGE);
-      expect(loads.mock.calls.map(([url]) => url)).toEqual([
-        expect.stringContaining("/audio/rnnoise.wasm"),
-      ]);
-      expect(speaker.peers).toEqual([]);
-      ticket.resolve();
-      await until(() => expect(speaker.peers[0]?.started).toBe(true));
-      expect(speaker.peers[0]!.startedToSend).toBe(true);
-    } finally {
-      resetVoiceForTests();
-      resetNoiseModelForTests();
-      vi.unstubAllGlobals();
-    }
+    allow(...ALL);
+    const speaker = install();
+    joinVoice(LOUNGE);
+    await until(() => expect(speaker.peers[0]?.started).toBe(true));
+    expect(speaker.peers[0]!.startedToSend).toBe(true);
   });
 
   it("drops the microphone when speak is taken mid-call, and captures it again muted", async () => {

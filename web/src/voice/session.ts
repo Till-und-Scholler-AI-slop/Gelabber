@@ -7,11 +7,7 @@
 // shares), callMicrophone.ts, localVideo.ts, localSourceAudio.ts,
 // receivedAudio.ts and videoLimits.ts.
 
-import {
-  noteAudioProcessing,
-  onNoiseFilterRetry,
-  preloadNoiseFilter,
-} from "./audioProcessing.ts";
+import { noteAudioProcessing, onNoiseFilterRetry } from "./audioProcessing.ts";
 import { forgetStrongFallback } from "./deepFilterNet.ts";
 import { readSenderPriority } from "./mediaPriority.ts";
 import {
@@ -2473,8 +2469,6 @@ async function startPeer(
   // Tests bring a connection of their own, which needs no SDK.
   if (voice.deps?.createMediaConnection === createMediaConnection)
     preloadMediaSdk();
-  if (!recovering && callMayCapture())
-    preloadNoiseFilter(useMediaSettings.getState().processingMode);
   voice.mediaPath = { ...voice.mediaPath, signalling: null };
   const mintsLive = mayGoLive();
   try {
