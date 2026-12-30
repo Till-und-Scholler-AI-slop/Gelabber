@@ -4,8 +4,9 @@
 //! a receive watchdog and the web's reconnect backoff.
 
 use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
@@ -37,8 +38,12 @@ pub enum GatewayStatus {
 pub struct GatewayConfig {
     pub heartbeat: Duration,
     pub dead: Duration,
+    /// How long an open socket has to answer once the network changed.
+    pub probe: Duration,
     pub retry: Duration,
     pub max_retry: Duration,
+    /// The address the system would now reach a server from ([`route_to`]).
+    pub route: fn(SocketAddr) -> Option<IpAddr>,
 }
 
 impl Default for GatewayConfig {
@@ -46,8 +51,10 @@ impl Default for GatewayConfig {
         Self {
             heartbeat: Duration::from_millis(15_000),
             dead: Duration::from_millis(30_000),
+            probe: Duration::from_millis(2_500),
             retry: Duration::from_millis(200),
             max_retry: Duration::from_millis(10_000),
+            route: route_to,
         }
     }
 }
@@ -59,6 +66,46 @@ pub const REFUSED_RETRY: Duration = Duration::from_secs(60);
 /// After a close for the account's socket limit ([`TOO_MANY_CONNECTIONS`])
 /// the next try waits this long, or until the app comes to the front.
 pub const LIMITED_RETRY: Duration = Duration::from_secs(30);
+
+/// A look at the network that comes this much late: the computer slept.
+const SLEPT: Duration = Duration::from_secs(10);
+
+/// The address the system would reach `server` from, `None` without a way
+/// there. Sends nothing, and binds nothing: on Windows a bound UDP socket
+/// can bring up the firewall's question.
+fn route_to(server: SocketAddr) -> Option<IpAddr> {
+    use socket2::{Domain, Socket, Type};
+    let socket = Socket::new(Domain::for_address(server), Type::DGRAM, None).ok()?;
+    socket.connect(&server.into()).ok()?;
+    Some(socket.local_addr().ok()?.as_socket()?.ip())
+}
+
+/// The way an open socket takes, to notice that it may be gone: the socket
+/// itself looks open until [`GatewayConfig::dead`] has passed.
+#[derive(Debug)]
+struct Path {
+    local: Option<IpAddr>,
+    /// The wall clock: the other one stands still during sleep on macOS and
+    /// Linux.
+    looked: SystemTime,
+}
+
+impl Path {
+    /// Whether the socket has to show that it survived: the system takes
+    /// another way to the server now, or has one again, or the computer
+    /// slept. Without any way there is nothing to ask yet.
+    fn changed(&mut self, local: Option<IpAddr>, now: SystemTime) -> bool {
+        let slept = now
+            .duration_since(self.looked)
+            .is_ok_and(|late| late >= SLEPT);
+        self.looked = now;
+        let before = std::mem::replace(&mut self.local, local);
+        if local.is_none() {
+            return false;
+        }
+        slept || local != before
+    }
+}
 
 /// What the socket reports to its owner, in arrival order.
 #[derive(Clone, Debug)]
@@ -492,6 +539,17 @@ enum Closed {
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// Both ends of the connection: this computer's address and the server's.
+fn ends(socket: &Socket) -> Option<(IpAddr, SocketAddr)> {
+    use tokio_tungstenite::MaybeTlsStream;
+    let tcp = match socket.get_ref() {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
+        _ => return None,
+    };
+    Some((tcp.local_addr().ok()?.ip(), tcp.peer_addr().ok()?))
+}
+
 impl Task {
     fn set_status(&mut self, status: GatewayStatus) {
         if std::mem::replace(&mut self.status, status) != status {
@@ -665,6 +723,7 @@ impl Task {
     }
 
     async fn serve(&mut self, socket: Socket) -> Closed {
+        let ends = ends(&socket);
         let (mut sink, mut stream) = socket.split();
         // Over the socket limit the server accepts and closes at once: such
         // a socket is not open, nor ready, until the server says something.
@@ -699,6 +758,13 @@ impl Task {
         );
         let watch = self.config.heartbeat.min(Duration::from_secs(1));
         let mut watchdog = tokio::time::interval(watch);
+        let mut path = Path {
+            local: ends.map(|(local, _)| local),
+            looked: SystemTime::now(),
+        };
+        // When the answer to a question is due, one at a time: a flapping
+        // network neither piles them up nor moves the deadline.
+        let mut due: Option<tokio::time::Instant> = None;
         loop {
             tokio::select! {
                 message = stream.next() => {
@@ -730,6 +796,12 @@ impl Task {
                             continue;
                         }
                     };
+                    if due.is_some()
+                        && matches!(&frame, ServerFrame::Err { e, s: None, .. } if e == "bad_request")
+                    {
+                        due = None;
+                        continue;
+                    }
                     let replies = self.on_frame(frame);
                     for reply in replies {
                         if send(&mut sink, &reply).await.is_err() {
@@ -747,6 +819,27 @@ impl Task {
                         let _ = sink.close().await;
                         return Closed::Dropped;
                     }
+                    if due.is_none()
+                        && let Some((_, server)) = ends
+                        && path.changed((self.config.route)(server), SystemTime::now())
+                    {
+                        if send(&mut sink, &ClientFrame::Probe).await.is_err() {
+                            return Closed::Dropped;
+                        }
+                        due = Some(tokio::time::Instant::now() + self.config.probe);
+                    }
+                }
+                _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
+                    if last_server.elapsed() >= self.config.probe {
+                        tracing::debug!("gateway socket silent after a network change");
+                        return Closed::Dropped;
+                    }
+                    // Other frames came: a busy line, or what had arrived
+                    // before the network went.
+                    if send(&mut sink, &ClientFrame::Probe).await.is_err() {
+                        return Closed::Dropped;
+                    }
+                    due = Some(tokio::time::Instant::now() + self.config.probe);
                 }
                 command = self.rx.recv() => {
                     let frames = match command {
@@ -1815,6 +1908,148 @@ mod tests {
         gateway.stop();
     }
 
+    /// A gateway that counts its sockets and, on each, answers a question
+    /// or stays silent; `route` is the network under it.
+    struct Asked {
+        runtime: tokio::runtime::Runtime,
+        gateway: Gateway,
+        frames: std::sync::mpsc::Receiver<(usize, String)>,
+        events: std::sync::mpsc::Receiver<GatewayEvent>,
+    }
+
+    impl Asked {
+        fn start(route: fn(SocketAddr) -> Option<IpAddr>, answers: bool) -> Self {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let listener = runtime
+                .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (said, frames) = std::sync::mpsc::channel();
+            runtime.spawn(async move {
+                let mut opened = 0;
+                while let Ok((stream, _)) = listener.accept().await {
+                    let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                        continue;
+                    };
+                    opened += 1;
+                    let (nr, said) = (opened, said.clone());
+                    tokio::spawn(async move {
+                        while let Some(Ok(WsMessage::Text(text))) = socket.next().await {
+                            let question = text.as_str() == r#"{"op":"?"}"#;
+                            let _ = said.send((nr, text.to_string()));
+                            if answers && question {
+                                let refused = r#"{"op":"err","e":"bad_request"}"#;
+                                let _ = socket.send(WsMessage::text(refused)).await;
+                            }
+                        }
+                    });
+                }
+            });
+            let (seen, events) = std::sync::mpsc::channel();
+            let gateway = Gateway::start(
+                runtime.handle(),
+                Http::new(&format!("http://{addr}")).unwrap(),
+                GatewayConfig {
+                    heartbeat: Duration::from_millis(50),
+                    probe: Duration::from_millis(300),
+                    route,
+                    ..GatewayConfig::default()
+                },
+                Arc::new(move |event| {
+                    let _ = seen.send(event);
+                }),
+            );
+            gateway.set_topics(vec![Topic::server(id(1))]);
+            Self {
+                runtime,
+                gateway,
+                frames,
+                events,
+            }
+        }
+
+        /// The next frame on a socket that `wanted` holds for.
+        fn frame(&self, wanted: impl Fn(usize, &str) -> bool) -> (usize, String) {
+            let end = Instant::now() + Duration::from_secs(5);
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                let (nr, text) = self.frames.recv_timeout(left).unwrap();
+                assert!(!left.is_zero(), "never came; last on socket {nr}: {text}");
+                if wanted(nr, &text) {
+                    return (nr, text);
+                }
+            }
+        }
+    }
+
+    const HOME: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    const AWAY: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 2));
+
+    /// A socket whose network went away still looks open: asked, it stays
+    /// silent and is replaced long before `dead`.
+    #[test]
+    fn a_silent_socket_is_replaced_after_a_network_change() {
+        let asked = Asked::start(|_| Some(AWAY), false);
+        let (nr, _) = asked.frame(|_, text| text == r#"{"op":"?"}"#);
+        assert_eq!(nr, 1);
+        let (_, first) = asked.frame(|nr, _| nr == 2);
+        assert!(first.contains(r#""op":"s""#), "subscribed again: {first}");
+        asked.gateway.stop();
+        drop(asked.runtime);
+    }
+
+    /// Asked once per change; the answer keeps the socket and stays inside.
+    #[test]
+    fn a_socket_that_answers_is_kept_after_a_network_change() {
+        let asked = Asked::start(|_| Some(AWAY), true);
+        asked.frame(|_, text| text == r#"{"op":"?"}"#);
+        // Well past the deadline, in the client's own heartbeats.
+        for _ in 0..20 {
+            let (nr, text) = asked.frame(|_, _| true);
+            assert_eq!((nr, text.as_str()), (1, r#"{"op":"h"}"#));
+        }
+        asked.gateway.stop();
+        drop(asked.runtime);
+        let seen: Vec<_> = asked.events.try_iter().collect();
+        assert!(
+            !seen.iter().any(|e| matches!(e, GatewayEvent::Frame(_))),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_network_that_stays_asks_nothing() {
+        let asked = Asked::start(route_to, false);
+        for _ in 0..10 {
+            let (nr, text) = asked.frame(|_, text| !text.contains(r#""op":"s""#));
+            assert_eq!((nr, text.as_str()), (1, r#"{"op":"h"}"#));
+        }
+        asked.gateway.stop();
+        drop(asked.runtime);
+    }
+
+    #[test]
+    fn another_way_a_way_again_and_a_sleep_are_changes() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut path = Path {
+            local: Some(HOME),
+            looked: start,
+        };
+        assert!(!path.changed(Some(HOME), at(1)));
+        assert!(path.changed(Some(AWAY), at(2)));
+        assert!(!path.changed(Some(AWAY), at(3)));
+        // The cable out, and in again.
+        assert!(!path.changed(None, at(4)));
+        assert!(path.changed(Some(AWAY), at(5)));
+        // An hour asleep on the same network; the clock set back.
+        assert!(path.changed(Some(AWAY), at(3_605)));
+        assert!(!path.changed(Some(AWAY), at(5)));
+        // Awake before the network is back.
+        assert!(!path.changed(None, at(7_000)));
+        assert!(path.changed(Some(AWAY), at(7_001)));
+    }
+
     /// An `ok` does not make a socket healthy: the server confirms one
     /// subscribe and closes on the next one's failed write.
     #[test]
@@ -1856,6 +2091,7 @@ mod tests {
         let c = id(2);
         let cases = [
             (ClientFrame::Heartbeat, serde_json::json!({"op":"h"})),
+            (ClientFrame::Probe, serde_json::json!({"op":"?"})),
             (
                 ClientFrame::Unsubscribe { s, c: None },
                 serde_json::json!({"op":"u","s":s}),
