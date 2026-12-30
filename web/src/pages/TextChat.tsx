@@ -28,7 +28,6 @@ import { TypingBar } from "../components/TypingBar.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import { shell } from "../i18n/catalogs/shell.ts";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
@@ -75,7 +74,7 @@ export function TextChat({
     closed: ReactNode;
   };
 }) {
-  const ts = useT(shell);
+  const t = useT(chat);
   const voice = channel.kind === "voice";
   const userId = useUserId();
   const { canWrite, readOnlyNote, preview, writes, acts } = useWriting(
@@ -132,13 +131,13 @@ export function TextChat({
             { kind: "separator" },
             {
               kind: "item",
-              label: ts("rowMenu.editChannel"),
+              label: t("name.editChannel"),
               icon: "pencil",
               onSelect: () => setEditing(true),
             },
           ]
         : [],
-    [acts, server, ts],
+    [acts, server, t],
   );
   const start = (empty: boolean) => (
     <ChannelStartLines

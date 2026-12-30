@@ -15,6 +15,7 @@ import { useFriends } from "../friends/queries.ts";
 import type { Friend } from "../friends/types.ts";
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useBadges } from "../messages/useBadge.ts";
+import { openJoinDialog } from "../servers/joinDialog.ts";
 import {
   lastChannelsFor,
   railChannel,
@@ -182,7 +183,7 @@ function SwitcherBody({
       return;
     }
     if (target.kind === "invite") {
-      void navigate({ to: "/invite/$code", params: { code: target.code } });
+      openJoinDialog(target.code);
       return;
     }
     if (target.kind === "template") {

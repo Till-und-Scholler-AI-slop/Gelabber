@@ -1,20 +1,17 @@
-// Voice activity or push-to-talk and its release delay (pushToTalk.ts). The
-// key is chosen with the call's other shortcuts (ShortcutSettings.tsx).
+// Voice activity or push-to-talk, its key and its release delay
+// (pushToTalk.ts).
 
-import { Link } from "@tanstack/react-router";
-
+import {
+  SettingRow,
+  SliderRow,
+  StripRow,
+} from "../components/SettingsRows.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
-import { Strip } from "../components/ui/Strip.tsx";
 import { PTT_RELEASE_DELAY_MAX, type VoiceInputMode } from "./pushToTalk.ts";
 import { useCallShortcut, useMediaSettings } from "./settings.ts";
-import { SettingRow, Slider } from "./settingsLayout.tsx";
+import { ShortcutField } from "./ShortcutField.tsx";
 import { useVoicePolicy } from "./voicePolicy.ts";
-
-const MODES = {
-  activity: "ptt.activity",
-  ptt: "ptt.ptt",
-} as const satisfies Record<VoiceInputMode, keyof typeof voiceSettings.de>;
 
 export function PushToTalkSettings() {
   const t = useT(voiceSettings);
@@ -25,58 +22,44 @@ export function PushToTalkSettings() {
   // The call's server may allow push-to-talk only (GEL-84): the choice here
   // stays the user's, and the key is needed all the same.
   const policy = useVoicePolicy();
-
   return (
-    <>
-      <SettingRow label={t("ptt.send")}>
-        <Strip<VoiceInputMode>
-          label={t("ptt.modeLabel")}
-          options={(Object.keys(MODES) as VoiceInputMode[]).map((mode) => ({
-            value: mode,
-            label: t(MODES[mode]),
-          }))}
-          value={voiceInput}
-          onChange={(mode) => patch({ voiceInput: mode })}
-        />
-        {!policy.voiceActivity ? (
-          <p role="status" className="media-hint">
-            {t("ptt.onlyHere")}
-          </p>
-        ) : null}
-      </SettingRow>
-      {policy.input === "ptt" && (
-        <SettingRow label={t("ptt.key")}>
-          <p className="media-row-text">
-            {key ? <kbd>{key.text}</kbd> : t("shortcuts.none")}
-          </p>
-          <p role="status" className="media-hint">
-            {key ? t("ptt.keyHint") : t("ptt.noKeyHint")}
-          </p>
-          <p className="settings-hint">
-            <Link
-              to="/settings/$area"
-              params={{ area: "shortcuts" }}
-              className="settings-link"
-            >
-              {t("ptt.keyLink")}
-            </Link>
-          </p>
-        </SettingRow>
-      )}
-      {policy.input === "ptt" && (
-        <SettingRow label={t("ptt.releaseDelay")} htmlFor="ptt-release-delay">
-          <Slider
+    // Found by either name, whichever is on.
+    <div data-setting="push-to-talk">
+      <StripRow<VoiceInputMode>
+        setting="voice-input"
+        label={t("ptt.send")}
+        hint={
+          policy.voiceActivity ? null : (
+            <span role="status">{t("ptt.only")}</span>
+          )
+        }
+        options={[
+          { value: "activity", label: t("ptt.activity") },
+          { value: "ptt", label: t("ptt.ptt") },
+        ]}
+        value={voiceInput}
+        onChange={(mode) => patch({ voiceInput: mode })}
+      />
+      {policy.input === "ptt" ? (
+        <>
+          <SettingRow
+            label={t("ptt.key")}
+            hint={<span role="status">{key ? null : t("ptt.noKeyHint")}</span>}
+          >
+            <ShortcutField action="pushToTalk" />
+          </SettingRow>
+          <SliderRow
             id="ptt-release-delay"
-            min={0}
+            label={t("ptt.releaseDelay")}
+            hint={t("ptt.releaseDelayHint")}
             max={PTT_RELEASE_DELAY_MAX}
             step={50}
             value={releaseDelay}
-            suffix={`${releaseDelay} ms`}
+            shown={`${releaseDelay} ms`}
             onChange={(value) => patch({ pttReleaseDelay: value })}
-            hint={t("ptt.releaseDelayHint")}
           />
-        </SettingRow>
-      )}
-    </>
+        </>
+      ) : null}
+    </div>
   );
 }

@@ -58,6 +58,7 @@ import "../index.css";
 import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { closeJoinDialog, useJoinDialog } from "../servers/joinDialog.ts";
 import { useRecentPlaces } from "../servers/recentPlaces.ts";
 import { QuickSwitcher } from "./QuickSwitcher.tsx";
 import { useToasts } from "./toasts.ts";
@@ -69,6 +70,7 @@ beforeEach(() => {
   open.mockClear();
   onClose.mockReset();
   fixture.navigate.mockReset();
+  closeJoinDialog();
   fixture.dms = [];
   fixture.members = [];
   fixture.openDm.mockReset();
@@ -92,17 +94,14 @@ async function paste(text: string) {
   await page.getByRole("combobox").fill(text);
 }
 
-it("opens the page of an invite of this instance on Enter", async () => {
+it("joins with an invite of this instance on Enter", async () => {
   await paste(`${location.origin}/invite/${CODE}`);
   await expect
     .element(page.getByRole("option", { name: /^Einladung öffnen/ }))
     .toHaveAttribute("aria-selected", "true");
   expect(fixture.navigate).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
-  expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith({
-    to: "/invite/$code",
-    params: { code: CODE },
-  });
+  expect(useJoinDialog.getState()).toEqual({ open: true, code: CODE });
   expect(onClose).toHaveBeenCalledOnce();
 });
 
@@ -200,13 +199,13 @@ it("says why the server refuses a conversation and stays open", async () => {
 it("opens the settings at the section on Enter", async () => {
   await paste("microphone");
   await expect
-    .element(page.getByRole("option", { name: /Mikrofon.*Einstellungen/ }))
+    .element(page.getByRole("option", { name: /^Mikrofon\b/ }))
     .toHaveAttribute("aria-selected", "true");
   await userEvent.keyboard("{Enter}");
   expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       to: "/settings/$area",
-      params: { area: "audio" },
+      params: { area: "media" },
       hash: "input",
     }),
   );

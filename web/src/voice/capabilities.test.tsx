@@ -219,7 +219,7 @@ describe("settings form", () => {
     expect(html).toContain('selected="">Standard</option>');
     // Asking for names waits for the first listing.
     expect(html).not.toContain("Gerätenamen anzeigen");
-    expect(html).not.toContain(NO_SPEAKER_CHOICE);
+    expect(html).toContain("Browserfilter");
   });
 
   it("phone browser: no speaker select where setSinkId is missing", async () => {
@@ -228,10 +228,6 @@ describe("settings form", () => {
     expect(html).toContain('id="audio-input"');
     expect(html).not.toContain('id="audio-output"');
     expect(html).toContain(NO_SPEAKER_CHOICE);
-    // Per section too: the notice belongs to the audio devices.
-    expect(
-      renderToStaticMarkup(<MediaSettingsForm section="video" />),
-    ).not.toContain(NO_SPEAKER_CHOICE);
   });
 });
 

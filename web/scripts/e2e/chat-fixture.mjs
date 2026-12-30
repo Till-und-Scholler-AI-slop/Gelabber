@@ -3,25 +3,24 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { api } from "./harness.mjs";
+import { register } from "../page-flows.mjs";
 
 /** Fills in the open register page, or with `known` the login page. */
 export async function signIn(who, label, known) {
   const { page } = who;
-  if (!known) {
-    await page.getByLabel("Name", { exact: true }).fill(`Chat ${label}`);
-    await page
-      .getByLabel("Benutzername")
-      .fill(`chat.${randomBytes(6).toString("hex")}`);
+  if (known) {
+    await page.getByLabel("E-Mail-Adresse").fill(who.email);
+    await page.getByLabel("Passwort", { exact: true }).fill(who.password);
+    await page.getByRole("button", { name: "Anmelden", exact: true }).click();
+    await page.waitForURL((url) => !/(login|register)$/.test(url.pathname));
+  } else {
+    await register(page, {
+      name: `Chat ${label}`,
+      username: `chat.${randomBytes(6).toString("hex")}`,
+      email: who.email,
+      password: who.password,
+    });
   }
-  await page.getByLabel("E-Mail-Adresse").fill(who.email);
-  await page.getByLabel("Passwort", { exact: true }).fill(who.password);
-  await page
-    .getByRole("button", {
-      name: known ? "Anmelden" : "Registrieren",
-      exact: true,
-    })
-    .click();
-  await page.waitForURL((url) => !/(login|register)$/.test(url.pathname));
   who.id = (await api(who, "/auth/session")).body.user.id;
 }
 

@@ -618,7 +618,7 @@ impl Client {
         );
     }
 
-    /// "Export anfordern" / "Erneut anfordern". `export_pending` (409) and
+    /// "Daten exportieren" / "Erneut versuchen". `export_pending` (409) and
     /// `rate_limited` (429, with `retry_after`) fail the op. Op key
     /// `request_export`.
     pub fn request_export(&self, options: ExportOptions) {

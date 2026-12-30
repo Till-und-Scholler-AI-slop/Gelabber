@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::badges::BadgeFacts;
 use gelabber_client::store::PersonCall;
@@ -12,7 +11,7 @@ use gelabber_client::{
     Member, NameStyle, OpState, PublicProfile, Role, RoleColor, ServerDetail, ServerProfile,
     Timestamp, profile_op, status_line,
 };
-use gelabber_i18n::{intl, members};
+use gelabber_i18n::members;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -21,6 +20,7 @@ use super::shared::{Picked, Shared};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::layout;
+use crate::screens::server_settings::medium_date;
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::badges;
 use crate::screens::settings::card::{CardPerson, lay_card};
@@ -213,22 +213,6 @@ fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
     }
 }
 
-/// A date as the details say it (`dateStyle: "medium"`), in local time.
-fn medium_date(at: &chrono::DateTime<chrono::Utc>) -> String {
-    let local = at.with_timezone(&chrono::Local);
-    intl::format_date(
-        &intl::DateTime {
-            year: local.year(),
-            month: local.month(),
-            day: local.day(),
-            weekday: local.weekday().num_days_from_monday(),
-            hour: local.hour(),
-            minute: local.minute(),
-        },
-        intl::DateStyle::Medium,
-    )
-}
-
 /// The "Rollen" row: dt left, the chips right-aligned and wrapping, 8
 /// apart both ways (`.role-chips`). Each chip reads out its role's name.
 fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
@@ -418,9 +402,9 @@ impl Facts {
             own,
             can_message: !m.bot && card.is_none_or(|p| p.can_message),
             can_friend: card.is_none_or(|p| p.can_friend),
-            created: created.as_ref().map(medium_date),
+            created: created.map(medium_date),
             friends_since: friends_since(profile),
-            joined: Some(medium_date(&m.joined_at)),
+            joined: Some(medium_date(m.joined_at)),
             roles: roles::held(roles, detail, m),
             shared: profile.map(|p| Shared::of(s, p)),
             volume: false,
@@ -486,7 +470,7 @@ impl Facts {
             own: s.me().is_some_and(|me| me.id == user),
             can_message: profile.is_none_or(|p| p.can_message),
             can_friend: profile.is_none_or(|p| p.can_friend),
-            created: profile.map(|p| medium_date(&p.created_at)),
+            created: profile.map(|p| medium_date(p.created_at)),
             friends_since: friends_since(profile),
             joined: None,
             roles: Vec::new(),
@@ -524,7 +508,7 @@ pub fn loading(app: &AppCtx, who: Who) -> bool {
 }
 
 fn friends_since(profile: Option<&PublicProfile>) -> Option<String> {
-    profile?.friends_since.as_ref().map(medium_date)
+    profile?.friends_since.map(medium_date)
 }
 
 fn column_focus_id() -> egui::Id {
@@ -788,7 +772,7 @@ mod tests {
     }
 
     fn date(text: &str) -> String {
-        super::medium_date(&text.parse().unwrap())
+        super::medium_date(text.parse().unwrap())
     }
 
     /// Lena owns Wohnzimmer and opens Jonas: his roles as chips, when his
@@ -856,6 +840,30 @@ mod tests {
         );
     }
 
+    /// Since when a member is here, and without a server when the account
+    /// was made.
+    #[test]
+    fn a_profile_says_when_somebody_joined_and_when_the_account_was_made() {
+        let _config = TempConfig::new("profile-dates");
+        let api = FakeApi::start(true, jonas_route(false, Log::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        open_whole(&mut harness);
+        assert_eq!(
+            dd_of(&harness, "Dabei seit"),
+            Some(date("2026-01-02T00:00:00Z"))
+        );
+        super::super::open_user(&ctx, JONAS.parse().unwrap());
+        wait_until_idle(&mut harness);
+        person_card::testing::whole(&mut harness);
+        assert_eq!(
+            dd_of(&harness, "Konto erstellt"),
+            Some(date("2025-03-04T12:00:00Z"))
+        );
+        assert_eq!(dd_of(&harness, "Dabei seit"), None);
+    }
+
     /// GEL-134: the owner hands the server on from the member's profile:
     /// the dialog names them, and closed it gives way to the card again.
     #[test]
@@ -876,7 +884,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_until_idle(&mut harness);
         open_card(&mut harness);
-        choose(&mut harness, "Besitz übertragen");
+        choose(&mut harness, "Server übergeben");
         wait_for_label(&mut harness, "Jonas @jonas");
         assert!(
             harness
@@ -954,7 +962,10 @@ mod tests {
         let mut shown: Vec<_> = h
             .query_all_by_role(Role::Image)
             .filter_map(|n| Some((n.rect().min.x, n.accesskit_node().label()?)))
-            .filter_map(|(x, label)| Some((x, label.split_once(": ")?.0.to_owned())))
+            .map(|(x, label)| (x, label.split(": ").next().unwrap_or_default().to_owned()))
+            .filter(|(_, name)| {
+                ["Betreiber", "Server-Inhaber"].contains(&name.as_str()) || name.ends_with(" dabei")
+            })
             .collect();
         shown.sort_by(|a, b| a.0.total_cmp(&b.0));
         shown.into_iter().map(|(_, name)| name).collect()

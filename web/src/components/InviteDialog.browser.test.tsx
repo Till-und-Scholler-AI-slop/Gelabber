@@ -171,8 +171,7 @@ const fault = () =>
     error: "internal",
     request_id: "0123456789abcdef",
   });
-const FAULT =
-  "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef";
+const FAULT = "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef";
 
 describe("invite dialog", () => {
   it("says why there is no link", async () => {
@@ -191,15 +190,16 @@ describe("invite dialog", () => {
       expect(field().value).toMatch(/\/invite\/abcdefghjkmn$/),
     );
     await expect
-      .element(screen.getByText("3/∞ benutzt", { exact: false }))
+      .element(screen.getByText("3-mal benutzt", { exact: false }))
       .toBeInTheDocument();
-    expect(page.getByText("gültig 7 Tage", { exact: false }).query()).toBe(
+    expect(page.getByText("gültig 1 Woche", { exact: false }).query()).toBe(
       null,
     );
   });
 
   it("says when its link leads to a request (GEL-153)", async () => {
-    const note = () => page.getByText(/fragt den Beitritt erst an/);
+    const note = () =>
+      page.getByText("Über diesen Link fragt man den Beitritt an.");
     fixture.approval = true;
     const { screen } = await openDialog();
     await expect.element(note()).toBeVisible();
@@ -358,9 +358,7 @@ describe("friends in the invite dialog (GEL-123)", () => {
     await userEvent.click(sendTo("Jonas"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Du hast diese Person blockiert. Heb die Blockierung auf, um zu schreiben.",
-      );
+      .toHaveTextContent("Du hast diese Person blockiert.");
     await userEvent.click(sendTo("Jonas"));
     await expect.element(page.getByText("Gesendet")).toBeInTheDocument();
     const nonces = fixture.createMessage.mock.calls.map((call) => call[5]);

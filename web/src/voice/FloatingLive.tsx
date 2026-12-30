@@ -278,7 +278,7 @@ function FloatingBox({
 }
 
 /**
- * A settings page's "unsaved changes" bar (`.settings-save-bar.is-dirty`):
+ * A settings page's "unsaved changes" bar (`.save-bar[data-open]`):
  * a view in a bottom corner ends above it wherever it stands, stuck to the
  * bottom of a long form or higher up under a short one. Its top, measured
  * from the window's bottom, goes to `--live-float-save-bar`
@@ -293,7 +293,7 @@ function useSaveBarRoom(area: { current: HTMLElement | null }): void {
       frame = 0;
       const element = area.current;
       if (!element) return;
-      const bar = document.querySelector(".settings-save-bar.is-dirty");
+      const bar = document.querySelector(".save-bar[data-open]");
       if (!bar) {
         element.style.removeProperty("--live-float-save-bar");
         return;

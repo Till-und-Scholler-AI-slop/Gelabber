@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { WarningIcon } from "../components/Icons.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { SelectRow, SettingRow } from "../components/SettingsRows.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { ChoiceRow, Choices } from "../components/ui/ChoiceRow.tsx";
-import { Select } from "../components/ui/Select.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { useT } from "../i18n/catalog.ts";
+import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import {
   createMicrophoneComparison,
@@ -16,15 +17,18 @@ import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { deviceChoices, useMediaDevices } from "./devices.ts";
 import {
   AUDIO_PROCESSING,
+  FILTER_STRIP,
   isLocalFilter,
   useMediaSettings,
   type AudioProcessingMode,
 } from "./settings.ts";
 import { muteForMicrophoneTest, useVoice } from "./session.ts";
+import "./quality.css";
 import "./room.css";
 
 export function MicrophoneTest({ onClose }: { onClose: () => void }) {
   const t = useT(voiceSettings);
+  const tc = useT(common);
   const session = useRef<ReturnType<typeof createMicrophoneComparison> | null>(
     null,
   );
@@ -46,7 +50,6 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
   const { devices } = useMediaDevices();
   const microphone = deviceChoices(devices.audioinput, inputId);
   const patch = useMediaSettings((s) => s.patch);
-  const modes = AUDIO_PROCESSING;
   const running = state.phase === "active" || state.phase === "pending";
   const mismatch = state.processing
     ? filterMismatch(processingMode, state.processing)
@@ -88,9 +91,99 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
       title={t("micTest.title")}
       footer={
         <>
-          {state.phase === "active" ? (
+          <Button variant="ghost" onClick={close}>
+            {tc("close")}
+          </Button>
+          {running ? (
+            <Button onClick={stop}>{t("micTest.stop")}</Button>
+          ) : (
+            <Button variant="primary" onClick={start}>
+              {t("micTest.start")}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="microphone-test">
+        <p className="setting-hint">
+          {t(inCall ? "micTest.mutedInCall" : "micTest.local")}
+        </p>
+        <div className="microphone-test__level">
+          <label htmlFor={`${id}-before`}>{t("micTest.inputLevel")}</label>
+          <meter id={`${id}-before`} min={0} max={100} value={levels.before}>
+            {levels.before}%
+          </meter>
+        </div>
+        {/* A microphone that delivers nothing says so under the level it
+            explains, as in a call; the line under the filters keeps
+            saying which one runs (GEL-515). */}
+        <div role="status" className="microphone-test__silent">
+          {state.phase === "active" && levels.silent ? (
+            <p className="voice-quick-warning">
+              <WarningIcon size={14} />
+              <span>{t("micTest.silent")}</span>
+            </p>
+          ) : null}
+        </div>
+        <div className="microphone-test__level">
+          <label htmlFor={`${id}-after`}>{t("micTest.processed")}</label>
+          <meter id={`${id}-after`} min={0} max={100} value={levels.after}>
+            {levels.after}%
+          </meter>
+        </div>
+        {/* "Wähle ein anderes" has its place here: a running test starts
+            over on the new microphone. */}
+        <SelectRow
+          label={t("input.microphone")}
+          options={microphone.options.map(({ id, label }) => ({
+            value: id,
+            label,
+          }))}
+          value={microphone.value}
+          onChange={(audioInputId) => {
+            patch({ audioInputId });
+            if (running) start();
+          }}
+        />
+        <SettingRow label={t("micTest.processing")}>
+          <Strip<AudioProcessingMode>
+            label={t("micTest.processing")}
+            options={FILTER_STRIP.map((value) => ({
+              value,
+              label: t(AUDIO_PROCESSING[value].label),
+            }))}
+            value={processingMode === "browser" ? null : processingMode}
+            onChange={(mode) => {
+              if (mode === processingMode) {
+                if (isLocalFilter(mode)) retry();
+                return;
+              }
+              patch({ processingMode: mode });
+              // A running test compares with the new mode straight away.
+              if (running) start();
+            }}
+          />
+        </SettingRow>
+        {mismatch ? (
+          <NoiseFilterFallback
+            chosen={processingMode}
+            mismatch={mismatch}
+            onRetry={retry}
+          />
+        ) : (
+          <p role="status" className="setting-hint">
+            {state.message}
+          </p>
+        )}
+        {levels.clipping && (
+          <p role="status" className="setting-hint">
+            {t("micTest.clipping")}
+          </p>
+        )}
+        {state.phase === "active" && (
+          <div className="setting-actions">
             <Button
-              variant="secondary"
+              size="sm"
               onClick={() =>
                 recording
                   ? session.current?.endRecording()
@@ -101,100 +194,16 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
                 ? t("micTest.stopRecording")
                 : t("micTest.startRecording")}
             </Button>
-          ) : null}
-          {running ? (
-            <Button variant="secondary" onClick={stop}>
-              {t("micTest.stop")}
-            </Button>
-          ) : (
-            <Button variant="primary" onClick={start}>
-              {t("micTest.start")}
-            </Button>
-          )}
-        </>
-      }
-    >
-      <div className="voice-microphone-test">
-        <p className="voice-room-muted">{t("micTest.local")}</p>
-        {inCall ? (
-          <p className="voice-room-muted">{t("micTest.mutedInCall")}</p>
-        ) : null}
-        {/* "Wähle ein anderes" has its place here: a running test starts
-            over on the new microphone. */}
-        <div className="voice-quick-field">
-          <label htmlFor={`${id}-device`}>{t("input.microphone")}</label>
-          <Select
-            id={`${id}-device`}
-            value={microphone.value}
-            onChange={(event) => {
-              patch({ audioInputId: event.target.value });
-              if (running) start();
-            }}
-          >
-            {microphone.options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <Choices legend={t("micTest.processing")}>
-          {(Object.keys(modes) as AudioProcessingMode[]).map((mode) => (
-            <ChoiceRow
-              key={mode}
-              name={`${id}-processing`}
-              label={t(modes[mode].label)}
-              checked={processingMode === mode}
-              onChange={() => {
-                patch({ processingMode: mode });
-                // A running test compares with the new mode straight away.
-                if (running) start();
-              }}
-              onClick={() => {
-                if (isLocalFilter(mode) && processingMode === mode) retry();
-              }}
-            />
-          ))}
-        </Choices>
-        <div className="voice-microphone-test-level">
-          <label htmlFor={`${id}-before`}>{t("micTest.inputLevel")}</label>
-          <meter id={`${id}-before`} min={0} max={100} value={levels.before}>
-            {levels.before}%
-          </meter>
-        </div>
-        {/* A microphone that delivers nothing says so under the level it
-            explains, as in a call; the line under the levels keeps saying
-            which filter runs (GEL-515). */}
-        <div role="status">
-          {state.phase === "active" && levels.silent ? (
-            <p className="voice-quick-warning">
-              <WarningIcon size={14} />
-              <span>{t("micTest.silent")}</span>
-            </p>
-          ) : null}
-        </div>
-        <div className="voice-microphone-test-level">
-          <label htmlFor={`${id}-after`}>{t("micTest.processed")}</label>
-          <meter id={`${id}-after`} min={0} max={100} value={levels.after}>
-            {levels.after}%
-          </meter>
-        </div>
-        {mismatch ? (
-          <NoiseFilterFallback
-            chosen={processingMode}
-            mismatch={mismatch}
-            onRetry={retry}
-          />
-        ) : (
-          <p role="status" className="voice-room-muted">
-            {state.message}
-          </p>
+            {recording && (
+              <p role="status" className="setting-hint">
+                {t("micTest.recording")}
+              </p>
+            )}
+          </div>
         )}
-        {levels.clipping && <p role="status">{t("micTest.clipping")}</p>}
-        {recording && <p role="status">{t("micTest.recording")}</p>}
         {clips && (
           <section
-            className="voice-microphone-test-clips"
+            className="microphone-test__clips"
             aria-label={t("micTest.comparison")}
           >
             <label>

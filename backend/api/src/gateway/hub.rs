@@ -150,6 +150,9 @@ pub(super) struct Socket {
     /// goes and no voice seat is left there, the server leaves `servers`
     /// and `access` too, so its presence, signaling and rosters stop.
     scopes: HashMap<Topic, Uuid>,
+    /// Those of `scopes`' servers whose presence snapshot this socket got
+    /// ([`ConnTable::claim_presence`]): the frames since keep it current.
+    presence_sent: HashSet<Uuid>,
     /// DM ids in `servers` (a DM topic is `s == c`), groups too. They keep
     /// presence and signaling fan-out; their voice roster is refreshed only
     /// for a call ([`VoiceRoster::refresh_rosters`]).
@@ -296,6 +299,7 @@ impl ConnTable {
                 access: HashMap::new(),
                 servers: HashSet::new(),
                 scopes: HashMap::new(),
+                presence_sent: HashSet::new(),
                 dms: HashSet::new(),
                 groups: HashMap::new(),
                 voice_rosters: HashMap::new(),
@@ -325,6 +329,33 @@ impl ConnTable {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.servers.insert(server_id);
             socket.scopes.insert(topic, server_id);
+        }
+    }
+
+    /// Whether the socket still needs the presence snapshot of `server_id`,
+    /// whose topic it watches; from now on it does not. Call it before the
+    /// snapshot is read, so that a removal or `resync` meanwhile counts, and
+    /// [`Self::release_presence`] when none could be read.
+    pub(super) async fn claim_presence(&self, id: ConnId, server_id: Uuid) -> bool {
+        let mut sockets = self.inner.sockets.write().await;
+        let Some(socket) = sockets.get_mut(&id) else {
+            return false;
+        };
+        socket.scopes.values().any(|sid| *sid == server_id)
+            && socket.presence_sent.insert(server_id)
+    }
+
+    pub(super) async fn release_presence(&self, id: ConnId, server_id: Uuid) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.presence_sent.remove(&server_id);
+        }
+    }
+
+    /// Before a `resync` goes out: presence frames may be lost, so the
+    /// subscribes that answer it get every snapshot again.
+    pub(super) async fn release_all_presence(&self, id: ConnId) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.presence_sent.clear();
         }
     }
 
@@ -432,6 +463,9 @@ impl ConnTable {
             socket.topics.remove(&topic);
             socket.catching_up.remove(&topic);
             if let Some(server) = socket.scopes.remove(&topic) {
+                if !socket.scopes.values().any(|sid| *sid == server) {
+                    socket.presence_sent.remove(&server);
+                }
                 socket.release(server);
             }
         }
@@ -619,6 +653,7 @@ impl Gateway {
             socket.dms.remove(&server_id);
             socket.groups.remove(&server_id);
             socket.scopes.retain(|_, sid| *sid != server_id);
+            socket.presence_sent.remove(&server_id);
             socket.voice_rosters.remove(&server_id);
             let whiteboard = socket.whiteboards.remove(&server_id);
             socket.topics.remove(&Topic::Server(server_id));

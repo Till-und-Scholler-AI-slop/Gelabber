@@ -14,6 +14,7 @@ export function UnreadBadge({
   id,
   rail = false,
   showDot = true,
+  spoken = false,
   mention = false,
   plus = 0,
   className,
@@ -22,6 +23,8 @@ export function UnreadBadge({
   id?: string;
   rail?: boolean;
   showDot?: boolean;
+  /** Only read out: the tile shows something that matters more. */
+  spoken?: boolean;
   /** A server's text channel: its number counts mentions, so it shows
    * "@" before it (GEL-69, GEL-213). */
   mention?: boolean;
@@ -41,7 +44,7 @@ export function UnreadBadge({
   if (seen.loaded !== loaded || seen.shown !== shown)
     setSeen(badgeSeen(seen, loaded, shown));
   const fresh = seen.fresh ? "is-fresh" : undefined;
-  if (number > 0) {
+  if (number > 0 && !spoken) {
     const label = unreadLabel({ count, dot });
     return (
       <Pill
@@ -64,8 +67,8 @@ export function UnreadBadge({
       </Pill>
     );
   }
-  if (!dot) return null;
-  if (!showDot)
+  if (!shown) return null;
+  if (spoken || !showDot)
     return (
       <span id={id} className="sr-only">
         {unreadLabel({ count, dot })}

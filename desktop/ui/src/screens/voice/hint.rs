@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use egui::{Id, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{CornerRadius, Id, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
@@ -232,7 +232,7 @@ fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, m
     cx = b.right() + 8.0;
     if let Some(picture) = &pill.picture {
         let at = Rect::from_min_size(pos2(cx, mid - PICTURE.y / 2.0), PICTURE);
-        live_preview::cover(&painter, at, 4.0, picture);
+        crate::images::paint_cover(&painter, at, CornerRadius::same(4), picture);
         let id = Id::unique(("live-pill-picture", server));
         if tooltip::hovered(&ui.interact(at, id, egui::Sense::hover())) {
             live_preview::card(ui.ctx(), at, picture);
@@ -489,7 +489,7 @@ fn paint_strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, row: Rect, shown: &S
         .and_then(|user| live_preview::texture(ui.ctx(), app.client, (server, channel, *user)));
     if let Some(picture) = &picture {
         let at = Rect::from_min_size(pos2(left, mid - THUMB.y / 2.0), THUMB);
-        live_preview::cover(ui.painter(), at, theme.radius.xs, picture);
+        crate::images::paint_cover(ui.painter(), at, corner(theme.radius.xs), picture);
         let id = Id::unique(("live-strip-picture", server));
         if tooltip::hovered(&ui.interact(at, id, egui::Sense::hover())) {
             live_preview::card(ui.ctx(), at, picture);

@@ -78,7 +78,7 @@ export function useMessageScroll({
   loadError: "history" | "paging" | null;
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
-  focusRequest: { id: string; n: number } | null;
+  focusRequest: { id: string; n: number; focus?: boolean } | null;
   /** Show this loaded row this far from the top again: back to where the
    * reader was, or where a context view handed over (GEL-314). */
   restoreRequest?: (Anchor & { n: number }) | null;
@@ -586,7 +586,7 @@ export function useMessageScroll({
     opening.current = "done";
     virtualizer.scrollToIndex(index, { align: "center" });
     setHighlighted(focusRequest.id);
-    focusing.current = focusRequest.id;
+    focusing.current = focusRequest.focus ? focusRequest.id : null;
     focusTarget();
     const done = window.setTimeout(() => {
       focusing.current = null;

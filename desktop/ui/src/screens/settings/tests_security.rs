@@ -1,7 +1,7 @@
 //! The pages "Sicherheit" and "Geräte", drawn against a server.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use egui::accesskit::Role as A11y;
 use egui_kittest::Harness;
@@ -244,7 +244,7 @@ fn all_other_devices_signed_out_this_one_stays() {
     assert!(!api.saw("POST /auth/logout"));
 }
 
-/// "Uploads" above the export: today's uploads against
+/// "Hochgeladene Dateien" above the export: today's uploads against
 /// the limit and when it resets, and that deleting files gives nothing
 /// back; a failed read says so and "Erneut versuchen" reads again
 /// (GEL-227).
@@ -260,7 +260,7 @@ fn todays_uploads_against_the_limit() {
         _ => page(method, path),
     });
     let mut h = launcher(&api, "/settings/security");
-    let failed = "Heutige Uploads nicht geladen.";
+    let failed = "Tageslimit nicht geladen.";
     wait_for_label(&mut h, failed);
     assert_eq!(button(&h, "Erneut versuchen").len(), 1);
     down.store(false, Ordering::SeqCst);
@@ -270,8 +270,8 @@ fn todays_uploads_against_the_limit() {
     wait_for_label(&mut h, &line);
     assert!(h.query_by_label(failed).is_none());
     let y = |label: &str| h.get_by_label(label).rect().top();
-    assert!(y("Deine Daten") < y("Uploads"));
-    assert!(y("Uploads") < y("Daten exportieren"));
+    assert!(y("Deine Daten") < y("Hochgeladene Dateien"));
+    assert!(y("Hochgeladene Dateien") < y("Daten exportieren"));
 }
 
 /// A wrong password stays in the dialog; a failure of the request says
@@ -344,8 +344,8 @@ fn a_failed_sign_out_says_so_on_the_row_and_is_retried() {
     assert_eq!(href(&mut h), "/settings/devices");
 }
 
-/// "Anfordern" asks what the archive contains, everything at
-/// first, and turns the row into "Wird erstellt…"; a request within a
+/// "Exportieren" asks what the archive contains, everything at
+/// first, and turns the row into "Wird erstellt …"; a request within a
 /// day of the last says when the next one can be.
 #[test]
 fn requesting_the_export() {
@@ -361,10 +361,10 @@ fn requesting_the_export() {
         _ => page(method, path),
     });
     let mut h = launcher(&api, "/settings/security");
-    wait_for_label(&mut h, "Anfordern");
+    wait_for_label(&mut h, "Exportieren");
     // "Deine Daten" lies below the window.
     to_the_end(&mut h);
-    press(&mut h, "Anfordern", 0);
+    press(&mut h, "Exportieren", 0);
     wait_for_label(&mut h, "Konto und Profil");
     const PARTS: [&str; 4] = [
         "Konto und Profil",
@@ -378,7 +378,7 @@ fn requesting_the_export() {
     // Nothing chosen: nothing to ask for.
     h.run_steps(2);
     let submit = |h: &Harness<'_, Launcher>| {
-        button(h, "Export anfordern")
+        button(h, "Daten exportieren")
             .last()
             .is_some_and(|b| !b.accesskit_node().is_disabled())
     };
@@ -387,14 +387,14 @@ fn requesting_the_export() {
         click_role(&mut h, A11y::CheckBox, part);
     }
     wait_for(&mut h, "the button", submit);
-    press_last(&mut h, "Export anfordern");
+    press_last(&mut h, "Daten exportieren");
     wait_for_label(&mut h, "Wird erstellt. Das kann eine Weile dauern.");
     assert_eq!(
         *sent.lock(),
         Some(json!({"account": true, "messages": true, "files": false, "servers": true}))
     );
     assert!(h.query_by_label("Konto und Profil").is_none());
-    let building = button(&h, "Wird erstellt…");
+    let building = button(&h, "Wird erstellt …");
     assert_eq!(building.len(), 1);
     assert!(building[0].accesskit_node().is_disabled());
 
@@ -405,12 +405,12 @@ fn requesting_the_export() {
         _ => page(method, path),
     });
     let mut h = launcher(&api, "/settings/security");
-    wait_for_label(&mut h, "Anfordern");
+    wait_for_label(&mut h, "Exportieren");
     // "Deine Daten" lies below the window.
     to_the_end(&mut h);
-    press(&mut h, "Anfordern", 0);
+    press(&mut h, "Exportieren", 0);
     wait_for_label(&mut h, "Konto und Profil");
-    press_last(&mut h, "Export anfordern");
+    press_last(&mut h, "Daten exportieren");
     crate::app::testkit::wait_for_text(&mut h, "Wieder möglich in 5 Stunden");
 }
 
@@ -424,11 +424,11 @@ fn a_new_export_beside_the_ready_one() {
         _ => page(method, path),
     });
     let mut h = launcher(&api, "/settings/security");
-    wait_for_label(&mut h, "Neuer Export");
+    wait_for_label(&mut h, "Neu exportieren");
     // "Deine Daten" lies below the window.
     to_the_end(&mut h);
     assert_eq!(button(&h, "Herunterladen").len(), 1);
-    press(&mut h, "Neuer Export", 0);
+    press(&mut h, "Neu exportieren", 0);
     wait_for_label(&mut h, "Das bisherige Archiv wird dabei gelöscht.");
     assert!(!api.saw("GET /me/export/download"));
 }
@@ -544,7 +544,7 @@ fn open_deletion(h: &mut Harness<'_, Launcher>, api: &FakeApi) {
 }
 
 /// GEL-291: owning a server, the deletion dialog names it with its
-/// members and hands it on in place: "Übergeben…" asks for the new
+/// members and hands it on in place: "Übergeben …" asks for the new
 /// owner as the server's settings do, and with no server left the
 /// dialog goes on to the confirmation without being opened again.
 #[test]
@@ -569,11 +569,11 @@ fn deleting_while_owning_a_server_hands_it_on() {
     assert!(h.query_by_label("Konto endgültig löschen?").is_none());
     assert!(h.query_by_label("Servereinstellungen").is_none());
     wait_for(&mut h, "the transfer to be ready", |h| {
-        button(h, "Übergeben…")
+        button(h, "Übergeben …")
             .first()
             .is_some_and(|b| !b.accesskit_node().is_disabled())
     });
-    press(&mut h, "Übergeben…", 0);
+    press(&mut h, "Übergeben …", 0);
     wait_for_label(&mut h, "Neuer Inhaber");
     crate::app::testkit::click_role(&mut h, A11y::ListBoxOption, "Jonas");
     type_into(&mut h, NAME, "Wohnzimmer");
@@ -605,7 +605,7 @@ fn deleting_while_owning_a_server_deletes_it_by_its_name() {
         api.saw(&format!("GET /servers/{HOME}"))
     });
     h.run_steps(3);
-    assert!(button(&h, "Übergeben…")[0].accesskit_node().is_disabled());
+    assert!(button(&h, "Übergeben …")[0].accesskit_node().is_disabled());
     press(&mut h, "Server löschen", 0);
     wait_for_label(&mut h, "Server „Wohnzimmer“ endgültig löschen?");
     type_into(&mut h, NAME, "Wohn");
@@ -781,7 +781,7 @@ fn deactivating_while_owning_a_server_leads_to_it() {
     assert!(h.query_by_label("Konto deaktivieren?").is_none());
     assert!(!api.saw("POST /me/deactivate"));
     // Unchanged by GEL-291: the row leads to the server's Gefahrenzone.
-    assert!(h.query_by_label("Übergeben…").is_none());
+    assert!(h.query_by_label("Übergeben …").is_none());
     press(&mut h, "Servereinstellungen", 0);
     wait_for(&mut h, "server settings", |h| {
         h.query_by_label("Servereinstellungen").is_none()
@@ -858,10 +858,7 @@ fn deactivating_the_account_with_the_password() {
     wait_for_label(&mut h, "Konto deaktivieren?");
     type_into(&mut h, "Passwort", "geheim");
     press_last(&mut h, "Deaktivieren");
-    wait_for_label(
-        &mut h,
-        "Dein Konto ist deaktiviert. Anmelden stellt es wieder her.",
-    );
+    wait_for_label(&mut h, "Konto deaktiviert. Anmelden stellt es wieder her.");
     assert_eq!(href(&mut h), "/login?reason=deactivated");
     assert!(done.load(Ordering::SeqCst));
 }
@@ -906,12 +903,26 @@ fn deactivating_without_a_password_takes_the_address_and_the_code() {
     type_into(&mut h, "E-Mail-Adresse", " lena@example.test ");
     type_into(&mut h, "Code aus der Authenticator-App", "123456");
     press_last(&mut h, "Deaktivieren");
-    wait_for_label(
-        &mut h,
-        "Dein Konto ist deaktiviert. Anmelden stellt es wieder her.",
-    );
+    wait_for_label(&mut h, "Konto deaktiviert. Anmelden stellt es wieder her.");
     assert_eq!(href(&mut h), "/login?reason=deactivated");
     assert!(done.load(Ordering::SeqCst));
+}
+
+/// Who is blocked, and since when.
+#[test]
+fn the_blocked_people_say_since_when() {
+    let _config = crate::platform::paths::testing::TempConfig::new("privacy-blocks");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", "/users/me/blocks") => Some(Reply::json(json!([{
+            "id": OTHER, "name": "Troll", "avatar_url": null,
+            "created_at": "2026-11-01T12:00:00Z",
+        }]))),
+        _ => page(method, path),
+    });
+    let mut h = launcher(&api, "/settings/privacy");
+    wait_for(&mut h, "the person", |h| {
+        painted(h, "Seit 1. November 2026")
+    });
 }
 
 /// `/login?reason=deleted` on its own.
@@ -922,7 +933,99 @@ fn the_sign_in_page_says_the_account_is_gone() {
     let mut h = launcher(&api, "/login?reason=deleted");
     wait_for_label(&mut h, "Dein Konto wurde gelöscht.");
     assert!(
-        h.query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
+        h.query_by_label("Sitzung abgelaufen. Melde dich noch einmal an.")
             .is_none()
     );
+}
+
+/// An account that signs in with Google: a change an old sign-in may not
+/// make asks for a fresh one in its dialog. One that fails says so there and
+/// can be repeated; one that went through takes the question away.
+#[test]
+fn a_fresh_sign_in_answers_the_question_in_every_dialog() {
+    const ASKS: &str = "Mit Google bestätigen";
+    let failed = crate::rules::error_message("internal");
+    let _config = crate::platform::paths::testing::TempConfig::new("security-reauth");
+    let refuse = Arc::new(AtomicBool::new(true));
+    let refused = refuse.clone();
+    let done = Arc::new(AtomicUsize::new(0));
+    let count = done.clone();
+    let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+        ("GET", "/auth/methods") => Some(Reply::json(json!({
+            "password": false,
+            "providers": [{"id": "google", "name": "Google", "configured": true,
+                           "connected": {"since": ago(9), "email": "lena@example.test"}}],
+            "passkeys": {"available": true, "registered": [
+                {"id": OTHER, "name": "MacBook", "created_at": ago(9), "last_used_at": null}]},
+            "two_factor": {"available": true, "since": null, "recovery_codes_left": 0}
+        }))),
+        ("POST", "/auth/password" | "/auth/email" | "/auth/totp/setup" | "/me/deactivate")
+        | ("DELETE", _) => Some(Reply::error(403, "reauth_required")),
+        ("POST", "/auth/oidc/google/start") => Some(crate::screens::auth::tests::back_to_the_app(
+            body,
+            &"c".repeat(64),
+        )),
+        ("POST", "/auth/oidc/desktop/exchange") if refused.load(Ordering::SeqCst) => {
+            Some(Reply::error(500, "internal"))
+        }
+        ("POST", "/auth/oidc/desktop/exchange") => {
+            count.fetch_add(1, Ordering::SeqCst);
+            Some(Reply::json(json!({
+                "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2",
+                "operator": false
+            })))
+        }
+        _ => page(method, path),
+    });
+    // The row's button, a field to fill, the dialog's button.
+    let dialogs = [
+        (
+            "security",
+            "Festlegen",
+            Some("Neues Passwort"),
+            "Passwort festlegen",
+        ),
+        (
+            "security",
+            "Ändern",
+            Some("Neue E-Mail-Adresse"),
+            "Bestätigungslink senden",
+        ),
+        ("security", "Entfernen", None, "Entfernen"),
+        ("security", "Einrichten", None, "Weiter"),
+        ("devices", "Abmelden", None, "Abmelden"),
+        (
+            "security",
+            "Deaktivieren",
+            Some("E-Mail-Adresse"),
+            "Deaktivieren",
+        ),
+    ];
+    for (page, open, field, submit) in dialogs {
+        refuse.store(true, Ordering::SeqCst);
+        let mut h = launcher(&api, &format!("/settings/{page}"));
+        let _opened = crate::screens::auth::tests::browser(&h, true);
+        wait_for(&mut h, open, |h| !button(h, open).is_empty());
+        crate::app::testkit::wait_until_idle(&mut h);
+        if open == "Deaktivieren" {
+            to_the_end(&mut h);
+        }
+        press(&mut h, open, 0);
+        if let Some(field) = field {
+            type_into(&mut h, field, "neu@example.test");
+        }
+        press_last(&mut h, submit);
+        wait_for_label(&mut h, ASKS);
+        press_last(&mut h, ASKS);
+        wait_for(&mut h, "the failure", |h| painted(h, failed));
+        assert!(!button(&h, ASKS).is_empty(), "{open}");
+        refuse.store(false, Ordering::SeqCst);
+        let before = done.load(Ordering::SeqCst);
+        press_last(&mut h, ASKS);
+        wait_for(&mut h, open, |_| done.load(Ordering::SeqCst) > before);
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert!(button(&h, ASKS).is_empty(), "{open}");
+        assert!(!painted(&h, failed), "{open}");
+        assert!(!button(&h, submit).is_empty(), "{open}: the dialog stays");
+    }
 }

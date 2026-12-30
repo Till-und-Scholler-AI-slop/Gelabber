@@ -282,7 +282,6 @@ function NewPostForm({
                 : errors.fields.content
             }
             rows={6}
-            onChange={clearContent}
           />
         </div>
         <div className="new-post__tools">

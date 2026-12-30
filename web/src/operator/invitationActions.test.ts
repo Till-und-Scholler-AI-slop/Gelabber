@@ -113,7 +113,7 @@ describe("invitation form", () => {
         expires_in_days: "invalid",
       }),
     ).toEqual({
-      email: "Diese E-Mail-Adresse ist schon registriert.",
+      email: "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
       note: "Nur eine Zeile Text, keine Steuerzeichen.",
       send_mail:
         "Per E-Mail geht nur mit einer Adresse und wenn diese Instanz E-Mails verschickt.",

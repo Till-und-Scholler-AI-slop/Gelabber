@@ -37,10 +37,10 @@ pub fn tones() -> [&'static str; 6] {
     }
 }
 
-/// The licence link: "Unicode {version} / CLDR {cldr} – Lizenz".
+/// The licence link: "Lizenz von Unicode {version} und CLDR {cldr}".
 pub fn picker_licence(version: &str, cldr: &str) -> String {
     match get() {
-        Locale::De => format!("Unicode {version} / CLDR {cldr} – Lizenz"),
-        Locale::En => format!("Unicode {version} / CLDR {cldr} – licence"),
+        Locale::De => format!("Lizenz von Unicode {version} und CLDR {cldr}"),
+        Locale::En => format!("Licence of Unicode {version} and CLDR {cldr}"),
     }
 }

@@ -53,6 +53,7 @@ import "../components/ui/ui.css";
 // composer's (`--lr-composer`) are the app's own rules.
 import "../index.css";
 import "../components/chat.css";
+import "../components/settingsRows.css";
 import "../pages/settings.css";
 import type { ServerDetail } from "../servers/types.ts";
 import { FloatingLiveHost } from "./FloatingLiveHost.tsx";
@@ -212,10 +213,7 @@ function Shell({
                   style={{ flex: "none", height: 360, overflowY: "auto" }}
                 >
                   <div style={{ height: saveBar === "long" ? 2000 : 80 }} />
-                  <div
-                    className="settings-save-bar is-dirty"
-                    data-testid="save-bar"
-                  >
+                  <div className="save-bar" data-open data-testid="save-bar">
                     <div style={{ height: 36 }} />
                   </div>
                 </div>

@@ -121,7 +121,7 @@ describe("gif picker status", () => {
       "Keine GIFs mehr übrig. Versuche es in 45 s noch einmal.",
     );
     expect(quota(61)).toContain("in 2 Min. noch einmal");
-    expect(quota(null)).toContain("später noch einmal");
+    expect(quota(null)).toContain("Versuche es später.");
   });
 
   it("names a provider outage and other failures apart", () => {
@@ -130,7 +130,7 @@ describe("gif picker status", () => {
         ...base,
         error: new ApiError("upstream_unavailable", 502, "x"),
       }),
-    ).toContain("GIF-Dienst");
+    ).toBe("GIFs gehen gerade nicht. Versuche es später.");
     expect(gifFeedStatus({ ...base, error: new Error("boom") })).toBe(
       "GIFs nicht geladen.",
     );

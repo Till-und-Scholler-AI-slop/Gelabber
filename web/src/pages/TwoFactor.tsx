@@ -90,7 +90,7 @@ export function TwoFactorRow({
   };
   return (
     <ActionRow
-      section="two-factor"
+      setting="two-factor"
       title={t("security.twoFactor")}
       hint={
         twoFactor.since === null
@@ -111,7 +111,7 @@ export function TwoFactorRow({
             {t("security.twoFactor.setUp")}
           </Button>
         ) : (
-          <div className="settings-action-row__buttons">
+          <>
             <Button
               size="sm"
               aria-describedby={describedBy}
@@ -126,7 +126,7 @@ export function TwoFactorRow({
             >
               {t("security.twoFactor.turnOff")}
             </Button>
-          </div>
+          </>
         )
       }
     >

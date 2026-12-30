@@ -383,7 +383,7 @@ function MemberList({
             >
               {row.kind === "heading" ? (
                 <h3 className="member-group-heading">
-                  {row.label} — {row.count}
+                  {row.label} {row.count}
                 </h3>
               ) : (
                 <MemberRow
@@ -517,7 +517,7 @@ function MemberRow({
     <>
       <button
         type="button"
-        title={`${label} · @${member.username}`}
+        title={`${label}, @${member.username}`}
         aria-label={label}
         aria-describedby={hintId}
         aria-haspopup="dialog"
@@ -562,8 +562,8 @@ function MemberRow({
                 <ClockIcon size={14} />
               </span>
             ) : null}
-            {self && <small> · {t("row.you")}</small>}
-            {deactivated ? <small> · {deactivated}</small> : null}
+            {self && <small> ({t("row.you")})</small>}
+            {deactivated ? <small> ({deactivated})</small> : null}
           </strong>
           {/* The group's heading says who is online; a row repeats only what
             is its own. */}

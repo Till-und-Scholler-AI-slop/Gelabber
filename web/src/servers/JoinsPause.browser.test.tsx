@@ -3,7 +3,7 @@
 // length and whether DMs pause too, the strip over the page says until
 // when, "Fortsetzen" ends the pause, and a timed pause ends by the clock.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
@@ -70,6 +70,16 @@ const mount = (server: ServerDetail) =>
 const banner = () => page.getByRole("status");
 const resume = () => page.getByRole("button", { name: "Fortsetzen" });
 
+/** From the server's menu. The narrow test page lays the list over its
+ * button, so it is pressed from the keyboard. */
+async function openPause() {
+  const name = page.getByRole("button", { name: SERVER.name, exact: true });
+  (name.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await page.getByRole("menuitem", { name: "Mehr", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Beitritte pausieren" }).click();
+}
+
 describe("pausing joins", () => {
   it("sends the length and the DMs, shows the strip, and resumes", async () => {
     const until = new Date(Date.now() + 6 * 3_600_000);
@@ -77,11 +87,7 @@ describe("pausing joins", () => {
     await mount(SERVER);
     expect(banner().query()).toBeNull();
 
-    // Opened as its summary opens it; the narrow test page lays the list
-    // over the summary.
-    document.querySelector<HTMLDetailsElement>(".server-sidebar-menu")!.open =
-      true;
-    await page.getByRole("button", { name: "Beitritte pausieren…" }).click();
+    await openPause();
     const dialog = page.getByRole("dialog", { name: "Beitritte pausieren" });
     await dialog.getByRole("radio", { name: "6 Stunden" }).click();
     await dialog
@@ -116,9 +122,7 @@ describe("pausing joins", () => {
   it("sends no end for Bis zum Fortsetzen", async () => {
     pauseAnswer = { until: null, dms: false };
     await mount(SERVER);
-    document.querySelector<HTMLDetailsElement>(".server-sidebar-menu")!.open =
-      true;
-    await page.getByRole("button", { name: "Beitritte pausieren…" }).click();
+    await openPause();
     const dialog = page.getByRole("dialog", { name: "Beitritte pausieren" });
     await dialog.getByRole("radio", { name: "Bis zum Fortsetzen" }).click();
     await dialog.getByRole("button", { name: "Pausieren" }).click();

@@ -138,8 +138,6 @@
   border-bottom: 1px solid var(--lr-border);
   color: var(--lr-muted);
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   text-align: left;
   white-space: nowrap;
 }
@@ -825,8 +823,6 @@
   margin-bottom: var(--lr-space-2);
   color: var(--lr-muted);
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 @container app (max-width: 640px) {

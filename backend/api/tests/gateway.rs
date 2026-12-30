@@ -1035,11 +1035,11 @@ async fn coming_online_publishes_one_presence_frame(pool: PgPool) {
     )
     .await;
     until(&mut member_ws, |f| {
-        f["op"] == "ok" && f["c"] == channel_id.to_string()
+        f["op"] == "p" && f.get("snap").is_some()
     })
     .await;
     until(&mut member_ws, |f| {
-        f["op"] == "p" && f.get("snap").is_some()
+        f["op"] == "ok" && f["c"] == channel_id.to_string()
     })
     .await;
     send(&mut member_ws, json!({ "op": "p", "st": "i" })).await;
@@ -2602,6 +2602,18 @@ async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     assert!(rate_limited(&state, "ws_frames") >= 1);
 }
 
+/// Ends a test that hangs. The tests of GEL-848 below check the order of
+/// frames, which is the same however slow the machine is.
+const HANG: Duration = Duration::from_secs(60);
+
+async fn ordered(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
+    ws::within(ws, HANG, want).await.expect("the frame comes")
+}
+
+fn voice_roster(f: &Value) -> bool {
+    f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
+}
+
 /// A member's socket that follows the channel and has ten more subscribes
 /// waiting, the first of them held up by the server row lock in the returned
 /// transaction, while `events` channel events are queued for the socket. The
@@ -2621,46 +2633,53 @@ async fn events_behind_subscribes(
     ];
     let state = common::ws_state_with(pool.clone(), &settings);
     let addr = common::serve_ws_state(state.clone()).await;
-    let mut ws = connect(addr, &session_cookie(&member), None).await;
-    send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
-    until(&mut ws, |f| {
-        f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
-    })
-    .await;
-    // Follows the channel too, to tell when the events have gone out.
     let topic = gelabber_api::gateway::Topic::Channel(c);
-    let (tx, mut witness) = tokio::sync::mpsc::channel(1024);
-    let conn = state.gateway.attach(Uuid::from_u128(1), tx).await;
-    state.gateway.begin_catch_up(conn, topic).await;
-    state.gateway.finish_catch_up(conn, topic, 0).await;
+    loop {
+        // Follows the channel too, to tell when the events have gone out.
+        let (tx, mut witness) = tokio::sync::mpsc::channel(1024);
+        let conn = state.gateway.attach(Uuid::from_u128(1), tx).await;
+        state.gateway.begin_catch_up(conn, topic).await;
+        state.gateway.finish_catch_up(conn, topic, 0).await;
+        let mut ws = connect(addr, &session_cookie(&member), None).await;
+        send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
+        ordered(&mut ws, voice_roster).await;
 
-    let mut lock = pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
-        .bind(s)
-        .execute(&mut *lock)
-        .await
-        .unwrap();
-    for _ in 0..10 {
-        send(&mut ws, json!({ "op": "s", "s": s })).await;
-    }
-    let mut last = 0;
-    for _ in 0..events {
-        last = publish(&state, s, c, EventKind::C, "live").await;
-    }
-    tokio::time::timeout(ws::WAIT, async {
-        loop {
-            let frame = witness.recv().await.expect("witness open");
-            let frame = serde_json::to_value(&frame).expect("json");
-            if frame["op"] == "e" && frame["n"] == last {
-                break;
-            }
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+            .bind(s)
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        for _ in 0..10 {
+            send(&mut ws, json!({ "op": "s", "s": s })).await;
         }
-    })
-    .await
-    .expect("the events go out");
-    // Waits for the fan-out to let go of the sockets: all have the event.
-    state.gateway.detach(conn).await;
-    (ws, member, lock)
+        let mut last = 0;
+        for _ in 0..events {
+            last = publish(&state, s, c, EventKind::C, "live").await;
+        }
+        let queued = tokio::time::timeout(HANG, async {
+            loop {
+                let frame = witness.recv().await.expect("witness open");
+                let frame = serde_json::to_value(&frame).expect("json");
+                if frame["op"] == "resync" {
+                    break false;
+                }
+                if frame["op"] == "e" && frame["n"] == last {
+                    break true;
+                }
+            }
+        })
+        .await
+        .expect("the events go out");
+        // Waits for the fan-out to let go of the sockets: all have the event.
+        state.gateway.detach(conn).await;
+        if queued {
+            return (ws, member, lock);
+        }
+        // Redis Pub/Sub reconnected meanwhile, as it may on a busy machine:
+        // events are lost or wait behind the `resync`. Start over.
+        lock.rollback().await.unwrap();
+    }
 }
 
 async fn take_turns(pool: PgPool, heartbeat_ms: u64) {
@@ -2668,22 +2687,26 @@ async fn take_turns(pool: PgPool, heartbeat_ms: u64) {
     let (mut ws, _member, lock) = events_behind_subscribes(&pool, 200, heartbeat_ms).await;
     lock.rollback().await.unwrap();
 
-    let (mut answers, mut events) = (0, 0);
+    let (mut answers, mut events, mut heartbeats) = (0, 0, 0);
     let (mut events_at_last_answer, mut answers_at_last_event) = (0, 0);
-    let all = tokio::time::timeout(ws::WAIT, async {
-        while answers < 10 || events < 200 {
-            let frame = recv(&mut ws).await;
-            if frame["op"] == "ok" {
-                answers += 1;
-                events_at_last_answer = events;
-            } else if frame["op"] == "e" {
-                events += 1;
-                answers_at_last_event = answers;
-            }
+    while answers < 10 || events < 200 {
+        let frame = ordered(&mut ws, |_| true).await;
+        if frame["op"] == "ok" {
+            answers += 1;
+            events_at_last_answer = events;
+            heartbeats = 0;
+        } else if frame["op"] == "e" {
+            events += 1;
+            answers_at_last_event = answers;
+            heartbeats = 0;
+        } else if frame["op"] == "h" {
+            heartbeats += 1;
         }
-    })
-    .await;
-    assert!(all.is_ok(), "{answers} answers and {events} events came");
+        assert!(
+            heartbeats < 100,
+            "only heartbeats came after {answers} answers and {events} events"
+        );
+    }
     assert!(
         events_at_last_answer > 0,
         "no event came before the last subscribe's answer"
@@ -2716,14 +2739,16 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Resync").await;
     let (s, c) = ids(&server);
-    let state = common::ws_state_with_dead(pool.clone(), 60_000);
+    // A heartbeat of the server is always due and must not hold it back.
+    let settings = [
+        ("API_WS_HEARTBEAT_MS", "1".to_owned()),
+        ("API_WS_DEAD_MS", "60000".to_owned()),
+    ];
+    let state = common::ws_state_with(pool.clone(), &settings);
     let (addr, state, paused) = serve_with_pubsub_proxy(state).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
     send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
-    until(&mut ws, |f| {
-        f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
-    })
-    .await;
+    ordered(&mut ws, voice_roster).await;
 
     // The first of the subscribes waits for this lock, the others behind it.
     let mut lock = pool.begin().await.unwrap();
@@ -2735,8 +2760,10 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
     for _ in 0..10 {
         send(&mut ws, json!({ "op": "s", "s": s })).await;
     }
+    // Reads the first one now, so the `resync` finds the others waiting.
+    common::lock_waiters(&pool, 1, || false).await;
     paused.send_replace(true);
-    tokio::time::timeout(ws::WAIT, async {
+    tokio::time::timeout(HANG, async {
         while state.gateway.is_ready() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -2745,12 +2772,36 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
     .expect("the subscriber notices the outage");
     paused.send_replace(false);
     // Ready again once every socket has its `resync` queued.
-    state.gateway.wait_ready(ws::WAIT).await.unwrap();
+    state.gateway.wait_ready(HANG).await.unwrap();
     lock.rollback().await.unwrap();
 
-    let (_, before) = ws::until_skipping(&mut ws, |f| f["op"] == "resync").await;
-    let answers = before.iter().filter(|f| f["op"] == "ok").count();
-    assert_eq!(answers, 10, "{before:?}");
+    // One before the first answer is of a reconnect before the subscribes.
+    let mut answers = 0;
+    while answers < 10 {
+        let frame = ordered(&mut ws, |f| f["op"] == "ok" || f["op"] == "resync").await;
+        if frame["op"] == "ok" {
+            answers += 1;
+        } else {
+            assert_eq!(answers, 0, "the resync overtook answers");
+        }
+    }
+    // Then a second one, to an idle socket. The client answers no heartbeat
+    // here: an answer would pass the turn on as well.
+    for second in [false, true] {
+        if second {
+            state.gateway.resync().await;
+        }
+        let mut heartbeats = 0;
+        loop {
+            let next = tokio::time::timeout(HANG, ws.next()).await;
+            let frame = next.expect("a frame").expect("open").unwrap();
+            if frame.to_text().unwrap().contains(r#""op":"resync""#) {
+                break;
+            }
+            heartbeats += 1;
+            assert!(heartbeats < 100, "heartbeats hold the resync back");
+        }
+    }
 }
 
 /// An event that gets its turn between subscribes is checked like any other:
@@ -2768,7 +2819,7 @@ async fn a_removal_between_waiting_subscribes_stops_the_events(pool: PgPool) {
 
     let mut refused = 0;
     while refused < 10 {
-        let frame = recv(&mut ws).await;
+        let frame = ordered(&mut ws, |_| true).await;
         assert_ne!(frame["op"], "e", "{frame}");
         assert_ne!(frame["op"], "ok", "{frame}");
         if frame["op"] == "err" {

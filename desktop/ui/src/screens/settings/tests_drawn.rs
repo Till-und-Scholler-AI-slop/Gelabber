@@ -133,7 +133,7 @@ fn notifications_lead_to_the_call_sounds_and_to_the_tray() {
             harness("/settings/notifications", settings_page("notifications"));
         h.set_size(vec2(1280.0, 2400.0));
         let href = |world: &Rc<RefCell<World>>| world.borrow().nav.location().href();
-        let tray_hint = "Kommen nur, solange Gelabber im Hintergrund läuft.";
+        let tray_hint = "Nur, solange Gelabber im Hintergrund läuft.";
         let tray_switch = "Beim Schließen im Hintergrund weiterlaufen";
         h.run_steps(4);
         assert!(!painted(&h, tray_hint));
@@ -310,7 +310,7 @@ fn shortcuts_record_move_and_clear_keys() {
         record(&mut h, CallAction::Leave);
         key_press(&mut h, egui::Key::K, Mods::NONE);
         assert_eq!(effective(&h, CallAction::Leave), None);
-        assert!(painted(&h, "dazu, sonst löst Tippen sie aus."));
+        assert!(painted(&h, " dazu."));
         // Mute's keys for leaving: asked first, then moved.
         record(&mut h, CallAction::Leave);
         key_press(&mut h, egui::Key::M, mute.binding.mods);
@@ -569,7 +569,7 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
         };
         call.set_state(state.clone());
         h.run_steps(4);
-        let none = "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes.";
+        let none = "„Standard“ läuft nicht. Der Rauschfilter ist aus. Dieses Mikrofon passt nicht dazu. Wähle ein anderes.";
         assert!(h.query_by_label(none).is_none());
         assert!(h.query_by_label("Erneut versuchen").is_none());
 
@@ -588,7 +588,7 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
         call.set_state(state);
         h.run_steps(4);
         h.get_by_label(
-            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut.",
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es noch einmal.",
         );
         // Further down the page than the window reaches.
         h.get_by_label("Erneut versuchen").scroll_to_me();
@@ -937,6 +937,14 @@ fn only_the_removal_of_a_passkey_is_a_danger_button() {
         let mut h = security_with(with_passkeys(true, false, true, 1));
         row_button(&h, "Passwort", "Ändern").click();
         h.run_steps(4);
+        // Not before both passwords are there (GEL-918).
+        assert_eq!(written(&h, "Passwort ändern"), Some(c.subtle));
+        for field in ["Aktuelles Passwort", "Neues Passwort"] {
+            h.get_by_label(field).focus();
+            h.step();
+            h.get_by_label(field).type_text("correct horse");
+            h.run_steps(2);
+        }
         assert_eq!(written(&h, "Passwort ändern"), Some(c.accent_ink));
     });
 }
@@ -1192,7 +1200,7 @@ fn lowering_the_lives_is_chosen_with_its_strength() {
 fn turning_other_programs_down_is_offered_where_it_works() {
     use egui::accesskit::Role;
     use gelabber_call::logic::DuckingStrength;
-    const NAME: &str = "Andere Programme leiser, wenn jemand spricht";
+    const NAME: &str = "Andere Programme bei Stimmen absenken";
     const MISSING: &str = "Unter Linux nur mit PipeWire.";
     with_config("program-ducking", || {
         let (mut h, _world, _client, call) = harness("/settings/media", settings_page("media"));
@@ -1231,7 +1239,7 @@ fn turning_other_programs_down_is_offered_where_it_works() {
 #[test]
 fn the_systems_sound_processing_is_chosen_on_windows() {
     use egui::accesskit::Role;
-    const ECHO: &str = "Echo von Spielen und Musik entfernen";
+    const ECHO: &str = "Echo von Programmen entfernen";
     const RAW: &str = "System-Tonverarbeitung umgehen";
     const NO_ECHO: &str = "Ton anderer Programme gerade nicht lesbar.";
     const NO_RAW: &str = "Für dieses Mikrofon nicht verfügbar.";

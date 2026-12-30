@@ -21,7 +21,7 @@ use crate::screens::discover::{requests_changed, requests_version};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, FormError, Modal, TextField, modal, motion, travel};
+use crate::widgets::{Button, FormError, Modal, TextField, filled, modal, motion, travel};
 
 const TILE: f32 = 48.0;
 
@@ -254,11 +254,20 @@ impl Invite {
         }));
     }
 
-    fn ask(&mut self, app: &AppCtx) {
-        let required = self
-            .server()
+    /// Whether the server wants a message with the request.
+    fn message_required(&self) -> bool {
+        self.server()
             .and_then(|p| p.approval.as_ref())
-            .is_some_and(|a| a.message_required);
+            .is_some_and(|a| a.message_required)
+    }
+
+    /// Whether the message the server wants is there.
+    fn asked_for(&self) -> bool {
+        self.message.there(self.message_required())
+    }
+
+    fn ask(&mut self, app: &AppCtx) {
+        let required = self.message_required();
         if self.message.errors.cooldown() == 0
             && let Some(message) = self.message.checked(required)
         {
@@ -323,7 +332,11 @@ pub(super) fn dialog(ui: &mut Ui, app: &mut AppCtx, form: &mut Form) -> bool {
             |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let submitted = body(ui, app, form, &linked, &mut close);
-                let mut pressed = footer(ui, &main, busy, cooldown, form.chosen);
+                let there = match (&main, &form.invite) {
+                    (Main::Ask, Some(invite)) => invite.asked_for(),
+                    _ => filled(&[&form.typed]),
+                };
+                let mut pressed = footer(ui, &main, there, busy, cooldown, form.chosen);
                 pressed.main |= submitted;
                 pressed
             },
@@ -512,9 +525,17 @@ struct Pressed {
     back: bool,
 }
 
-/// The dialog's buttons: the one for `main`, "Abbrechen" and, where the
+/// The dialog's buttons: the one for `main`, which waits until what it
+/// needs is `there`, "Abbrechen" and, where the
 /// dialog was `chosen` in "Server hinzufügen", the way back there.
-fn footer(ui: &mut Ui, main: &Main, busy: Option<&str>, cooldown: u64, chosen: bool) -> Pressed {
+fn footer(
+    ui: &mut Ui,
+    main: &Main,
+    there: bool,
+    busy: Option<&str>,
+    cooldown: u64,
+    chosen: bool,
+) -> Pressed {
     let label = match main {
         Main::Join => auth::invite_join(),
         Main::Next(_) => common::next(),
@@ -532,7 +553,7 @@ fn footer(ui: &mut Ui, main: &Main, busy: Option<&str>, cooldown: u64, chosen: b
         waiting = gelabber_i18n::app::submit_cooldown(cooldown);
         Button::new(&waiting).disabled(true)
     } else {
-        Button::new(label).pending(busy)
+        Button::new(label).needs(there).pending(busy)
     };
     let button = match main {
         Main::Withdraw(_) => button,

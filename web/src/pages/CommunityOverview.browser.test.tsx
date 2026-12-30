@@ -22,7 +22,7 @@ import type { MissedCard } from "../servers/overview.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { closeInbox, useInboxView } from "../components/inboxView.ts";
 import {
-  JoinRequestsCard,
+  JoinRequestsLine,
   MissedChannel,
   MoreChannels,
   SharedItem,
@@ -136,7 +136,7 @@ async function mountInRouter(component: () => ReactNode) {
 }
 
 // GEL-146: requests to join show without opening the settings.
-describe("the join requests card", () => {
+describe("the join requests line", () => {
   afterEach(() => useSession.setState({ status: "anonymous", user: null }));
 
   it("leads to the queue while requests wait, and is gone after", async () => {
@@ -158,7 +158,7 @@ describe("the join requests card", () => {
         createRoute({
           getParentRoute: () => root,
           path: "/s/$serverId",
-          component: () => <JoinRequestsCard server={server} />,
+          component: () => <JoinRequestsLine server={server} />,
         }),
         createRoute({
           getParentRoute: () => root,
@@ -172,18 +172,16 @@ describe("the join requests card", () => {
         <RouterProvider router={router as never} />
       </QueryClientProvider>,
     );
-    const card = page.getByRole("region", { name: "Beitrittsanfragen" });
+    const line = page.getByText("2 Personen möchten beitreten");
+    await expect.element(line).toBeVisible();
     await expect
-      .element(card.getByText("2 Personen möchten beitreten"))
-      .toBeVisible();
-    await expect
-      .element(card.getByRole("link", { name: "Ansehen" }))
+      .element(page.getByRole("link", { name: "Ansehen" }))
       .toHaveAttribute(
         "href",
         "/s/s1/settings#server-settings-beitrittsanfragen",
       );
     client.setQueryData(count, 0);
-    await expect.element(card).not.toBeInTheDocument();
+    await expect.element(line).not.toBeInTheDocument();
   });
 });
 

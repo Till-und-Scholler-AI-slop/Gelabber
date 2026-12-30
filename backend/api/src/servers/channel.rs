@@ -15,6 +15,8 @@
 //! `apply-access` copies the category's onto them. Nothing follows the
 //! category later by itself.
 
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -772,6 +774,22 @@ pub async fn get<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     .bind(channel_id)
     .fetch_optional(db)
     .await?)
+}
+
+/// Those of `channel_ids` that exist, by id.
+pub async fn by_ids<'e>(
+    db: impl PgExecutor<'e>,
+    channel_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Channel>, ApiError> {
+    let channels = sqlx::query_as::<_, Channel>(concat!(
+        "SELECT ",
+        channel_columns!(),
+        " FROM channels c WHERE c.id = ANY($1)"
+    ))
+    .bind(channel_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(channels.into_iter().map(|c| (c.id, c)).collect())
 }
 
 /// A category id from the client is only usable if it belongs to the same

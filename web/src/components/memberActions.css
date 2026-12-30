@@ -9,8 +9,6 @@
   min-height: var(--lr-control-sm);
   border-radius: var(--lr-radius-sm);
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--lr-muted);
   cursor: pointer;
 }

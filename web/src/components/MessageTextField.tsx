@@ -49,6 +49,8 @@ export type MessageText = {
   /** Why `wire` cannot be sent. An empty one can. */
   code: FieldCode | null;
   dirty: boolean;
+  /** Tells the form around that it was edited. */
+  changed: () => void;
   input: RefObject<HTMLTextAreaElement | null>;
   suggestions: ReturnType<typeof useSuggestions>;
   /** False while the names of emoji are loading that `wire` still has as
@@ -96,6 +98,7 @@ export function useMessageText(
     max,
     code: wire === "" ? null : validateContent(wire, max),
     dirty: typed !== null && wire !== emojiOfToday(saved, emoji),
+    changed: onChange,
     input,
     suggestions,
     ready,
@@ -113,7 +116,6 @@ export function MessageTextField({
   error,
   rows,
   bare = false,
-  onChange,
 }: {
   text: MessageText;
   label: string;
@@ -123,7 +125,6 @@ export function MessageTextField({
   /** Without a box: the label stands in it, and how much was written shows
    * only near the end of what fits. */
   bare?: boolean;
-  onChange: () => void;
 }): ReactNode {
   const t = useT(serverSettings);
   const id = useId();
@@ -153,7 +154,7 @@ export function MessageTextField({
           })}
           onChange={(event) => {
             setTyped(event.target.value);
-            onChange();
+            text.changed();
             suggestions.track(event.target);
           }}
           onKeyDown={(event) => void suggestions.onKeyDown(event)}

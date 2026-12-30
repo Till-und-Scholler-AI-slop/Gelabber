@@ -10,11 +10,12 @@ crate::strings! {
     // The frame (web shell).
     skip_link = "Zum Inhalt springen" | "Skip to content";
     recovery_no_answer = "Gelabber antwortet nicht" | "Gelabber is not answering";
+    /// Prevents: looking for the fault on one's own side.
     recovery_no_answer_lead = "Vielleicht startet Gelabber gerade neu."
         | "Gelabber may be restarting.";
-    recovery_checking = "Wird geprüft…" | "Checking…";
+    recovery_checking = "Wird geprüft …" | "Checking…";
     recovery_retry_now = "Jetzt erneut versuchen" | "Try again now";
-    recovery_signing_out = "Wird abgemeldet…" | "Signing out…";
+    recovery_signing_out = "Wird abgemeldet …" | "Signing out…";
     recovery_sign_out_again = "Erneut abmelden" | "Sign out again";
     /// The instance's status page, in the browser (GEL-308).
     recovery_status = "Status ansehen" | "View status";
@@ -32,23 +33,19 @@ crate::strings! {
         | "No answer. Is the address right?";
     setup_error_offline = "Kein Netzwerk. Ist dein Computer online?"
         | "No network. Is your computer online?";
-    setup_error_host_unreachable = "Von hier aus nicht erreichbar. Bist du im richtigen Netz?"
-        | "Can’t be reached from here. Are you on the right network?";
+    setup_error_host_unreachable = "Nicht erreichbar. Bist du im richtigen Netz?" | "Not reachable. Are you on the right network?";
     setup_error_unreachable = "Nicht erreichbar." | "Can’t be reached.";
-    setup_error_not_gelabber = "Unter dieser Adresse läuft kein Gelabber."
-        | "There is no Gelabber at this address.";
-    setup_error_server_trouble = "Gelabber hat dort gerade ein Problem. Versuche es gleich noch einmal."
-        | "Gelabber has a problem there right now. Try again in a moment.";
-    setup_error_tls = "Keine sichere Verbindung möglich." | "No secure connection is possible.";
-    setup_error_tls_certificate = "Keine sichere Verbindung möglich. Das Zertifikat wird nicht anerkannt."
-        | "No secure connection is possible. The certificate isn’t recognised.";
+    setup_error_not_gelabber = "Dort läuft kein Gelabber." | "There is no Gelabber there.";
+    setup_error_server_trouble = "Gelabber hat dort ein Problem. Versuche es später." | "Gelabber has a problem there. Try again later.";
+    setup_error_tls = "Keine sichere Verbindung." | "No secure connection.";
+    setup_error_tls_certificate = "Keine sichere Verbindung. Das Zertifikat ist ungültig." | "No secure connection. The certificate is invalid.";
     setup_error_empty = "Gib eine Adresse ein." | "Enter an address.";
     setup_error_no_address = "Gib eine Webadresse ein, zum Beispiel gelabber.example.org."
         | "Enter a web address, for example gelabber.example.org.";
     setup_title_switch = "Adresse wechseln" | "Change address";
     setup_address_label = "Adresse oder Einladungslink" | "Address or invite link";
     setup_connect = "Verbinden" | "Connect";
-    setup_connecting = "Verbinde…" | "Connecting…";
+    setup_connecting = "Verbinde …" | "Connecting…";
     setup_retry_now = "Jetzt erneut versuchen" | "Retry now";
     setup_use_another = "Andere Adresse verwenden" | "Use another address";
     setup_switch_in_call_title = "Anruf verlassen und Adresse wechseln?"
@@ -67,32 +64,26 @@ crate::strings! {
     link_switch_in_call = "Du verlässt dafür den Sprachkanal."
         | "This makes you leave the voice channel.";
     setup_updates_title = "Updates" | "Updates";
-    setup_installing = "Wird installiert…" | "Installing…";
+    setup_installing = "Wird installiert …" | "Installing…";
     setup_check_updates = "Nach Updates suchen" | "Check for updates";
-    setup_checking_updates = "Suche läuft…" | "Checking…";
+    setup_checking_updates = "Suche läuft …" | "Checking…";
 
     // Updates (native only).
     update_line_checking = " Suche läuft …" | " Checking…";
     update_line_latest = " Das ist die neueste Version." | " This is the latest version.";
     /// The update server answered with an error (GEL-540); the status sits
     /// behind Details.
-    update_server_error = "Der Update-Server hat mit einem Fehler geantwortet."
-        | "The update server answered with an error.";
+    update_server_error = "Updates nicht geprüft." | "Updates not checked.";
     /// The update server's answer could not be read.
-    update_unreadable = "Die Antwort des Update-Servers ist nicht lesbar."
-        | "The update server’s answer can’t be read.";
+    update_unreadable = "Updates nicht geprüft." | "Updates not checked.";
     // Why a download failed (GEL-270): the sentence; the file, status or
     // what the system said sit behind Details.
-    update_download_rejected = "Der Server hat den Download des Updates abgelehnt."
-        | "The server refused the update download.";
+    update_download_rejected = "Update nicht geladen." | "Update not downloaded.";
     update_too_large = "Das Update ist zu groß." | "The update is too large.";
-    update_bad_signature = "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
-        | "The update’s signature doesn’t match. It won’t be installed.";
-    update_not_stored = "Das Update konnte nicht gespeichert werden."
-        | "The update couldn’t be saved.";
+    update_bad_signature = "Update ungültig, nicht installiert." | "Update invalid, not installed.";
+    update_not_stored = "Update nicht gespeichert." | "Update not saved.";
     /// The thread or runtime of a check or download did not start.
-    update_not_started = "Die Update-Funktion konnte nicht starten."
-        | "The updater couldn’t start.";
+    update_not_started = "Update nicht gestartet." | "Update not started.";
     update_installing = "Update wird installiert, Gelabber startet neu …"
         | "Installing the update, Gelabber is restarting…";
     // One name per action wherever it is offered: the notice, Settings ›
@@ -104,20 +95,17 @@ crate::strings! {
     // After an update, once (GEL-286): its button opens "About" in Settings › App & help.
     whats_new_view = "Ansehen" | "View";
     // This app and the server more than one minor version apart (GEL-283).
-    version_app_too_old = "Diese App ist zu alt. Lade die neue Version herunter."
-        | "This app is too old. Download the new version.";
-    version_server_too_old = "Dein Betreiber muss Gelabber aktualisieren. Bis dahin geht manches nicht."
-        | "Your operator needs to update Gelabber. Until then some things don’t work.";
+    version_app_too_old = "Gelabber ist zu alt. Lade die neue Version." | "Gelabber is too old. Download the new version.";
+    version_server_too_old = "Manches geht nicht. Dein Betreiber muss Gelabber aktualisieren." | "Some things don’t work. Your operator must update Gelabber.";
     // A server that no longer supports this app (`426 update_required`).
     update_required_title = "Update nötig" | "Update needed";
-    update_required_lead = "Lade die neue Version herunter, dann geht es weiter."
-        | "Download the new version to carry on.";
+    /// Prevents: trying again with the old version.
+    update_required_lead = "Lade die neue Version herunter." | "Download the new version.";
 
     // A link the system could not open (GEL-270): the address goes to the
     // clipboard instead.
-    open_browser_failed = "Der Browser ließ sich nicht öffnen." | "The browser couldn’t be opened.";
-    open_mail_failed = "Das Mailprogramm ließ sich nicht öffnen."
-        | "The mail program couldn’t be opened.";
+    open_browser_failed = "Browser nicht geöffnet." | "Browser not opened.";
+    open_mail_failed = "E-Mail-Programm nicht geöffnet." | "Email program not opened.";
     open_address_copied = "Die Adresse ist in der Zwischenablage." | "The address is on the clipboard.";
     /// The description of an entry that opens the browser.
     opens_in_browser = "Öffnet im Browser" | "Opens in the browser";
@@ -139,18 +127,15 @@ crate::strings! {
     file_path_placeholder_windows = "C:\\Users\\…\\bild.png" | "C:\\Users\\…\\picture.png";
     file_path_placeholder = "/home/…/bild.png" | "/home/…/picture.png";
     file_open = "Öffnen" | "Open";
-    file_cannot_open = "Diese Datei lässt sich nicht öffnen." | "This file can’t be opened.";
+    file_cannot_open = "Datei nicht geöffnet." | "File not opened.";
     /// Why the window's own file picker opened (GEL-267), per system.
-    file_no_dialog_linux = "Kein Dateidialog des Systems gefunden (xdg-desktop-portal, zenity oder kdialog)."
-        | "No file dialog of the system found (xdg-desktop-portal, zenity or kdialog).";
-    file_no_dialog_windows = "Der Dateidialog von Windows ließ sich nicht öffnen."
-        | "The Windows file dialog couldn’t be opened.";
-    file_no_dialog_macos = "Der Dateidialog von macOS (osascript) ließ sich nicht öffnen."
-        | "The macOS file dialog (osascript) couldn’t be opened.";
+    file_no_dialog_linux = "Kein Dateidialog gefunden. Installiere xdg-desktop-portal." | "No file dialog found. Install xdg-desktop-portal.";
+    file_no_dialog_windows = "Dateidialog nicht geöffnet." | "File dialog not opened.";
+    file_no_dialog_macos = "Dateidialog nicht geöffnet." | "File dialog not opened.";
     /// To the folder above.
     file_up = "Hoch" | "Up";
     file_folder_empty = "Dieser Ordner ist leer." | "This folder is empty.";
-    file_folder_unreadable = "Dieser Ordner lässt sich nicht lesen." | "This folder can’t be read.";
+    file_folder_unreadable = "Ordner nicht lesbar." | "Folder not readable.";
     /// A saved file's toast: its folder in the file manager (GEL-267).
     file_show_folder = "Ordner öffnen" | "Open folder";
 
@@ -164,43 +149,38 @@ crate::strings! {
 
     // Push-to-talk through the desktop portal (native only).
     ptt_cancelled = "Abgebrochen." | "Cancelled.";
-    ptt_no_portal = "Der Desktop bietet keine globalen Tasten an (GlobalShortcuts-Portal fehlt)."
-        | "The desktop offers no global keys (the GlobalShortcuts portal is missing).";
-    ptt_no_session = "Das Portal nennt keine Sitzung." | "The portal names no session.";
+    ptt_no_portal = "Dein Desktop erlaubt keine globalen Tasten." | "Your desktop allows no global keys.";
+    ptt_no_session = "Globale Taste nicht eingerichtet." | "Global key not set up.";
 
     // A second start while the first does not answer (native only).
-    instance_not_responding = "Gelabber läuft schon, reagiert aber nicht. Beende Gelabber im Task-Manager und starte es dann noch einmal."
-        | "Gelabber is already running but not responding. End Gelabber in Task Manager and then start it again.";
+    instance_not_responding = "Gelabber reagiert nicht. Beende es im Task-Manager." | "Gelabber isn’t responding. End it in Task Manager.";
 
     // A theme's contrast problems (web themes `issue.*`).
     theme_issue_text = "Text ist auf mindestens einer Fläche schwer lesbar."
         | "Text is hard to read on at least one surface.";
-    theme_issue_muted = "Sekundärtext braucht mehr Kontrast." | "Secondary text needs more contrast.";
+    theme_issue_muted = "Sekundärtext ist schwer lesbar." | "Secondary text is hard to read.";
     theme_issue_sidebar_text = "Text in den Seitenleisten ist schwer lesbar."
         | "Text in the sidebars is hard to read.";
-    theme_issue_sidebar_muted = "Sekundärtext in den Seitenleisten braucht mehr Kontrast."
-        | "Secondary text in the sidebars needs more contrast.";
+    theme_issue_sidebar_muted = "Sekundärtext in Seitenleisten ist schwer lesbar." | "Secondary text in the sidebars is hard to read.";
     theme_issue_accent_ink = "Schrift auf der Akzentfarbe ist schwer lesbar."
         | "Text on the accent colour is hard to read.";
-    theme_issue_accent_text = "Links in der Akzentfarbe heben sich zu wenig ab."
-        | "Links in the accent colour don’t stand out enough.";
-    theme_issue_border = "Rahmen von Eingabefeldern heben sich zu wenig ab."
-        | "Input field borders don’t stand out enough.";
+    theme_issue_accent_text = "Links in der Akzentfarbe sind schwer lesbar." | "Links in the accent colour are hard to read.";
+    theme_issue_border = "Rahmen von Eingabefeldern sind kaum sichtbar." | "Borders of input fields are hard to see.";
 }
 
 /// The file manager did not start for `folder`.
 pub fn open_folder_failed(folder: &str) -> String {
     match get() {
-        Locale::De => format!("Der Ordner ließ sich nicht öffnen: {folder}"),
-        Locale::En => format!("The folder couldn’t be opened: {folder}"),
+        Locale::De => format!("Ordner nicht geöffnet: {folder}"),
+        Locale::En => format!("Folder not opened: {folder}"),
     }
 }
 
 /// Nothing on this system opened the file at `path` (GEL-267).
 pub fn open_file_failed(path: &str) -> String {
     match get() {
-        Locale::De => format!("Die Datei ließ sich nicht öffnen: {path}"),
-        Locale::En => format!("The file couldn’t be opened: {path}"),
+        Locale::De => format!("Datei nicht geöffnet: {path}"),
+        Locale::En => format!("File not opened: {path}"),
     }
 }
 
@@ -221,6 +201,7 @@ pub fn recovery_retry_in(seconds: u64) -> String {
 }
 
 /// Where the account of the first start lives.
+/// Prevents: signing up on the wrong server.
 pub fn setup_welcome_lead(host: &str) -> String {
     match get() {
         Locale::De => format!("Dein Konto liegt auf {host}."),
@@ -239,8 +220,8 @@ pub fn link_switch_title(host: &str) -> String {
 /// The setup's error for a host name that does not resolve.
 pub fn setup_error_not_found(host: &str) -> String {
     match get() {
-        Locale::De => format!("{host} gibt es nicht. Ist die Adresse richtig geschrieben?"),
-        Locale::En => format!("{host} doesn’t exist. Is the address spelt correctly?"),
+        Locale::De => format!("{host} gibt es nicht. Stimmt die Adresse?"),
+        Locale::En => format!("{host} doesn’t exist. Is the address right?"),
     }
 }
 
@@ -248,9 +229,9 @@ pub fn setup_error_not_found(host: &str) -> String {
 pub fn setup_error_redirect(to: &str) -> String {
     match get() {
         Locale::De => {
-            format!("Die Adresse leitet auf {to} weiter. Nimm sie nur, wenn du ihr vertraust.")
+            format!("Leitet auf {to} weiter. Vertraust du dieser Adresse?")
         }
-        Locale::En => format!("The address redirects to {to}. Only use it if you trust it."),
+        Locale::En => format!("Redirects to {to}. Do you trust this address?"),
     }
 }
 
@@ -314,7 +295,7 @@ pub fn update_line_available(available: &str) -> String {
 /// The status line's failed check, at its end.
 pub fn update_line_error(error: &str) -> String {
     match get() {
-        Locale::De => format!(" Letzte Suche: {error}"),
+        Locale::De => format!(" {error}"),
         Locale::En => format!(" Last check: {error}"),
     }
 }
@@ -358,8 +339,8 @@ pub fn whats_new_notice(version: &str) -> String {
 /// The notice where the app installs the update by restarting.
 pub fn update_offer_restart(version: &str) -> String {
     match get() {
-        Locale::De => format!("Gelabber {version} ist da. Zum Installieren startet die App neu."),
-        Locale::En => format!("Gelabber {version} is here. The app restarts to install it."),
+        Locale::De => format!("Gelabber {version} ist da."),
+        Locale::En => format!("Gelabber {version} is here."),
     }
 }
 
@@ -375,10 +356,10 @@ pub fn update_offer_download(version: &str) -> String {
 pub fn update_offer_package_manager(version: &str, package: &str) -> String {
     match get() {
         Locale::De => {
-            format!("Gelabber {version} ist da. Updates kommen über pacman (Paket {package}).")
+            format!("Gelabber {version} ist da. Aktualisiere das Paket {package}.")
         }
         Locale::En => {
-            format!("Gelabber {version} is here. Updates come through pacman (package {package}).")
+            format!("Gelabber {version} is here. Update the package {package}.")
         }
     }
 }
@@ -387,10 +368,10 @@ pub fn update_offer_package_manager(version: &str, package: &str) -> String {
 pub fn update_offer_software_centre(version: &str) -> String {
     match get() {
         Locale::De => {
-            format!("Gelabber {version} ist da. Updates kommen über die Softwareverwaltung.")
+            format!("Gelabber {version} ist in der Softwareverwaltung.")
         }
         Locale::En => {
-            format!("Gelabber {version} is here. Updates come through your software centre.")
+            format!("Gelabber {version} is in your software centre.")
         }
     }
 }
@@ -507,12 +488,4 @@ pub fn notify_mentioned_title(author: &str) -> String {
 /// stands for several messages (GEL-514).
 pub fn notify_by_author(author: &str, preview: &str) -> String {
     format!("{author}: {preview}")
-}
-
-/// The portal refused a request.
-pub fn ptt_portal_refuses(method: &str, code: impl std::fmt::Display) -> String {
-    match get() {
-        Locale::De => format!("Das Portal lehnt ab ({method}, {code})."),
-        Locale::En => format!("The portal refuses ({method}, {code})."),
-    }
 }

@@ -283,15 +283,8 @@ impl<'a> Avatar<'a> {
         };
         let radius = rect.width() / 2.0;
         if let Some(texture) = texture {
-            let size = texture.resolution_vec2();
-            let uv = crate::images::cover_uv(size, rect.size());
-            let shape = egui::epaint::RectShape::filled(
-                rect,
-                egui::CornerRadius::same(radius.round() as u8),
-                Color32::WHITE,
-            )
-            .with_texture(texture.id(), uv);
-            painter.add(shape);
+            let round = egui::CornerRadius::same(radius.round() as u8);
+            crate::images::paint_cover(painter, rect, round, &texture);
         } else {
             let tint = theme.tile(person_tone(self.id, self.name));
             painter.circle_filled(rect.center(), radius, tint);
@@ -418,6 +411,18 @@ mod tests {
         let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Lena");
         let rect = button.rect();
         pos2(rect.left() + 20.0, rect.center().y)
+    }
+
+    #[test]
+    fn a_picture_shows_in_place_of_the_initials() {
+        let rect = Rect::from_min_size(pos2(20.0, 30.0), Vec2::splat(40.0));
+        let url = "/api/avatars/x/1.png";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            Avatar::new(None, "Lena")
+                .image(Some(url), images)
+                .paint(ui, rect);
+        });
+        assert_eq!(at, rect);
     }
 
     /// GEL-330: the user panel shows the still and asks for nothing more;

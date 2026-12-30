@@ -127,7 +127,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         input().getByText(
-          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen. Versuche es noch einmal.",
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen.",
         ),
       )
       .toBeVisible();

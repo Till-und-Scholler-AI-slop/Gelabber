@@ -15,9 +15,12 @@ import { FormError } from "../components/FormError.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
-import { T, useT } from "../i18n/catalog.ts";
+import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { useCurrentLocale } from "../i18n/locale.ts";
+import { legalPageUrl, usePublicPages } from "../public/pages.ts";
 
 export function ForgotPasswordPage() {
   const t = useT(auth);
@@ -68,7 +71,6 @@ export function ForgotPasswordPage() {
   return (
     <section className="lr-auth-card">
       <h1>{t("forgot.title")}</h1>
-      <p className="auth-lead">{t("forgot.lead")}</p>
       <form ref={form} onSubmit={onSubmit} noValidate className="auth-form">
         <Field
           id="email"
@@ -103,14 +105,27 @@ export function ForgotPasswordPage() {
   );
 }
 
-/** Without mail there is no link to send: the person who runs the
- * instance resets the password. */
+/** Without mail there is no link to send: the operator resets the password,
+ * and the imprint, where there is one, says how to reach them. */
 function ResetNeedsOperator() {
   const t = useT(auth);
+  const locale = useCurrentLocale();
+  const { imprint } = usePublicPages().legal;
+  const contact = imprint && legalPageUrl(imprint, locale);
   return (
     <section className="lr-auth-card">
       <h1>{t("forgot.title")}</h1>
       <p className="auth-lead">{t("forgot.noMail")}</p>
+      {contact ? (
+        <div className="auth-actions">
+          <a
+            href={contact}
+            className={buttonClass({ variant: "primary", size: "lg" })}
+          >
+            {t("forgot.contact")}
+          </a>
+        </div>
+      ) : null}
       <p className="auth-footer">
         <Link to="/login" className="auth-link">
           {t("page.backToSignIn")}
@@ -158,14 +173,7 @@ export function ResetMailSent({
         {t("page.checkInbox")}
       </h1>
       <div className="auth-result">
-        <p>
-          <T
-            catalog={auth}
-            k="forgot.mailSent"
-            params={{ email }}
-            tags={{ b: (text) => <strong>{text}</strong> }}
-          />
-        </p>
+        <p>{t("forgot.mailSent")}</p>
         <p className="auth-quiet">{t("page.noMail")}</p>
       </div>
       <div className="auth-actions">

@@ -75,6 +75,8 @@ import {
   confirmationHelpReason,
   sendConfirmationLink,
 } from "../auth/confirmationHelp.ts";
+import { useRegistrationConsent } from "../auth/useRegistrationConsent.ts";
+import { RegistrationConsent } from "../components/RegistrationConsent.tsx";
 import { ConfirmationHelp } from "./ConfirmationHelp.tsx";
 import { LoginPage } from "./LoginPage.tsx";
 import { MailSent, RegisterPage } from "./RegisterPage.tsx";
@@ -88,7 +90,7 @@ function render(page: ReactNode, publicPages?: PublicPages): string {
   );
 }
 
-const INVITE_BANNER = "Einladung erhalten.";
+const INVITE_BANNER = "Melde dich an, um beizutreten.";
 
 beforeEach(() => {
   fixture.search = {};
@@ -101,15 +103,13 @@ beforeEach(() => {
 });
 
 describe("login page", () => {
-  it("tells an invitee what is going on and offers an account first", () => {
+  it("tells an invitee what is going on and takes the invite along", () => {
     fixture.search = { redirect: "/invite/k7xm2pqrstuv" };
     const html = render(<LoginPage />);
     expect(html).toContain(INVITE_BANNER);
-    expect(html).toMatch(
-      /<a href="\/register\?redirect=%2Finvite%2Fk7xm2pqrstuv" class="ui-button ui-button--secondary ui-button--lg[^"]*">Konto anlegen<\/a>/,
+    expect(html).toContain(
+      '<a href="/register?redirect=%2Finvite%2Fk7xm2pqrstuv" class="auth-link">Konto anlegen</a>',
     );
-    expect(html.indexOf("Konto anlegen")).toBeLessThan(html.indexOf("<form"));
-    expect(html).not.toContain("Noch kein Konto?");
   });
 
   it("keeps the plain sign-in for everyone else", () => {
@@ -124,7 +124,7 @@ describe("login page", () => {
     fixture.search = { reason: "expired", redirect: "/s/1" };
     const html = render(<LoginPage />);
     expect(html).toContain(
-      '<p role="status" class="auth-banner">Sitzung abgelaufen. Melde dich erneut an.</p>',
+      '<p role="status" class="auth-lead">Sitzung abgelaufen. Melde dich noch einmal an.</p>',
     );
     expect(html).not.toContain(INVITE_BANNER);
   });
@@ -133,7 +133,7 @@ describe("login page", () => {
     fixture.search = { reason: "deleted", until: "2027-01-01T12:00:00Z" };
     const html = render(<LoginPage />);
     expect(html).toContain(
-      '<p role="status" class="auth-banner">Dein Konto wird am 1. Januar 2027 gelöscht. Melde dich vorher an, um es wiederherzustellen.</p>',
+      '<p role="status" class="auth-lead">Dein Konto wird am 1. Januar 2027 gelöscht. Anmelden stellt es wieder her.</p>',
     );
     expect(html).not.toContain("Sitzung abgelaufen");
   });
@@ -141,7 +141,7 @@ describe("login page", () => {
   it("without the date, says the deletion may still wait", () => {
     fixture.search = { reason: "deleted" };
     expect(render(<LoginPage />)).toContain(
-      '<p role="status" class="auth-banner">Dein Konto wird gelöscht. Solange die Frist läuft, stellst du es wieder her, indem du dich anmeldest.</p>',
+      '<p role="status" class="auth-lead">Dein Konto wird gelöscht. Anmelden stellt es wieder her.</p>',
     );
   });
 
@@ -149,27 +149,21 @@ describe("login page", () => {
     const banner = (reason: string) => {
       fixture.search = { reason };
       const html = render(<LoginPage />);
-      return /<p role="status" class="auth-banner">([^<]*)<\/p>/.exec(
-        html,
-      )?.[1];
+      return /<p role="status" class="auth-lead">([^<]*)<\/p>/.exec(html)?.[1];
     };
     expect(banner("signed_out")).toBe(
-      "Du wurdest auf einem anderen Gerät abgemeldet. Melde dich erneut an.",
+      "Du wurdest abgemeldet. Melde dich noch einmal an.",
     );
     expect(banner("password_changed")).toBe(
-      "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
+      "Passwort geändert. Melde dich noch einmal an.",
     );
     expect(banner("disabled")).toBe("Dein Konto wurde vom Betreiber gesperrt.");
-    expect(banner("expired")).toBe("Sitzung abgelaufen. Melde dich erneut an.");
+    expect(banner("expired")).toBe(
+      "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
   });
 
-  it("offers a way back into a forgotten password, mail or not", () => {
-    expect(render(<LoginPage />)).toContain('<p class="auth-recovery"></p>');
-    fixture.mail = false;
-    expect(render(<LoginPage />)).toContain(
-      "Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt.",
-    );
-    fixture.mail = true;
+  it("offers a way back into a forgotten password", () => {
     expect(render(<LoginPage />)).toContain(
       '<a href="/forgot-password" class="auth-link">Passwort vergessen?</a>',
     );
@@ -182,16 +176,16 @@ describe("login page", () => {
 });
 
 describe("signing in with another device (GEL-266)", () => {
-  it("is offered under the form, whatever else the instance offers", () => {
+  it("is offered after the sign-in button, whatever else the instance offers", () => {
     const html = render(<LoginPage />);
     const offer = html.indexOf("Mit anderem Gerät anmelden</button>");
-    expect(offer).toBeGreaterThan(html.indexOf("</form>"));
+    expect(offer).toBeGreaterThan(html.indexOf('type="submit"'));
   });
 
   it("says why to sign in when the way leads on to approving a device", () => {
-    fixture.search = { redirect: "/settings/security#device=ABCD2345" };
+    fixture.search = { redirect: "/settings/devices#device=ABCD2345" };
     expect(render(<LoginPage />)).toContain(
-      '<p role="status" class="auth-banner">Melde dich hier an. Danach kannst du das andere Gerät anmelden.</p>',
+      '<p role="status" class="auth-lead">Melde dich hier zuerst an.</p>',
     );
     fixture.search = { redirect: "/settings/security" };
     expect(render(<LoginPage />)).not.toContain("das andere Gerät");
@@ -221,7 +215,7 @@ describe("the desktop app on the sign-in page (GEL-274)", () => {
 });
 
 describe("register page", () => {
-  it("shows the invite banner and keeps the invite on the way to sign-in", () => {
+  it("says what the invitee signs up for and keeps the invite on the way to sign-in", () => {
     fixture.search = { redirect: "/invite/k7xm2pqrstuv" };
     const html = render(<RegisterPage />);
     expect(html).toContain(INVITE_BANNER);
@@ -247,11 +241,19 @@ describe("what a new account accepts (GEL-251)", () => {
       privacy: { de: "/de/datenschutz", en: "/en/privacy" },
     },
   ): PublicPages => ({ landing: false, legal });
+  /** The end of the second step. */
+  const Step = () => (
+    <RegistrationConsent
+      consent={useRegistrationConsent().consent}
+      onAgeConfirmed={() => {}}
+      error={undefined}
+    />
+  );
   const link = (href: string, text: string) =>
     `<a href="${href}" target="_blank" rel="noopener noreferrer" class="auth-link">${text}</a>`;
 
   it("names the published terms and privacy policy with links", () => {
-    const html = render(<RegisterPage />, pages());
+    const html = render(<Step />, pages());
     expect(html).toContain(
       "Wenn du ein Konto anlegst, akzeptierst du die " +
         link("/de/nutzungsbedingungen", "Nutzungsbedingungen") +
@@ -259,7 +261,7 @@ describe("what a new account accepts (GEL-251)", () => {
         link("/de/datenschutz", "Datenschutzerklärung"),
     );
     setLocale("en", { persist: false });
-    expect(render(<RegisterPage />, pages())).toContain(
+    expect(render(<Step />, pages())).toContain(
       "By creating an account you accept the " +
         link("/en/terms", "Terms") +
         " and the " +
@@ -269,7 +271,7 @@ describe("what a new account accepts (GEL-251)", () => {
 
   it("names only what is published, and nothing without either", () => {
     const terms = render(
-      <RegisterPage />,
+      <Step />,
       pages({ terms: { de: "/de/nutzungsbedingungen" } }),
     );
     expect(terms).toContain(
@@ -277,27 +279,24 @@ describe("what a new account accepts (GEL-251)", () => {
         link("/de/nutzungsbedingungen", "Nutzungsbedingungen") +
         "</p>",
     );
-    const privacy = render(
-      <RegisterPage />,
-      pages({ privacy: { en: "/en/privacy" } }),
-    );
+    const privacy = render(<Step />, pages({ privacy: { en: "/en/privacy" } }));
     expect(privacy).toContain(
       "akzeptierst du die " +
         link("/en/privacy", "Datenschutzerklärung") +
         "</p>",
     );
     const imprintOnly = render(
-      <RegisterPage />,
+      <Step />,
       pages({ imprint: { de: "/de/impressum" } }),
     );
     expect(imprintOnly).not.toContain("akzeptierst");
-    expect(render(<RegisterPage />)).not.toContain("akzeptierst");
+    expect(render(<Step />)).not.toContain("akzeptierst");
   });
 
   it("asks to confirm the minimum age only when the instance has one", () => {
-    expect(render(<RegisterPage />)).not.toContain('id="age_confirmed"');
+    expect(render(<Step />)).not.toContain('id="age_confirmed"');
     fixture.minAge = 16;
-    const html = render(<RegisterPage />);
+    const html = render(<Step />);
     expect(html).toMatch(
       /<input type="checkbox" class="ui-check" id="age_confirmed"[^>]*\/><span class="ui-choice-text">Ich bin mindestens 16 Jahre alt<\/span>/,
     );
@@ -309,7 +308,7 @@ describe("what a new account accepts (GEL-251)", () => {
 describe("register page on an invitation-only instance", () => {
   const FIELD = /<label[^>]*for="invitation"[^>]*>Einladungscode<\/label>/;
   const ONLY =
-    '<p role="status" class="auth-banner">Gelabber ist gerade nur mit Einladung offen.</p>';
+    '<p role="status" class="auth-lead">Gelabber ist gerade nur mit Einladung offen.</p>';
 
   it("asks for a code and says why", () => {
     fixture.registration = "invitation";
@@ -358,7 +357,7 @@ describe("register page on an invitation-only instance", () => {
     fixture.search = { oidc_error: "invitation_required" };
     let html = render(<RegisterPage />);
     expect(html).toContain(
-      '<p role="status" class="ui-form-error">Zum Registrieren brauchst du eine Einladung.</p>',
+      '<p role="status" class="ui-form-error">Ohne Einladung kannst du kein Konto anlegen.</p>',
     );
     expect(html).toMatch(FIELD);
     fixture.registration = "invitation";
@@ -440,7 +439,7 @@ describe("in English", () => {
     const login = render(<LoginPage />);
     expect(login).toContain("<h1>Sign in</h1>");
     expect(login).toContain("No account yet?");
-    expect(login).toContain("Ask the person who runs this Gelabber server.");
+    expect(login).toContain("Forgot your password?</a>");
     expect(login).not.toContain("Anmelden");
     const register = render(<RegisterPage />);
     expect(register).toContain("<h1>Create account</h1>");
@@ -496,11 +495,11 @@ describe("legal links under the card", () => {
   // Before sign-in the language setting is out of reach (GEL-246).
   const SWITCH =
     '<div role="group" class="auth-language" aria-label="Sprache">' +
-    '<span><button type="button" lang="de" aria-pressed="true">Deutsch</button></span>' +
-    '<span><span aria-hidden="true">·</span><button type="button" lang="en" aria-pressed="false">English</button></span>' +
+    '<button type="button" lang="de" aria-pressed="true">Deutsch</button>' +
+    '<button type="button" lang="en" aria-pressed="false">English</button>' +
     "</div></div></div></main>";
 
-  it("offers Deutsch · English after the legal links", () => {
+  it("offers Deutsch and English after the legal links", () => {
     expect(frame(ALL)).toContain(
       '<a href="/de/nutzungsbedingungen">Nutzungsbedingungen</a></nav>' +
         SWITCH,
@@ -613,7 +612,7 @@ describe("sign-in through a provider", () => {
     fixture.providers = [GOOGLE, { id: "acme", name: "acme" }];
     const register = render(<RegisterPage />);
     expect(register).toMatch(button("Über Google registrieren"));
-    expect(register).toContain(">Mit acme registrieren</button>");
+    expect(register).toContain(">Konto mit acme anlegen</button>");
     expect(register).not.toContain("anmelden</button>");
     const login = render(<LoginPage />);
     expect(login).toMatch(button("Über Google anmelden"));
@@ -621,7 +620,9 @@ describe("sign-in through a provider", () => {
     expect(login).not.toContain("registrieren</button>");
     setLocale("en", { persist: false });
     expect(render(<RegisterPage />)).toContain(">Sign up with Google</button>");
-    expect(render(<RegisterPage />)).toContain(">Sign up with acme</button>");
+    expect(render(<RegisterPage />)).toContain(
+      ">Create account with acme</button>",
+    );
     expect(render(<LoginPage />)).toContain(">Sign in with Google</button>");
   });
 
@@ -647,19 +648,17 @@ describe("sign-in through a provider", () => {
     );
     fixture.search = { oidc_error: "account_unverified" };
     html = render(<LoginPage />);
-    expect(html).toContain("dessen Adresse nie bestätigt wurde");
+    expect(html).toContain("Melde dich zuerst mit deinem Passwort an.");
     setLocale("en", { persist: false });
     fixture.search = { oidc_error: "expired" };
-    expect(render(<LoginPage />)).toContain(
-      "The sign-in expired or was started in another browser.",
-    );
+    expect(render(<LoginPage />)).toContain("Sign-in expired. Try again.");
   });
 
   it("shows a sign-in's other refusals on the register page without the code field", () => {
     fixture.search = { oidc_error: "failed" };
     const html = render(<RegisterPage />);
     expect(html).toContain(
-      '<p role="status" class="ui-form-error">Die Anmeldung beim Anbieter hat nicht geklappt. Bitte noch einmal versuchen.</p>',
+      '<p role="status" class="ui-form-error">Nicht angemeldet. Versuche es noch einmal.</p>',
     );
     expect(html).not.toContain('id="invitation"');
   });
@@ -698,18 +697,15 @@ describe("an address that was never confirmed (GEL-40)", () => {
     fixture.search = { oidc_error: "account_unverified" };
     const html = render(<LoginPage />);
     expect(html).toContain(
-      "Zu dieser E-Mail-Adresse gibt es schon ein Konto, dessen Adresse nie bestätigt wurde. Bestätige sie, dann klappt auch die Anmeldung über den Anbieter.",
+      "Bestätige zuerst die E-Mail-Adresse deines Kontos.",
     );
-    expect(html).not.toContain("Einstellungen → Sicherheit");
-    expect(html).toContain(
-      "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
-    );
-    expect(html).toContain(">Bestätigungsmail senden</button>");
+    expect(html).toContain("Wir schicken dir einen Bestätigungslink.");
+    expect(html).toContain(">Bestätigungslink senden</button>");
     expect(html).toMatch(
       /<a href="\/forgot-password" class="ui-button[^"]*">Passwort vergessen\?<\/a>/,
     );
     // In the form, before the sign-in button.
-    expect(html.indexOf("Bestätigungsmail senden")).toBeLessThan(
+    expect(html.indexOf("Bestätigungslink senden")).toBeLessThan(
       html.indexOf('type="submit"'),
     );
   });
@@ -722,7 +718,7 @@ describe("an address that was never confirmed (GEL-40)", () => {
     };
     const html = render(<LoginPage />);
     expect(html).toMatch(/<input[^>]*id="email"[^>]*value="lena@example.test"/);
-    expect(html).toContain(">Bestätigungsmail senden</button>");
+    expect(html).toContain(">Bestätigungslink senden</button>");
     // The help holds the same address: its reset link carries it on.
     expect(html).toMatch(
       /<a href="\/forgot-password\?email=lena%40example.test" class="ui-button[^"]*">Passwort vergessen\?<\/a>/,
@@ -735,12 +731,12 @@ describe("an address that was never confirmed (GEL-40)", () => {
     expect(render(<LoginPage />)).toMatch(/<input[^>]*id="email"[^>]*value=""/);
   });
 
-  it("keeps the old advice without account mail", () => {
+  it("offers no mail without account mail", () => {
     fixture.mail = false;
     fixture.search = { oidc_error: "account_unverified" };
     const html = render(<LoginPage />);
-    expect(html).toContain("Einstellungen → Sicherheit");
-    expect(html).not.toContain("Bestätigungsmail");
+    expect(html).toContain("Melde dich zuerst mit deinem Passwort an.");
+    expect(html).not.toContain("Bestätigungslink senden");
   });
 
   it("offers the mail again after a password sign-in, once a minute", () => {
@@ -751,9 +747,7 @@ describe("an address that was never confirmed (GEL-40)", () => {
         onInvalidEmail={() => {}}
       />,
     );
-    expect(html).toContain(
-      "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut.",
-    );
+    expect(html).toContain("Keine E-Mail? Schau im Spam-Ordner nach.");
     // The sign-in just sent one.
     expect(html).toMatch(
       /<button type="button" disabled=""[^>]*>Erneut senden \(60 s\)<\/button>/,
@@ -803,7 +797,7 @@ describe("an address that was never confirmed (GEL-40)", () => {
     const html = render(
       <ConfirmationHelp reason="provider" email="" onInvalidEmail={() => {}} />,
     );
-    expect(html).toContain(">Send confirmation email</button>");
+    expect(html).toContain(">Send confirmation link</button>");
     expect(html).toContain("Forgot your password?</a>");
   });
 });

@@ -8,12 +8,12 @@ import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { Troubleshooting } from "./Troubleshooting.tsx";
 
 const group = () => page.getByText("Fehlerbehebung");
-const codec = () => page.getByRole("combobox", { name: "Bevorzugter Codec" });
+const codec = () => page.getByRole("combobox", { name: /Codec/ });
 
-async function opened(video: boolean) {
+async function opened() {
   await render(
     <>
-      <Troubleshooting video={video} />
+      <Troubleshooting />
       <ConfirmHost />
     </>,
   );
@@ -27,8 +27,8 @@ describe("troubleshooting settings", () => {
     useVoiceDiagnostics.setState(useVoiceDiagnostics.getInitialState());
   });
 
-  it("starts closed, and leaves the video rows to the video page", async () => {
-    await render(<Troubleshooting video />);
+  it("starts closed", async () => {
+    await render(<Troubleshooting />);
     const software = page.getByRole("switch", {
       name: "Video ohne Grafikkarte kodieren",
     });
@@ -41,7 +41,7 @@ describe("troubleshooting settings", () => {
   });
 
   it("says when the call does not allow the chosen codec", async () => {
-    await opened(true);
+    await opened();
     await userEvent.selectOptions(codec(), "VP8");
     expect(useMediaSettings.getState().preferredCodec).toBe("vp8");
     const room = (roomCodecs: string[]) =>
@@ -60,10 +60,9 @@ describe("troubleshooting settings", () => {
 
   it("resets only after the question is confirmed", async () => {
     useMediaSettings.getState().patch({ inputGain: 1.5, audioInputId: "mic" });
-    await opened(false);
-    expect(codec().query()).toBeNull();
+    await opened();
     const reset = page.getByRole("button", {
-      name: "Auf Standard zurücksetzen",
+      name: "Zurücksetzen",
     });
     const question = page.getByRole("alertdialog", {
       name: "Audio und Video zurücksetzen?",

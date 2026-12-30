@@ -47,19 +47,19 @@ afterEach(() => setLocale("de", { persist: false }));
 describe("the export row", () => {
   it("offers a first export, announced by mail or on this page", () => {
     expect(exportRow(status(null), NEXT)).toEqual({
-      hint: "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du bekommst eine E-Mail, sobald es bereitsteht.",
+      hint: "Nachrichten, Dateien und Kontodaten. E-Mail folgt, sobald er fertig ist.",
       ask: "request",
       download: false,
     });
     expect(exportRow(status(null, { mail: false }), NEXT).hint).toBe(
-      "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du kannst es hier herunterladen, sobald es bereitsteht.",
+      "Nachrichten, Dateien und Kontodaten. Du kannst es hier herunterladen, sobald es bereitsteht.",
     );
   });
 
   it("waits while the archive is being built", () => {
     for (const state of ["pending", "running"] as const) {
       expect(exportRow(status(view(state)), NEXT)).toEqual({
-        hint: "Wird erstellt. Das kann eine Weile dauern. Du bekommst eine E-Mail, sobald es bereitsteht.",
+        hint: "Wird erstellt. Das kann eine Weile dauern. E-Mail folgt, sobald er fertig ist.",
         ask: "building",
         download: false,
       });
@@ -108,14 +108,14 @@ describe("the export row", () => {
     );
     for (const failure of ["internal", null] as const)
       expect(failed({ failure }).hint).toBe(
-        "Etwas ist schiefgelaufen. Versuche es erneut.",
+        "Export fehlgeschlagen. Versuche es noch einmal.",
       );
     setLocale("en", { persist: false });
     expect(failed({ failure: "too_large" }).hint).toBe(
       "The archive would be larger than 10 GB. Leave out your files and try again.",
     );
     expect(failed({ failure: "internal" }).hint).toBe(
-      "Something went wrong. Try again.",
+      "Export failed. Try again.",
     );
   });
 

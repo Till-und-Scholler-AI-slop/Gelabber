@@ -74,10 +74,19 @@ async function renderForm(user: User) {
     </QueryClientProvider>,
   );
   return {
-    preview: page.getByRole("group", { name: "Vorschau deiner Profilkarte" }),
     form: page.getByRole("form", { name: "Profil bearbeiten" }),
   };
 }
+
+const save = () =>
+  userEvent.click(page.getByRole("button", { name: "Speichern" }));
+/** An entry of the menu that opens on the picture in the card. */
+async function fromPicture(entry: string) {
+  await userEvent.click(page.getByRole("button", { name: "Profilbild" }));
+  await userEvent.click(page.getByRole("menuitem", { name: entry }));
+}
+const unfoldLook = () =>
+  userEvent.click(page.getByText("Aussehen der Karte", { exact: true }));
 
 /** The API's list of earlier pictures (GEL-332), and every call to it. */
 const recent = vi.hoisted(() => ({
@@ -152,56 +161,43 @@ function drag(
 }
 
 describe("profile settings", () => {
-  it("edits name and card on one page, and the preview follows the typing", async () => {
-    const { preview, form } = await renderForm(ADA);
-    await expect
-      .element(form.getByRole("textbox", { name: "Name" }))
-      .toHaveValue("Ada");
-    await expect
-      .element(form.getByRole("textbox", { name: "Pronomen" }))
-      .toBeVisible();
-
-    await userEvent.fill(form.getByRole("textbox", { name: "Name" }), "Grace");
-    await expect
-      .element(preview.getByRole("heading", { name: "Grace" }))
-      .toBeVisible();
-    // Text waits for the save bar; one Speichern saves name and card.
+  it("edits name and card in the card, saved together", async () => {
+    const { form } = await renderForm(ADA);
+    const name = form.getByRole("textbox", { name: "Name" });
+    await expect.element(name).toHaveValue("Ada");
+    await userEvent.fill(name, "Grace");
+    // Nothing is sent before the save bar's button.
     expect(session.patches).toEqual([]);
     await userEvent.fill(
       form.getByRole("textbox", { name: "Pronomen" }),
       "sie/ihr",
     );
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await save();
     await expect.element(form.getByText("Gespeichert.")).toBeVisible();
     expect(session.patches).toEqual([{ name: "Grace", pronouns: "sie/ihr" }]);
   });
 
-  it("removes a linked picture at once, like an uploaded one", async () => {
+  it("removes the picture with the rest of what was changed", async () => {
     const { form } = await renderForm({
       ...ADA,
       avatar_url: "https://cdn.example/ada.png",
     });
-    await userEvent.click(form.getByRole("button", { name: "Entfernen" }));
+    await fromPicture("Entfernen");
     await expect
-      .element(form.getByText("Profilbild gespeichert."))
-      .toBeVisible();
-    expect(session.patches).toEqual([{ avatar_url: "" }]);
-    await expect
-      .element(form.getByRole("textbox", { name: "Avatar-URL" }))
-      .toHaveValue("");
-    // Nothing is left to save.
-    await expect
-      .element(form.getByText("Ungespeicherte Änderungen"))
+      .element(form.getByRole("img", { name: "Ada" }))
       .not.toBeInTheDocument();
+    expect(session.patches).toEqual([]);
+    await save();
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
+    expect(session.patches).toEqual([{ avatar_url: "" }]);
   });
 
   // GEL-269
   it("saves a changed username, and says at the field when it was one too many", async () => {
-    const { preview, form } = await renderForm(ADA);
+    const { form } = await renderForm(ADA);
     const username = form.getByRole("textbox", { name: "Benutzername" });
     await userEvent.fill(username, "@Ada.L");
-    await expect.element(preview.getByText("@ada.l")).toBeVisible();
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await save();
     await expect.element(form.getByText("Gespeichert.")).toBeVisible();
     await expect.element(username).toHaveValue("ada.l");
 
@@ -213,11 +209,11 @@ describe("profile settings", () => {
       3 * 86_400,
     );
     await userEvent.fill(username, "ada.m");
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await save();
     await expect
       .element(username)
       .toHaveAccessibleDescription(
-        "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert. Wieder möglich in 3 Tagen.",
+        /Nur zweimal in 7 Tagen änderbar\. Wieder möglich in 3 Tagen\./,
       );
     expect(session.patches).toEqual([
       { username: "ada.l" },
@@ -239,7 +235,6 @@ describe("profile settings", () => {
     await expect.element(picker).not.toBeInTheDocument();
     await expect.element(bio).toHaveValue("a😀b");
     await expect.element(bio).toHaveFocus();
-    await expect.element(form.getByText("3 / 300 Zeichen")).toBeVisible();
     await userEvent.keyboard("c");
     await expect.element(bio).toHaveValue("a😀cb");
   });
@@ -247,24 +242,21 @@ describe("profile settings", () => {
   it("saves the effect, the card's frame and its tint, which needs an accent colour (GEL-335)", async () => {
     const { form } = await renderForm({
       ...ADA,
+      accent_color: "#112233",
       profile_effect: "fireworks" as never,
       card_frame: "line",
     });
-    const effects = form.getByRole("group", { name: "Effekt" });
+    await unfoldLook();
+    const effect = form.getByRole("combobox", { name: "Effekt" });
     // One of a newer server shows as none.
-    await expect
-      .element(effects.getByRole("radio", { name: "Keiner" }))
-      .toBeChecked();
-    await userEvent.click(effects.getByText("Konfetti"));
-    await userEvent.click(
-      form.getByRole("group", { name: "Kartenrahmen" }).getByText("Verlauf"),
-    );
-    const tint = form.getByRole("switch", { name: /Karte einfärben/ });
-    await expect
-      .element(tint)
-      .toHaveAccessibleName(/Wirkt erst, wenn du oben eine Akzentfarbe/);
+    await expect.element(effect).toHaveValue("");
+    await effect.selectOptions("Konfetti");
+    await form
+      .getByRole("combobox", { name: "Kartenrahmen" })
+      .selectOptions("Verlauf");
+    const tint = form.getByRole("switch", { name: "Karte einfärben" });
     await userEvent.click(tint);
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await save();
     await expect.element(form.getByText("Gespeichert.")).toBeVisible();
     expect(session.patches).toEqual([
       {
@@ -273,41 +265,42 @@ describe("profile settings", () => {
         card_tinted: true,
       },
     ]);
+
+    await userEvent.click(tint);
+    await userEvent.click(
+      form.getByRole("button", { name: "Akzentfarbe zurücksetzen" }),
+    );
+    await expect.element(tint).toBeDisabled();
+    await expect
+      .element(tint)
+      .toHaveAccessibleDescription("Wähle zuerst eine Akzentfarbe.");
   });
 
-  it("saves the name's font and colour, shown in the preview (GEL-82)", async () => {
-    const { preview, form } = await renderForm({
+  it("saves the name's font and colour, shown on the name itself (GEL-82)", async () => {
+    const { form } = await renderForm({
       ...ADA,
       name_font: "light",
       name_color: "teal",
     });
-    await expect
-      .element(form.getByRole("radio", { name: "Leicht" }))
-      .toBeChecked();
+    await unfoldLook();
+    const font = form.getByRole("combobox", { name: "Schrift des Namens" });
+    await expect.element(font).toHaveValue("light");
     await expect
       .element(form.getByRole("radio", { name: "Türkis" }))
       .toBeChecked();
-    await expect
-      .element(
-        form.getByText("Auf Servern gilt die Farbe deiner höchsten Rolle."),
-      )
-      .toBeVisible();
 
-    await userEvent.click(form.getByRole("radio", { name: "Kursiv" }));
+    await font.selectOptions("Kursiv");
     await userEvent.click(form.getByRole("radio", { name: "Keine" }));
-    const name = preview
-      .getByRole("heading", { name: "Ada" })
-      .element()
-      .querySelector(".styled-name__text")!;
+    const name = form.getByRole("textbox", { name: "Name" }).element();
     expect(getComputedStyle(name).fontStyle).toBe("italic");
-    expect(name.classList).not.toContain("styled-name__text--color");
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    expect(name.closest(".styled-name__text--color")).toBeNull();
+    await save();
     await expect.element(form.getByText("Gespeichert.")).toBeVisible();
     expect(session.patches).toEqual([{ name_font: "italic", name_color: "" }]);
 
-    await userEvent.click(form.getByRole("radio", { name: "Standard" }));
+    await font.selectOptions("Standard");
     await userEvent.click(form.getByRole("radio", { name: "Fuchsie" }));
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await save();
     await expect
       .poll(() => session.patches.at(-1))
       .toEqual({ name_font: "", name_color: "fuchsia" });
@@ -315,7 +308,7 @@ describe("profile settings", () => {
 
   // GEL-111: the same status editor as the account menu.
   it("saves the status with its emoji and end, and says at the end what the server refused", async () => {
-    const { preview, form } = await renderForm(ADA);
+    const { form } = await renderForm(ADA);
     await userEvent.fill(
       form.getByRole("textbox", { name: "Statustext" }),
       "Im Urlaub",
@@ -326,7 +319,6 @@ describe("profile settings", () => {
         .getByRole("dialog", { name: "Emoji für deinen Status" })
         .getByRole("button", { name: "grinsendes Gesicht", exact: true }),
     );
-    await expect.element(preview.getByText("😀 Im Urlaub")).toBeVisible();
     await userEvent.selectOptions(
       form.getByRole("combobox", { name: "Löschen nach" }),
       "Nicht löschen",
@@ -334,7 +326,7 @@ describe("profile settings", () => {
     session.refusal = new ApiError("validation_failed", 422, "", {
       status_until: "invalid",
     });
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await save();
     await expect
       .element(form.getByRole("combobox", { name: "Löschen nach" }))
       .toHaveAccessibleDescription(
@@ -349,7 +341,7 @@ describe("profile settings", () => {
   // the form is open. Neither is an edit made here.
   it("saves only what was edited after the account changed elsewhere", async () => {
     const until = new Date(Date.now() + 90 * 60_000).toISOString();
-    const { preview, form } = await renderForm({
+    const { form } = await renderForm({
       ...ADA,
       status_text: "Im Zug",
       status_emoji: "🚆",
@@ -374,7 +366,6 @@ describe("profile settings", () => {
     await expect
       .element(form.getByRole("textbox", { name: "Name", exact: true }))
       .toHaveValue("Ada Neu");
-    await expect.element(preview.getByText("Ada Neu")).toBeVisible();
     const save = form.getByRole("button", { name: "Speichern" });
     await expect.element(save).not.toBeInTheDocument();
 
@@ -395,16 +386,12 @@ describe("profile settings", () => {
     const { form } = await renderForm(ADA);
     const name = form.getByRole("textbox", { name: "Name" });
     await userEvent.fill(name, "Gelabber (Operator)");
-    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
-    await expect
-      .element(name)
-      .toHaveAccessibleDescription(
-        /Namen, die auf „\(Operator\)“ enden, sind den Betreibern vorbehalten\./,
-      );
+    await save();
+    await expect.element(name).toHaveAccessibleDescription(/„\(Operator\)“/);
   });
 
   // GEL-328
-  it("uploads a picked picture only once its crop is applied", async () => {
+  it("uploads a picked picture only once it is cropped and saved", async () => {
     vi.mocked(uploadAvatar).mockImplementation(async () => ({
       ...ADA,
       avatar_url: "/media/avatars/ada.webp",
@@ -418,10 +405,9 @@ describe("profile settings", () => {
     expect(uploadAvatar).not.toHaveBeenCalled();
 
     await cropDialog.getByRole("button", { name: "Anwenden" }).click();
-    await expect
-      .element(form.getByText("Profilbild gespeichert."))
-      .toBeVisible();
     await expect.element(cropDialog).not.toBeInTheDocument();
+    await save();
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
     expect(uploadAvatar).toHaveBeenCalledOnce();
     expect(await sizeOf(vi.mocked(uploadAvatar).mock.calls[0]![0])).toEqual([
       256, 256,
@@ -437,8 +423,9 @@ describe("profile settings", () => {
     await cropDialog.getByRole("button", { name: "Abbrechen" }).click();
     await expect.element(cropDialog).not.toBeInTheDocument();
     expect(uploadBanner).not.toHaveBeenCalled();
+    // Nothing waits to be saved.
     await expect
-      .element(form.getByText("Banner gespeichert."))
+      .element(form.getByRole("button", { name: "Speichern" }))
       .not.toBeInTheDocument();
   });
 
@@ -454,7 +441,8 @@ describe("profile settings", () => {
       .element(cropDialog.getByRole("group", { name: "Bildausschnitt" }))
       .toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(form.getByText("Banner gespeichert.")).toBeVisible();
+    await save();
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
     expect(await sizeOf(vi.mocked(uploadBanner).mock.calls[0]![0])).toEqual([
       960, 320,
     ]);
@@ -467,8 +455,8 @@ describe("profile settings", () => {
       new File(["kein Bild"], "bild.png", { type: "image/png" }),
     );
     await expect
-      .element(page.getByRole("textbox", { name: "Avatar-URL" }))
-      .toHaveAccessibleDescription(/kann der Browser nicht lesen/);
+      .element(page.getByRole("alert"))
+      .toMatchTextContent(/kann der Browser nicht lesen/);
     await expect.element(cropDialog).not.toBeInTheDocument();
     expect(uploadAvatar).not.toHaveBeenCalled();
   });
@@ -486,25 +474,37 @@ describe("profile settings", () => {
     expect(session.patches).toEqual([]);
   });
 
-  it("puts a changed avatar link back with Verwerfen", async () => {
+  it("takes a web address for the picture, and Verwerfen puts the old one back", async () => {
     const { form } = await renderForm({
       ...ADA,
       avatar_url: "https://cdn.example/ada.png",
     });
-    const link = form.getByRole("textbox", { name: "Avatar-URL" });
-    const save = form.getByRole("button", { name: "Speichern" });
-    await userEvent.fill(link, "https://cdn.example/grace.png");
-    await expect.element(save).toBeVisible();
+    await fromPicture("Von Webadresse");
+    const dialog = page.getByRole("dialog", { name: "Von Webadresse" });
+    const address = dialog.getByRole("textbox", {
+      name: "Webadresse des Bildes",
+    });
+    await expect.element(address).toHaveValue("https://cdn.example/ada.png");
+    await userEvent.fill(address, "cdn.example");
+    await dialog.getByRole("button", { name: "Übernehmen" }).click();
+    await expect.element(address).toHaveAttribute("aria-invalid", "true");
+    await userEvent.fill(address, "https://cdn.example/grace.png");
+    await dialog.getByRole("button", { name: "Übernehmen" }).click();
+    const picture = form.getByRole("img", { name: "Ada" }).first();
+    await expect
+      .element(picture)
+      .toHaveAttribute("src", "https://cdn.example/grace.png");
     await form.getByRole("button", { name: "Verwerfen" }).click();
-    await expect.element(link).toHaveValue("https://cdn.example/ada.png");
-    await expect.element(save).not.toBeInTheDocument();
+    await expect
+      .element(picture)
+      .toHaveAttribute("src", "https://cdn.example/ada.png");
     expect(session.patches).toEqual([]);
   });
 
   // GEL-326
   describe("dropping a picture", () => {
-    const pictureBlock = page.getByRole("group", { name: "Profilbild" });
-    const bannerBlock = page.getByRole("group", { name: "Banner" });
+    const pictureBlock = page.getByRole("button", { name: "Profilbild" });
+    const bannerBlock = page.getByRole("button", { name: "Banner hinzufügen" });
 
     it("marks the block while a file is over it", async () => {
       await renderForm(ADA);
@@ -513,7 +513,7 @@ describe("profile settings", () => {
       expect(drag(block, "dragenter", [file])).toBe(true);
       expect(drag(block, "dragover", [file])).toBe(true);
       await expect.element(pictureBlock).toHaveClass("is-drop-target");
-      await expect.element(bannerBlock).not.toHaveClass("is-drop-target");
+      expect(document.querySelectorAll(".is-drop-target")).toHaveLength(1);
       // Dropped elsewhere on the page.
       block.dispatchEvent(new DragEvent("dragleave", { bubbles: true }));
       await expect.element(pictureBlock).not.toHaveClass("is-drop-target");
@@ -538,9 +538,8 @@ describe("profile settings", () => {
       expect(uploadAvatar).not.toHaveBeenCalled();
 
       await cropDialog.getByRole("button", { name: "Anwenden" }).click();
-      await expect
-        .element(form.getByText("Profilbild gespeichert."))
-        .toBeVisible();
+      await save();
+      await expect.element(form.getByText("Gespeichert.")).toBeVisible();
       expect(uploadAvatar).toHaveBeenCalledOnce();
       expect(await sizeOf(vi.mocked(uploadAvatar).mock.calls[0]![0])).toEqual([
         256, 256,
@@ -552,7 +551,8 @@ describe("profile settings", () => {
       const { form } = await renderForm(ADA);
       drag(bannerBlock.element(), "drop", [await picture(900, 1200)]);
       await cropDialog.getByRole("button", { name: "Anwenden" }).click();
-      await expect.element(form.getByText("Banner gespeichert.")).toBeVisible();
+      await save();
+      await expect.element(form.getByText("Gespeichert.")).toBeVisible();
       expect(uploadBanner).toHaveBeenCalledOnce();
       expect(uploadAvatar).not.toHaveBeenCalled();
     });
@@ -563,8 +563,8 @@ describe("profile settings", () => {
         new File(["kein Bild"], "bild.png", { type: "image/png" }),
       ]);
       await expect
-        .element(page.getByRole("textbox", { name: "Avatar-URL" }))
-        .toHaveAccessibleDescription(/kann der Browser nicht lesen/);
+        .element(page.getByRole("alert"))
+        .toMatchTextContent(/kann der Browser nicht lesen/);
       await expect.element(cropDialog).not.toBeInTheDocument();
     });
 
@@ -609,9 +609,8 @@ describe("profile settings", () => {
       expect(uploadAvatar).not.toHaveBeenCalled();
 
       await animatedDialog.getByRole("button", { name: "Anwenden" }).click();
-      await expect
-        .element(form.getByText("Profilbild gespeichert."))
-        .toBeVisible();
+      await save();
+      await expect.element(form.getByText("Gespeichert.")).toBeVisible();
       expect(uploadAvatar).toHaveBeenCalledOnce();
       const sent = vi.mocked(uploadAvatar).mock.calls[0]![0];
       expect(new Uint8Array(await sent.arrayBuffer())).toEqual(
@@ -641,9 +640,8 @@ describe("profile settings", () => {
       await expect.element(cropDialog).toBeVisible();
       expect(uploadAvatar).not.toHaveBeenCalled();
       await cropDialog.getByRole("button", { name: "Anwenden" }).click();
-      await expect
-        .element(form.getByText("Profilbild gespeichert."))
-        .toBeVisible();
+      await save();
+      await expect.element(form.getByText("Gespeichert.")).toBeVisible();
       expect(await sizeOf(vi.mocked(uploadAvatar).mock.calls[0]![0])).toEqual([
         256, 256,
       ]);
@@ -663,9 +661,10 @@ describe("profile settings", () => {
         gif(128),
       );
       await animatedDialog.getByRole("button", { name: "Anwenden" }).click();
+      await save();
       await expect
         .element(page.getByRole("alert"))
-        .toMatchTextContent(/^Da ist etwas schiefgelaufen\./);
+        .toMatchTextContent(/^Etwas ist schiefgelaufen\./);
     });
   });
 
@@ -685,7 +684,7 @@ describe("profile settings", () => {
       "2026-12-01T10:00:00Z",
     );
     const CURRENT = `/api/avatars/${ADA.id}/0f8fad5b-d9cb-469f-a165-70867728950e`;
-    const list = page.getByRole("group", { name: "Frühere Profilbilder" });
+    const list = page.getByRole("dialog", { name: "Frühere Bilder" });
     const use = list.getByRole("button", { name: "Dieses Bild verwenden" });
     const shown = () =>
       use.elements().map((button) => button.querySelector("img")?.src);
@@ -694,6 +693,7 @@ describe("profile settings", () => {
     it("lists them newest first, and says only you see them", async () => {
       recent.list = [NEWER, OLDER];
       await renderForm({ ...ADA, avatar_url: CURRENT });
+      await fromPicture("Frühere Bilder");
       await expect.element(use.first()).toBeVisible();
       expect(shown()).toEqual([address(NEWER.url), address(OLDER.url)]);
       await expect
@@ -701,7 +701,7 @@ describe("profile settings", () => {
         .toBeVisible();
     });
 
-    it("makes one current with a click, and the old one joins the list", async () => {
+    it("makes one current once saved, and the old one joins the list", async () => {
       recent.list = [NEWER, OLDER];
       vi.mocked(chooseRecentAvatar).mockImplementation(async (file) => {
         const chosen = recent.list.find((item) => item.file === file)!;
@@ -718,15 +718,17 @@ describe("profile settings", () => {
         return session.user;
       });
       const { form } = await renderForm({ ...ADA, avatar_url: CURRENT });
+      await fromPicture("Frühere Bilder");
       await use.nth(1).click();
+      expect(chooseRecentAvatar).not.toHaveBeenCalled();
 
-      await expect
-        .element(form.getByText("Profilbild gespeichert."))
-        .toBeVisible();
+      await save();
+      await expect.element(form.getByText("Gespeichert.")).toBeVisible();
       expect(chooseRecentAvatar).toHaveBeenCalledExactlyOnceWith(OLDER.file);
       await expect
         .element(form.getByRole("img", { name: "Ada" }).first())
         .toHaveAttribute("src", OLDER.url);
+      await fromPicture("Frühere Bilder");
       await vi.waitFor(() =>
         expect(shown()).toEqual([address(CURRENT), address(NEWER.url)]),
       );
@@ -735,6 +737,7 @@ describe("profile settings", () => {
     it("removes one at once", async () => {
       recent.list = [NEWER, OLDER];
       await renderForm({ ...ADA, avatar_url: CURRENT });
+      await fromPicture("Frühere Bilder");
       await list
         .getByRole("button", { name: "Dieses Bild entfernen" })
         .first()
@@ -744,33 +747,31 @@ describe("profile settings", () => {
       expect(session.patches).toEqual([]);
     });
 
-    it("shows nothing when the list is empty", async () => {
-      const { preview, form } = await renderForm({
-        ...ADA,
-        avatar_url: CURRENT,
-      });
+    it("are not offered when there are none", async () => {
+      await renderForm({ ...ADA, avatar_url: CURRENT });
       await vi.waitFor(() =>
         expect(recent.calls).toContain("GET /api/me/avatars"),
       );
-      // A render after the answer came in.
-      await userEvent.fill(form.getByRole("textbox", { name: "Name" }), "Ad");
-      await expect
-        .element(preview.getByRole("heading", { name: "Ad" }))
-        .toBeVisible();
-      expect(list.query()).toBeNull();
-      expect(form.getByRole("alert").query()).toBeNull();
+      await userEvent.click(page.getByRole("button", { name: "Profilbild" }));
+      const entries = page.getByRole("menuitem");
+      await expect.element(entries.first()).toBeVisible();
+      expect(entries.elements().map((entry) => entry.textContent)).toEqual([
+        "Bild hochladen",
+        "Von Webadresse",
+        "Entfernen",
+      ]);
     });
   });
 
   // GEL-106: the session does not say whether an operator shows theirs.
-  it("shows one's own badges on the preview", async () => {
+  it("shows one's own badges on the card", async () => {
     useSession.setState({ user: ADA, operator: true });
     try {
-      const { preview } = await renderForm({
+      const { form } = await renderForm({
         ...ADA,
         created_at: "2000-01-01T00:00:00Z",
       });
-      const badges = preview
+      const badges = form
         .getByRole("list", { name: "Abzeichen" })
         .getByRole("img");
       await expect.element(badges.first()).toHaveAccessibleName(/^Betreiber:/);

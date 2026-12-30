@@ -131,7 +131,7 @@ async function actor(label, credentials) {
   await page.goto(`${base}/${credentials ? "login" : "register"}`);
   if (!credentials)
     await page
-      .getByLabel("Name", { exact: true })
+      .getByLabel("E-Mail-Adresse")
       .waitFor()
       .catch(async (error) => {
         await page.screenshot({

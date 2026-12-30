@@ -53,10 +53,10 @@ for (const engine of engines) {
       const dependency=(name)=>import(formSource.match(new RegExp('from "(/src/voice/'+name+'\\\\.ts[^"]*)"'))[1]);
       const {MediaSettingsForm}=await import('/src/voice/VoiceSettings.tsx');const settings=await dependency('settings');const processing=await dependency('audioProcessing');
       window.settings=settings;window.processing=processing;
-      // The call sounds link to the notification settings (GEL-247), so the form renders in a router, as in the app.
-      const linkSource=await fetch('/src/voice/CallSoundSettings.tsx').then(response=>response.text());
+      // The form leads to the diagnostics, so it renders in a router, as in the app.
+      const linkSource=await fetch('/src/components/SettingsRows.tsx').then(response=>response.text());
       const router=await import(linkSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
-      const routes=router.createRootRoute({component:()=>React.createElement(MediaSettingsForm,{section:'all'})});
+      const routes=router.createRootRoute({component:()=>React.createElement(MediaSettingsForm)});
       window.settingsRoot=createRoot(document.querySelector('#settings'));
       window.settingsRoot.render(React.createElement(router.RouterProvider,{router:router.createRouter({routeTree:routes,history:router.createMemoryHistory()})}));
       document.querySelector('#probe').onclick=async()=>{try{const result=await processing.captureMicrophone(c=>navigator.mediaDevices.getUserMedia(c), settings.useMediaSettings.getState());window.captured=result;window.audioProbe=result.processor.info;}catch(e){window.audioProbe={error:e.message};}};
@@ -88,38 +88,26 @@ for (const engine of engines) {
         revoke(clip);
       };
     });
-    // Economy mode stored with the legacy phone quality still shows as on.
+    // "Videoqualität" says at a glance whether anything is limited.
+    const adjusted = page.getByText("Angepasst", { exact: true });
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ economyMode: true, quality: "phone" }),
     );
-    await page
-      .getByRole("switch", { name: "Sparmodus", checked: true })
-      .waitFor();
+    await adjusted.waitFor();
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ economyMode: false, videoUploadLimit: 12_000_000 }),
     );
-    // The upload group names the video limit; the audio has no limit of
-    // Gelabber's then.
-    assert.equal(
-      await page
-        .getByLabel("Eigenes gemeinsames Video-Limit (Mbit/s)", {
-          exact: true,
-        })
-        .inputValue(),
-      "12",
-    );
+    await adjusted.waitFor();
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ videoUploadLimit: 0 }),
     );
-    await page
-      .getByRole("radio", { name: "Ohne Limit", exact: true, checked: true })
-      .waitFor();
+    await adjusted.waitFor({ state: "detached" });
     await page.click("#probe");
     await page.waitForFunction(() => window.audioProbe);
     const enhanced = await page.evaluate(() => window.audioProbe);

@@ -7,13 +7,14 @@
 //! stays away, a changed one (a new id) shows again. One whose end has
 //! passed is hidden too, before the server says so.
 
-use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use egui::{Context, Id, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{NoticeKind, OperatorNotice};
 use gelabber_i18n::{intl, shell};
 
 use crate::icons::{self, Icon};
 use crate::notices::{self as column, PAD, Rank};
+use crate::screens::chat::time::fields;
 use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, control, space};
@@ -52,15 +53,7 @@ pub fn title<Tz: TimeZone>(notice: &OperatorNotice, zone: &Tz) -> String {
 }
 
 fn local<Tz: TimeZone>(at: DateTime<Utc>, zone: &Tz) -> intl::DateTime {
-    let at = at.with_timezone(zone);
-    intl::DateTime {
-        year: at.year(),
-        month: at.month(),
-        day: at.day(),
-        weekday: at.weekday().num_days_from_monday(),
-        hour: at.hour(),
-        minute: at.minute(),
-    }
+    fields(at.with_timezone(zone))
 }
 
 /// Whether `notice` shows on this device at `now`: not closed here, and

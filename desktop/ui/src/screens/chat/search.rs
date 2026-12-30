@@ -747,7 +747,7 @@ mod tests {
             ..SearchState::default()
         };
         s.more = s.fetch(&client, s.next_cursor());
-        assert_eq!(s.more_button(), Some(("Lädt…", false)));
+        assert_eq!(s.more_button(), Some(("Wird geladen …", false)));
     }
 
     /// The hits of the search before stay until the new ones come; their end

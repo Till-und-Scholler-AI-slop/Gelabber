@@ -294,6 +294,19 @@ describe("capture and explicit bandwidth preferences", () => {
     expect(useMediaSettings.getState().unreadDot).toBe(false);
   });
 
+  // The one switch of v0.33 became one a kind (GEL-919).
+  it("keeps every sound off for whoever had turned the message sound off", async () => {
+    const storage = useMediaSettings.persist.getOptions().storage!;
+    await storage.setItem("gelabber.media", {
+      state: { messageSound: false } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().soundKinds).toEqual([]);
+    useMediaSettings.getState().patch({ soundKinds: ["dm"] });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().soundKinds).toEqual(["dm"]);
+  });
+
   it("pushes every kind until someone narrows it, and keeps only known kinds (GEL-235)", async () => {
     const storage = useMediaSettings.persist.getOptions().storage!;
     // What a browser stored before the switches existed.
@@ -584,7 +597,7 @@ describe("every setting on its own", () => {
     messageToasts: false,
     voiceChatPreview: false,
     desktopNotify: true,
-    messageSound: false,
+    soundKinds: ["request"],
     openConversationSound: true,
     unreadDot: false,
     pushEnabled: false,
@@ -660,7 +673,7 @@ describe("every setting on its own", () => {
       "messageToasts",
       "voiceChatPreview",
       "desktopNotify",
-      "messageSound",
+      "soundKinds",
       "openConversationSound",
       "unreadDot",
       "pushEnabled",
@@ -684,7 +697,7 @@ describe("every setting on its own", () => {
     expect(useMediaSettings.getState()).toMatchObject({
       callSounds: true,
       callSoundGroups: ALL_CALL_SOUND_GROUPS,
-      messageSound: true,
+      soundKinds: ["server", "dm", "request", "voice"],
       videoUploadLimit: 0,
       shortcuts: {},
     });

@@ -1654,7 +1654,7 @@ pub(super) fn text_action(
     response
 }
 
-/// `AttachmentImageFailed`: name, "Bild konnte nicht geladen werden." (or
+/// `AttachmentImageFailed`: name, "Bild nicht geladen." (or
 /// why it never shows), "Erneut laden" and "Herunterladen", centred in a
 /// dashed box.
 fn paint_failed(
@@ -3117,10 +3117,7 @@ impl Card {
                     .rect_filled(place, corner(theme.radius.xs), Color32::BLACK);
             }
             if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
-                ui.painter().add(
-                    egui::epaint::RectShape::filled(place, CornerRadius::same(5), Color32::WHITE)
-                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), place.size())),
-                );
+                crate::images::paint_cover(ui.painter(), place, CornerRadius::same(5), &t);
             }
             let response = ui.interact(place, id.with(("image", n)), Sense::click());
             response.widget_info(|| {
@@ -3211,13 +3208,7 @@ impl PictureCard {
             images.frame(ui.ctx(), &self.image, playing, Fit::Inline)
         {
             let inner = rect.shrink(1.0);
-            ui.painter().add(
-                egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        cover_uv(texture.resolution_vec2(), inner.size()),
-                    ),
-            );
+            crate::images::paint_cover(ui.painter(), inner, CornerRadius::same(6), &texture);
         }
         ui.painter().rect_stroke(
             rect,
@@ -3922,7 +3913,7 @@ mod tests {
     fn a_picture_that_did_not_load_says_so() {
         let (mut harness, images) = harness(vec![attachment(1, "banner.png", "image/png")], None);
         settle(&mut harness, &images);
-        harness.get_by_label("Bild konnte nicht geladen werden.");
+        harness.get_by_label("Bild nicht geladen.");
         harness.get_by_label("Herunterladen");
         // "Erneut laden" asks again; here it fails again, a failure of its own.
         let url = attachment_url(Uuid::from_u128(1));
@@ -3934,7 +3925,7 @@ mod tests {
             images.failed_at(&url).is_some_and(|at| Some(at) != first)
         });
         harness.run_steps(2);
-        harness.get_by_label("Bild konnte nicht geladen werden.");
+        harness.get_by_label("Bild nicht geladen.");
         images.retry(&url);
         assert!(matches!(
             images.get(&harness.ctx, &url),
@@ -3956,11 +3947,11 @@ mod tests {
             &origin,
         );
         settle(&mut harness, &images);
-        harness.get_by_label("Zu groß für die Vorschau. Lade das Bild herunter.");
+        harness.get_by_label("Zu groß für die Vorschau. Lade es herunter.");
         harness.get_by_label("Herunterladen");
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         harness.run_steps(2);
-        harness.get_by_label("Too large to preview. Download the image.");
+        harness.get_by_label("Too large to preview. Download it.");
     }
 
     #[test]
@@ -3990,11 +3981,7 @@ mod tests {
         );
         assert_eq!(harness.query_all_by_label("Wartet").count(), 2);
         // A picture still uploading is no failed picture.
-        assert!(
-            harness
-                .query_by_label("Bild konnte nicht geladen werden.")
-                .is_none()
-        );
+        assert!(harness.query_by_label("Bild nicht geladen.").is_none());
         assert_eq!(upload_text(UploadState::Done), None);
     }
 
@@ -4501,6 +4488,26 @@ mod tests {
                     assert!(seen.is_sorted_by(|a, b| a >= b), "{seen:?}");
                 }
             }
+        }
+    }
+
+    /// A page's card and a picture's card show the picture the server kept.
+    #[test]
+    fn preview_cards_show_their_picture() {
+        for (preview, url) in [
+            (page_preview(1), "/api/previews/x/0"),
+            (
+                picture_preview("https://a.example/b.png", false),
+                "/api/previews/x/y",
+            ),
+        ] {
+            let at = crate::images::tests::drawn_picture(url, |ui, images| {
+                let one = std::slice::from_ref(&preview);
+                let laid = layout_previews(ui, Uuid::nil(), one, 500.0, false).expect("a card");
+                let id = egui::Id::unique("card");
+                laid.paint(ui, images, pos2(10.0, 10.0), id, None, &mut None);
+            });
+            assert!(at.width() > 200.0, "{at:?}");
         }
     }
 }

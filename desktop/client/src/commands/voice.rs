@@ -18,7 +18,7 @@ impl Client {
 
     /// [`Self::voice_join`] with the flags to take into the channel: the
     /// mute choice (which undeafening returns to) and deafen; `None` keeps
-    /// the current ones. `take_over` ("Hierher holen", GEL-304) has the
+    /// the current ones. `take_over` ("Auf dieses Gerät wechseln", GEL-304) has the
     /// gateway drop the seats of the account's other devices; only this
     /// join frame says so, not the ones a new socket sends again. The same
     /// goes for `ring` ("Anrufen", GEL-322), which rings the others of a

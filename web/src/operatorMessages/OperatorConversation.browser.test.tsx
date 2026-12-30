@@ -198,11 +198,7 @@ describe("the operators' conversation", () => {
       .toBeVisible();
     await expect.element(page.getByText("Offiziell")).toBeVisible();
     await expect
-      .element(
-        page.getByText(
-          "Nachrichten der Betreiber dieser Instanz. Antworten ist hier nicht möglich.",
-        ),
-      )
+      .element(page.getByText("Antworten geht hier nicht."))
       .toBeVisible();
     const items = page
       .getByRole("list", { name: "Nachrichten der Betreiber" })

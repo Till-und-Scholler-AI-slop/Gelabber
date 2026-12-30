@@ -522,7 +522,7 @@ fn no_post_with_the_chosen_tag_says_so() {
     board.posts.remove(0);
     let (_board, _api, mut harness) = board.open_forum(CARDS);
     click_role(&mut harness, Role::Button, "🎧 Technik");
-    wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags");
+    wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags.");
     // The way back stays.
     click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for_label(&mut harness, CARDS);
@@ -531,7 +531,7 @@ fn no_post_with_the_chosen_tag_says_so() {
 #[test]
 fn an_empty_forum_shows_its_guideline_and_offers_the_first_post() {
     let _config = TempConfig::new("forum-empty");
-    let (_board, _api, mut harness) = Board::new(Vec::new()).open_forum("Noch keine Beiträge");
+    let (_board, _api, mut harness) = Board::new(Vec::new()).open_forum("Noch keine Beiträge.");
     harness.get_by_label("Leitfaden");
     click(&mut harness, "Neuer Beitrag");
     wait_for_label(&mut harness, "Veröffentlichen");
@@ -832,7 +832,7 @@ fn a_post_deleted_by_someone_else_leads_to_its_forum() {
 fn a_search_finds_posts_by_title_and_messages_in_them() {
     let _config = TempConfig::new("forum-search");
     let (_board, api, mut harness) = three().open_forum(MICROPHONE);
-    click(&mut harness, "Nachschlagen");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });
@@ -922,7 +922,7 @@ fn a_search_hit_of_the_open_post_closes_the_search() {
     let (_board, _api, mut harness) = three().open(&page_of(1));
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Nachschlagen");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });

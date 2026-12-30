@@ -211,6 +211,34 @@ fn a_read_line_folds_away() {
     }
 }
 
+/// A shared picture shows as itself.
+#[test]
+fn a_shared_picture_shows() {
+    let _config = TempConfig::new("overview-shared-picture");
+    let picture = format!("/api/attachments/{JONAS}");
+    let url = picture.clone();
+    let api = FakeApi::start(true, move |method, path, _| {
+        if path.starts_with("/attachments/") {
+            return Some(Reply::file(crate::images::tests::png(80, 60)));
+        }
+        if path == format!("/servers/{HOME}/attachments") {
+            let mut file = message(1, ALLGEMEIN, &relay(), "");
+            file["message_id"] = file["id"].clone();
+            file["id"] = json!(JONAS);
+            file["filename"] = json!("hund.png");
+            file["content_type"] = json!("image/png");
+            file["size"] = json!(2048);
+            file["url"] = json!(url);
+            return Some(Reply::json(json!([file])));
+        }
+        workspace(method, path)
+    });
+    let mut h = launcher(&api, &format!("/s/{HOME}"));
+    wait_for(&mut h, "the shared picture", |h| {
+        crate::images::tests::pictured(h, &picture).is_some()
+    });
+}
+
 /// GEL-292: a bot's name has its label on a channel's line and under a
 /// shared file; a person's has none.
 #[test]
@@ -264,4 +292,40 @@ fn a_bots_name_is_labelled_wherever_it_shows() {
         });
         assert!(beside, "{name:?} {labels:?}");
     }
+}
+
+/// A new message has the overview ask again for what was missed and for
+/// the shared files.
+#[test]
+fn a_new_message_asks_for_the_newest_again() {
+    let _config = TempConfig::new("overview-asks-again");
+    let latest = Arc::new(Mutex::new(5));
+    let held = latest.clone();
+    let api = FakeApi::with_gateway(true, move |method, path, _| {
+        if (method, path) == ("GET", "/messages/unread") {
+            let mut row = unread(ALLGEMEIN, 2);
+            row["latest_order"] = json!(*held.lock());
+            return Some(Reply::json(json!([row])));
+        }
+        workspace(method, path)
+    });
+    let mut h = launcher(&api, &format!("/s/{HOME}"));
+    let asked = |what: String| {
+        let seen = api.seen.lock();
+        seen.iter().filter(|line| line.starts_with(&what)).count()
+    };
+    let missed = || asked(format!("GET /channels/{ALLGEMEIN}/messages"));
+    let shared = || asked(format!("GET /servers/{HOME}/attachments"));
+    wait_for(&mut h, "both asked", |_| missed() > 0 && shared() > 0);
+    wait_until_idle(&mut h);
+    let before = (missed(), shared());
+    *latest.lock() = 9;
+    let new = message(9, ALLGEMEIN, &relay(), "Neu");
+    api.gateway.push(json!({
+        "op": "e", "t": "c", "s": HOME, "c": ALLGEMEIN, "n": 1, "ep": crate::app::testkit::EPOCH,
+        "i": new["id"], "d": new, "r": 0,
+    }));
+    wait_for(&mut h, "both asked again", |_| {
+        missed() > before.0 && shared() > before.1
+    });
 }

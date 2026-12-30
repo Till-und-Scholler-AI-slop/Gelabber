@@ -337,9 +337,11 @@ export function MessagePane({
     row?.focus({ preventScroll: true });
   }, []);
   // A reply's original: scrolled to in the list, or shown in its context.
+  // `focus`: the keyboard's focus goes along.
   const [focusRequest, setFocusRequest] = useState<{
     id: string;
     n: number;
+    focus: boolean;
   } | null>(null);
   // A message asked for from outside (the overview's "Geteilt", a link)
   // opens in its context, as a search hit does. Read around `id`, framing
@@ -529,13 +531,17 @@ export function MessagePane({
     [items],
   );
   const goTo = useCallback(
-    (id: string) => {
+    (id: string, focus = false) => {
       // Beside the chat the hits stay; in its place they make room, and
       // the look-up opens at them again.
       if (lookUpCovers) closeLookUp(searchScope);
       if (listed(id)) {
         setContextTarget(null);
-        setFocusRequest((previous) => ({ id, n: (previous?.n ?? 0) + 1 }));
+        setFocusRequest((previous) => ({
+          id,
+          n: (previous?.n ?? 0) + 1,
+          focus,
+        }));
       } else openContext(id);
     },
     [listed, lookUpCovers, openContext, searchScope],
@@ -556,7 +562,7 @@ export function MessagePane({
       const inContext = showingContext;
       // The same hit once more: the way back stays the one before it.
       if (inContext && (contextTarget?.target ?? contextTarget?.id) === id) {
-        goTo(id);
+        goTo(id, true);
         return;
       }
       const anchor = inContext ? contextPlace.current : listPlace.current;
@@ -571,7 +577,7 @@ export function MessagePane({
             ? { at: "latest" }
             : { at: "list", ...anchor };
       setBack({ scope: searchScope, places: pushPlace(places, place) });
-      goTo(id);
+      goTo(id, true);
     },
     [atLatest, contextTarget, goTo, places, searchScope, showingContext],
   );
@@ -1159,7 +1165,7 @@ export function MessageList({
    * row, so it covers none. The pill to the newest is gone there. */
   pillSpace?: boolean;
   /** Scroll to this loaded row and highlight it (a reply's original). */
-  focusRequest: { id: string; n: number } | null;
+  focusRequest: { id: string; n: number; focus?: boolean } | null;
   /** Show this loaded row this far from the top again. */
   restoreRequest?: (Anchor & { n: number }) | null;
   /** Written with the row on top and its distance from the top. */

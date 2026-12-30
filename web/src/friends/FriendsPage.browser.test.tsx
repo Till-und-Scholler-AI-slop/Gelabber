@@ -12,10 +12,11 @@ import { render } from "vitest-browser-react";
 
 import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
+import { useConfirm } from "../components/confirm.ts";
 import { useToasts } from "../components/toasts.ts";
-import { openDm } from "../dms/api.ts";
+import { listRequests, openDm } from "../dms/api.ts";
 import { useInstallation } from "../pwa/install.ts";
-import { sendRequest } from "./api.ts";
+import { sendRequest, withdrawRequest } from "./api.ts";
 import { validateFriendsSearch } from "./search.ts";
 import type { Friend, FriendList } from "./types.ts";
 
@@ -26,11 +27,13 @@ const list = vi.hoisted(() => ({
 vi.mock("./api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api.ts")>()),
   sendRequest: vi.fn(),
+  withdrawRequest: vi.fn(),
 }));
 
 vi.mock("../dms/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dms/api.ts")>()),
   openDm: vi.fn(),
+  listRequests: vi.fn(async () => []),
 }));
 
 vi.mock("./queries.ts", async (importOriginal) => ({
@@ -74,7 +77,7 @@ async function renderAt(address: string) {
     </QueryClientProvider>,
   );
   await expect
-    .element(page.getByRole("heading", { level: 1, name: "Freunde" }))
+    .element(page.getByRole("heading", { level: 1, name: "Leute" }))
     .toBeVisible();
   return router;
 }
@@ -104,7 +107,7 @@ describe("a friend's row", () => {
       incoming: [],
       outgoing: [],
     };
-    await renderAt("/d/friends?tab=all");
+    await renderAt("/d/friends");
     const picture = (name: string) =>
       page.getByRole("button", { name: `Profil von ${name}` }).element();
     await expect
@@ -117,36 +120,84 @@ describe("a friend's row", () => {
 const signedIn = () => signIn("me", "Ich", { email: "me@example.com" });
 
 afterEach(() => {
+  vi.mocked(listRequests).mockReset().mockResolvedValue([]);
   list.current = { friends: [], incoming: [], outgoing: [] };
   useSession.setState({ status: "unknown", user: null });
   useInstallation.setState({ desktop: null });
 });
 
-const addForm = () => page.getByRole("heading", { name: "Freund hinzufügen" });
+const addDialog = () => page.getByRole("dialog", { name: "Freund hinzufügen" });
 
 describe("friends page", () => {
-  it("offers to add a friend under an empty list, on the Hinzufügen tab", async () => {
+  it("offers to add a friend on an empty page, and closes that again", async () => {
+    signedIn();
     const router = await renderAt("/d/friends");
-    await expect
-      .element(page.getByText("Noch keine Freunde.", { exact: false }))
-      .toBeVisible();
-    expect(addForm().query()).toBeNull();
+    await expect.element(page.getByText("Noch keine Freunde.")).toBeVisible();
+    expect(addDialog().query()).toBeNull();
     await page.getByRole("button", { name: "Freund hinzufügen" }).click();
-    await expect.element(addForm()).toBeVisible();
+    await expect.element(addDialog()).toBeVisible();
     await expect
-      .element(page.getByRole("radio", { name: "Hinzufügen" }))
-      .toBeChecked();
+      .element(page.getByLabelText("Benutzername oder Freundescode"))
+      .toHaveFocus();
     expect(router.state.location.search).toEqual({ tab: "add" });
+    await addDialog().getByRole("button", { name: "Schließen" }).click();
+    await expect.poll(() => router.state.location.search).toEqual({});
+    await expect.element(addDialog()).not.toBeInTheDocument();
   });
 
-  it("opens Alle for an unknown tab while nobody is online", async () => {
-    await renderAt("/d/friends?tab=blocked");
+  it("puts who asks first, then the friends, online ones before the others", async () => {
+    signedIn();
+    vi.mocked(listRequests).mockResolvedValue([
+      {
+        id: "d1",
+        kind: "dm",
+        created_at: "2026-01-01T00:00:00.000Z",
+        peer: { id: "ada", name: "Ada", avatar_url: null },
+        request: { incoming: true, remaining: 1 },
+        shared_servers: [],
+        shared_server_count: 0,
+      } as never,
+    ]);
+    list.current = {
+      friends: [kai, lena],
+      incoming: [{ user: friend("mia", "Mia").user, created_at: "" } as never],
+      outgoing: [],
+    };
+    await renderAt("/d/friends");
+    const people = (group: string) =>
+      page
+        .getByRole("list", { name: group })
+        .getByRole("listitem")
+        .elements()
+        .map((row) => row.querySelector(".friend-row__name span")!.textContent);
+    await expect.poll(() => people("Offene Anfragen").length).toBe(2);
+    expect(
+      page
+        .getByRole("heading", { level: 2 })
+        .elements()
+        .map((heading) => heading.textContent),
+    ).toEqual(["Offene Anfragen", "Online", "Offline"]);
+    expect(people("Online")).toEqual(["Lena Berg @lena"]);
+    expect(people("Offline")).toEqual(["Kai Lenz @kai"]);
+  });
+
+  it("withdraws a sent request from Gesendete Anfragen", async () => {
+    signedIn();
+    vi.mocked(withdrawRequest).mockResolvedValue(undefined);
+    list.current = {
+      friends: [lena],
+      incoming: [],
+      outgoing: [{ user: kai.user, created_at: "" } as never],
+    };
+    await renderAt("/d/friends");
+    await page.getByRole("button", { name: "Mehr", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Gesendete Anfragen" }).click();
+    const sent = page.getByRole("dialog", { name: "Gesendete Anfragen" });
+    await expect.element(sent.getByText("Kai Lenz")).toBeVisible();
+    await sent.getByRole("button", { name: "Zurückziehen" }).click();
     await expect
-      .element(page.getByRole("radio", { name: "Alle" }))
-      .toBeChecked();
-    await expect
-      .element(page.getByText("Noch keine Freunde.", { exact: false }))
-      .toBeVisible();
+      .poll(() => vi.mocked(withdrawRequest).mock.lastCall?.[0])
+      .toBe("kai");
   });
 });
 
@@ -213,7 +264,7 @@ describe("sending a friend request", () => {
       }),
     );
     await send("ZZZZ-ZZZZ");
-    const message = "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.";
+    const message = "Diesen Freundescode gibt es nicht.";
     await expect.element(page.getByText(message)).toBeVisible();
     expect(page.getByText(message).all()).toHaveLength(1);
     expect(useToasts.getState().toasts).toEqual([]);
@@ -233,7 +284,7 @@ describe("sending a friend request", () => {
     await expect
       .poll(() => useToasts.getState().toasts.map((t) => t.message))
       .toEqual([
-        "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
+        "Anfrage nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
       ]);
   });
 });
@@ -241,90 +292,57 @@ describe("sending a friend request", () => {
 // GEL-285: who is online, the search field, status text, and the ways out
 // of a row.
 describe("the friend list", () => {
-  const rows = () => page.getByRole("list", { name: /^(Online|Alle)$/ });
+  const row = (username: string) =>
+    page.getByRole("listitem").filter({ hasText: `@${username}` });
 
-  it("opens Online while anyone is online, and keeps it in the address", async () => {
-    list.current = { friends: [lena, kai], incoming: [], outgoing: [] };
-    const router = await renderAt("/d/friends");
-    await expect
-      .element(page.getByRole("radio", { name: "Online" }))
-      .toBeChecked();
-    await expect
-      .poll(() => router.state.location.search)
-      .toEqual({
-        tab: "online",
-      });
-    await expect.element(rows().getByText("Lena Berg")).toBeVisible();
-    expect(rows().getByText("Kai Lenz").query()).toBeNull();
-  });
-
-  it("opens Alle while nobody is online", async () => {
-    list.current = { friends: [kai], incoming: [], outgoing: [] };
-    const router = await renderAt("/d/friends");
-    await expect
-      .element(page.getByRole("radio", { name: "Alle" }))
-      .toBeChecked();
-    await expect
-      .poll(() => router.state.location.search)
-      .toEqual({
-        tab: "all",
-      });
-    await expect.element(rows().getByText("Kai Lenz")).toBeVisible();
-  });
-
-  it("says when nobody is online on Online", async () => {
-    list.current = { friends: [kai], incoming: [], outgoing: [] };
-    await renderAt("/d/friends?tab=online");
-    await expect
-      .element(page.getByText("Gerade ist niemand online."))
-      .toBeVisible();
-  });
-
-  it("shows the username, presence and status text under the name", async () => {
-    list.current = { friends: [lena, kai], incoming: [], outgoing: [] };
-    await renderAt("/d/friends?tab=all");
-    await expect
-      .element(page.getByText("@lena · Nicht stören · Bin im Urlaub"))
-      .toBeVisible();
-    // Offline friends still say theirs.
-    await expect.element(page.getByText("@kai · Bis Montag weg")).toBeVisible();
-  });
-
-  it("puts the status emoji before the status text, or alone (GEL-111)", async () => {
+  it("shows presence that is more than online, and the status, under the name", async () => {
     list.current = {
       friends: [
         { ...lena, status_emoji: "🏖️" },
         friend("mo", "Mo Kern", { status: "o", status_emoji: "🎧" }),
+        kai,
       ],
       incoming: [],
       outgoing: [],
     };
-    await renderAt("/d/friends?tab=all");
+    await renderAt("/d/friends");
     await expect
-      .element(page.getByText("@lena · Nicht stören · 🏖️ Bin im Urlaub"))
+      .element(row("lena").getByText("Nicht stören, 🏖️ Bin im Urlaub"))
       .toBeVisible();
-    await expect.element(page.getByText("@mo · Online · 🎧")).toBeVisible();
+    // The emoji alone counts as a status too (GEL-111).
+    await expect
+      .element(row("mo").getByText("🎧", { exact: true }))
+      .toBeVisible();
+    // Offline friends still say theirs.
+    await expect.element(row("kai").getByText("Bis Montag weg")).toBeVisible();
   });
 
-  it("searches names and usernames in the open tab", async () => {
+  it("searches names and usernames, and hides the rest", async () => {
     list.current = { friends: [lena, kai], incoming: [], outgoing: [] };
-    await renderAt("/d/friends?tab=all");
+    await renderAt("/d/friends");
     const search = page.getByRole("searchbox", { name: "Freunde suchen" });
     await search.fill("LEN");
-    await expect.element(rows().getByText("Lena Berg")).toBeVisible();
-    await expect.element(rows().getByText("Kai Lenz")).toBeVisible();
+    await expect.element(row("lena")).toBeVisible();
+    await expect.element(row("kai")).toBeVisible();
     await search.fill("berg");
-    await expect.element(rows().getByText("Lena Berg")).toBeVisible();
-    expect(rows().getByText("Kai Lenz").query()).toBeNull();
+    await expect.element(row("kai")).not.toBeInTheDocument();
+    await expect.element(row("lena")).toBeVisible();
     await search.fill("zoe");
     await expect
       .element(page.getByText("Niemand passt zu „zoe“."))
       .toBeVisible();
-    await page.getByRole("radio", { name: "Online" }).click();
-    await search.fill("kai");
-    await expect
-      .element(page.getByText("Niemand passt zu „kai“."))
-      .toBeVisible();
+  });
+
+  it("asks before it takes a friend off the list", async () => {
+    signedIn();
+    list.current = { friends: [lena], incoming: [], outgoing: [] };
+    await renderAt("/d/friends");
+    await page
+      .getByRole("button", { name: "Weitere Aktionen für Lena Berg" })
+      .click();
+    await page.getByRole("menuitem", { name: "Freund entfernen" }).click();
+    expect(useConfirm.getState().pending?.title).toContain("Lena Berg");
+    useConfirm.setState({ pending: null });
   });
 
   it("opens the conversation from a row, and the profile from its avatar", async () => {
@@ -337,26 +355,28 @@ describe("the friend list", () => {
       peer: { ...lena.user },
     } as never);
     list.current = { friends: [lena], incoming: [], outgoing: [] };
-    const router = await renderAt("/d/friends?tab=online");
+    const router = await renderAt("/d/friends");
     await page.getByRole("button", { name: "Profil von Lena Berg" }).click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
     expect(openDm).not.toHaveBeenCalled();
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    await page.getByText("@lena · Nicht stören · Bin im Urlaub").click();
+    await page.getByText("Nicht stören, Bin im Urlaub").click();
     await expect.poll(() => router.state.location.pathname).toBe("/d/dm-lena");
     expect(openDm).toHaveBeenCalledWith("lena");
   });
 
   it("leads to the blocked people in the settings", async () => {
-    await renderAt("/d/friends?tab=all");
+    const router = await renderAt("/d/friends");
+    await page.getByRole("button", { name: "Mehr", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Blockierte Personen" }).click();
     await expect
-      .element(page.getByRole("link", { name: "Blockierte Personen" }))
-      .toHaveAttribute("href", "/settings/blocked");
+      .poll(() => router.state.location.href)
+      .toBe("/settings/privacy#blocked");
   });
 });
 
-// GEL-285: a friend link opens Hinzufügen with its code in the field.
+// GEL-285: a friend link opens "Freund hinzufügen" with its code in the field.
 describe("a friend link's code", () => {
   beforeEach(() => vi.mocked(sendRequest).mockReset());
 

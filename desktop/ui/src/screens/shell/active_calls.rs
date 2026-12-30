@@ -403,7 +403,7 @@ mod tests {
         let _config = TempConfig::new("active-calls-list");
         let api = two_servers(true);
         let (mut h, call) = open(&api);
-        assert!(h.query_by_label("Im Gespräch").is_none());
+        assert!(h.query_by_label("Im Anruf").is_none());
         seated(&api, HOME, &[(JONAS, LOUNGE, false)]);
         seated(&api, EVENING, &[(MIRA, KINO, true), (JONAS, KINO, false)]);
         wait_for_rows(
@@ -411,7 +411,7 @@ mod tests {
             &[("Kino", "Zuschauen"), ("Wohnzimmer", "Beitreten")],
         );
         // The buttons come before the server's details with its names.
-        for shown in ["Im Gespräch", "Spieleabend, Kino", "Wohnzimmer, 1 Person"] {
+        for shown in ["Im Anruf", "Spieleabend, Kino", "Wohnzimmer, 1 Person"] {
             wait_for(&mut h, shown, |h| h.query_by_label(shown).is_some());
         }
         let jonas = h.query_all_by_role_and_label(Role::Label, "Jonas").count();
@@ -431,7 +431,7 @@ mod tests {
         seated(&api, HOME, &[]);
         seated(&api, EVENING, &[]);
         wait_for(&mut h, "no call", |h| {
-            h.query_by_label("@mira").is_some() && h.query_by_label("Im Gespräch").is_none()
+            h.query_by_label("@mira").is_some() && h.query_by_label("Im Anruf").is_none()
         });
     }
 

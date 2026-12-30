@@ -37,21 +37,14 @@ export const members = defineCatalog(
     // The badges of a profile card (GEL-106): name, what it means on a
     // card, and in the settings how one gets it.
     "badge.title": "Abzeichen",
-    "badge.hint": "Sie stehen im Profil unter dem Namen.",
     "badge.operator": "Betreiber",
-    "badge.operator.meaning": "Betreibt Gelabber für euch.",
-    "badge.operator.how": "Für Betreiber dieser Instanz.",
+    "badge.operator.meaning": "Betreibt Gelabber.",
     "badge.owner": "Server-Inhaber",
     "badge.owner.meaning": "Inhaber dieses Servers.",
-    "badge.owner.how": "Für den Inhaber eines Servers.",
     "badge.age": { one: "{count} Jahr dabei", other: "{count} Jahre dabei" },
     "badge.age.meaning": {
       one: "Das Konto ist mindestens {count} Jahr alt.",
       other: "Das Konto ist mindestens {count} Jahre alt.",
-    },
-    "badge.age.how": {
-      one: "Für Konten, die mindestens {count} Jahr alt sind.",
-      other: "Für Konten, die mindestens {count} Jahre alt sind.",
     },
 
     "profile.title": "Profil von {name}",
@@ -140,13 +133,10 @@ export const members = defineCatalog(
     "card.avatar.title": "{name}’s profile picture",
 
     "badge.title": "Badges",
-    "badge.hint": "They are under the name in the profile.",
     "badge.operator": "Operator",
-    "badge.operator.meaning": "Runs Gelabber for you.",
-    "badge.operator.how": "For operators of this instance.",
+    "badge.operator.meaning": "Runs Gelabber.",
     "badge.owner": "Server owner",
     "badge.owner.meaning": "Owner of this server.",
-    "badge.owner.how": "For the owner of a server.",
     "badge.age": {
       one: "{count}-year account",
       other: "{count}-year account",
@@ -154,10 +144,6 @@ export const members = defineCatalog(
     "badge.age.meaning": {
       one: "The account is at least {count} year old.",
       other: "The account is at least {count} years old.",
-    },
-    "badge.age.how": {
-      one: "For accounts at least {count} year old.",
-      other: "For accounts at least {count} years old.",
     },
 
     "profile.title": "{name}’s profile",

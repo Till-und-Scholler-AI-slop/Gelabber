@@ -141,16 +141,6 @@ pub(crate) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &st
     }
 }
 
-/// The address of a message: its conversation's with `?m=`; a direct
-/// message has no server.
-pub(super) fn message_path(server: Option<Uuid>, channel: Uuid, message: Uuid) -> String {
-    let route = match server {
-        Some(server) => crate::route::Route::Channel(server, channel),
-        None => crate::route::Route::Dm(channel),
-    };
-    format!("{}?m={message}", route.path())
-}
-
 /// Where the reader is in the conversation: in the context shown, or in
 /// the list.
 pub(super) fn here(chat: &ChatState, channel: Uuid) -> place::Place {

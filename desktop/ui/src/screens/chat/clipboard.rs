@@ -186,7 +186,7 @@ mod tests {
         copy_message(&ctx, "Hallo", &mut toasts);
         assert_eq!(toasts.texts(), ["Text nicht kopiert."]);
         assert_eq!(
-            copy_link(&ctx, "https://x/invite/abc", "24 Stunden · Unbegrenzt"),
+            copy_link(&ctx, "https://x/invite/abc", "24 Stunden, unbegrenzt"),
             (
                 "Nicht kopiert. Kopiere ihn von Hand.".into(),
                 StatusTone::Error,

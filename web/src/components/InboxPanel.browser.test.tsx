@@ -417,7 +417,7 @@ describe("the inbox's mentions", () => {
     await mount();
     showInbox({ tab: "mentions" });
     await expect
-      .element(page.getByText("Die Erwähnungen konnten nicht geladen werden."))
+      .element(page.getByText("Erwähnungen nicht geladen."))
       .toBeVisible();
     // Long enough for the end of the list to be observed again.
     for (let frame = 0; frame < 10; frame += 1)
@@ -440,7 +440,7 @@ describe("the inbox's mentions", () => {
     await mount();
     showInbox({ tab: "mentions" });
     await expect
-      .element(page.getByText("Die Erwähnungen konnten nicht geladen werden."))
+      .element(page.getByText("Erwähnungen nicht geladen."))
       .toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Erneut versuchen" }))

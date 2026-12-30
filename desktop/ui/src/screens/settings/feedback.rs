@@ -7,13 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Datelike, Local, Timelike, Utc};
 use egui::{Color32, Rect, Sense, Shape, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     ApiError, FEEDBACK_TEXT_MAX, FeedbackAuthor, FeedbackClient, FeedbackEntry,
     FeedbackEntryContext, FeedbackKind, FeedbackMessage, FeedbackPage, FeedbackState,
 };
-use gelabber_i18n::{Locale, common, feedback as texts, intl, language};
+use gelabber_i18n::{Locale, common, feedback as texts, language};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
@@ -24,7 +23,7 @@ use crate::screens::settings::controls::{self, TextareaExtras};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
-use crate::widgets::{Badge, BadgeTone, Button, FormError, focus_ring, keyboard_focus};
+use crate::widgets::{Badge, BadgeTone, Button, FormError, filled, focus_ring, keyboard_focus};
 
 /// A `<p>` in the page's own type: 16px with the root's 1.5.
 const TEXT: TextStyle = crate::text::BODY;
@@ -103,29 +102,6 @@ pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(", ")
-}
-
-fn fields(at: chrono::DateTime<Utc>) -> intl::DateTime {
-    let at = at.with_timezone(&Local);
-    intl::DateTime {
-        year: at.year(),
-        month: at.month(),
-        day: at.day(),
-        weekday: at.weekday().num_days_from_monday(),
-        hour: at.hour(),
-        minute: at.minute(),
-    }
-}
-
-/// `dateStyle: "medium", timeStyle: "short"`: "12.11.2026, 19:15" /
-/// "12 Nov 2026, 19:15".
-pub fn message_time(at: chrono::DateTime<Utc>) -> String {
-    let at = fields(at);
-    format!(
-        "{}, {}",
-        intl::format_date(&at, intl::DateStyle::Medium),
-        intl::format_time(&at)
-    )
 }
 
 fn kind_label(kind: FeedbackKind) -> &'static str {
@@ -622,7 +598,7 @@ fn thread(ui: &mut Ui, s: &State, entry: &FeedbackEntry) {
             FeedbackAuthor::You => texts::thread_you(),
             FeedbackAuthor::Operators => texts::thread_operators(),
         };
-        let when = message_time(message.created_at);
+        let when = crate::screens::server_settings::medium_date_time(message.created_at);
         let mut pieces = vec![
             Piece::Text(author, text::META.weight(600.0), c.text),
             Piece::Text(&when, text::META, c.muted),
@@ -726,6 +702,7 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
                 .add(
                     Button::new(texts::submit())
                         .primary()
+                        .needs(filled(&[&form.text]))
                         .pending(pending.then_some(texts::sending())),
                 )
                 .clicked()
@@ -747,11 +724,6 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
         form.errors = FormErrors::default();
         form.focus_toggle = true;
     } else if send {
-        if form.text.trim().is_empty() {
-            form.errors
-                .set_fields(vec![("text", texts::text_required().to_owned())]);
-            return;
-        }
         form.errors = FormErrors::default();
         let http = app.client.http().clone();
         let text = form.text.trim().to_owned();
@@ -766,7 +738,7 @@ mod tests {
     //! Einstellungen → Feedback against the stand-in API
     //! (FeedbackArea.test.tsx).
 
-    use crate::app::testkit::{click_node, click_role, id_of};
+    use crate::app::testkit::{click_node, click_role, id_of, pressable};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -861,6 +833,17 @@ mod tests {
         assert_eq!(sent_along_line(&bare), "Desktop-App, Unbekannt, English");
     }
 
+    /// A message in the thread says when it was written.
+    #[test]
+    fn a_threads_message_says_when() {
+        let _config = TempConfig::new("feedback-when");
+        let api = api(|| Reply::json(entries()), 0, Arc::default());
+        let mut harness = launcher(&api, "/settings/feedback");
+        wait_for_label(&mut harness, "Welchen Browser nutzt du?");
+        let said = harness.query_all_by_label_contains("12.11.2026, ");
+        assert!(said.count() > 0);
+    }
+
     /// Each entry as a thread: kind, status, Du and Betreiber, "Neu" on the
     /// reply that was new, the done note; the unread entry is marked read
     /// once, and the nav row says so until the status is read again.
@@ -940,7 +923,7 @@ mod tests {
             Arc::default(),
         );
         let mut harness = launcher(&api, "/settings/feedback");
-        wait_for_label(&mut harness, "Feedback konnte nicht geladen werden.");
+        wait_for_label(&mut harness, "Feedback nicht geladen.");
         click_role(
             &mut harness,
             Role::Button,
@@ -966,8 +949,7 @@ mod tests {
                 .map(id_of)
         });
         wait_for_label(&mut harness, "Deine Antwort");
-        click_role(&mut harness, Role::Button, "Senden");
-        wait_for_label(&mut harness, "Schreib ein paar Worte.");
+        assert!(!pressable(&harness, "Senden"), "nothing is written");
         let field = || {
             harness
                 .query_all_by_label("Deine Antwort")
@@ -1103,7 +1085,7 @@ mod tests {
             click_role(harness, Role::Button, "Senden");
         };
         write(&mut harness, 0);
-        wait_for_label(&mut harness, "Dieser Verlauf ist voll (200 Nachrichten).");
+        wait_for_label(&mut harness, "Voll. Höchstens 200 Nachrichten.");
         click_role(&mut harness, Role::Button, "Abbrechen");
         wait_for(&mut harness, "the form closes", |h| {
             h.query_by_label("Deine Antwort").is_none()

@@ -257,7 +257,7 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
       [
         "content",
         "request_link",
-        "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
+        "Noch keine Links, bis die Anfrage angenommen ist.",
       ],
       [
         "content",
@@ -267,12 +267,12 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
       [
         "gif",
         "request_text_only",
-        "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+        "In einer Nachrichtenanfrage geht nur Text.",
       ],
       [
         "attachment_ids",
         "request_text_only",
-        "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+        "In einer Nachrichtenanfrage geht nur Text.",
       ],
     ] as const)
       expect(
@@ -285,7 +285,7 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
     expect(
       sendFailure(refused(409, "message_request_limit"), "bind", false),
     ).toEqual({
-      text: "Mehr Nachrichten gehen erst, wenn die Anfrage angenommen ist.",
+      text: "Warte, bis die Anfrage angenommen ist.",
       retry: false,
     });
   });

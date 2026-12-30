@@ -275,7 +275,7 @@ pub(super) enum Act {
     ClearStatus,
     /// A channel's address (GEL-310).
     CopyLink,
-    /// "Kanal anheften" or "Lösen" (GEL-182).
+    /// "Kanal anheften" or "Abpinnen" (GEL-182).
     PinChannel,
     EditChannel,
     DuplicateChannel,
@@ -318,7 +318,7 @@ pub(super) enum Act {
     /// Entdecken: "Melden" and "Anfrage zurückziehen".
     Report,
     Withdraw,
-    /// A conversation: "Anheften" (true) or "Lösen", and "Unterhaltung
+    /// A conversation: "Anpinnen" (true) or "Abpinnen", and "Unterhaltung
     /// schließen" (GEL-282).
     PinDm(bool),
     CallDm,
@@ -2522,7 +2522,7 @@ pub(super) mod tests {
             [
                 "Leute einladen",
                 "—",
-                "Ansicht ▸ ( ) Stumme Kanäle ausblenden | ( ) Leute nur als Gesichter",
+                "Ansicht ▸ ( ) Stumme Kanäle ausblenden | ( ) Nur Profilbilder",
                 "Serverprofil bearbeiten",
                 "—",
                 "Mitglieder",
@@ -2590,14 +2590,14 @@ pub(super) mod tests {
             [
                 "Nach oben",
                 "Nach unten",
-                "Zu Ordner hinzufügen… ▾ Neuer Ordner"
+                "Zu Ordner hinzufügen … ▾ Neuer Ordner"
             ]
         );
         assert!(item_of(&alone[0]).disabled && !item_of(&alone[1]).disabled);
         assert_eq!(
             outline(&more(&["Spiele"], true))[2..4],
             [
-                "Zu Ordner hinzufügen… ▾ Spiele | Neuer Ordner",
+                "Zu Ordner hinzufügen … ▾ Spiele | Neuer Ordner",
                 "Aus Ordner entfernen"
             ]
         );
@@ -2689,7 +2689,7 @@ pub(super) mod tests {
         );
     }
 
-    /// GEL-282: a conversation offers "Anheften" or "Lösen" by its pin,
+    /// GEL-282: a conversation offers "Anpinnen" or "Abpinnen" by its pin,
     /// and "Unterhaltung schließen" but for a message request.
     #[test]
     fn a_conversation_is_pinned_unpinned_and_closed() {
@@ -2707,15 +2707,15 @@ pub(super) mod tests {
         let open = dm(serde_json::json!({}));
         assert_eq!(
             outline(&place_entries(&open)),
-            ["Anheften", "Unterhaltung schließen"]
+            ["Anpinnen", "Unterhaltung schließen"]
         );
         let pinned = dm(serde_json::json!({"pinned_at": "2026-12-21T08:00:00Z"}));
         assert_eq!(
             outline(&place_entries(&pinned)),
-            ["Lösen", "Unterhaltung schließen"]
+            ["Abpinnen", "Unterhaltung schließen"]
         );
         let request = dm(serde_json::json!({"request": {"incoming": false, "remaining": 2}}));
-        assert_eq!(outline(&place_entries(&request)), ["Anheften"]);
+        assert_eq!(outline(&place_entries(&request)), ["Anpinnen"]);
     }
 
     /// GEL-195: a menu's change says what it did once saved, and its

@@ -38,7 +38,7 @@ function ListingCard({ serverId }: { serverId: string }) {
   // Taken out of the directory meanwhile, or not for this viewer: also when
   // an earlier answer is still there.
   if (error instanceof ApiError && error.status === 404)
-    return <p className="discover-empty">{t("card.unavailable")}</p>;
+    return <p>{t("card.unavailable")}</p>;
   if (!data)
     return error ? (
       <LoadError

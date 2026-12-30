@@ -11,7 +11,7 @@ describe("notification offer", () => {
       <NotificationOfferView show onAccept={nothing} onDismiss={nothing} />,
     );
     expect(html).toContain(
-      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
+      "Benachrichtigungen, wenn der Tab im Hintergrund ist?",
     );
     expect(html).toMatch(/<button[^>]*>Einschalten<\/button>/);
     expect(html).toMatch(/<button[^>]*>Nicht jetzt<\/button>/);

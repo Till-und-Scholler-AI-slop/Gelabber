@@ -2413,7 +2413,7 @@ describe("voice session", () => {
     expect(useVoice.getState().status).toBe("joined");
     expect(useVoice.getState().sharing).toBe(true);
     expect(errors.map((error) => (error as Error).message)).toContain(
-      "Dafür fehlt dir die Berechtigung.",
+      "Dafür fehlt dir das Recht.",
     );
   });
 

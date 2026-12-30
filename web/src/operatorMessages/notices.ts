@@ -24,7 +24,7 @@ import { dmNoticeDecision, previewText } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import {
   OPERATOR_CONVERSATION,
   OPERATOR_PATH,
@@ -68,7 +68,7 @@ export function announceOperatorMessage(
   const settings = useMediaSettings.getState();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify,
+    desktop: announces("dm"),
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -82,7 +82,7 @@ export function announceOperatorMessage(
     readableMentions(plainText(message.content), []),
     false,
   );
-  if (decision.sound) noticeCue(stamp.userId);
+  if (decision.sound) noticeCue(stamp.userId, "dm");
   if (decision.toast)
     useMessageToasts.getState().push({
       channelId: OPERATOR_CONVERSATION,
@@ -110,5 +110,6 @@ export function announceOperatorMessage(
       counted: true,
     },
     context.open,
+    "dm",
   );
 }

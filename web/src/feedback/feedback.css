@@ -66,9 +66,6 @@
   gap: var(--lr-space-2);
 }
 .feedback-context {
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius);
-  padding: var(--lr-space-2) var(--lr-space-3);
   color: var(--lr-muted);
   font: var(--lr-type-meta);
 }

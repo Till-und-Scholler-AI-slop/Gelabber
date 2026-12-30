@@ -94,14 +94,10 @@ describe("the dialog", () => {
   });
   const html = () => renderToStaticMarkup(<FeedbackDialog />);
 
-  it("offers an image with its hint, and shows an attached one", () => {
+  it("offers an image, and shows an attached one", () => {
     let markup = html();
     expect(markup).toContain(
       '<input type="file" accept="image/png,image/jpeg,image/webp" hidden="" tabindex="-1"/>',
-    );
-    expect(markup).toContain('aria-describedby="feedback-image-hint"');
-    expect(markup).toContain(
-      "PNG, JPEG oder WebP, höchstens 5 MB. Du kannst ein Bild auch einfügen.",
     );
     updateFeedbackDraft({
       image: new File(["png"], "shot.png", { type: "image/png" }),
@@ -116,9 +112,7 @@ describe("the dialog", () => {
     fixture.status = { enabled: true, unread: 0 };
     expect(html()).not.toContain("neue Antwort");
     fixture.status = { enabled: true, unread: 1 };
-    expect(html()).toContain(
-      'Es gibt eine neue Antwort auf dein Feedback. <a href="/settings/feedback">Ansehen</a>',
-    );
+    expect(html()).toContain('<a href="/settings/feedback">Neue Antwort</a>');
   });
 
   it("keeps the fields while sending, and says so", () => {
@@ -126,7 +120,7 @@ describe("the dialog", () => {
     fixture.pending = true;
     const markup = html();
     expect(markup).toMatch(/<textarea[^>]* readOnly=""/);
-    expect(markup).toContain("Wird gesendet…");
+    expect(markup).toContain("Wird gesendet …");
     expect(markup).toMatch(/role="radio" aria-checked="true"[^>]*disabled=""/);
   });
 
@@ -179,15 +173,14 @@ describe("the dialog's rules", () => {
     });
     // A reply to a thread of 200 messages.
     expect(sendFieldErrors(refused({ text: "too_many" }))).toEqual({
-      text: "Dieser Verlauf ist voll (200 Nachrichten).",
+      text: "Voll. Höchstens 200 Nachrichten.",
     });
     expect(sendFieldErrors(refused({ image: "invalid" }))).toEqual({
-      image: "Das Bild ließ sich nicht verwenden. Versuch ein anderes.",
+      image: "Bild geht nicht. Versuche ein anderes.",
     });
     for (const code of ["invalid", "too_large"])
       expect(sendFieldErrors(refused({ diagnostics: code }))).toEqual({
-        diagnostics:
-          "Die Diagnose ließ sich nicht mitschicken. Schick dein Feedback ohne sie.",
+        diagnostics: "Diagnose nicht angenommen. Sende ohne sie.",
       });
     expect(
       sendFieldErrors(new ApiError("internal", 413, "length limit exceeded")),

@@ -1,15 +1,20 @@
-// "Fehlerbehebung" at the end of Settings › Audio and Settings › Video
-// (GEL-190): how video is encoded, and the way back to the defaults.
+// "Fehlerbehebung" at the end of Settings › Ton & Video (GEL-190): how video
+// is encoded, the browser's own noise filter, and the way back to the
+// defaults.
 
 import { confirmAction } from "../components/confirm.ts";
+import {
+  SelectRow,
+  SettingRow,
+  SettingsFold,
+  SwitchRow,
+} from "../components/SettingsRows.tsx";
 import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { Select } from "../components/ui/Select.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { useVoiceDiagnostics } from "./diagnostics.ts";
 import { resetAudioVideoSettings, useMediaSettings } from "./settings.ts";
-import { SettingRow, SwitchLine } from "./settingsLayout.tsx";
 import {
   asPreferredCodec,
   CODEC_NAMES,
@@ -17,23 +22,49 @@ import {
   type PreferredCodec,
 } from "./videoCodec.ts";
 
-export function Troubleshooting({ video }: { video: boolean }) {
+export function Troubleshooting() {
   const t = useT(voiceSettings);
+  const browserFilter = useMediaSettings((s) => s.processingMode === "browser");
+  const noise = useMediaSettings((s) => s.noiseSuppression);
+  const stats = useMediaSettings((s) => s.pictureStats);
+  const patch = useMediaSettings((s) => s.patch);
   return (
-    <details className="media-disclosure">
-      <summary>{t("trouble.title")}</summary>
-      <div className="media-disclosure-body">
-        {video ? <VideoEncoding /> : null}
-        <SettingRow label={t("trouble.settings")}>
-          <div>
-            <Button size="sm" onClick={() => void askReset()}>
-              {t("trouble.reset")}
-            </Button>
-          </div>
-          <p className="media-hint">{t("trouble.resetHint")}</p>
-        </SettingRow>
-      </div>
-    </details>
+    <SettingsFold setting="troubleshooting" title={t("trouble.title")}>
+      <SwitchRow
+        id="stream-stats"
+        setting="picture-stats"
+        label={t("trouble.pictureStats")}
+        checked={stats}
+        onChange={(pictureStats) => patch({ pictureStats })}
+      />
+      <VideoEncoding />
+      <SwitchRow
+        id="browser-filter"
+        setting="browser-filter"
+        label={t("mode.browser")}
+        checked={browserFilter}
+        onChange={(on) =>
+          patch({ processingMode: on ? "browser" : "enhanced" })
+        }
+      />
+      {browserFilter ? (
+        <SwitchRow
+          id="ns"
+          label={t("advanced.noise")}
+          checked={noise}
+          onChange={(noiseSuppression) => patch({ noiseSuppression })}
+        />
+      ) : null}
+      <SettingRow
+        setting="reset"
+        label={t("trouble.reset")}
+        hint={t("trouble.resetHint")}
+      >
+        <Button size="sm" onClick={() => void askReset()}>
+          {t("trouble.resetConfirm")}
+        </Button>
+      </SettingRow>
+    </SettingsFold>
   );
 }
 
@@ -52,7 +83,6 @@ function VideoEncoding() {
   const t = useT(voiceSettings);
   const software = useMediaSettings((s) => s.videoEncoder === "software");
   const patch = useMediaSettings((s) => s.patch);
-  const pictureStats = useMediaSettings((s) => s.pictureStats);
   const sendable = sendableCodecs();
   const stored = useMediaSettings((s) => s.preferredCodec);
   const chosen: PreferredCodec = sendable.includes(stored) ? stored : "auto";
@@ -65,49 +95,38 @@ function VideoEncoding() {
     !roomCodecs.includes(`video/${chosen}`);
   return (
     <>
-      <SettingRow label={t("trouble.software")} htmlFor="video-software">
-        <SwitchLine
-          id="video-software"
-          checked={software}
-          onChange={(on) => patch({ videoEncoder: on ? "software" : "auto" })}
-        >
-          {t("trouble.softwareHint")}
-        </SwitchLine>
-      </SettingRow>
-      <SettingRow label={t("trouble.codec")} htmlFor="video-codec">
-        <Select
-          id="video-codec"
-          value={chosen}
-          aria-describedby="video-codec-hint"
-          onChange={(event) =>
-            patch({ preferredCodec: asPreferredCodec(event.target.value) })
-          }
-        >
-          <option value="auto">{t("trouble.codecAuto")}</option>
-          {sendable.map((codec) =>
-            codec === "auto" ? null : (
-              <option key={codec} value={codec}>
-                {CODEC_NAMES[codec]}
-              </option>
-            ),
-          )}
-        </Select>
-        <p id="video-codec-hint" className="media-hint">
-          {t("trouble.codecHint")}
-        </p>
-        {refused ? (
-          <p className="media-hint" role="status">
-            {t("trouble.codecNotAllowed", { codec: CODEC_NAMES[chosen] })}
-          </p>
-        ) : null}
-      </SettingRow>
-      <SettingRow label={t("trouble.pictureStats")} htmlFor="picture-stats">
-        <SwitchLine
-          id="picture-stats"
-          checked={pictureStats}
-          onChange={(on) => patch({ pictureStats: on })}
-        />
-      </SettingRow>
+      <SwitchRow
+        id="video-software"
+        setting="software-video"
+        label={t("trouble.software")}
+        hint={t("trouble.softwareHint")}
+        checked={software}
+        onChange={(on) => patch({ videoEncoder: on ? "software" : "auto" })}
+      />
+      <SelectRow<PreferredCodec>
+        id="video-codec"
+        setting="codec"
+        label={t("trouble.codec")}
+        hint={
+          refused ? (
+            <span role="status">
+              {t("trouble.codecNotAllowed", { codec: CODEC_NAMES[chosen] })}
+            </span>
+          ) : (
+            t("trouble.codecHint")
+          )
+        }
+        options={[
+          { value: "auto", label: t("trouble.codecAuto") },
+          ...sendable.flatMap((codec) =>
+            codec === "auto"
+              ? []
+              : [{ value: codec, label: CODEC_NAMES[codec] }],
+          ),
+        ]}
+        value={chosen}
+        onChange={(codec) => patch({ preferredCodec: asPreferredCodec(codec) })}
+      />
     </>
   );
 }

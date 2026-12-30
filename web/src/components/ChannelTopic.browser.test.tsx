@@ -84,7 +84,7 @@ function show(width: number, pane = width) {
 }
 
 const line = () => page.getByTitle("Ganzes Thema anzeigen");
-const card = () => page.getByRole("dialog", { name: "Thema" });
+const card = () => page.getByRole("dialog", { name: "Kanalthema" });
 const link = { name: "Plan" };
 
 describe("a channel's topic", () => {
@@ -139,7 +139,7 @@ describe("a channel's topic", () => {
     await page.getByRole("button", { name: "Suche", exact: true }).click();
     const topic = page
       .getByRole("complementary", { name: "Suche" })
-      .getByRole("region", { name: "Thema" });
+      .getByRole("region", { name: "Kanalthema" });
     await expect.element(topic.getByRole("link", link)).toBeVisible();
     await expect.element(line()).not.toBeVisible();
   });

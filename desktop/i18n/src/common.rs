@@ -28,8 +28,8 @@ crate::strings! {
     field_menu = "Textfeld" | "Text field";
     try_again = "Erneut versuchen" | "Try again";
     saved = "Gespeichert." | "Saved.";
-    not_saved = "Nicht gespeichert – erneut versuchen" | "Not saved – try again";
-    loading = "Wird geladen…" | "Loading…";
+    not_saved = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
+    loading = "Wird geladen …" | "Loading…";
     /// On the title of settings that are kept on this device.
     scope_device = "Gilt nur auf diesem Gerät." | "Applies to this device only.";
     online = "Online" | "Online";

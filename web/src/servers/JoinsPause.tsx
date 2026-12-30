@@ -21,7 +21,7 @@ import { useRenderAt } from "./timeout.ts";
 import type { JoinsPause, Server } from "./types.ts";
 
 /** The pause while it runs, else `null`. */
-function activeJoinsPause(
+export function activeJoinsPause(
   pause: JoinsPause | null | undefined,
 ): JoinsPause | null {
   if (!pause) return null;

@@ -147,7 +147,7 @@ it("shows an 18+ channel's notice before the grid", async () => {
   await expect
     .element(
       page.getByRole("heading", {
-        name: "Diese Inhalte sind nur für Erwachsene",
+        name: "Nur für Erwachsene",
       }),
     )
     .toBeVisible();

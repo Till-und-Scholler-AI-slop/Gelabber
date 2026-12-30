@@ -35,7 +35,7 @@ describe("sidebar placeholder", () => {
     const html = renderToStaticMarkup(
       <SidebarPlaceholder
         failure={{
-          message: "Die Kanäle konnten nicht geladen werden.",
+          message: "Kanäle nicht geladen.",
           pending: false,
           onRetry: () => {},
         }}
@@ -43,7 +43,7 @@ describe("sidebar placeholder", () => {
     );
     expect(html).toContain('aria-label="Navigation"');
     expect(html).toMatch(
-      /<div role="status"[^>]*><p>Die Kanäle konnten nicht geladen werden\.<\/p><button type="button">Erneut versuchen<\/button>/,
+      /<div role="status"[^>]*><p>Kanäle nicht geladen\.<\/p><button type="button">Erneut versuchen<\/button>/,
     );
     expect(html).not.toContain("sidebar-skeleton");
   });
@@ -54,7 +54,7 @@ describe("sidebar placeholder", () => {
         failure={{ message: "Fehler", pending: true, onRetry: () => {} }}
       />,
     );
-    expect(html).toContain('<button type="button" disabled="">Wird geladen…');
+    expect(html).toContain('<button type="button" disabled="">Wird geladen …');
   });
 
   it("calls the retry on click", () => {

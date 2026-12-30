@@ -190,10 +190,9 @@ it("says at the field why the server refused the nickname, and stays open", asyn
 
   await expect
     .element(
-      dialog.getByText(
-        "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
-        { exact: true },
-      ),
+      dialog.getByText("Auf „(Operator)“ enden nur Namen der Betreiber.", {
+        exact: true,
+      }),
     )
     .toBeVisible();
   await expect.element(field).toHaveAttribute("aria-invalid", "true");

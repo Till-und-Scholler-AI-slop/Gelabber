@@ -174,7 +174,7 @@ fn the_rows_offer_what_the_caller_can_do() {
     );
     // The menu lists only the languages with listings; without topics
     // there is no menu of them.
-    assert!(harness.query_by_label("Alle Themen").is_none());
+    assert!(harness.query_by_label("Alle Kategorien").is_none());
     click_role(&mut harness, Role::Button, "Alle Sprachen");
     wait_for_label(&mut harness, "English");
     assert!(harness.query_by_label("Español").is_none());
@@ -368,7 +368,7 @@ fn a_report_needs_a_reason_and_for_other_details() {
         .expect("details");
     assert_eq!(
         details.accesskit_node().description().as_deref(),
-        Some("Bei „Sonstiges“ bitte kurz beschreiben, worum es geht.")
+        Some("Beschreib kurz, worum es geht.")
     );
     details.focus();
     harness.step();
@@ -415,14 +415,14 @@ fn a_topic_filters_next_to_the_language() {
         _ => answer(true, &Sent::default(), method, path, body),
     });
     let mut harness = launcher(&api, "/discover?lang=de");
-    wait_for_label(&mut harness, "Alle Themen");
+    wait_for_label(&mut harness, "Alle Kategorien");
     wait_until(&mut harness, "the row's meta line", |h| {
         h.output().shapes.iter().any(|s| match &s.shape {
             egui::Shape::Text(t) => t.galley.text() == "Deutsch, Musik, 3 Mitglieder",
             _ => false,
         })
     });
-    click_role(&mut harness, Role::Button, "Alle Themen");
+    click_role(&mut harness, Role::Button, "Alle Kategorien");
     wait_for_label(&mut harness, "Musik");
     assert!(harness.query_by_label("Gaming").is_none());
     click_role(&mut harness, Role::MenuItem, "Musik");
@@ -432,4 +432,24 @@ fn a_topic_filters_next_to_the_language() {
         Route::Discover(DiscoverSearch::new(None, Some("de"), Some("music")))
     );
     assert!(api.asked("GET /api/directory/listings?language=de&topic=music"));
+}
+
+/// A listing's tile is the server's picture.
+#[test]
+fn a_listing_shows_the_servers_picture() {
+    const ICON: &str = "/api/server-icons/x/1.png";
+    let _config = TempConfig::new("discover-icon");
+    let api = FakeApi::start(true, |method, path, body| match (method, path) {
+        ("GET", "/server-icons/x/1.png") => Some(Reply::file(crate::images::tests::png(64, 64))),
+        ("GET", "/directory/listings") => {
+            let mut row = listing(FILMCLUB, "Filmclub", "de", "open", false, Value::Null);
+            row["icon_url"] = json!(ICON);
+            Some(Reply::json(json!({"listings": [row], "next_offset": null})))
+        }
+        _ => answer(true, &Sent::default(), method, path, body),
+    });
+    let mut harness = launcher(&api, "/discover");
+    wait_for(&mut harness, "the picture", |h| {
+        crate::images::tests::pictured(h, ICON).is_some()
+    });
 }

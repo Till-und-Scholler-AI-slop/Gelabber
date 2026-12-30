@@ -44,15 +44,21 @@
   background: var(--lr-hover);
   box-shadow: none;
 }
-/* The open flags beside the settings entry (GEL-136). */
-.shell-menu-count {
-  margin-left: auto;
-}
 /* "Entfernen" beside a name (GEL-149). */
 .shell-menu-action {
   margin-left: auto;
   flex-shrink: 0;
   color: var(--lr-danger);
+}
+.shell-menu-presence {
+  position: relative;
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  margin-inline: 3px;
+  border-radius: 50%;
+  /* The cut-outs take the menu's surface. */
+  --lr-bg: var(--lr-elevated);
 }
 .shell-menu-detail {
   flex-shrink: 0;
@@ -104,7 +110,7 @@
 }
 .shell-menu-label > small {
   overflow: hidden;
-  max-width: 180px;
+  max-width: 240px;
   text-overflow: ellipsis;
   color: var(--lr-muted);
   font: var(--lr-type-meta);
@@ -112,6 +118,36 @@
 .shell-menu-item > .shell-menu-chevron {
   margin-right: -4px;
   rotate: -90deg;
+}
+.shell-menu-item.is-fold > .shell-menu-chevron {
+  rotate: 0deg;
+  transition: rotate var(--lr-dur-float) var(--lr-ease);
+}
+.shell-menu-item.is-fold[aria-expanded="true"] {
+  background: none;
+}
+.shell-menu-item.is-fold:is(:hover, :focus-visible) {
+  background: var(--lr-hover);
+}
+.shell-menu-item.is-fold[aria-expanded="true"] > .shell-menu-chevron {
+  rotate: 180deg;
+}
+/* What an entry unfolds lines up with its name. */
+.shell-menu-fold {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  overflow: hidden;
+  interpolate-size: allow-keywords;
+  transition: height var(--lr-dur-float) var(--lr-ease-enter);
+}
+@starting-style {
+  .shell-menu-fold {
+    height: 0;
+  }
+}
+.shell-menu-fold > .shell-menu-item {
+  padding-left: 38px;
 }
 /* Nothing to do now (nothing unread): dimmed, no hover. */
 .shell-menu-item[aria-disabled="true"],
@@ -161,6 +197,12 @@
 }
 .ui-sheet .shell-menu-item {
   padding-inline: var(--lr-side);
+}
+.ui-sheet .shell-menu-fold > .shell-menu-item {
+  padding-left: 42px;
+}
+.ui-sheet [role="menu"] [role="menu"] .shell-menu-fold > .shell-menu-item {
+  padding-left: 70px;
 }
 .ui-sheet .shell-menu-item > .shell-menu-chevron {
   rotate: none;
@@ -295,7 +337,7 @@
   flex: 1 1 0;
 }
 .shell-picker-detail {
-  max-width: 65%;
+  max-width: 62%;
 }
 .shell-picker-note {
   flex-basis: 100%;
@@ -389,8 +431,4 @@
    out like a chosen row. */
 .account-switch[aria-checked="true"] {
   background: var(--lr-selected);
-}
-.account-switch .shell-menu-label > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

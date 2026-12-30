@@ -1,4 +1,4 @@
-/* global process, crypto, console, window, document, navigator, URL, fetch, setInterval, clearInterval */
+/* global process, crypto, console, window, document, navigator, fetch, setInterval, clearInterval */
 // Measures what a Live loses when the network gets tight (GEL-26): the
 // resolution or the frame rate. One browser goes live with a synthetic
 // 1080p "terminal" screen, a second one watches. The script then limits the
@@ -25,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "playwright";
+import { createServer, openNewChannel, register } from "./page-flows.mjs";
 
 const base = process.env.GELABBER_SMOKE_BASE ?? "http://127.0.0.1:5173";
 const label = process.env.LABEL ?? "run";
@@ -245,18 +246,12 @@ async function participant(name, fakeScreen) {
   const page = await context.newPage();
   pages.push(page);
   await page.goto(`${base}/register`);
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await page
-    .getByLabel("Benutzername")
-    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
-  await page
-    .getByLabel("E-Mail-Adresse")
-    .fill(
-      `sharp-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}@example.test`,
-    );
-  await page.getByLabel("Passwort", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Registrieren" }).click();
-  await page.waitForURL((url) => !url.pathname.includes("register"));
+  await register(page, {
+    name,
+    username: `user.${crypto.randomUUID().slice(0, 8)}`,
+    email: `sharp-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}@example.test`,
+    password,
+  });
   return { context, page };
 }
 
@@ -364,18 +359,7 @@ shapeStop();
 shapeStart();
 try {
   const a = await participant("Sender", true);
-  await a.page
-    .getByRole("button", { name: "Server erstellen" })
-    .first()
-    .click();
-  const serverDialog = a.page.getByRole("dialog", { name: "Server erstellen" });
-  await serverDialog.getByLabel("Name").fill(`Sharp ${suffix}`);
-  await serverDialog.getByRole("button", { name: "Erstellen" }).click();
-  await a.page.waitForURL(/\/s\/[^/]+$/);
-  const inviteDialog = a.page.getByRole("dialog", { name: /einladen$/ });
-  await inviteDialog.getByRole("button", { name: "Schließen" }).click();
-  // Closing the dialog drops its unused link; make one that stays.
-  const serverId = new URL(a.page.url()).pathname.split("/")[2];
+  const serverId = await createServer(a.page, `Sharp ${suffix}`);
   const invite = await a.page.evaluate(async (id) => {
     const session = await (await fetch("/api/auth/session")).json();
     const csrf = session.csrf_token;
@@ -394,9 +378,7 @@ try {
     .first()
     .click();
   await a.page.waitForURL(/\/s\/[^/]+\/c\//);
-  await a.page.locator("summary.server-sidebar-menu-button").click();
-  await a.page.getByRole("button", { name: "Kanal erstellen" }).click();
-  const channelDialog = a.page.getByRole("dialog", { name: "Kanal erstellen" });
+  const channelDialog = await openNewChannel(a.page);
   await channelDialog.getByText("Sprache", { exact: true }).click();
   await channelDialog.getByLabel("Name").fill("Sharp Voice");
   await channelDialog.getByRole("button", { name: "Erstellen" }).click();
@@ -416,18 +398,20 @@ try {
     .click();
   await a.page
     .getByRole("navigation", { name: "Einstellungsbereiche" })
-    .getByRole("link", { name: "Video", exact: true })
+    .getByRole("link", { name: "Ton & Video", exact: true })
     .click();
-  const settings = a.page.locator(".settings-area--video");
+  const settings = a.page.locator(".settings-area--media");
+  await settings.locator('[data-setting="video-quality"]').click();
   await settings
     .locator("#screen-stream-profile-resolution")
     .selectOption("1080");
   await settings.locator("#screen-stream-profile-fps").selectOption("30");
   if (screenMode) {
-    // "Text scharf halten" on for sharp, off for smooth.
     await settings
-      .locator("#screen-keep-sharp")
-      .setChecked(screenMode === "sharp");
+      .getByRole("radio", {
+        name: screenMode === "sharp" ? "Text scharf" : "Bewegung flüssig",
+      })
+      .check();
   }
   await a.page.goto(voiceUrl);
 

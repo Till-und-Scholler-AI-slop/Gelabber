@@ -156,10 +156,7 @@ it("says so when Shift+Esc could not mark the server read", async () => {
   await expect
     .poll(notices)
     .toEqual([
-      [
-        "Nicht als gelesen markiert. Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.",
-        undefined,
-      ],
+      ["Nicht als gelesen markiert. Etwas ist schiefgelaufen.", undefined],
     ]);
 });
 

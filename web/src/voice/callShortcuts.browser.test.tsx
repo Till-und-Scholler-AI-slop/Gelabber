@@ -32,7 +32,7 @@ function Bar({ canLive = true }: { canLive?: boolean }) {
   );
 }
 
-// The default: Strg+Umschalt+L, ⌘⇧L on a Mac.
+// The default: Strg+Umschalt+L, ⇧⌘L on a Mac.
 const mod = isMac() ? "Meta" : "Control";
 const press = () => userEvent.keyboard(`{${mod}>}{Shift>}{l}{/Shift}{/${mod}}`);
 const menu = () => page.getByRole("menu", { name: "Live-Einstellungen" });

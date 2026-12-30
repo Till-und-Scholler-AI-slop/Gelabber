@@ -3382,7 +3382,7 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Nach Name oder Beschreibung suchen"
+          "placeholder": "Server suchen"
         },
         {
           "type": "rust"
@@ -3500,7 +3500,7 @@
           "wait": 300
         },
         {
-          "click": "Übergeben…"
+          "click": "Übergeben …"
         }
       ]
     },

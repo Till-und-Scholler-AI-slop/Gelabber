@@ -680,25 +680,25 @@ describe("settings in the quick switcher", () => {
       [],
       "https://gelabber.example",
     ).map(({ label, detail, target }) => [label, detail, target]);
-  const microphone = { kind: "setting", area: "audio", section: "input" };
+  const microphone = { kind: "setting", area: "media", section: "input" };
 
   it("are found by the words of both languages, named in the shown one", () => {
-    for (const query of ["Mikrofon", "microphone", "Rauschfilter"])
+    for (const query of ["Mikrofon", "microphone", "Mikro"])
       expect(find(query)).toContainEqual([
         "Mikrofon",
-        "Einstellungen › Audio",
+        "Einstellungen › Ton & Video",
         microphone,
       ]);
-    expect(find("audio")[0]).toEqual([
-      "Audio",
+    expect(find("ton & vi")[0]).toEqual([
+      "Ton & Video",
       "Einstellungen",
-      { kind: "setting", area: "audio" },
+      { kind: "setting", area: "media" },
     ]);
     setLocale("en", { persist: false });
     for (const query of ["Mikrofon", "microphone"])
       expect(find(query)).toContainEqual([
         "Microphone",
-        "Settings › Audio",
+        "Settings › Sound & video",
         microphone,
       ]);
   });
@@ -709,8 +709,8 @@ describe("settings in the quick switcher", () => {
     ["theme", "Themes"],
     ["dunkel", "Farbschema"],
     ["dark mode", "Farbschema"],
-    ["sprache", "Sprache"],
-    ["language", "Sprache"],
+    ["sprache", "Sprache der App"],
+    ["language", "Sprache der App"],
     ["benachrichtigungen", "Benachrichtigungen"],
     ["notifications", "Benachrichtigungen"],
     ["2fa", "Authenticator-App"],
@@ -719,7 +719,7 @@ describe("settings in the quick switcher", () => {
   });
 
   it("match by the start of a word, not by letters with gaps", () => {
-    expect(find("tom")).toEqual([]);
+    expect(find("mkf")).toEqual([]);
     expect(find("nterdr")).toEqual([]);
   });
 

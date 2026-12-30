@@ -85,16 +85,14 @@ describe("Einstellungen → Feedback", () => {
     };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Feedback konnte nicht geladen werden.");
+    expect(html).toContain("Feedback nicht geladen.");
     expect(html).toContain("Erneut versuchen");
   });
 
   it("explains an empty list", () => {
     const html = render();
-    expect(html).toContain("Du hast noch kein Feedback geschickt.");
-    expect(html).toContain(
-      "Ideen, Probleme und Lob gehen direkt an die Betreiber dieser Instanz.",
-    );
+    expect(html).toContain("Noch kein Feedback.");
+    expect(html).toContain("Ideen, Probleme und Lob gehen an den Betreiber.");
   });
 
   it("shows each entry as a thread with Du and Betreiber", () => {
@@ -125,9 +123,7 @@ describe("Einstellungen → Feedback", () => {
     expect(html).toContain("3. November 2026");
     expect(html).toContain("Das Vorschaubild\nbleibt schwarz.");
     expect(html).toContain("<summary>Mitgeschickt</summary>");
-    expect(html).toContain(
-      "Web-App · Linux · 0.10.0 · Deutsch · /s/home/c/sofa",
-    );
+    expect(html).toContain("Web-App, Linux, 0.10.0, Deutsch, /s/home/c/sofa");
     expect(html).toMatch(/<strong>Betreiber<\/strong>.*Welchen Browser/s);
     expect(html).toMatch(/<strong>Du<\/strong>.*Firefox\./s);
     expect(html).toContain(
@@ -160,9 +156,7 @@ describe("Einstellungen → Feedback", () => {
     const html = render();
     expect(html).toContain('ui-badge--success">Erledigt</span>');
     expect(html).toContain('ui-badge--accent">Neu</span>');
-    expect(html).toContain(
-      "Die Betreiber haben das als erledigt markiert. Wenn du antwortest, ist es wieder offen.",
-    );
+    expect(html).toContain("Erledigt. Eine Antwort öffnet es wieder.");
   });
 
   it("shows the image as a button that enlarges it", () => {
@@ -215,7 +209,7 @@ describe("Einstellungen → Feedback", () => {
       expect(html).toContain("<strong>Operators</strong>");
       expect(html).toContain(">New</span>");
       expect(html).toContain(
-        "Desktop app · Unknown · 0.10.0 · English · /settings/appearance",
+        "Desktop app, Unknown, 0.10.0, English, /settings/appearance",
       );
     } finally {
       setLocale("de", { persist: false });

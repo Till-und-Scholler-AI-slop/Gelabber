@@ -12,7 +12,7 @@ import { useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { transferCandidates } from "../pages/serverSettingsSections.ts";
+import { transferCandidates } from "../pages/serverSettingsPages.ts";
 import { DeleteServerDialog } from "../servers/DeleteServerDialog.tsx";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { useDeleteServer, useServer } from "../servers/queries.ts";
@@ -44,7 +44,7 @@ export function OwnedServersDialog({
         <p id={leadId} className="settings-hint">
           {lead}
         </p>
-        <ul className="settings-action-list">
+        <ul>
           {servers.map((server) => (
             <OwnedServerRow
               key={server.id}
@@ -86,7 +86,7 @@ function OwnedServerRow({
       hint={count === undefined ? "" : t("delete.owned.members", { count })}
       status={null}
       action={(describedBy) => (
-        <div className="settings-action-row__buttons">
+        <>
           <Button
             size="sm"
             aria-describedby={describedBy}
@@ -103,7 +103,7 @@ function OwnedServerRow({
           >
             {ts("danger.delete")}
           </Button>
-        </div>
+        </>
       )}
     >
       {detail ? (

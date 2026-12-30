@@ -4,7 +4,8 @@ import { Input, type InputProps } from "./ui/Input.tsx";
 
 type FieldProps = Omit<InputProps, "invalid"> & {
   id: string;
-  label: string;
+  /** `null` where `aria-labelledby` names it. */
+  label: string | null;
   error?: string | undefined;
   hint?: string | undefined;
 };

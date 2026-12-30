@@ -20,16 +20,7 @@ function pushNote(
   state: NotificationPermissionState,
   push: PushState | null,
   mobile: boolean,
-):
-  | "permission.pushOn"
-  | "permission.pushNotSetUp"
-  | "permission.pushAfterAllow"
-  | "permission.whileRunning"
-  | null {
-  if (state === "granted" && push === "on") return "permission.pushOn";
-  // The operator set up no push: so on every device (GEL-219).
-  if (state === "granted" && push === "no_key")
-    return "permission.pushNotSetUp";
+): "permission.pushAfterAllow" | "permission.whileRunning" | null {
   if (!mobile) return null;
   if (state === "default") return "permission.pushAfterAllow";
   return state === "granted" && push !== null && push !== "failed"
@@ -67,25 +58,28 @@ export function NotificationPermissionStatus({
       setPending(false);
     }
   };
+  if (state === "granted" && !note) return null;
   return (
-    <div className="settings-row-note">
+    <div className="setting-note">
       <p id={id} role="status">
         {/* Blocked is the one broken state on the page: it says so first,
             in the page's text colour, before how to lift it here. */}
         {state === "denied" && device.secure ? (
-          <span className="settings-row-note__state">
-            <span className="settings-row-note__dot" aria-hidden="true" />
+          <span className="setting-note__state">
+            <span className="setting-note__dot" aria-hidden="true" />
             {tc("permission.blocked")}
           </span>
         ) : null}
-        {notificationPermissionText(state, {
-          secure: device.secure,
-          ios: device.ios,
-          standalone: device.standalone,
-          mobile: device.mobile,
-        })}
+        {state === "granted"
+          ? null
+          : notificationPermissionText(state, {
+              secure: device.secure,
+              ios: device.ios,
+              standalone: device.standalone,
+              mobile: device.mobile,
+            })}
       </p>
-      {note ? <p className="mt-2">{t(note)}</p> : null}
+      {note ? <p>{t(note)}</p> : null}
       {state === "default" && (
         <Button
           size="sm"

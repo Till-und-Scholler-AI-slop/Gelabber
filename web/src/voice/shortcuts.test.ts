@@ -45,7 +45,7 @@ describe("bindings", () => {
       expect(parseBinding(broken), broken).toBeNull();
   });
 
-  it("starts mute, deafen and the own Live on Strg+Umschalt, ⌘⇧ on a Mac, and the others on none", () => {
+  it("starts mute, deafen and the own Live on Strg+Umschalt, ⇧⌘ on a Mac, and the others on none", () => {
     const defaults = (mac: boolean) =>
       Object.fromEntries(
         (
@@ -347,7 +347,7 @@ describe("recording a shortcut", () => {
   it("refuses the keys Gelabber uses, and says for what", () => {
     const mod = { ctrlKey: true };
     expect(refusal("mute", press("KeyK", "k", mod))).toBe(
-      "Gehört in Gelabber schon zu „Server, Kanal oder Unterhaltung öffnen“.",
+      "Gehört in Gelabber schon zu „Schnell wechseln“.",
     );
     expect(
       refusal("mute", press("Digit7", "/", { ...mod, shiftKey: true })),
@@ -365,7 +365,7 @@ describe("recording a shortcut", () => {
       "Gehört in Gelabber schon zu „Textgröße“.",
     );
     expect(refusal("mute", press("KeyB", "b", mod))).toBe(
-      "Gehört in Gelabber schon zu „Markierten Text fett setzen“.",
+      "Gehört in Gelabber schon zu „Fett“.",
     );
     expect(
       refusal("mute", press("KeyF", "F", { ...mod, shiftKey: true })),
@@ -379,10 +379,7 @@ describe("recording a shortcut", () => {
       [press("KeyA", "a", both), "Datei anhängen"],
       [press("KeyV", "v", both), "Zum Sprachkanal deines Anrufs"],
       // The key a German keyboard has Y on.
-      [
-        press("KeyZ", "y", both),
-        "Mitgliederliste oder Profil ein- oder ausblenden",
-      ],
+      [press("KeyZ", "y", both), "Mitgliederliste ein oder aus"],
     ] as const)
       expect(refusal("mute", recorded)).toBe(
         `Gehört in Gelabber schon zu „${use}“.`,
@@ -467,11 +464,11 @@ describe("names", () => {
       "Super",
       "Z",
     ]);
-    expect(bindingKeys(binding, "Z", MAC)).toEqual(["⌘", "⌃", "⌥", "⇧", "Z"]);
+    expect(bindingKeys(binding, "Z", MAC)).toEqual(["⌃", "⌥", "⇧", "⌘", "Z"]);
     expect(shortcutKeys("mute", {}, MAC)).toEqual({
       key: "Shift+Meta+KeyM",
-      keys: ["⌘", "⇧", "M"],
-      text: "⌘⇧M",
+      keys: ["⇧", "⌘", "M"],
+      text: "⇧⌘M",
       aria: "Shift+Meta+M",
     });
     expect(shortcutKeys("deafen", {}, LINUX)).toMatchObject({

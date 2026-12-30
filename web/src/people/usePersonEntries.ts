@@ -24,7 +24,7 @@ import {
   useWithdrawFriend,
 } from "../friends/queries.ts";
 import { openReport } from "../reports/reportTarget.ts";
-import { canReceive } from "../pages/serverSettingsSections.ts";
+import { canReceive } from "../pages/serverSettingsPages.ts";
 import { useLiftTimeout, useResetNickname } from "../servers/queries.ts";
 import { mayModerate } from "../servers/roles.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";

@@ -99,18 +99,18 @@ afterEach(() => {
 });
 
 describe("the shell's keys", () => {
-  it("Strg+, opens Appearance first, then the last area, in a call Audio", async () => {
+  it("Strg+, opens Appearance first, then the last area, in a call sound and video", async () => {
     const { path } = await workspace();
     await userEvent.keyboard(typed("settings"));
     await expect.poll(path).toBe("/settings/appearance");
     rememberSettingsArea(USER, "security");
     // Another account's last area is its own.
-    rememberSettingsArea("u2", "chat");
+    rememberSettingsArea("u2", "privacy");
     await userEvent.keyboard(typed("settings"));
     await expect.poll(path).toBe("/settings/security");
     useVoice.setState(joined);
     await userEvent.keyboard(typed("settings"));
-    await expect.poll(path).toBe("/settings/audio");
+    await expect.poll(path).toBe("/settings/media");
   });
 
   it("Strg+Alt+V opens the call's voice channel, and nothing without a call", async () => {

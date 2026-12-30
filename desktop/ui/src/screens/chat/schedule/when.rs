@@ -1,4 +1,4 @@
-//! "Datum und Uhrzeit wählen…" (GEL-96): a month to pick the day from and
+//! "Datum und Uhrzeit wählen …" (GEL-96): a month to pick the day from and
 //! a field for the time, for a new scheduled message, to move one, and to
 //! be reminded of a message (GEL-120).
 

@@ -259,7 +259,7 @@ fn the_rule_for_requests_shows_once_a_stranger_is_chosen() {
     });
     let mut h = launcher(&api, "/d");
     open_new_message(&mut h);
-    let rule = "Bis zur Annahme 3 Nachrichten, nur Text ohne Links";
+    let rule = "Bis zur Annahme 3 Nachrichten, nur Text ohne Links.";
     wait_for_label(&mut h, "Emil");
     assert!(shows(&h, "Wohnzimmer"));
     assert!(!shows(&h, rule));

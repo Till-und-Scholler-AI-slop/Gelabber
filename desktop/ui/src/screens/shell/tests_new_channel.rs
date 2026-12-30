@@ -28,7 +28,7 @@ const SPRACHKANAELE: &str = "00000000-0000-4000-8000-0000000000b2";
 const PLAUDERN: &str = "00000000-0000-4000-8000-0000000000b3";
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const NEW: &str = "00000000-0000-4000-8000-0000000000c9";
-const IN_USE: &str = "Es gibt schon einen Kanal mit diesem Namen";
+const IN_USE: &str = "Diesen Kanalnamen gibt es schon";
 
 /// `rest` with a topic for "spiele" and the voice channel "Lounge" for five
 /// in high quality. It keeps the channel the app creates, and every write.

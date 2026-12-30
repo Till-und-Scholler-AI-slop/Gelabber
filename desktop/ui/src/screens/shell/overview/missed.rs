@@ -4,7 +4,6 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -19,7 +18,7 @@ use crate::icons::{self, Icon};
 use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::{mentions, poll};
 use crate::screens::shell::common::{self, line, paint_mid};
-use crate::screens::shell::state::{self, Missed};
+use crate::screens::shell::state::{self, Refetched};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block};
@@ -31,8 +30,6 @@ const MAX_ROWS: usize = 6;
 const ROW: f32 = 40.0;
 /// The messages fetched per channel: among them the one that names me.
 const FETCHED: u32 = 5;
-/// After a failed fetch.
-pub(super) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
 /// A channel with something unread.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,31 +132,12 @@ fn messages(ui: &Ui, app: &AppCtx, channel: Uuid, latest: Option<i64>) -> Option
         return loaded;
     }
     state::with(ui.ctx(), |s| {
-        let entry = s.missed.entry(channel).or_insert_with(|| Missed {
-            order: latest,
-            shown: None,
-            pending: Some(fetch(app, channel)),
-            retry_at: None,
-        });
-        if let Some(page) = entry.pending.as_ref().and_then(Pending::take) {
-            // A failed fetch keeps what was there and asks again later.
-            if page.is_some() {
-                entry.shown = page;
-                entry.retry_at = None;
-            } else {
-                entry.retry_at = Some(Instant::now() + RETRY_AFTER);
-                ui.ctx().request_repaint_after(RETRY_AFTER);
-            }
-            entry.pending = None;
-        }
+        let fetch = || fetch(app, channel);
         // A new message changes the order: ask again, the old ones stay.
-        let retry = entry.retry_at.is_some_and(|at| Instant::now() >= at);
-        if (entry.order != latest || retry) && entry.pending.is_none() {
-            entry.order = latest;
-            entry.retry_at = None;
-            entry.pending = Some(fetch(app, channel));
-        }
-        entry.shown.clone()
+        s.missed
+            .entry(channel)
+            .or_insert_with(|| Refetched::new(latest, fetch()))
+            .follow(ui.ctx(), latest, fetch)
     })
 }
 

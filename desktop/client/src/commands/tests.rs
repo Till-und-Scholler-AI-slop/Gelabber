@@ -317,7 +317,7 @@ fn mark_unread_moves_the_position_back() {
 }
 
 /// Waiting to retry a failed round is not `busy` (the sidebar's retry
-/// button would read "Wird geladen…") and does not keep the client alive.
+/// button would read "Wird geladen …") and does not keep the client alive.
 #[test]
 fn a_recovery_retry_waits_idle_and_lets_the_client_go() {
     let (url, seen) = broken_server();
@@ -1860,7 +1860,7 @@ fn a_microphone_test_mutes_the_seat_and_gives_it_back() {
     );
 }
 
-/// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
+/// GEL-304: "Auf dieses Gerät wechseln" says `x` on its own join frame only, not on
 /// the join a new socket sends again. A `vm` lets the seat go without
 /// a leave and says where the call is; outside a call it says nothing.
 #[test]
@@ -2858,4 +2858,16 @@ fn a_created_server_is_listed_before_its_operation_is_done() {
     client.create_server("Werkstatt", None);
     wait("the server", || done.lock().is_some());
     assert_eq!(*done.lock(), Some(true));
+}
+
+/// Each write of "Alle Mitglieder" is under way from the call on, under a
+/// key of its own.
+#[test]
+fn a_member_permissions_write_is_pending_at_once() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let server = Uuid::from_u128(1);
+    let _held = HeldWorkers::hold(&client);
+    client.update_member_permissions(server, Vec::new(), 7);
+    let key = format!("member_permissions:{server}:7");
+    assert!(client.with_state(|s| matches!(s.op(&key), Some(OpState::Pending))));
 }

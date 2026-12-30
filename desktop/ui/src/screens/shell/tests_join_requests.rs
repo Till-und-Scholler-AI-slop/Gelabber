@@ -227,13 +227,13 @@ fn decline_all_answers_the_requests_on_screen() {
     );
 }
 
-/// "Verlauf" says who decided, and reads older entries on request.
+/// "Frühere Anfragen" says who decided, and reads older entries on request.
 #[test]
 fn the_history_names_who_decided() {
     let _config = TempConfig::new("join-requests-history");
     let api = api(&Sent::default());
     let mut h = launcher(&api, &settings());
-    click_role(&mut h, Role::RadioButton, "Verlauf");
+    click_role(&mut h, Role::RadioButton, "Frühere Anfragen");
     wait_for(&mut h, "Kai's entry", |h| {
         h.query_by_label_contains("Kai: Abgelehnt von Lena, ")
             .is_some()

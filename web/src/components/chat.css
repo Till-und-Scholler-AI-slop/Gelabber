@@ -2589,9 +2589,14 @@ video.lr-preview-media {
   background: var(--lr-panel);
 }
 /* As high as the file was until its text came (.lr-attachment-text). */
-.lr-attachment-theme .theme-preview-small {
-  height: 102px;
-  min-height: 102px;
+.lr-attachment-theme .theme-swatch {
+  height: 168.5px;
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+.lr-attachment-theme .theme-tile-name {
+  display: block;
+  padding-inline: 12px;
 }
 
 /* A text file's full view (TextFileDialog.tsx): only its text scrolls. */

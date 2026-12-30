@@ -247,19 +247,22 @@ it("counts the unread replies of followed posts at the forum, as they come and a
     .not.toBeInTheDocument();
 });
 
-it("keeps the server's overview from saying that everything was read", async () => {
+it("keeps the server's overview from saying that nothing is there", async () => {
+  // Alone in the server: the hint shows while nothing else waits.
+  world.server.members = world.server.members.slice(0, 1);
+  world.allow("create_invites");
   const post = card("frage", 1, { following: true });
   world.rows = [followed(post, 1)];
   await world.open(null);
   await expect.element(page.getByTestId("forum-badge")).toHaveTextContent("1");
-  const read = page.getByText("Alles gelesen");
+  const alone = page.getByText("Noch keine weiteren Mitglieder.");
   await expect
     .element(page.getByRole("heading", { name: /Lena/ }))
     .toBeVisible();
-  await expect.element(read).not.toBeInTheDocument();
+  await expect.element(alone).not.toBeInTheDocument();
   world.rows = [followed(post, 0)];
   world.says({ op: "fp" });
-  await expect.element(read).toBeVisible();
+  await expect.element(alone).toBeVisible();
 });
 
 /** Answers the server's search for "karten" with `posts` and one message of

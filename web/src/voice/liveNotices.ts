@@ -303,7 +303,7 @@ export type LiveNoticeDeps = {
     notification: MessageNotification,
     onClick: () => void,
   ) => Promise<Shown>;
-  /** callSounds.ts `playLiveSound`; `messageSound` is its switch. */
+  /** callSounds.ts `playLiveSound`; `soundKinds` has its switch. */
   sound: () => void;
   /** Into the voice channel, without joining it. */
   open: (serverId: string, channelId: string) => void;

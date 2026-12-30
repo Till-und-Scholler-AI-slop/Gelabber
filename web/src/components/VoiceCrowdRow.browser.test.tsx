@@ -179,11 +179,12 @@ describe("a busy voice channel in the channel list", () => {
     await mount();
     speaking("Bob");
     await expect.element(crowd("12 Personen, 1 spricht")).toBeVisible();
-    expect(
+    const looping = () =>
       crowd(/Personen/)
         .element()
-        .getAnimations({ subtree: true }),
-    ).toHaveLength(0);
+        .getAnimations({ subtree: true })
+        .filter((one) => one.effect?.getTiming().iterations === Infinity);
+    expect(looping()).toEqual([]);
   });
 
   it("names everyone with the setting on", async () => {

@@ -29,7 +29,7 @@ vi.mock("./microphoneComparison.ts", () => ({
         test.starts.push(settings.audioInputId);
         callbacks.state({
           phase: "active",
-          message: "Standard",
+          message: "Lokale Rauschunterdrückung aktiv",
         });
         return Promise.resolve();
       },
@@ -45,8 +45,6 @@ const { MicrophoneTest } = await import("./MicrophoneTest.tsx");
 const { useMediaSettings } = await import("./settings.ts");
 const { IDLE_VOICE, useVoice } = await import("./voiceStore.ts");
 
-/** The line that says which filter runs. */
-const runs = () => page.getByRole("status").filter({ hasText: /^Standard$/ });
 const SILENT = "Dein Mikrofon ist still. Wähle ein anderes.";
 const levels = (silent: boolean): MicrophoneLevels => ({
   before: 0,
@@ -60,7 +58,9 @@ describe("the microphone test", () => {
   it("says that the microphone sends no sound, until it does", async () => {
     await render(<MicrophoneTest onClose={() => {}} />);
     await userEvent.click(page.getByRole("button", { name: "Test starten" }));
-    await expect.element(runs()).toBeVisible();
+    await expect
+      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .toBeVisible();
     expect(page.getByText(SILENT).query()).toBeNull();
 
     test.callbacks!.levels(levels(true));
@@ -83,7 +83,9 @@ describe("the microphone test", () => {
     expect(
       page.getByText(SILENT).element().parentElement?.querySelector("svg"),
     ).not.toBeNull();
-    await expect.element(runs()).toBeVisible();
+    await expect
+      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .toBeVisible();
     // Said from the place screen readers hear it from.
     expect(
       page.getByText(SILENT).element().closest('[role="status"]'),
@@ -91,7 +93,9 @@ describe("the microphone test", () => {
 
     test.callbacks!.levels(levels(false));
     await expect.element(page.getByText(SILENT)).not.toBeInTheDocument();
-    await expect.element(runs()).toBeVisible();
+    await expect
+      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .toBeVisible();
   });
 
   // Design review F26: "wähle ein anderes" can be done where it is said.

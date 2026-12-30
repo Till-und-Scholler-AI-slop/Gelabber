@@ -132,7 +132,7 @@ fn open(route: &str) -> (FakeApi, Harness) {
 /// #allgemein with its pictures and videos listed.
 fn open_details() -> (FakeApi, Harness) {
     let (api, mut harness) = open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Button, "Suche");
     click_role(&mut harness, Role::Tab, "Medien");
     wait_for_label(&mut harness, "Urlaub.mp4 2 KB");
     wait_until_idle(&mut harness);
@@ -183,7 +183,7 @@ fn the_tabs_lead_to_each_list() {
 
     harness.key_press(Key::Escape);
     wait_to_close(&mut harness);
-    assert_eq!(focused_label(&harness).as_deref(), Some("Nachschlagen"));
+    assert_eq!(focused_label(&harness).as_deref(), Some("Suche"));
 }
 
 fn highlighted(harness: &egui_kittest::Harness<'_, Launcher>) -> Option<String> {
@@ -253,7 +253,7 @@ fn a_blocked_persons_entries_are_folded() {
     });
 
     let (_api, mut harness) = open(&format!("/d/{DM}"));
-    click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Button, "Suche");
     click_role(&mut harness, Role::Tab, "Medien");
     wait_for(&mut harness, "the picture", |h| {
         h.query_by_label_contains("Gemein.png").is_some()
@@ -288,7 +288,7 @@ fn a_narrow_header_keeps_the_details_in_reach() {
     // (GEL-259).
     harness.set_size(egui::vec2(420.0, 600.0));
     wait_until_idle(&mut harness);
-    let parts = [PEER, "Nachschlagen"].map(|label| {
+    let parts = [PEER, "Suche"].map(|label| {
         let mut parts = harness.query_all_by_label(label).map(|part| part.rect());
         parts
             .rfind(|part| part.top() < 48.0 && part.left() > 64.0)
@@ -297,7 +297,7 @@ fn a_narrow_header_keeps_the_details_in_reach() {
     for pair in parts.windows(2) {
         assert!(pair[0].right() <= pair[1].left(), "{pair:?}");
     }
-    click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Button, "Suche");
     wait_for(&mut harness, "the look-up alone", |h| {
         h.query_by_role_and_label(Role::Tab, "Medien").is_some()
             && h.query_by_role(Role::MultilineTextInput).is_none()

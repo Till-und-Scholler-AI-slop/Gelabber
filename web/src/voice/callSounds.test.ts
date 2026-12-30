@@ -357,7 +357,7 @@ describe("call sounds", () => {
     }).not.toThrow();
   });
 
-  it("sounds a Live with its own cue under the message cue's switch, not the call sounds' one", () => {
+  it("sounds a Live with its own cue by its kind's sound, not the call sounds' switch", () => {
     const played: string[] = [];
     vi.stubGlobal(
       "Audio",
@@ -370,11 +370,13 @@ describe("call sounds", () => {
         pause = vi.fn();
       },
     );
-    useMediaSettings.getState().patch({ messageSound: false });
+    useMediaSettings
+      .getState()
+      .patch({ soundKinds: ["server", "dm", "request"] });
     playLiveSound();
     expect(played).toHaveLength(0);
     useMediaSettings.getState().patch({
-      messageSound: true,
+      soundKinds: ["voice"],
       callSounds: false,
       callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, live: false },
     });

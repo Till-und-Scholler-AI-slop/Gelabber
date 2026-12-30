@@ -1,4 +1,5 @@
 import { ChevronIcon } from "../components/Icons.tsx";
+import { SettingsFold } from "../components/SettingsRows.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { T, useT } from "../i18n/catalog.ts";
@@ -15,12 +16,21 @@ import {
 import { useInstallation } from "./install.ts";
 import "./install.css";
 
-/** Settings → App on Windows and Linux: download and set up the desktop app. */
+/** Settings › App & Hilfe on Windows and Linux: download and set up the
+ * desktop app. */
 export function DesktopApp() {
+  const t = useT(pwa);
   const platform = useInstallation((state) => state.desktop);
   if (!platform) return null;
   return (
-    <DesktopAppPanel platform={platform} server={window.location.origin} />
+    <SettingsFold
+      setting="desktop-app"
+      title={t("desktop.title", { platform: DESKTOP_PLATFORM_LABEL[platform] })}
+    >
+      <div className="pwa-install pwa-install--plain">
+        <DesktopAppSteps platform={platform} server={window.location.origin} />
+      </div>
+    </SettingsFold>
   );
 }
 
@@ -59,7 +69,6 @@ export function DesktopAppPanel({
   server: string;
 }) {
   const t = useT(pwa);
-  const other: DesktopPlatform = platform === "windows" ? "linux" : "windows";
   return (
     <section
       className="pwa-install desktop-app"
@@ -78,6 +87,22 @@ export function DesktopAppPanel({
           </ul>
         </div>
       </div>
+      <DesktopAppSteps platform={platform} server={server} />
+    </section>
+  );
+}
+
+function DesktopAppSteps({
+  platform,
+  server,
+}: {
+  platform: DesktopPlatform;
+  server: string;
+}) {
+  const t = useT(pwa);
+  const other: DesktopPlatform = platform === "windows" ? "linux" : "windows";
+  return (
+    <>
       <PlatformSteps platform={platform} server={server} />
       <details className="pwa-install-disclosure desktop-app-other">
         <summary>
@@ -86,7 +111,7 @@ export function DesktopAppPanel({
         </summary>
         <PlatformSteps platform={other} server={server} />
       </details>
-    </section>
+    </>
   );
 }
 
