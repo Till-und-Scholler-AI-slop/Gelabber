@@ -1,5 +1,4 @@
 """Mocked workflow/registry regressions; no GHCR publication or Docker runtime."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,12 +10,11 @@ from unittest.mock import patch
 
 import yaml
 
+from script_module import load_script
 import workflow_data
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('image_set', ROOT / '.github/workflows/scripts/image_set.py')
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+m = load_script('image_set', ROOT / '.github/workflows/scripts/image_set.py')
 SHA = 'a' * 40
 DIGEST = 'sha256:' + 'b' * 64
 OTHER = 'sha256:' + 'c' * 64

@@ -1,5 +1,4 @@
 """The areas ci.yml runs for a pull request (.github/workflows/scripts/changes.py)."""
-import importlib.util
 import json
 import os
 import re
@@ -9,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from script_module import load_script
 import workflow_data
 from workflow_expressions import evaluate
 
@@ -16,14 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/changes.py'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('changes', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-changes = load()
+changes = load_script('changes', SCRIPT)
 
 
 class Areas(unittest.TestCase):
@@ -498,10 +491,7 @@ class Workflow(unittest.TestCase):
     def test_a_release_candidate_runs_every_area_main_reuses(self):
         """A release pull request whose only change is its notes: main
         reuses its run only with every area."""
-        tested_tree = importlib.util.spec_from_file_location(
-            'tested_tree', ROOT / '.github/workflows/scripts/tested_tree.py')
-        reuse = importlib.util.module_from_spec(tested_tree)
-        tested_tree.loader.exec_module(reuse)
+        reuse = load_script('tested_tree', ROOT / '.github/workflows/scripts/tested_tree.py')
         for candidate, expected in (('true', set(changes.AREAS)), ('false', set())):
             with self.subTest(candidate=candidate):
                 ran, _ = run_areas({'CANDIDATE': candidate}, ['.github/release-notes/v9.9.9.md'])

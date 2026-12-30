@@ -4,7 +4,6 @@
 vet.py runs in a clone of a local repository whose refs/pull/<n>/head hold
 crafted commits, with a fake `gh` on PATH that answers from a JSON file."""
 from concurrent.futures import ThreadPoolExecutor
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,8 @@ import sys
 import tempfile
 import textwrap
 import unittest
+
+from script_module import load_script
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -632,15 +633,8 @@ class Renew(unittest.TestCase):
         self.assertIn('no Node version', err)
 
 
-def load_pip_hashes():
-    spec = importlib.util.spec_from_file_location('pip_hashes', SKILL / 'pip_hashes.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class PipHashes(unittest.TestCase):
-    pip_hashes = load_pip_hashes()
+    pip_hashes = load_script('pip_hashes', SKILL / 'pip_hashes.py')
     TEXT = f'PyYAML==6.0.3 \\\n    --hash=sha256:{H[0]} \\\n    --hash=sha256:{H[1]}\n'
 
     def problems(self, text, files):
