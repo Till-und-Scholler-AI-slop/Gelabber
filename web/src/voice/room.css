@@ -597,6 +597,11 @@ a.voice-session-link:hover > span {
 .voice-menu .ui-section {
   padding: 6px 10px 2px;
 }
+/* A sheet's rows start further in. */
+.ui-sheet .voice-menu .ui-section,
+.ui-sheet .voice-menu > .volume-line {
+  padding-inline: 16px;
+}
 .voice-menu-back > .shell-menu-label {
   font-weight: 600;
 }

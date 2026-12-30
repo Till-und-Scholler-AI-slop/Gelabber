@@ -3329,7 +3329,7 @@ video.lr-preview-media {
   border-color: color-mix(in srgb, var(--lr-border), var(--lr-text) 22%);
 }
 .lr-reaction.is-mine {
-  border-color: color-mix(in srgb, var(--lr-accent) 60%, var(--lr-border));
+  border-color: var(--lr-border-strong);
   background: var(--lr-selected);
 }
 /* The one bit of bounce in the app: a reaction just added pops once. */

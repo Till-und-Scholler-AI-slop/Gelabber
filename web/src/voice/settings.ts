@@ -435,12 +435,6 @@ export function playbackSliderPosition(volume: number): number {
   );
 }
 
-/** Filled share of a playback slider, for `.lr-range`'s
- * `--lr-range-value` (WebKit has no progress pseudo). */
-export function playbackSliderFill(volume: number): string {
-  return `${(playbackSliderPosition(volume) * 100) / PLAYBACK_SLIDER_MAX}%`;
-}
-
 /** The volume at a playback slider position, in whole percent. */
 export function playbackSliderVolume(position: number): number {
   const step = Math.min(PLAYBACK_SLIDER_MAX, Math.max(0, position));

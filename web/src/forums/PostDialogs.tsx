@@ -62,7 +62,7 @@ function PostForm({
     >
       {children}
       <FormError message={error} />
-      <div className="new-post__end">
+      <div className="dialog-foot">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
         <SubmitButton pending={pending} pendingLabel={t("post.saving")}>
           {tc("save")}

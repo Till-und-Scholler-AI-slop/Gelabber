@@ -2,12 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { useLocale } from "../i18n/locale.ts";
 
-import {
-  liveSentence,
-  nameList,
-  roomSummary,
-  stageFacts,
-} from "./roomSummary.ts";
+import { liveSentence, nameList, roomSummary } from "./roomSummary.ts";
 
 describe("room summary", () => {
   it("says plainly that nobody is there", () => {
@@ -69,22 +64,6 @@ describe("room summary", () => {
   });
 });
 
-describe("stage facts", () => {
-  const facts = (cameras: number, lives = 0, people = 3) =>
-    stageFacts({ people, cameras, lives });
-
-  it("counts the people and the cameras", () => {
-    expect(facts(2)).toBe("3 im Kanal · 2 Kameras");
-    expect(facts(1, 0, 2)).toBe("2 im Kanal · 1 Kamera");
-    expect(facts(0)).toBe("3 im Kanal");
-  });
-
-  it("counts the Lives instead of the cameras", () => {
-    expect(facts(2, 1)).toBe("3 im Kanal · 1 Live");
-    expect(facts(0, 2, 4)).toBe("4 im Kanal · 2 Live");
-  });
-});
-
 describe("in English", () => {
   beforeEach(() => useLocale.setState({ locale: "en" }));
   afterEach(() => useLocale.setState({ locale: "de" }));
@@ -101,12 +80,7 @@ describe("in English", () => {
     );
   });
 
-  it("counts on the stage", () => {
-    const facts = (cameras: number, lives = 0) =>
-      stageFacts({ people: 3, cameras, lives });
-    expect(facts(1)).toBe("3 in the channel · 1 camera");
-    expect(facts(2)).toBe("3 in the channel · 2 cameras");
-    expect(facts(0, 1)).toBe("3 in the channel · 1 live");
+  it("shortens a long list", () => {
     expect(roomSummary(["Mia", "Lena", "Kim", "Jo"], { here: true })).toBe(
       "You’re here with Mia, Lena and 2 more.",
     );

@@ -314,7 +314,7 @@ function AddFriendsBody({
           {error}
         </p>
       ) : null}
-      <div className="shell-picker-actions">
+      <div className="dialog-foot">
         <Button variant="ghost" onClick={onClose}>
           {tc("cancel")}
         </Button>

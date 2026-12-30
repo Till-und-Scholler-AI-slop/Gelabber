@@ -72,31 +72,3 @@ export function roomSummary(
     live: liveSentence(live, false),
   });
 }
-
-/** The header's facts while pictures run: how many are in the channel and
- * how many Lives run, the viewer's included, or else how many cameras are
- * on. "3 im Kanal · 1 Live", "3 im Kanal · 2 Kameras", "3 im Kanal", in a
- * conversation "3 im Anruf". */
-export function stageFacts({
-  people,
-  cameras,
-  lives,
-  conversation = false,
-}: {
-  people: number;
-  cameras: number;
-  lives: number;
-  conversation?: boolean;
-}): string {
-  const count = translate(
-    voice,
-    conversation ? "call.people" : "facts.people",
-    {
-      count: people,
-    },
-  );
-  if (lives > 0)
-    return `${count} · ${translate(voice, "facts.live", { count: lives })}`;
-  if (cameras === 0) return count;
-  return `${count} · ${translate(voice, "facts.cameras", { count: cameras })}`;
-}
