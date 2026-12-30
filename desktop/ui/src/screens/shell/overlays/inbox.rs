@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::{saved, scheduled};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::platform::notify::rules;
 use crate::screens::chat::content::{self, RoleTag};
 use crate::screens::chat::lookup;
 use crate::screens::chat::mentions::{self, Channels};
@@ -414,14 +415,12 @@ impl Names {
 /// Where a mention opens: its conversation at the message (`?m=`), a
 /// voice channel's with its chat open.
 pub(crate) fn mention_path(m: &InboxMention) -> String {
-    let (channel, id) = (m.message.channel_id, m.message.id);
-    match (m.channel_kind, m.server_id) {
-        (ChannelKind::Voice, Some(server)) => {
-            format!("/s/{server}/c/{channel}?m={id}#chat")
-        }
-        (_, Some(server)) => format!("/s/{server}/c/{channel}?m={id}"),
-        _ => format!("/d/{channel}?m={id}"),
-    }
+    rules::message_path(
+        m.server_id,
+        m.message.channel_id,
+        m.message.id,
+        m.channel_kind == ChannelKind::Voice,
+    )
 }
 
 /// The loaded mentions, whoever the account blocks left out.
