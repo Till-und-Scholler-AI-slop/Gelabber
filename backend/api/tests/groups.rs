@@ -652,11 +652,10 @@ async fn who_left_reads_and_does_nothing_more_there(pool: PgPool) {
     }
     // The bookmark stays, without the message.
     let saved = w.bob.send(Method::GET, "/api/me/bookmarks", None).await;
-    let saved = &saved.body["bookmarks"][0];
-    assert!(
-        saved["saved"].is_null() || saved["saved"]["message"].is_null(),
-        "{saved}"
-    );
+    let bookmarks = saved.body["bookmarks"].as_array().unwrap();
+    assert_eq!(bookmarks.len(), 1, "{}", saved.body);
+    assert_eq!(bookmarks[0]["message_id"], message, "{}", saved.body);
+    assert_eq!(bookmarks[0]["saved"], Value::Null, "{}", saved.body);
 }
 
 /// Each answer that lists conversations or what is in them has the group.
