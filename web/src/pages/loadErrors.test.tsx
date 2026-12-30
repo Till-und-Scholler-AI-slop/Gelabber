@@ -26,7 +26,7 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 vi.mock("../messages/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/queries.ts")>()),
-  useMessages: () => ({}),
+  usePreloadMessages: () => {},
 }));
 vi.mock("../forums/queries.ts", () => ({
   usePost: () => ({ data: undefined, error: null, isPending: true }),
