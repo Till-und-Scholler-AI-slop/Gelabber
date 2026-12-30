@@ -44,6 +44,14 @@ describe("the friend list", () => {
     expect(names(friendsMatching(all, "zoe"))).toEqual([]);
   });
 
+  it("finds an accented name typed without accents, and the other way round", () => {
+    const jose = friend("pepe", "José");
+    const andre = friend("a.b", "Andre");
+    expect(names(friendsMatching([jose, andre], "José"))).toEqual(["pepe"]);
+    expect(names(friendsMatching([jose, andre], "jose"))).toEqual(["pepe"]);
+    expect(names(friendsMatching([jose, andre], "andré"))).toEqual(["a.b"]);
+  });
+
   it("searches only usernames after an @", () => {
     // "Kai Lenz" holds "len" in his name, not in his username.
     expect(names(friendsMatching([lena, kai], "@len"))).toEqual(["lena"]);

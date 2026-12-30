@@ -45,6 +45,7 @@ import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
+import { useRinging } from "./ringing.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 import { signIn } from "../auth/session.testing.ts";
 import { fakeUser } from "../auth/user.testing.ts";
@@ -421,7 +422,35 @@ describe('"Mitglieder anrufen" in the call (GEL-202)', () => {
   });
   afterEach(() => {
     useVoice.setState({ ...IDLE_VOICE });
+    useRinging.setState({ channelId: null });
     resetVoiceRoster();
+  });
+
+  it("finds José for a search without the accent (GEL-961)", async () => {
+    ringing.ringCandidates.mockResolvedValue({
+      members: [{ user_id: "pepe" }, { user_id: "bob" }],
+    });
+    const jose = { ...member("pepe", "José"), username: "pepe" };
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <div {...PAGE}>
+          <VoiceRoom
+            server={{ ...lounge, members: [...lounge.members, jose] } as never}
+            channelId="sofa"
+            channelName="Sofa"
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mitglieder anrufen" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mitglieder anrufen" });
+    const options = dialog.getByRole("option");
+    await expect.poll(() => options.elements()).toHaveLength(2);
+    await userEvent.fill(dialog.getByRole("combobox"), "jose");
+    await expect.poll(() => options.elements()).toHaveLength(1);
+    await expect.element(options).toHaveTextContent("JJosé");
   });
 
   it("lists whom the server names, and shows who was asked", async () => {

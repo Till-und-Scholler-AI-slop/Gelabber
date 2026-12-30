@@ -2,6 +2,7 @@
 // in which order. Filters combine; the sort runs over what they keep.
 
 import { compareNames } from "../i18n/format.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import type { Member, MemberJoin } from "./types.ts";
 
 export type MemberSort = "oldest" | "newest" | "name";
@@ -39,7 +40,6 @@ export function visibleMembers(
   joins: readonly MemberJoin[] | undefined,
   { search, sort, role, invite, nicknames }: MemberView,
 ): Member[] {
-  const needle = search.trim().toLocaleLowerCase();
   const invited =
     invite === null
       ? null
@@ -51,7 +51,7 @@ export function visibleMembers(
   const kept = members.filter(
     (member) =>
       [member.name, nicknames?.get(member.user_id) ?? ""].some((name) =>
-        name.toLocaleLowerCase().includes(needle),
+        matchesQuery(name, search),
       ) &&
       holds(member, role) &&
       (invited === null || invited.has(member.user_id)),
@@ -69,7 +69,6 @@ export function membersNamed(
   query: string,
   nicknames: ReadonlyMap<string, string>,
 ): Member[] {
-  const needle = query.trim().toLocaleLowerCase();
   return members
     .filter((member) =>
       [
@@ -77,7 +76,7 @@ export function membersNamed(
         member.nickname,
         nicknames.get(member.user_id),
         `@${member.username}`,
-      ].some((name) => name?.toLocaleLowerCase().includes(needle)),
+      ].some((name) => name && matchesQuery(name, query)),
     )
     .sort(byName);
 }
