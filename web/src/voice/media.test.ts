@@ -423,16 +423,18 @@ describe("GEL-237: why a call lost its media", () => {
 
   it("says which side is the problem and what to try, in both languages", () => {
     expect(lostCallMessage("serverDown")).toBe(
-      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+      "Der Sprachserver antwortet nicht. Versuche es später.",
     );
     expect(lostCallMessage("networkBlocked")).toContain("Firewall");
-    expect(lostCallMessage("seatConflict")).toContain("Sprachplatz");
+    expect(lostCallMessage("seatConflict")).toBe(
+      "Verbindung getrennt. Tritt noch einmal bei.",
+    );
     useLocale.setState({ locale: "en" });
     expect(lostCallMessage("networkBlocked")).toBe(
-      "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.",
+      "Connection blocked. Check your firewall and VPN.",
     );
     expect(lostCallMessage("connectionLost")).toBe(
-      "The voice connection could not be restored. Please join again.",
+      "Connection lost. Join again.",
     );
   });
 

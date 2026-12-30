@@ -907,28 +907,6 @@ pub fn layout_hit(
     )
 }
 
-/// A message's text outside the chat (the overview's "Verpasst" cards):
-/// laid out like a search hit, 14px, in `color`, nothing to click.
-pub fn layout_plain(
-    ui: &Ui,
-    blocks: &[MdBlock],
-    width: f32,
-    mentions: &Mentions,
-    color: Color32,
-) -> Laid {
-    layout_as(
-        ui,
-        blocks,
-        width,
-        mentions,
-        &HashSet::new(),
-        None,
-        Some(&[]),
-        Some(color),
-        RowText::default(),
-    )
-}
-
 /// A profile's "About me" (GEL-87): [`parse_profile_text`] laid out as a
 /// message's text in `body` and `color`. It names no one, so its links and
 /// spoilers are all there is to click.

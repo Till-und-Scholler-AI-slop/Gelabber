@@ -3440,7 +3440,7 @@ mod tests {
         );
         assert_eq!(
             texts::mic_denied(),
-            "Microphone access not allowed, you’re only listening."
+            "Microphone not allowed, you are only listening."
         );
         assert_eq!(
             screen_failed(" timeout "),

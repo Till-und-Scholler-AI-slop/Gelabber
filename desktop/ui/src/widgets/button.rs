@@ -20,6 +20,8 @@ pub enum ButtonVariant {
     DangerOutline,
     /// A border and no fill until hovered ("+ Neue Rolle").
     Outline,
+    /// The chosen one of a row of ghosts: filled as a chosen row is.
+    Chosen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -127,6 +129,15 @@ impl<'a> Button<'a> {
 
     pub fn ghost(self) -> Self {
         self.variant(ButtonVariant::Ghost)
+    }
+
+    /// One of a row to choose from: a ghost until it is `on`.
+    pub fn choice(self, on: bool) -> Self {
+        self.variant(if on {
+            ButtonVariant::Chosen
+        } else {
+            ButtonVariant::Ghost
+        })
     }
 
     pub fn danger(self) -> Self {
@@ -276,6 +287,12 @@ fn look(theme: &Theme, variant: ButtonVariant) -> Look {
             fill: Color32::TRANSPARENT.into(),
             hover_fill: c.hover.into(),
             border: Color32::TRANSPARENT,
+            text: c.text,
+        },
+        ButtonVariant::Chosen => Look {
+            fill: c.selected.into(),
+            hover_fill: c.selected.into(),
+            border: outline(theme),
             text: c.text,
         },
         ButtonVariant::Danger => Look {

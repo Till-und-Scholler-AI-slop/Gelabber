@@ -14,7 +14,6 @@ use crate::initials::tile_initials;
 use crate::screens::shell::common;
 use crate::screens::shell::row_menu::{self, Owner};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::count_badge;
 use crate::widgets::tooltip::{Side, Tooltip};
 
 /// `.server-folder-face`, 2px apart.
@@ -201,33 +200,29 @@ impl<'a> Folder<'a> {
     }
 
     /// Its tile, whose pointer and focus are `response`'s: the mentions of
-    /// its servers, the edge pill for the `active` one and the marker of the
-    /// `own` call, while they are behind it. `carried` while the mouse holds
-    /// it.
+    /// its servers, the edge pill for the `active` one and their mark, while
+    /// they are behind it. `carried` while the mouse holds it.
     #[allow(clippy::too_many_arguments)]
     pub fn tile(
         &self,
-        ui: &Ui,
+        ui: &mut Ui,
         app: &AppCtx,
         theme: &Theme,
         tile: Rect,
         response: &Response,
         active: Option<Uuid>,
-        own: Option<Uuid>,
         carried: bool,
     ) {
         let id = self.look.id;
         let label = self.label();
         let badge = self.badge();
         let unread = badge.count > 0 || badge.dot;
-        let holds =
-            |server: Option<Uuid>| !self.open && self.servers.iter().any(|s| Some(s.id) == server);
-        let is_active = holds(active);
-        let calling = holds(own);
+        let behind: &[&Server] = if self.open { &[] } else { &self.servers };
+        let is_active = behind.iter().any(|s| Some(s.id) == active);
 
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         let mut about = shell::rail_folder_about(self.servers.len());
-        if calling {
+        if behind.iter().any(|s| s.own_call) {
             about = format!("{about}. {}", shell::rail_own_label());
         }
         if let Some(unread) = common::unread_label(badge) {
@@ -255,9 +250,6 @@ impl<'a> Folder<'a> {
 
         self.face(ui, app, theme, tile);
         common::focus_visible(ui, response, tile, theme.radius.lg);
-        if calling {
-            super::call_marker(ui.painter(), theme, tile, super::Marker::Own, false, 1.0);
-        }
         let rail_left = tile.left() - 10.0;
         super::pill(
             ui,
@@ -273,14 +265,6 @@ impl<'a> Folder<'a> {
         if is_active && unread {
             super::news_pill(ui.painter(), theme, rail_left, tile.center().y);
         }
-        if badge.count > 0 {
-            count_badge(
-                ui.painter(),
-                ui,
-                tile.max + Vec2::splat(5.0),
-                badge.count.min(u32::MAX as i64) as u32,
-                Some(theme.c.rail),
-            );
-        }
+        super::paint_mark(ui, app, theme, tile, id, behind);
     }
 }

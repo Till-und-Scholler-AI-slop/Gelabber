@@ -1,4 +1,4 @@
-//! New-message toasts at the top right (components/MessageToasts.tsx,
+//! New-message toasts among the notices (components/MessageToasts.tsx,
 //! messages/toasts.ts, notify.ts, useMessageToasts.ts): a message by
 //! someone else in a conversation you are not looking at, when its level
 //! and mute allow it. A burst in one channel stacks onto one card. Also
@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
     ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal, RequestEvent, State,
@@ -18,16 +18,16 @@ use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
+use crate::notices::{self, Rank};
 use crate::platform::notify::rules::{self, InServer, conversation_setting, preview_text};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
-use crate::screens::shell::top_notices;
-use crate::screens::voice::{chat as chat_panel, hint, ring, session};
+use crate::screens::voice::{chat as chat_panel, fullscreen, hint, ring, ring_card, session};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::{Button, IconButton};
 
 /// `TOAST_HOLD_MS`, `MENTION_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`,
@@ -143,9 +143,8 @@ impl Toast {
     /// A request's card has a row of buttons under its text.
     fn height(&self) -> f32 {
         match self.source {
-            Source::Request(_) | Source::JoinRequests | Source::Ring(_) | Source::Event(_) => {
-                HEIGHT + ACTIONS
-            }
+            Source::Request(_) | Source::JoinRequests | Source::Event(_) => HEIGHT + ACTIONS,
+            Source::Ring(_) => ring_card::HEIGHT,
             Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
             // Without the line of its text.
             Source::Hidden => HEIGHT - text::BODY.line_px(),
@@ -1095,13 +1094,12 @@ fn channel_label(name: &str, voice_chat: bool) -> String {
     }
 }
 
-/// The place with its server, as the system notification's title has them
-/// (`label` in platform/notify): two servers may each have an #allgemein
+/// The place with its server: two servers may each have an #allgemein
 /// (GEL-514). `place` comes cut; the popup's one line may still clip two
 /// long names.
 fn with_server(place: &str, server: Option<&str>) -> String {
     match server {
-        Some(server) => format!("{place} · {}", rules::title_part(server)),
+        Some(server) => format!("{place}, {}", rules::title_part(server)),
         None => place.to_owned(),
     }
 }
@@ -1158,57 +1156,19 @@ fn card_colors(theme: &Theme, hover: bool, mentioned: bool) -> (egui::Color32, e
 }
 
 const WHO: TextStyle = text::UI.weight(600.0);
-/// `.ui-message-toast__live > b`: the on-air tag.
-const LIVE_TAG: TextStyle = TextStyle::new(10.0, 600.0, 1.3).tracking(0.04);
-
-fn bottom_id() -> Id {
-    Id::unique("gelabber-message-toasts-bottom")
-}
-
-/// The bottom of the stack last frame; `None` without one. The floating
-/// view starts under it in a top corner (GEL-147), as the web's room
-/// starts under `--lr-message-toasts`.
-pub fn bottom(ctx: &egui::Context) -> Option<f32> {
-    ctx.data(|d| d.get_temp::<Option<f32>>(bottom_id()))
-        .flatten()
-}
-
-/// Publishes the stack's bottom; a change draws the next frame, so what
-/// keeps clear of it moves at once.
-pub(crate) fn set_bottom(ctx: &egui::Context, bottom: Option<f32>) {
-    if bottom != self::bottom(ctx) {
-        ctx.request_repaint();
-    }
-    ctx.data_mut(|d| d.insert_temp(bottom_id(), bottom));
-}
-
-/// The stack's width at most, and its gap to the window's right edge.
-const WIDTH: f32 = 352.0;
-const RIGHT: f32 = 16.0;
-
-/// The stack's left edge in a window `screen` wide; the voice chat's
-/// preview starts under the stack where it reaches over it.
-pub fn left(screen: Rect) -> f32 {
-    screen.right() - RIGHT - WIDTH.min(screen.width() - 2.0 * RIGHT)
-}
 
 /// A card's height: padding, the where line, the name and the preview.
 const HEIGHT: f32 = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
 /// What a request's row of buttons adds: a small button and its gap.
 const ACTIONS: f32 = 32.0 + 8.0;
 
-/// Where the stack starts: 64 under the window's top, and 8 under what
-/// hangs under the top bar and reaches into the column `x`.
-fn top(ctx: &egui::Context, screen: Rect, x: Rangef) -> f32 {
-    let top = screen.top() + 64.0;
-    top_notices::bottom_over(ctx, x).map_or(top, |bottom| top.max(bottom + 8.0))
-}
+/// The dot of a message in full screen, from the window's top and right.
+const DOT_EDGE: f32 = space::S4;
 
-/// Paints the stack: top 64, right 16, 352 wide, newest at the bottom;
-/// under the notices and the line of a Live it would cover (GEL-513).
+/// Shows the messages in the column of the notices. Behind a dialog they
+/// wait, and in full screen they are a dot; a ring does neither.
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
-        set_bottom(ui.ctx(), None);
         return;
     }
     let ctx = ui.ctx().clone();
@@ -1216,9 +1176,6 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     toasts.items.retain(|t| t.countdown.alive(now));
     let theme = Theme::of(&ctx);
     let c = theme.c;
-    let screen = ctx.content_rect();
-    let width = WIDTH.min(screen.width() - 2.0 * RIGHT);
-    let right = screen.right() - RIGHT;
     let mut closed = None;
     let mut opened = None;
     let mut watched = None;
@@ -1226,205 +1183,208 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     let mut rung = None;
     let mut hovered_ids = Vec::new();
     let joined = app.call.with_state(session::joined);
-    let mut stack_bottom = None;
-    egui::Area::new(Id::unique("gelabber-message-toasts"))
-        .order(Order::Foreground)
-        .fixed_pos(screen.min)
-        .show(&ctx, |ui| {
-            let mut y = top(&ctx, screen, Rangef::new(right - width, right));
-            for toast in &toasts.items {
-                let rect =
-                    Rect::from_min_size(pos2(right - width, y), Vec2::new(width, toast.height()));
-                y = rect.bottom() + 8.0;
-                stack_bottom = Some(rect.bottom());
-                // A ring is answered with its buttons only.
-                let ring = matches!(toast.source, Source::Ring(_));
-                let sense = if ring { Sense::hover() } else { Sense::click() };
-                let card = ui.interact(rect, Id::unique(("message-toast", toast.id)), sense);
-                // A request's card has buttons: with "Annehmen" where it
-                // can be answered from here.
-                let request = match toast.source {
-                    Source::Request(request) => Some(request.event == RequestEvent::Incoming),
-                    Source::JoinRequests | Source::JoinDeclined | Source::Event(_) => Some(false),
-                    _ => None,
-                };
-                // Each request is one, or its sentence counts: no count.
-                let where_ = if toast.countdown.count > 1 && request.is_none() {
-                    chat::toast_new_count(&toast.label, u64::from(toast.countdown.count))
-                } else {
-                    toast.label.clone()
-                };
-                if ring {
-                    crate::widgets::announce(&card, egui::Role::Status, &toast.preview);
-                    ctx.accesskit_node_builder(card.id, |node| {
-                        node.set_live(egui::accesskit::Live::Polite)
-                    });
-                } else {
-                    card.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            true,
-                            if request.is_some() || matches!(toast.source, Source::Live(_)) {
-                                shell::toast_open_live_label(&where_, &toast.preview)
-                            } else if toast.mentioned {
-                                shell::toast_open_mentioned_label(
-                                    &where_,
-                                    &toast.author,
-                                    &toast.preview,
-                                )
-                            } else {
-                                shell::toast_open_label(&where_, &toast.author, &toast.preview)
-                            },
-                        )
-                    });
-                }
-                let hover = !ring && ui.rect_contains_pointer(rect);
-                if hover {
-                    hovered_ids.push(toast.id);
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                let painter = ui.painter();
-                let fill = paint_card(painter, &theme, rect, hover, toast.mentioned);
-                let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
-                let hidden = matches!(toast.source, Source::Hidden);
-                if matches!(toast.source, Source::Operator) {
-                    crate::screens::shell::operator_messages::paint_mark(ui, avatar);
-                } else if !hidden {
-                    let name = match &toast.source {
-                        Source::AtMessage(at) => &at.name,
-                        Source::Message(account) | Source::Live(LiveToast { account, .. }) => {
-                            account
-                        }
-                        _ => &toast.author,
-                    };
-                    common::avatar(
-                        ui,
-                        app.images,
-                        avatar,
-                        toast.person,
-                        name,
-                        toast.avatar.as_deref(),
-                        12.0,
-                        1.0,
-                        fill,
-                    );
-                }
-                let left = if hidden {
-                    avatar.left()
-                } else {
-                    avatar.right() + 12.0
-                };
-                let max = rect.right() - 41.0 - left;
-                let mut ty = rect.top() + 13.0;
-                let w = line(ui, &where_, text::META, c.muted, max);
-                w.paint(painter, pos2(left, ty));
-                ty += text::META.line_px() + 2.0;
-                if !toast.asks() {
-                    let who = line(ui, &toast.author, WHO, c.text, max);
-                    who.paint(painter, pos2(left, ty));
-                    if toast.mentioned {
-                        let small = line(
-                            ui,
-                            &format!(" {}", chat::toast_mentioned_you()),
-                            text::UI.weight(400.0),
-                            c.muted,
-                            (max - who.width()).max(0.0),
-                        );
-                        small.paint(painter, pos2(left + who.width(), ty));
-                    }
-                    ty += WHO.line_px() + 2.0;
-                }
-                // A Live: the name stands once, above; here the on-air tag,
-                // where, and a way to watch.
-                let live = match &toast.source {
-                    Source::Live(live) => Some(live),
-                    _ => None,
-                };
-                let watch = live.map(|live| {
-                    let label = hint::watch_label(joined, toast.server, toast.channel);
-                    let w = Block::single(ui, label, text::UI, c.text).width() + 2.0 * 12.0 + 2.0;
-                    let r = Rect::from_min_size(
-                        pos2(rect.right() - 13.0 - w, rect.bottom() - 13.0 - 32.0),
-                        Vec2::new(w, 32.0),
-                    );
-                    (live, label, r)
-                });
-                if let Some((live, _, r)) = &watch {
-                    let mid = ty + text::BODY.line_px() / 2.0;
-                    let tag = Block::single(ui, "LIVE", LIVE_TAG, c.on_live);
-                    let t = Rect::from_min_size(
-                        // `vertical-align: 1px`.
-                        pos2(left, mid - (tag.height() + 2.0) / 2.0 - 1.0),
-                        Vec2::new(tag.width() + 10.0, tag.height() + 2.0),
-                    );
-                    painter.rect_filled(t, corner(theme.radius.xs), c.live);
-                    tag.paint(painter, t.min + Vec2::new(5.0, 1.0));
-                    let x = t.right() + 4.0;
-                    let rest = (r.left() - 8.0 - x).max(0.0);
-                    line(ui, &live_after_tag(&live.voice), text::BODY, c.muted, rest)
-                        .paint(painter, pos2(x, ty));
-                } else if toast.asks() {
-                    let declined = matches!(toast.source, Source::JoinDeclined);
-                    let rows = if declined { 3 } else { 2 };
-                    sentence(ui, &toast.preview, c.text, max, rows).paint(painter, pos2(left, ty));
-                } else {
-                    line(ui, &toast.preview, text::BODY, c.muted, max)
-                        .paint(painter, pos2(left, ty));
-                }
-                let mut watch_clicked = false;
-                if let Some((_, label, r)) = watch {
-                    watch_clicked = ui.put(r, Button::new(label).small()).clicked();
-                }
-                let (accept_clicked, view_clicked) = match request {
-                    Some(_) if matches!(&toast.source, Source::Event(event) if event.started) => {
-                        let here = joined == Some((toast.server, toast.channel));
-                        let join =
-                            (!here).then(|| Button::new(voice::ring_join()).small().primary());
-                        let view = Button::new(gelabber_i18n::friends::requests_open()).small();
-                        actions(ui, rect, join, view, &toast.preview)
-                    }
-                    Some(answer) => request_actions(ui, rect, answer, &toast.preview),
-                    None => (false, false),
-                };
-                if ring {
-                    let (join, later) = if toast.dm {
-                        (voice::call_accept(), voice::call_decline())
+    let covered = crate::widgets::modal::any_open(&ctx);
+    let cinema = fullscreen::is_open(&ctx);
+    let mut dot = None;
+    for toast in &toasts.items {
+        let key = ("message-toast", toast.id);
+        if let Source::Ring(ring) = toast.source {
+            let card = ring_card::Card {
+                ring,
+                server: toast.server,
+                channel: toast.channel,
+                call: toast.dm,
+                person: toast.person,
+                name: &toast.author,
+                avatar: toast.avatar.as_deref(),
+                place: &toast.label,
+                words: &toast.preview,
+            };
+            let draw = |ui: &mut Ui, rect| ring_card::show(ui, app, rect, &card);
+            // It does not wait for a dialog: it stands beside it.
+            let answer = if covered {
+                notices::beside(&ctx, key, toast.height(), draw)
+            } else {
+                notices::card(&ctx, key, Rank::Urgent, toast.height(), draw).flatten()
+            };
+            if let Some(join) = answer {
+                rung = Some((toast.server, toast.channel, join));
+            }
+            continue;
+        }
+        if covered {
+            // It waits until the dialog is closed.
+            hovered_ids.push(toast.id);
+            continue;
+        }
+        if cinema {
+            dot = Some(toast);
+            continue;
+        }
+        notices::card(&ctx, key, Rank::Passing, toast.height(), |ui, rect| {
+            let id = Id::unique(("message-toast", toast.id));
+            let card = ui.interact(rect, id, Sense::click());
+            // A request's card has buttons: with "Annehmen" where it
+            // can be answered from here.
+            let request = match toast.source {
+                Source::Request(request) => Some(request.event == RequestEvent::Incoming),
+                Source::JoinRequests | Source::JoinDeclined | Source::Event(_) => Some(false),
+                _ => None,
+            };
+            // Each request is one, or its sentence counts: no count.
+            let where_ = if toast.countdown.count > 1 && request.is_none() {
+                chat::toast_new_count(&toast.label, u64::from(toast.countdown.count))
+            } else {
+                toast.label.clone()
+            };
+            card.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    if request.is_some() || matches!(toast.source, Source::Live(_)) {
+                        shell::toast_open_live_label(&where_, &toast.preview)
+                    } else if toast.mentioned {
+                        shell::toast_open_mentioned_label(&where_, &toast.author, &toast.preview)
                     } else {
-                        (voice::ring_join(), voice::ring_later())
-                    };
-                    let join = Button::new(join).small().primary();
-                    let later = Button::new(later).small();
-                    let (join, later) = actions(ui, rect, Some(join), later, &toast.preview);
-                    if join || later {
-                        rung = Some((toast.server, toast.channel, join));
-                    }
-                    // "Später" closes it.
-                    continue;
-                }
-                let close = Rect::from_min_size(
-                    pos2(rect.right() - 6.0 - 28.0, rect.top() + 6.0),
-                    Vec2::splat(28.0),
+                        shell::toast_open_label(&where_, &toast.author, &toast.preview)
+                    },
+                )
+            });
+            let hover = ui.rect_contains_pointer(rect);
+            if hover {
+                hovered_ids.push(toast.id);
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let painter = ui.painter();
+            let fill = paint_card(painter, &theme, rect, hover, toast.mentioned);
+            let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
+            let hidden = matches!(toast.source, Source::Hidden);
+            if matches!(toast.source, Source::Operator) {
+                crate::screens::shell::operator_messages::paint_mark(ui, avatar);
+            } else if !hidden {
+                let name = match &toast.source {
+                    Source::AtMessage(at) => &at.name,
+                    Source::Message(account) | Source::Live(LiveToast { account, .. }) => account,
+                    _ => &toast.author,
+                };
+                common::avatar(
+                    ui,
+                    app.images,
+                    avatar,
+                    toast.person,
+                    name,
+                    toast.avatar.as_deref(),
+                    12.0,
+                    1.0,
+                    fill,
                 );
-                if ui
-                    .add(
-                        IconButton::new(Icon::Close, gelabber_i18n::common::close())
-                            .size(28.0)
-                            .icon_size(14.0)
-                            .at(close),
-                    )
-                    .clicked()
-                {
-                    closed = Some(toast.id);
-                } else if watch_clicked {
-                    watched = Some(toast.clone());
-                } else if accept_clicked {
-                    accepted = Some(toast.clone());
-                } else if view_clicked || card.clicked() {
-                    opened = Some(toast.clone());
+            }
+            let left = if hidden {
+                avatar.left()
+            } else {
+                avatar.right() + 12.0
+            };
+            let max = rect.right() - 41.0 - left;
+            let mut ty = rect.top() + 13.0;
+            let w = line(ui, &where_, text::META, c.muted, max);
+            w.paint(painter, pos2(left, ty));
+            ty += text::META.line_px() + 2.0;
+            if !toast.asks() {
+                let who = line(ui, &toast.author, WHO, c.text, max);
+                who.paint(painter, pos2(left, ty));
+                if toast.mentioned {
+                    let small = line(
+                        ui,
+                        &format!(" {}", chat::toast_mentioned_you()),
+                        text::UI.weight(400.0),
+                        c.muted,
+                        (max - who.width()).max(0.0),
+                    );
+                    small.paint(painter, pos2(left + who.width(), ty));
                 }
+                ty += WHO.line_px() + 2.0;
+            }
+            // A Live: the name stands once, above; here the on-air tag,
+            // where, and a way to watch.
+            let live = match &toast.source {
+                Source::Live(live) => Some(live),
+                _ => None,
+            };
+            let watch = live.map(|live| {
+                let label = hint::watch_label(joined, toast.server, toast.channel);
+                let w = Block::single(ui, label, text::UI, c.text).width() + 2.0 * 12.0 + 2.0;
+                let r = Rect::from_min_size(
+                    pos2(rect.right() - 13.0 - w, rect.bottom() - 13.0 - 32.0),
+                    Vec2::new(w, 32.0),
+                );
+                (live, label, r)
+            });
+            if let Some((live, _, r)) = &watch {
+                let mid = ty + text::BODY.line_px() / 2.0;
+                let t = common::live_chip(ui, pos2(left, mid));
+                let x = t.right() + 4.0;
+                let rest = (r.left() - 8.0 - x).max(0.0);
+                line(ui, &live_after_tag(&live.voice), text::BODY, c.muted, rest)
+                    .paint(painter, pos2(x, ty));
+            } else if toast.asks() {
+                let declined = matches!(toast.source, Source::JoinDeclined);
+                let rows = if declined { 3 } else { 2 };
+                sentence(ui, &toast.preview, c.text, max, rows).paint(painter, pos2(left, ty));
+            } else {
+                line(ui, &toast.preview, text::BODY, c.muted, max).paint(painter, pos2(left, ty));
+            }
+            let mut watch_clicked = false;
+            if let Some((_, label, r)) = watch {
+                watch_clicked = ui.put(r, Button::new(label).small()).clicked();
+            }
+            let (accept_clicked, view_clicked) = match request {
+                Some(_) if matches!(&toast.source, Source::Event(event) if event.started) => {
+                    let here = joined == Some((toast.server, toast.channel));
+                    let join = (!here).then(|| Button::new(voice::ring_join()).small().primary());
+                    let view = Button::new(gelabber_i18n::friends::requests_open()).small();
+                    actions(ui, rect, join, view, &toast.preview)
+                }
+                Some(answer) => request_actions(ui, rect, answer, &toast.preview),
+                None => (false, false),
+            };
+            let close = Rect::from_min_size(
+                pos2(rect.right() - 6.0 - 28.0, rect.top() + 6.0),
+                Vec2::splat(28.0),
+            );
+            if ui
+                .add(
+                    IconButton::new(Icon::Close, gelabber_i18n::common::close())
+                        .size(28.0)
+                        .icon_size(14.0)
+                        .at(close),
+                )
+                .clicked()
+            {
+                closed = Some(toast.id);
+            } else if watch_clicked {
+                watched = Some(toast.clone());
+            } else if accept_clicked {
+                accepted = Some(toast.clone());
+            } else if view_clicked || card.clicked() {
+                opened = Some(toast.clone());
             }
         });
-    set_bottom(&ctx, stack_bottom);
+    }
+    if let Some(toast) = dot {
+        let at = ctx.content_rect().right_top() + vec2(-DOT_EDGE, DOT_EDGE);
+        let rect = Rect::from_center_size(at, Vec2::splat(icons::MD));
+        egui::Area::new(Id::unique("gelabber-message-dot-area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .fade_in(false)
+            .show(&ctx, |ui| {
+                let id = Id::unique("gelabber-message-dot");
+                let response = ui.interact(rect, id, Sense::hover());
+                crate::widgets::announce(&response, egui::Role::Status, &toast.label);
+                let edge = Stroke::new(2.0, c.bg);
+                ui.painter().circle(at, 5.0, c.accent, edge);
+            });
+    }
     // Hover holds a toast; back from it there is always a moment left.
     for t in &mut toasts.items {
         t.countdown.hold(hovered_ids.contains(&t.id), now);
@@ -1505,7 +1465,13 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
 
 /// A request's sentence: up to `rows` lines, where a message's name and
 /// preview stand, cut with `…` after that.
-fn sentence(ui: &Ui, text: &str, color: egui::Color32, max_width: f32, rows: usize) -> Block {
+pub(crate) fn sentence(
+    ui: &Ui,
+    text: &str,
+    color: egui::Color32,
+    max_width: f32,
+    rows: usize,
+) -> Block {
     let mut job = text::job(text, text::BODY, color, None);
     job.wrap = egui::text::TextWrapping {
         max_width: max_width.max(1.0),
@@ -1983,11 +1949,11 @@ mod tests {
     fn a_channels_popup_names_its_server() {
         assert_eq!(
             with_server("#allgemein", Some("Runde")),
-            "#allgemein · Runde"
+            "#allgemein, Runde"
         );
         assert_eq!(
             with_server("Chat in Lounge", Some("Die Wohnzimmer-Runde am Sonntag")),
-            "Chat in Lounge · Die Wohnzimmer-Runde…"
+            "Chat in Lounge, Die Wohnzimmer-Runde…"
         );
         assert_eq!(with_server("Kanal", None), "Kanal");
     }
@@ -2170,7 +2136,7 @@ mod tests {
         use gelabber_client::{Client, GatewayStatus};
         use uuid::Uuid;
 
-        use super::super::{HEIGHT, Incoming, LiveToast, MessageToasts, Source, bottom, show};
+        use super::super::{Incoming, LiveToast, MessageToasts, Source, show};
         use crate::app::{AppCtx, Nav, Session};
         use crate::images::Images;
         use crate::toasts::Toasts;
@@ -2289,35 +2255,19 @@ mod tests {
             assert_eq!(call.join_attempts(), 0, "the room asks before it switches");
         }
 
-        /// The toast's card and the connection pill, once both have settled.
-        fn card_and_pill(size: egui::Vec2) -> (egui::Rect, egui::Rect) {
-            let mut h = harness_with(offline(), size, Some(Refusal::Http(503)));
-            // A second: the pill has faded in, the toast (6 s) still shows.
-            h.run_steps(60);
-            let pill = h
-                .get_by_label("Keine Verbindung – vom Server abgelehnt (HTTP 503)")
-                .rect();
-            let bottom = bottom(&h.ctx).expect("a toast");
-            let card = egui::Rect::from_min_max(
-                egui::pos2(
-                    size.x - 16.0 - 352.0_f32.min(size.x - 32.0),
-                    bottom - HEIGHT,
-                ),
-                egui::pos2(size.x - 16.0, bottom),
-            );
-            (card, pill)
-        }
-
-        /// GEL-513: the stack starts under the pill it would lie over.
+        /// The connection's pill stands above the card, in every window
+        /// (GEL-513).
         #[test]
-        fn the_toast_starts_under_the_connection_pill() {
-            for size in [vec2(480.0, 360.0), vec2(900.0, 600.0)] {
-                let (card, pill) = card_and_pill(size);
-                assert!(pill.max.x > card.min.x, "the pill reaches into the column");
-                assert!(
-                    (card.top() - (pill.bottom() + 8.0)).abs() < 0.01,
-                    "{pill:?} {card:?}"
-                );
+        fn the_card_stands_under_the_connection_pill() {
+            for size in [vec2(480.0, 360.0), vec2(900.0, 600.0), vec2(1280.0, 720.0)] {
+                let mut h = harness_with(offline(), size, Some(Refusal::Http(503)));
+                // A second: both have settled, the card (6 s) still shows.
+                h.run_steps(60);
+                let pill = h.get_by_label("Vom Server abgelehnt (HTTP 503)").rect();
+                let card = h.get_by_label_contains("Jonas ist live in Sofa.").rect();
+                assert!(card.top() >= pill.bottom(), "{pill:?} {card:?}");
+                assert!(card.top() - pill.bottom() < 24.0, "{pill:?} {card:?}");
+                assert!(card.right() <= size.x && card.bottom() <= size.y);
             }
         }
     }

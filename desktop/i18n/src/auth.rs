@@ -52,7 +52,7 @@ crate::strings! {
     field_label_pronouns = "Pronomen" | "Pronouns";
     field_label_status_text = "Statustext" | "Status text";
     field_label_status_emoji = "Status-Emoji" | "Status emoji";
-    field_label_status_until = "Löschen nach" | "Clear after";
+    field_label_status_until = "Status entfernen" | "Remove status";
     field_label_accent_color = "Akzentfarbe" | "Accent colour";
     field_label_banner_color = "Bannerfarbe" | "Banner colour";
     field_label_banner_url = "Banner" | "Banner";

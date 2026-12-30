@@ -62,7 +62,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, room: &Room, rect: Rect) {
     let label = gelabber_i18n::voice_settings::quick_call_settings();
     let button = IconButton::new(Icon::Gear, label).icon_size(icons::LG);
     let response = ui.put(gear, button.at(gear));
-    quick::button(ui, app, response, gear, quick::Panel::Call);
+    quick::button(ui, app, response, gear);
 }
 
 /// Why there is no way in.

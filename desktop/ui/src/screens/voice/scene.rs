@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::scroll_area::ScrollArea;
-use egui::{Id, Pos2, Rect, Ui, UiBuilder, Vec2, vec2};
+use egui::{Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, vec2};
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
@@ -19,12 +19,13 @@ use super::session::{self, Person, Picture, Room};
 use super::stage::{self, Cast, Front, Kind, PicId, Plan, Scroll};
 use super::tile::{self, Place, Shown};
 use super::video::Fit;
-use super::{chips, fullscreen, live_preview, room_view, watchers};
+use super::{call_bar, camera_preview, chips, fullscreen, live_preview, room_view, watchers};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::settings::prefs;
 use crate::screens::whiteboard;
-use crate::theme::{Theme, motion};
+use crate::text::{self, Block};
+use crate::theme::{Theme, motion, space};
 use crate::widgets::motion::{moved_rect, presence, toggled_in};
 use crate::widgets::{self, Button};
 
@@ -355,6 +356,33 @@ pub(super) fn show(ui: &mut Ui, app: &mut AppCtx, room: &Room, area: Rect) {
         link_button(ui, app, room, at);
     }
     settle_press(&ctx, room);
+    if room.here {
+        interrupted(ui, app, area);
+    }
+}
+
+/// The connection is gone for now: the stage steps back behind the words.
+fn interrupted(ui: &Ui, app: &AppCtx, area: Rect) {
+    let ctx = ui.ctx();
+    let gone = app
+        .call
+        .with_state(|s| s.status == gelabber_call::CallStatus::Reconnecting);
+    let shown = presence(ctx, "stage-interrupted", gone);
+    if shown <= 0.0 {
+        return;
+    }
+    let theme = Theme::of(ctx);
+    let painter = ui.painter();
+    let page = widgets::scroll::surface_of(theme.page_fill());
+    painter.rect_filled(ui.clip_rect(), 0.0, page.gamma_multiply(0.8 * shown));
+    let ink = theme.c.text.gamma_multiply(shown);
+    let width = area.width() - 2.0 * space::S4;
+    let said = texts::call_connecting();
+    let words = Block::wrapped(ui, said, text::PAGE, ink, width);
+    let at = Rect::from_center_size(area.center(), words.size());
+    words.paint(painter, at.min);
+    let status = ui.interact(at, Id::unique("stage-interrupted"), Sense::hover());
+    crate::widgets::announce(&status, egui::Role::Status, said);
 }
 
 /// Where each voice comes from, for "Räumlicher Klang" (GEL-194): from the
@@ -574,7 +602,21 @@ impl Drawing<'_, '_> {
     /// circle it came from, and fades out on the way.
     fn ended(&mut self, ui: &mut Ui, pic: PicId, home: Option<Rect>) {
         let ctx = ui.ctx().clone();
-        let home = home.map(|home| moved_rect(&ctx, ("stage-picture", pic), home, motion::STAGE));
+        let own = Some(pic.user) == self.scene.room.me;
+        let seconds = match pic.kind {
+            // Nothing of it is on its way: the next one starts at its home.
+            _ if !self.before.pictures.contains_key(&pic) => 0.0,
+            Kind::Live if own => motion::SMALL,
+            _ => motion::STAGE,
+        };
+        // The own ones come from where they were turned on, and a Live goes
+        // back into its button.
+        let home = home.map(|home| match pic.kind {
+            Kind::Live if own => call_bar::live_button(&ctx).unwrap_or(home),
+            Kind::Camera if own => camera_preview::left(&ctx).unwrap_or(home),
+            _ => home,
+        });
+        let home = home.map(|home| moved_rect(&ctx, ("stage-picture", pic), home, seconds));
         let share = picture_share(&ctx, pic, false);
         if share <= 0.0 {
             self.before.pictures.remove(&pic);
@@ -587,7 +629,10 @@ impl Drawing<'_, '_> {
             Kind::Live => Fit::Contain,
             Kind::Camera => Fit::Cover,
         };
-        let on = place::child(ui, share);
+        let mut on = place::child(ui, share);
+        if own {
+            on.set_clip_rect(ctx.content_rect());
+        }
         let rect = home.unwrap_or(last.at);
         tile::leaving(&on, pic, &last.frame, rect, last.radius, fit, last.mirror);
     }
@@ -806,6 +851,9 @@ impl Drawing<'_, '_> {
         };
         let entered = person.map_or(1.0, |p| self.share(&ctx, p.id, true));
         let mut on = self.on_stage(ui, share * entered, rect, target);
+        if Some(pic.id.user) == room.me && on_its_way(rect, target) {
+            on.set_clip_rect(ctx.content_rect());
+        }
         if !room.here {
             self.live_outside(&mut on, app, pic, person, shown);
             return;

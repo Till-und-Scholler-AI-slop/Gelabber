@@ -29,6 +29,9 @@ fn stroke(size: f32) -> f32 {
 /// Sub-pixel offsets are kept to quarter pixels.
 const STEPS: f32 = 4.0;
 
+/// How many angles an icon is drawn at on its way round.
+const TURNS: u8 = 64;
+
 /// The lines as the files have them, on 24 units.
 const DRAWN_STROKE: &str = "stroke-width=\"2\"";
 
@@ -41,6 +44,8 @@ struct Key {
     stroke: u32,
     fx: u8,
     fy: u8,
+    /// Its angle in [`TURNS`].
+    turn: u8,
 }
 
 #[derive(Clone, Default)]
@@ -53,7 +58,13 @@ fn cache(ctx: &egui::Context) -> Cache {
     })
 }
 
-fn rasterize(icon: Icon, size_px: f32, stroke: f32, fx: f32, fy: f32) -> Option<ColorImage> {
+fn rasterize(
+    icon: Icon,
+    size_px: f32,
+    stroke: f32,
+    (fx, fy): (f32, f32),
+    turn: u8,
+) -> Option<ColorImage> {
     let svg = std::str::from_utf8(icon.svg()).ok()?;
     let svg = svg.replace(DRAWN_STROKE, &format!("stroke-width=\"{stroke}\""));
     let tree = usvg::Tree::from_data(
@@ -66,7 +77,11 @@ fn rasterize(icon: Icon, size_px: f32, stroke: f32, fx: f32, fy: f32) -> Option<
     let h = (size_px + fy).ceil().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
     let scale = size_px / 24.0;
-    let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, fx, fy);
+    let degrees = f32::from(turn) * 360.0 / f32::from(TURNS);
+    let mid = size_px / 2.0;
+    let transform = tiny_skia::Transform::from_scale(scale, scale)
+        .post_concat(tiny_skia::Transform::from_rotate_at(degrees, mid, mid))
+        .post_translate(fx, fy);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     Some(ColorImage::from_rgba_premultiplied(
         [w as usize, h as usize],
@@ -77,7 +92,7 @@ fn rasterize(icon: Icon, size_px: f32, stroke: f32, fx: f32, fy: f32) -> Option<
 /// Paints `icon` as a `size`×`size` px box with its top-left at `min`
 /// (CSS position, may be fractional), in `color`.
 pub fn paint(painter: &Painter, icon: Icon, min: Pos2, size: f32, color: Color32) {
-    paint_turned(painter, icon, min, size, color, 0);
+    paint_spun(painter, icon, min, size, color, 0.0);
 }
 
 /// Like [`paint`], turned by 180° (`rotate: 180deg`, a chevron that
@@ -96,13 +111,27 @@ pub fn paint_turned(
     color: Color32,
     quarters: u8,
 ) {
+    paint_as(painter, icon, min, size, color, f32::from(quarters), false);
+}
+
+/// Like [`paint_turned`] for any part of a turn: `quarters` of 1.5 is 135°
+/// clockwise. A chevron on its way: each angle is drawn as one, so its lines
+/// stay smooth.
+pub fn paint_spun(
+    painter: &Painter,
+    icon: Icon,
+    min: Pos2,
+    size: f32,
+    color: Color32,
+    quarters: f32,
+) {
     paint_as(painter, icon, min, size, color, quarters, false);
 }
 
 /// The icon around `center` with its left and right swapped.
 pub fn paint_mirrored(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
     let min = center - Vec2::splat(size / 2.0);
-    paint_as(painter, icon, min, size, color, 0, true);
+    paint_as(painter, icon, min, size, color, 0.0, true);
 }
 
 fn paint_as(
@@ -111,9 +140,10 @@ fn paint_as(
     min: Pos2,
     size: f32,
     color: Color32,
-    quarters: u8,
+    quarters: f32,
     mirrored: bool,
 ) {
+    let turn = (quarters.rem_euclid(4.0) / 4.0 * f32::from(TURNS)).round() as u8 % TURNS;
     let ctx = painter.ctx();
     let ppp = ctx.pixels_per_point();
     let (x, y) = (min.x * ppp, min.y * ppp);
@@ -134,13 +164,14 @@ fn paint_as(
         stroke: (lines * 64.0).round() as u32,
         fx: (fx * STEPS) as u8,
         fy: (fy * STEPS) as u8,
+        turn,
     };
     let cache = cache(ctx);
     let texture = {
         let mut map = cache.0.lock();
         map.entry(key)
             .or_insert_with(|| {
-                rasterize(icon, size_px, lines, fx, fy).map(|image| {
+                rasterize(icon, size_px, lines, (fx, fy), turn).map(|image| {
                     ctx.load_texture(
                         format!("icon-{icon:?}-{}", key.size),
                         image,
@@ -156,33 +187,9 @@ fn paint_as(
         Pos2::new(x0 / ppp, y0 / ppp),
         Vec2::new(w as f32 / ppp, h as f32 / ppp),
     );
-    if quarters.is_multiple_of(4) {
-        let (left, right) = if mirrored { (1.0, 0.0) } else { (0.0, 1.0) };
-        let uv = Rect::from_min_max(Pos2::new(left, 0.0), Pos2::new(right, 1.0));
-        painter.image(texture.id(), rect, uv, color);
-        return;
-    }
-    // A quad whose texture corners are shifted round by the turn.
-    let corners = [
-        rect.left_top(),
-        rect.right_top(),
-        rect.right_bottom(),
-        rect.left_bottom(),
-    ];
-    let uvs = [
-        Pos2::ZERO,
-        Pos2::new(1.0, 0.0),
-        Pos2::new(1.0, 1.0),
-        Pos2::new(0.0, 1.0),
-    ];
-    let mut mesh = egui::Mesh::with_texture(texture.id());
-    for (i, pos) in corners.into_iter().enumerate() {
-        let uv = uvs[(i + 4 - usize::from(quarters % 4)) % 4];
-        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(mesh));
+    let (left, right) = if mirrored { (1.0, 0.0) } else { (0.0, 1.0) };
+    let uv = Rect::from_min_max(Pos2::new(left, 0.0), Pos2::new(right, 1.0));
+    painter.image(texture.id(), rect, uv, color);
 }
 
 /// Paints `icon` centred in `rect`.
@@ -207,11 +214,38 @@ mod tests {
     #[test]
     fn every_icon_rasterizes() {
         for icon in Icon::ALL {
-            let image = rasterize(icon, 16.0, 2.0, 0.0, 0.0).expect("icon renders");
+            let image = rasterize(icon, 16.0, 2.0, (0.0, 0.0), 0).expect("icon renders");
             assert!(
                 image.pixels().iter().any(|p| p.a() > 0),
                 "{icon:?} is empty"
             );
+        }
+    }
+
+    /// GEL-909: a chevron on its way is drawn at its angle, with as much of
+    /// its line as before; after a quarter it is the same picture, turned.
+    #[test]
+    fn a_turning_icon_keeps_its_line() {
+        const SIDE: usize = 12;
+        let drawn = |turn| {
+            let image = rasterize(Icon::Chevron, SIDE as f32, 3.0, (0.0, 0.0), turn);
+            image.expect("icon renders")
+        };
+        let ink = |image: &ColorImage| -> f32 {
+            image.pixels().iter().map(|p| f32::from(p.a())).sum::<f32>()
+        };
+        let whole = ink(&drawn(0));
+        for turn in 0..TURNS {
+            let part = ink(&drawn(turn)) / whole;
+            assert!((0.9..1.1).contains(&part), "{turn}: {part}");
+        }
+        let (before, after) = (drawn(0), drawn(TURNS / 4));
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let from = before.pixels()[(SIDE - 1 - x) * SIDE + y].a();
+                let to = after.pixels()[y * SIDE + x].a();
+                assert!(from.abs_diff(to) < 40, "{x}, {y}: {from} {to}");
+            }
         }
     }
 }

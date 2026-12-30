@@ -2543,26 +2543,6 @@
       }
     },
     {
-      "name": "update-downloading",
-      "path": "/s/{home}/c/{allgemein}",
-      "user": "lena",
-      "desktop": true,
-      "update": {
-        "available": "0.9.1",
-        "phase": "downloading",
-        "downloaded": 18874368,
-        "total": 47185920
-      },
-      "actions": [
-        {
-          "click": "Update installieren"
-        },
-        {
-          "wait": 1500
-        }
-      ]
-    },
-    {
       "name": "settings-darstellung-en",
       "path": "/settings/appearance",
       "user": "lena",

@@ -67,6 +67,7 @@ fn feedback_item(
 
 fn open_dialog(harness: &mut App) {
     crate::app::testkit::open_account(harness, "Lena");
+    crate::app::testkit::choose(harness, &["Hilfe"]);
     // The item shows once /feedback/status answered; the popover may still
     // be drawn one row off in that frame (GEL-41), which the click waits out.
     click_node(harness, "Feedback geben", feedback_item);
@@ -88,6 +89,15 @@ fn open_dialog_while_sending(harness: &mut App) {
     still(harness, "the avatar", avatar);
     click_now(harness, "the avatar", |h| {
         crate::app::testkit::account_button(h, "Lena").map(id_of)
+    });
+    let help: Pick = |h| {
+        let item = h.query_by_role_and_label(Role::MenuItem, "Hilfe");
+        item.map(|n| n.rect())
+    };
+    still(harness, "Hilfe", help);
+    click_now(harness, "Hilfe", |h| {
+        h.query_by_role_and_label(Role::MenuItem, "Hilfe")
+            .map(id_of)
     });
     let item: Pick = |h| {
         feedback_item(h).and_then(|id| {
@@ -200,15 +210,7 @@ fn an_unread_reply_shows_in_the_menu_and_the_dialog() {
         Role::Button,
         "Lena, neue Antwort auf dein Feedback",
     );
-    wait_for_label(
-        &mut harness,
-        "Feedback geben, neue Antwort auf dein Feedback",
-    );
-    click_role(
-        &mut harness,
-        Role::MenuItem,
-        "Feedback geben, neue Antwort auf dein Feedback",
-    );
+    crate::app::testkit::choose(&mut harness, &["Neue Antwort auf dein Feedback"]);
     wait_for_label(&mut harness, "Neue Antwort");
     click_role(&mut harness, Role::Link, "Neue Antwort");
     wait_for(&mut harness, "the settings", |h| {
@@ -345,8 +347,10 @@ fn without_feedback_the_menu_has_no_item() {
     });
     harness.run_steps(5);
     crate::app::testkit::open_account(&mut harness, "Lena");
-    assert!(harness.query_by_label_contains("Feedback geben").is_none());
     assert!(harness.query_by_label_contains("neue Antwort").is_none());
+    crate::app::testkit::choose(&mut harness, &["Hilfe"]);
+    wait_for_label(&mut harness, "Tastenkürzel");
+    assert!(harness.query_by_label_contains("Feedback geben").is_none());
 }
 
 #[test]

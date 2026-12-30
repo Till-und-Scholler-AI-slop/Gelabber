@@ -473,8 +473,8 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
     let mut y_top = stage.top() + top;
     // Where the message toasts reach over that corner the card starts 12
     // under them.
-    if let Some(bottom) = message_toasts::bottom(&ctx)
-        && message_toasts::left(ctx.content_rect()) < left + width
+    if let Some(bottom) = crate::notices::bottom(&ctx)
+        && crate::notices::left(&ctx) < left + width
     {
         y_top = y_top.max((bottom + 12.0).ceil());
     }

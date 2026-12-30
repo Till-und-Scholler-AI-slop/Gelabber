@@ -1,11 +1,11 @@
 //! The sound of one watched Live (GEL-215, web voice/LiveSound.tsx): its
 //! volume and mute for this client only, on top of "Live-Ton", which stays
-//! the level and the mute of all Lives. The speaker on the picture, "Ton" in
-//! its menu and the watch strip's volume.
+//! the level and the mute of all Lives. The speaker on the picture with its
+//! slider, and the full screen's.
 
 use std::collections::HashMap;
 
-use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Id, Rect, Ui, UiBuilder, pos2, vec2};
 use gelabber_call::{Call, LiveLevel};
 use gelabber_i18n::voice as texts;
 use serde_json::{Map, Value, json};
@@ -15,7 +15,6 @@ use super::levels::{self, Kept};
 use crate::icons::{self, Icon};
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common;
-use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 
 /// `MAX_LIVE_VOLUME`: a single Live goes up to 200 %.
@@ -103,79 +102,56 @@ fn speaker(off: bool) -> Icon {
     if off { Icon::SpeakerOff } else { Icon::Speaker }
 }
 
-fn percent(volume: f64) -> String {
-    texts::percent(&((volume * 100.0).round() as i64).to_string())
+fn volume_id(owner: Option<Uuid>) -> (&'static str, Option<Uuid>) {
+    ("live-sound-volume", owner)
 }
 
-/// "Ton" in the picture's menu (`LiveSoundSettings`): the volume, "Ton aus"
-/// and, while "Live-Ton" is muted for all Lives, that.
-pub fn settings(ui: &mut Ui, call: &Call, owner: Uuid, width: f32) {
-    let c = Theme::of(ui.ctx()).c;
-    let sound = Sound::of(ui.ctx(), owner);
-    let mut level = sound.level;
-    // `.voice-quick`: 6px around, 2px at the end.
-    let left = ui.cursor().min.x + 6.0;
-    let width = width - 12.0;
-    ui.add_space(6.0);
-    let top = ui.cursor().min.y;
-    Block::single(
-        ui,
-        texts::live_sound_volume(),
-        text::META.weight(600.0),
-        c.muted,
-    )
-    .paint(ui.painter(), pos2(left, top));
-    let shown = Block::single(ui, &percent(level.volume), text::META, c.text);
-    shown.paint(ui.painter(), pos2(left + width - shown.width(), top));
-    let slider = Rect::from_min_size(pos2(left, top + 16.8 + 6.0), vec2(width, 20.0));
-    let mut pos = level.volume * 100.0;
-    let moved = controls::place(ui, UiBuilder::new().max_rect(slider), |ui| {
-        controls::slider_named(
-            ui,
-            ("live-volume", owner),
-            texts::live_sound_volume(),
-            &mut pos,
-            (0.0, MAX * 100.0, 1.0),
-            level.muted || call.with_state(|s| s.deafened),
-        )
-    });
-    if moved {
-        level.volume = pos / 100.0;
-    }
-    ui.allocate_exact_size(vec2(1.0, slider.bottom() - top + 6.0), Sense::hover());
-    super::quick::switch_row(
-        ui,
-        "live-mute",
-        texts::live_sound_off(),
-        &mut level.muted,
-        left,
-        width,
-    );
-    if sound.all_muted {
-        let note = Block::wrapped(
-            ui,
-            texts::live_sound_all_muted(),
-            text::META,
-            c.muted,
-            width,
-        );
-        let (row, response) =
-            ui.allocate_exact_size(vec2(width + 6.0, note.height() + 6.0), Sense::hover());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Label, true, texts::live_sound_all_muted())
-        });
-        note.paint(ui.painter(), pos2(left, row.top()));
-    }
-    ui.add_space(2.0);
-    if level != sound.level {
-        sound.set(ui.ctx(), call, level);
-    }
+/// Whether the keyboard is on the slider beside that Live's speaker.
+pub fn focused(ctx: &egui::Context, owner: Uuid) -> bool {
+    controls::slider_focused(ctx, volume_id(Some(owner)))
 }
 
-/// The width of the strip's slider.
+/// The width of the slider beside a speaker.
 pub const STRIP_SLIDER: f32 = 112.0;
 
-/// The full screen's mute, `mute_width` wide, and with `slider` the volume
+/// The slider of `owner`'s Live, which unfolds to the left of its speaker
+/// at `button` while that is `near` the pointer or the focus, or the slider
+/// is; `opacity` is the buttons' own. Returns where the two start.
+pub fn beside(
+    ui: &mut Ui,
+    call: &Call,
+    owner: Uuid,
+    button: Rect,
+    near: bool,
+    opacity: f32,
+) -> f32 {
+    let ctx = ui.ctx().clone();
+    let id = Id::unique(("live-sound-slider", owner));
+    let pad = crate::theme::space::S2;
+    let full = STRIP_SLIDER + 2.0 * pad;
+    let whole = button.with_min_x(button.left() - full);
+    let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let held = was && ui.input(|i| i.pointer.primary_down());
+    let kept = near || held || focused(&ctx, owner);
+    let open = opacity > 0.0 && (kept || (was && ui.rect_contains_pointer(whole)));
+    let shown = crate::widgets::motion::toggled(&ctx, id, open);
+    if shown > 0.0 {
+        let place = button.with_min_x(button.left() - full * shown);
+        let ground = place.with_max_x(button.left());
+        let radius = corner(Theme::of(&ctx).radius.sm);
+        let fill = super::look::pill(0.82).gamma_multiply(opacity);
+        ui.painter().rect_filled(ground, radius, fill);
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(whole));
+        inner.set_clip_rect(ground.intersect(ui.clip_rect()));
+        inner.multiply_opacity(shown * opacity);
+        let at = Rect::from_center_size(ground.center(), vec2(STRIP_SLIDER, 20.0));
+        slider(&mut inner, call, Some(owner), at);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, open));
+    button.left() - full * shown
+}
+
+/// The full screen's mute, `mute_width` wide, and with `has_slider` the volume
 /// from `left` on: of `owner`'s Live over that picture, of all Lives over the
 /// whole stage.
 pub fn strip(
@@ -184,7 +160,7 @@ pub fn strip(
     owner: Option<Uuid>,
     (left, center_y): (f32, f32),
     mute_width: f32,
-    slider: bool,
+    has_slider: bool,
 ) {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -225,14 +201,23 @@ pub fn strip(
             None => prefs::update(&ctx, |p| p.source_audio_muted = !off),
         }
     }
-    if !slider {
-        return;
+    if has_slider {
+        let at = pos2(mute.right() + 4.0, center_y - 10.0);
+        slider(
+            ui,
+            call,
+            owner,
+            Rect::from_min_size(at, vec2(STRIP_SLIDER, 20.0)),
+        );
     }
+}
 
-    let slider = Rect::from_min_size(
-        pos2(mute.right() + 4.0, center_y - 10.0),
-        vec2(STRIP_SLIDER, 20.0),
-    );
+/// The volume of `owner`'s Live, or of all Lives, over `rect`.
+fn slider(ui: &mut Ui, call: &Call, owner: Option<Uuid>, rect: Rect) {
+    let ctx = ui.ctx().clone();
+    let prefs = prefs::get(&ctx);
+    let one = owner.map(|owner| Sound::of(&ctx, owner));
+    let off = one.map_or(prefs.source_audio_muted, Sound::off);
     let (name, mut pos, max) = match one {
         Some(sound) => (
             texts::live_sound_volume_one(),
@@ -245,10 +230,11 @@ pub fn strip(
             200.0,
         ),
     };
-    let moved = controls::place(ui, UiBuilder::new().max_rect(slider), |ui| {
+    let salt = volume_id(owner);
+    let moved = controls::place(ui, UiBuilder::new().max_rect(rect), |ui| {
         controls::slider_named(
             ui,
-            ("watch-strip-stream-volume", owner),
+            salt,
             name,
             &mut pos,
             (0.0, max, 1.0),

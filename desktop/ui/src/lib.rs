@@ -13,6 +13,7 @@ pub mod images;
 pub mod initials;
 pub mod links;
 pub mod name;
+pub mod notices;
 pub mod platform;
 pub mod route;
 pub mod rules;
