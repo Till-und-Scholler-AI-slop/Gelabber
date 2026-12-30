@@ -800,6 +800,9 @@ mod tests {
         client.open_server(id);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(loads(), 0);
+        // An idle interface learns when to show it again.
+        let left = client.next_refresh().expect("a next read");
+        assert!(left <= std::time::Duration::from_secs(60), "{left:?}");
         let old = Instant::now()
             .checked_sub(std::time::Duration::from_secs(61))
             .expect("a monotonic clock older than 61 s: run it again in a minute");

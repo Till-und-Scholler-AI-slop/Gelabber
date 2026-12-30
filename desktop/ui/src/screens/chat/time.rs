@@ -152,6 +152,31 @@ pub fn format_from_now(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     intl::format_when((at - now).num_milliseconds(), days.num_days())
 }
 
+/// How long [`format_from_now`] stays as it is at `now`, leaving out its days,
+/// which change at midnight.
+fn from_now_holds(at: DateTime<Utc>, now: DateTime<Utc>) -> std::time::Duration {
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    let left = (at - now).num_milliseconds();
+    // Halves round up, so a count goes down half a unit below itself.
+    let unit = |unit: i64| (left + unit / 2).rem_euclid(unit) + 1;
+    let hours_end = left - (HOUR - MINUTE / 2) + 1;
+    let holds = if (left + MINUTE / 2).div_euclid(MINUTE).abs() < 60 {
+        unit(MINUTE)
+    } else if hours_end > 0 {
+        unit(HOUR).min(hours_end)
+    } else {
+        unit(HOUR)
+    };
+    std::time::Duration::from_millis(holds.unsigned_abs())
+}
+
+/// [`format_from_now`] on screen: asks for the frame in which it changes.
+pub fn show_from_now(ctx: &egui::Context, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    ctx.request_repaint_after(from_now_holds(at, now));
+    format_from_now(at, now)
+}
+
 /// `formatMoment`: a time written into a message (GEL-338), `at` in Unix
 /// seconds: "20:00", "Fr., 20. Nov., 20:00" (with the year outside this
 /// one) or "in 2 Stunden".
@@ -239,6 +264,25 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(Locale::En);
         assert_eq!(read(soon, TimeStyle::Date), "Fri 20 Nov, 20:00");
         assert_eq!(read(soon, TimeStyle::Relative), "in 2 hours");
+    }
+
+    /// A time counted from now is drawn again when it reads differently, and
+    /// not before.
+    #[test]
+    fn a_time_from_now_holds_until_it_changes() {
+        let now = Local
+            .with_ymd_and_hms(2026, 10, 21, 12, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        // Eleven hours and a bit each way: the day stays the same.
+        for step in -350..350 {
+            let at = now + chrono::Duration::milliseconds(step * 117_001);
+            let holds = chrono::Duration::from_std(from_now_holds(at, now)).unwrap();
+            let last = now + holds - chrono::Duration::milliseconds(1);
+            let read = format_from_now(at, now);
+            assert_eq!(format_from_now(at, last), read, "{at}");
+            assert_ne!(format_from_now(at, now + holds), read, "{at}");
+        }
     }
 
     #[test]
