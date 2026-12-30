@@ -21,6 +21,7 @@ import {
 import { statsEntriesFromReport, type StatsEntry } from "./diagnostics.ts";
 import type { MediaPriority } from "./mediaPriority.ts";
 import { useMediaSettings } from "./settings.ts";
+import { followUnseenPage } from "./unseenPage.ts";
 import {
   chooseVideoCodec,
   decodesAv1,
@@ -234,6 +235,10 @@ export class MediasoupConnection implements MediaConnection {
   /** The SDK refused VP9 SVC once; VP9 goes out without layers from then on. */
   private vp9SvcRefused = false;
   private probedDecodesAv1: boolean | null = null;
+  /** Nobody can see the call's cameras now, and the server pauses them. */
+  private unseen = false;
+  private paused = new Set<ReceivedSource>();
+  private stopFollowingPage = () => {};
   constructor(private readonly options: MediaConnectionOptions) {}
 
   private live(): void {
@@ -370,6 +375,12 @@ export class MediasoupConnection implements MediaConnection {
       throw new MediaError("negotiation_failed");
     this.noteVideoCodecs(announced.codecs);
     this.recv = recv;
+    if (announced.pausesConsumers === true)
+      this.stopFollowingPage = followUnseenPage((unseen) => {
+        this.unseen = unseen;
+        if (unseen) this.received.forEach((source) => this.pauseCamera(source));
+        else this.resumeCameras();
+      });
     for (const event of this.queued.splice(0)) this.handleEvent(event);
   }
 
@@ -1249,11 +1260,31 @@ export class MediasoupConnection implements MediaConnection {
         consumerId: source.consumerId,
         generation: source.generation,
       });
+      if (this.unseen) this.pauseCamera(source);
     } catch (error) {
       if (gone()) return;
       this.removeConsumer(source.consumerId);
       await this.consumerFailed(source, error);
     }
+  }
+  /** The server stops sending this camera; its video keeps the last picture.
+   * The microphones and the Lives, whose sound goes on, stay as they are. */
+  private pauseCamera(source: ReceivedSource): void {
+    if (source.k !== "v" || this.paused.has(source)) return;
+    this.paused.add(source);
+    this.tell(async () => {
+      if (this.received.get(source.consumerId) !== source) return;
+      await this.options
+        .request("pauseConsumer", {
+          consumerId: source.consumerId,
+          generation: source.generation,
+        })
+        .catch(() => {});
+    });
+  }
+  private resumeCameras(): void {
+    for (const source of this.paused) this.tell(() => this.ready(source));
+    this.paused.clear();
   }
   private async consumerFailed(
     source: ConsumerAnnouncement,
@@ -1272,6 +1303,7 @@ export class MediasoupConnection implements MediaConnection {
     const source = this.received.get(id);
     if (!source) return;
     this.received.delete(id);
+    this.paused.delete(source);
     source.consumer.close();
     this.options.onConsumerClosed(source);
   }
@@ -1311,6 +1343,7 @@ export class MediasoupConnection implements MediaConnection {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.stopFollowingPage();
     for (const cancel of [...this.sdkWaits]) cancel();
     this.sdkWaits.clear();
     for (const held of this.publications.values()) held.producer.close();

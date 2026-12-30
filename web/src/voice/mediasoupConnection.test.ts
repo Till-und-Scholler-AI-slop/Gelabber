@@ -24,6 +24,8 @@ import {
   type MediaRequest,
   type MediaRequests,
 } from "./media.ts";
+import { usePopout } from "./popout.ts";
+import { UNSEEN_AFTER_MS } from "./unseenPage.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 
 const GENERATION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -2595,5 +2597,161 @@ describe("video codec negotiation", () => {
     await f.start();
     await f.connection.publish(publication("v", new Capture("cam", "video")));
     expect(sent(f)[0].codec?.mimeType).toBe("video/VP8");
+  });
+});
+
+describe("cameras of a page that nobody sees (GEL-1033)", () => {
+  class Page extends EventTarget {
+    visibilityState = "visible";
+    pictureInPictureElement: unknown = null;
+    hide(hidden: boolean) {
+      this.visibilityState = hidden ? "hidden" : "visible";
+      this.dispatchEvent(new Event("visibilitychange"));
+    }
+  }
+  const camera = (n: number) =>
+    announcement({ consumerId: `camera-${n}`, k: "v", kind: "video" });
+  async function call(pausesConsumers: boolean) {
+    vi.useFakeTimers();
+    const page = new Page();
+    vi.stubGlobal("document", page);
+    const f = fixture();
+    f.intercept((method) =>
+      method === "capabilities"
+        ? Promise.resolve({
+            codecs: { video: ["video/vp8"], revision: 0 },
+            ...(pausesConsumers ? { pausesConsumers } : {}),
+          })
+        : undefined,
+    );
+    await f.start();
+    const announce = async (event: ConsumerAnnouncement) => {
+      f.connection.handleEvent(event);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await announce(announcement({ consumerId: "mic" }));
+    await announce(announcement({ consumerId: "live", k: "s", kind: "video" }));
+    await announce(camera(1));
+    await announce(camera(2));
+    f.requests.length = 0;
+    const asked = () =>
+      f.requests.map(
+        ({ method, data }) =>
+          `${method} ${(data as { consumerId: string }).consumerId}`,
+      );
+    return { ...f, page, announce, asked };
+  }
+  afterEach(() => usePopout.setState({ open: null }));
+
+  it("pauses the cameras only, and asks for them the moment it is back", async () => {
+    const f = await call(true);
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS - 1);
+    expect(f.asked()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.asked()).toEqual([
+      "pauseConsumer camera-1",
+      "pauseConsumer camera-2",
+    ]);
+    // The pictures stay on the page: no track is closed or switched off.
+    for (const { consumer } of f.attached)
+      expect(consumer).toMatchObject({ closed: false, paused: true });
+    f.requests.length = 0;
+    f.page.hide(false);
+    expect(f.asked()).toEqual([
+      "consumerReady camera-1",
+      "consumerReady camera-2",
+    ]);
+  });
+
+  // More cameras than the client has requests open at once, so that some of
+  // the pauses have not even left when the page is back.
+  it("asks for every camera after its pause when it is back as the pause goes out", async () => {
+    const cameras = 40;
+    const f = await call(true);
+    for (let n = 3; n <= cameras; n += 1) await f.announce(camera(n));
+    f.requests.length = 0;
+    const answers: (() => void)[] = [];
+    f.intercept((method) =>
+      method === "pauseConsumer"
+        ? new Promise((resolve) => answers.push(() => resolve({})))
+        : undefined,
+    );
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(answers.length).toBeLessThan(cameras);
+    f.page.hide(false);
+    while (answers.length > 0) {
+      answers.splice(0).forEach((answer) => answer());
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    for (let n = 1; n <= cameras; n += 1)
+      expect(f.asked().filter((line) => line.endsWith(` camera-${n}`))).toEqual(
+        [`pauseConsumer camera-${n}`, `consumerReady camera-${n}`],
+      );
+  });
+
+  it("changes nothing for a short look at another tab", async () => {
+    const f = await call(true);
+    for (let look = 0; look < 5; look += 1) {
+      f.page.hide(true);
+      await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS / 2);
+      f.page.hide(false);
+    }
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(f.asked()).toEqual([]);
+  });
+
+  it("pauses a camera that comes while the page is hidden, once", async () => {
+    const f = await call(true);
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    f.requests.length = 0;
+    await f.announce(camera(3));
+    expect(f.asked()).toEqual([
+      "consumerReady camera-3",
+      "pauseConsumer camera-3",
+    ]);
+  });
+
+  it("leaves them on while a picture is in a window of its own", async () => {
+    const f = await call(true);
+    f.page.pictureInPictureElement = {};
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(f.asked()).toEqual([]);
+    // That window closes while the page is still hidden.
+    f.page.pictureInPictureElement = null;
+    f.page.dispatchEvent(new Event("leavepictureinpicture"));
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(f.asked()).toHaveLength(2);
+    // The app's own window opens.
+    usePopout.setState({
+      open: {
+        userId: OWNER,
+        kind: "v",
+        channelId: "call",
+        surface: { page: null, show: () => {}, close: () => {} },
+      },
+    });
+    expect(f.asked().slice(2)).toEqual([
+      "consumerReady camera-1",
+      "consumerReady camera-2",
+    ]);
+  });
+
+  it("asks a server for nothing that it does not know", async () => {
+    const f = await call(false);
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(f.asked()).toEqual([]);
+  });
+
+  it("stops with the connection", async () => {
+    const f = await call(true);
+    f.page.hide(true);
+    f.connection.close();
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(f.asked()).toEqual([]);
   });
 });
