@@ -47,7 +47,7 @@ pub enum Overlay {
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
     Nickname(nickname::NicknameDialog),
-    Inbox(inbox::Inbox),
+    Inbox(Box<inbox::Inbox>),
     Reminder(reminder::Reminder),
     /// The listing behind a server tag (GEL-98).
     Listing(Uuid),
@@ -199,7 +199,7 @@ pub fn open_shortcuts(ctx: &egui::Context) {
 /// The inbox on `view` (GEL-221): the rail's button, Strg+I and the
 /// overview's "x weitere Kanäle".
 pub fn open_inbox(ctx: &egui::Context, view: InboxView) {
-    open(ctx, Overlay::Inbox(inbox::Inbox::new(view)));
+    open(ctx, Overlay::Inbox(Box::new(inbox::Inbox::new(view))));
 }
 
 /// The scheduled messages (GEL-96): the line over the composer and the
@@ -349,7 +349,9 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
     s.opened = ctx.cumulative_frame_nr();
     s.overlay = match what {
         Opens::Inbox if matches!(s.overlay, Some(Overlay::Inbox(_))) => None,
-        Opens::Inbox => Some(Overlay::Inbox(inbox::Inbox::new(InboxView::Mentions))),
+        Opens::Inbox => Some(Overlay::Inbox(Box::new(inbox::Inbox::new(
+            InboxView::Mentions,
+        )))),
         Opens::Switcher => Some(Overlay::Switcher(switcher::Switcher::default())),
         Opens::Shortcuts => Some(Overlay::Shortcuts),
     };

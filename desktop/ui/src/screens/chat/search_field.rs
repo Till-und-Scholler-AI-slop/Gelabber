@@ -373,7 +373,7 @@ fn day(ui: &mut Ui, id: Id, picking: &mut Picking) -> Option<Filter> {
     let pressed = calendar::show(ui, &mut day, NaiveDate::MIN..=NaiveDate::MAX);
     picking.day = Some(day);
     let key = picking.key;
-    let mut picked = pressed.then(|| Filter::Date(key, day));
+    let mut picked = pressed.then_some(Filter::Date(key, day));
     ui.horizontal(|ui| {
         let small = |label| widgets::Button::new(label).ghost().small();
         if ui.add(small(texts::day_today())).clicked() {

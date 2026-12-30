@@ -33,8 +33,9 @@ const GAP: f32 = space::S2;
 #[derive(Default)]
 pub(super) struct Tab {
     editing: Option<Edit>,
-    /// It just opened, or its height changed: all of it comes into view.
-    reveal: Option<f32>,
+    /// Its height, and whether it changed just now: then all of it comes
+    /// into view, in the frame after too, once the list has the new height.
+    reveal: Option<(f32, bool)>,
     /// The message getting another time.
     moving: Option<Move>,
 }
@@ -388,12 +389,16 @@ impl Tab {
                 let top = ui.cursor().top();
                 let asked = show_edit(ui, app, row, edit);
                 let height = ui.cursor().top() - top;
-                if self.reveal.replace(height) != Some(height) {
+                let last = self.reveal;
+                let changed = last.is_none_or(|(before, _)| before != height);
+                self.reveal = Some((height, changed));
+                if changed || last.is_some_and(|(_, just)| just) {
                     let rows = ui.available_rect_before_wrap().x_range();
                     // Clear of the shade over what scrolls on.
                     let below = ui.spacing().scroll.fade.size;
                     let drawn = Rect::from_x_y_ranges(rows, top..=top + height + below);
                     ui.scroll_to_rect(drawn, None);
+                    ui.ctx().request_repaint();
                 }
                 match asked {
                     Some(Asked::Save(text)) => {
