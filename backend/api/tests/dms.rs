@@ -3,20 +3,25 @@
 use crate::common;
 
 use axum::http::{Method, StatusCode};
+use gelabber_api::AppState;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
 
 async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut ada = Client::new(pool.clone());
+    two_users_of(common::state(pool)).await
+}
+
+async fn two_users_of(state: AppState) -> (Client, Client) {
+    let mut ada = Client::with_state(state.clone());
     ada.bootstrap().await;
     let res = ada
         .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
-    let mut bob = Client::new(pool);
+    let mut bob = Client::with_state(state);
     bob.bootstrap().await;
     let res = bob
         .register("bob@example.com", "test-pass-123", "Bob")
@@ -714,6 +719,31 @@ async fn a_closed_dm_comes_back_with_a_message_or_when_opened(pool: PgPool) {
     assert!(opened.get("closed_at").is_none(), "{opened}");
     assert_eq!(list_order(&mut ada).await, std::slice::from_ref(&channel));
     assert_eq!(list_order(&mut bob).await, [channel]);
+}
+
+/// The closer hears that the DM is back before they hear of the message that
+/// brought it back.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_closed_dm_is_back_before_its_message(pool: PgPool) {
+    let mut state = common::state(pool.clone());
+    // The events stay in the outbox.
+    state.workers.delivery = None;
+    let (mut ada, mut bob) = two_users_of(state).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    say(&mut bob, &channel, "hallo").await;
+    dm_action(&mut ada, Method::POST, &channel, "close").await;
+    sqlx::query("DELETE FROM gateway_outbox")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    say(&mut bob, &channel, "noch da?").await;
+    let events: Vec<String> = sqlx::query_scalar("SELECT kind FROM gateway_outbox ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(events, ["dm", "c"]);
 }
 
 /// GEL-282: what the peer writes under the closer's block reaches only the

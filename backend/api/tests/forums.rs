@@ -5,6 +5,7 @@ use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
+use gelabber_api::gateway::delivery;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -440,6 +441,26 @@ async fn the_replies_outlive_the_first_message_but_not_the_post(pool: PgPool) {
     let log = get(&mut w.ada, &format!("/api/servers/{}/audit", w.server)).await;
     let entry = &log["entries"][0];
     assert_eq!(entry["action"], "channel.post_delete", "{log}");
+}
+
+/// A reply that waited while the post was deleted finds it gone.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_reply_that_waited_for_the_deletion_of_its_post_is_not_found(pool: PgPool) {
+    let mut w = world(&common::state(pool.clone())).await;
+    let post = opened(&mut w.bob, &w.forum, "eins").await;
+    let mut blocker = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut blocker, post.parse().unwrap())
+        .await
+        .unwrap();
+    let path = format!("/api/posts/{post}");
+    let removal = tokio::spawn(async move { call(&mut w.ada, Method::DELETE, &path, None).await });
+    common::advisory_waiters(&pool, 1, || removal.is_finished()).await;
+    let answer = tokio::spawn(async move { reply(&mut w.cem, &post, "Antwort").await });
+    common::advisory_waiters(&pool, 2, || removal.is_finished() || answer.is_finished()).await;
+    blocker.commit().await.unwrap();
+    fine(removal.await.unwrap());
+    let answer = answer.await.unwrap();
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
