@@ -6,8 +6,6 @@
 mod missed;
 pub(crate) mod rooms;
 
-use std::time::Instant;
-
 use chrono::{Local, Timelike, Utc};
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_client::{
@@ -19,7 +17,7 @@ use uuid::Uuid;
 use super::common::{self, line, paint_mid};
 use super::first_steps::FirstSteps;
 use super::overlays::shortcut_sheet;
-use super::state::{self, SharedFiles};
+use super::state::{self, Refetched};
 use super::welcome;
 use crate::app::AppCtx;
 use crate::bot_label::{self, BotLabel};
@@ -490,30 +488,12 @@ fn shared_files(ui: &Ui, app: &AppCtx, detail: &ServerDetail) -> Vec<SharedFile>
             .max()
     });
     state::with(ui.ctx(), |s| {
-        let entry = s.shared.entry(server).or_insert_with(|| SharedFiles {
-            key,
-            shown: Vec::new(),
-            pending: Some(fetch_shared(app, server)),
-            retry_at: None,
-        });
-        if let Some(files) = entry.pending.as_ref().and_then(Pending::take) {
-            // A failed fetch keeps what was there and asks again later.
-            if let Some(files) = files {
-                entry.shown = files;
-                entry.retry_at = None;
-            } else {
-                entry.retry_at = Some(Instant::now() + missed::RETRY_AFTER);
-                ui.ctx().request_repaint_after(missed::RETRY_AFTER);
-            }
-            entry.pending = None;
-        }
-        let retry = entry.retry_at.is_some_and(|at| Instant::now() >= at);
-        if (entry.key != key || retry) && entry.pending.is_none() {
-            entry.key = key;
-            entry.retry_at = None;
-            entry.pending = Some(fetch_shared(app, server));
-        }
-        entry.shown.clone()
+        let fetch = || fetch_shared(app, server);
+        s.shared
+            .entry(server)
+            .or_insert_with(|| Refetched::new(key, fetch()))
+            .follow(ui.ctx(), key, fetch)
+            .unwrap_or_default()
     })
 }
 
