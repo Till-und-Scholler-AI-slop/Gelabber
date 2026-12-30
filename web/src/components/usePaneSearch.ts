@@ -21,7 +21,6 @@ import {
   useSearchesWide,
 } from "../messages/searchScope.ts";
 import { searchKey } from "./shellShortcuts.ts";
-import { useDebouncedValue } from "./useDebouncedValue.ts";
 
 export function usePaneSearch({
   channelId,
@@ -51,7 +50,11 @@ export function usePaneSearch({
   );
   const rememberedWide = useSearchesWide();
   const searchesWide = wide !== undefined && (askedWide ?? rememberedWide);
-  const typed = useDebouncedValue(search, 250);
+  const [typed, setTyped] = useState(search);
+  useEffect(() => {
+    const timer = setTimeout(() => setTyped(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const searched = text.trim() && typed.scope === searchScope ? typed.text : "";
   // The same people in either scope: changing it keeps the filters.
   const people = wide?.members ?? members;
@@ -118,7 +121,9 @@ export function usePaneSearch({
     field,
     text,
     setText,
-    /** The text once typing paused. */
+    /** Searches for the text without waiting for a pause: Enter. */
+    searchNow: () => setTyped(search),
+    /** The text once typing paused, or Enter was pressed. */
     searched,
     searching: looksFor(readSearch(searched, people)),
     searchesWide,

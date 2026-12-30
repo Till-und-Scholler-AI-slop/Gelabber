@@ -66,6 +66,7 @@ function ForumPane({ server, forum, title, notice }: Props) {
           field={search.field}
           value={search.text}
           onChange={search.setText}
+          onEnter={search.searchNow}
           people={search.people}
           onLeaveEmpty={search.onLeaveEmpty}
           label={
