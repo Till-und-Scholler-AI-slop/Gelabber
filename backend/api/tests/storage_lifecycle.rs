@@ -1086,6 +1086,73 @@ async fn real_minio_proxy_delivery_never_needs_the_public_endpoint(pool: PgPool)
     state.store.delete(&format!("att/{id}")).await.unwrap();
 }
 
+/// Behind proxy delivery, a range past the end of an export or a feedback
+/// image says how long the object is, as an attachment's does.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn real_minio_names_the_size_for_a_range_past_an_export_or_feedback_image(pool: PgPool) {
+    use axum::http::header::{CONTENT_RANGE, RANGE};
+    let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
+    let mut config = minio_config(&endpoint);
+    config.delivery = gelabber_api::config::AttachmentDelivery::Proxy;
+    let operators = [("API_OPERATOR_EMAILS", "lena@example.test")];
+    let mut state = common::state_with(pool.clone(), &operators);
+    state.store = ObjectStore::from_minio(Some(&config)).unwrap();
+    state.store.ensure_ready().await.unwrap();
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let ada_id: Uuid = ada.user_id().parse().unwrap();
+    let key = format!("feedback/{ada_id}/{}", Uuid::new_v4());
+    let put = state.store.put(&key, "image/png", PNG.to_vec()).await;
+    put.unwrap();
+    let size = PNG.len() as i64;
+    let entry: Uuid = sqlx::query_scalar(
+        "INSERT INTO feedback (kind, user_id, client, os, app_version, page, locale, body, \
+                               image_key, image_type, image_bytes) \
+         VALUES ('idea', $1, 'web', 'linux', '0.34.0', '/', 'de', 'x', $2, 'image/png', $3) \
+         RETURNING id",
+    )
+    .bind(ada_id)
+    .bind(&key)
+    .bind(size as i32)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO account_exports (user_id, state, finished_at, expires_at, object_key, size_bytes) \
+         VALUES ($1, 'ready', now(), now() + interval '1 day', $2, $3)",
+    )
+    .bind(ada_id)
+    .bind(&key)
+    .bind(size)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for path in [
+        format!("/api/feedback/{entry}/image"),
+        "/api/me/export/download".to_owned(),
+    ] {
+        let past = |b: &mut axum::http::request::Builder| {
+            let headers = b.headers_mut().unwrap();
+            headers.insert(RANGE, "bytes=500-".parse().unwrap());
+        };
+        let (status, headers, _) = ada.send_raw_with(Method::GET, &path, None, past).await;
+        assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE, "{path}");
+        assert_eq!(headers[CONTENT_RANGE], format!("bytes */{size}"), "{path}");
+    }
+    state.store.delete(&key).await.unwrap();
+}
+
+#[tokio::test]
+async fn real_minio_says_that_an_object_is_not_there() {
+    let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
+    let store = ObjectStore::from_minio(Some(&minio_config(&endpoint))).unwrap();
+    store.ensure_ready().await.unwrap();
+    let gone = format!("att/{}", Uuid::new_v4());
+    let first = store.prefix(&gone, 16).await;
+    assert!(matches!(first, Err(StoreError::NotFound)), "{first:?}");
+    let whole = store.fetch(&gone).await;
+    assert!(matches!(whole, Err(StoreError::NotFound)), "{whole:?}");
+}
+
 #[tokio::test]
 async fn missing_production_storage_is_rejected_and_memory_requires_explicit_opt_in() {
     let config = Config::from_source(|key| match key {

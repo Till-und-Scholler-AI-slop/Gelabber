@@ -24,7 +24,7 @@ use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::{Context, Enabled, Image, Kind, MESSAGES_MAX, notify};
+use super::{Context, Enabled, Image, Kind, notify};
 use crate::auth::validate;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
@@ -603,14 +603,7 @@ async fn reply(
     Id(id): Id,
     Body(body): Body<ReplyBody>,
 ) -> Result<(StatusCode, Json<OperatorMessage>), ApiError> {
-    let mut errors = FieldErrors::new();
-    let text = super::text(body.text.as_deref(), &mut errors);
-    validate::finish(errors)?;
-    let Some(text) = text else {
-        return Err(ApiError::Internal(
-            "feedback: validated text missing".into(),
-        ));
-    };
+    let text = super::reply_text(body.text.as_deref())?;
     let mut tx = state.db.begin().await?;
     let (client, user_id, unread_was_null): (String, Option<Uuid>, bool) = sqlx::query_as(
         "SELECT client, user_id, person_unread_since IS NULL FROM feedback \
@@ -620,16 +613,7 @@ async fn reply(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM feedback_messages WHERE feedback_id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if count >= MESSAGES_MAX {
-        let mut errors = FieldErrors::new();
-        errors.insert("text", "too_many");
-        return Err(ApiError::Validation(errors));
-    }
+    super::room_for_reply(&mut tx, id).await?;
     let visitor = client == "form";
     let message: MessageRow = sqlx::query_as(
         "WITH m AS (INSERT INTO feedback_messages (feedback_id, author_kind, author_id, body, \

@@ -5,7 +5,7 @@
 use axum::http::HeaderMap;
 use uuid::Uuid;
 
-use super::{MESSAGE_BY_ID_SQL, Message, MessageRow, mentions, persist_event};
+use super::{Message, mentions, persist_event, stored};
 use crate::error::ApiError;
 use crate::gateway::{EventKind, delivery};
 use crate::previews::{self, urls::preview_urls};
@@ -80,12 +80,7 @@ pub(crate) async fn write(
     .bind(&mentioned.roles)
     .fetch_one(&mut *tx)
     .await?;
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *tx)
-        .await?;
-    let mut message = Message::from(row);
+    let mut message = stored(&mut tx, id, None).await?;
     persist_event(&mut tx, sender.server, EventKind::C, &mut message, None).await?;
     tx.commit().await?;
     delivery::wake(state);

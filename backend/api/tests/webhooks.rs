@@ -256,6 +256,7 @@ async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
 
     let shown = messages(&mut ada, &place.text).await;
     assert_eq!(live["d"]["author"], shown[0]["author"], "{live}");
+    assert_eq!(live["d"]["content"], "**Build** fertig");
     assert_eq!(shown[0]["content"], "**Build** fertig");
     assert_eq!(shown[0]["author"]["name"], "CI");
     assert_eq!(shown[1]["author"]["name"], "Release");

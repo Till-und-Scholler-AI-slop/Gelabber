@@ -6,7 +6,6 @@
 //! entries older than [`KEEP_DAYS`] days. Operator actions have their own
 //! trail (`operator::audit`).
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -637,24 +636,16 @@ async fn list(
 /// entries older than [`KEEP_DAYS`] days. The first sweep comes one
 /// interval after the start.
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.audit_sweep else {
-        return;
-    };
-    if state.audit_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.audit_sweep,
+        &state.audit_worker_started,
+        |state| async move {
             match sweep(&state.db).await {
                 Ok(_) => state.worker_passes.finished(Worker::AuditSweep),
                 Err(err) => warn!(error = ?err, "audit sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// One sweep. Returns how many entries were deleted.

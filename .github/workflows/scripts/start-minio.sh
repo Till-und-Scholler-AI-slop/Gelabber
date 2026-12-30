@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts the test MinIO that deploy/compose/compose.yaml pins on
-# 127.0.0.1:9000 and waits until it is ready (e2e-extended.yml's jobs):
+# 127.0.0.1:9000 and waits until it is ready (the jobs of ci.yml and
+# e2e-extended.yml):
 #
 #   start-minio.sh <container name> [docker run options]
 #

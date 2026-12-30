@@ -466,13 +466,7 @@ async fn disable_once(
         // In the same transaction, like account deletion: the account is
         // never disabled with sessions left that sockets and voice leases
         // still renew on (#694).
-        revoked = match sqlx::query_scalar(
-            "DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        {
+        revoked = match session::delete_all(&mut tx, id).await {
             Ok(revoked) => revoked,
             Err(err) if deadlocked(&err) => return Ok(None),
             Err(err) => return Err(err.into()),

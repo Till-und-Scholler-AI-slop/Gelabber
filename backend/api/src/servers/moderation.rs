@@ -471,8 +471,7 @@ async fn kick(
     )
     .await?;
     info!(server_id = %server_id, users = ?targets, "members kicked");
-    let channel_ids = channel_ids(&mut tx, server_id).await?;
-    after_removal_with(state, server_id, targets, &channel_ids, "kicked").await?;
+    after_removal(state, &mut tx, server_id, targets, "kicked").await?;
     tx.commit().await?;
     state
         .gateway
@@ -539,8 +538,7 @@ async fn ban(
     )
     .await?;
     info!(server_id = %server_id, users = ?targets, "members banned");
-    let channel_ids = channel_ids(&mut tx, server_id).await?;
-    after_removal_with(state, server_id, targets, &channel_ids, "banned").await?;
+    after_removal(state, &mut tx, server_id, targets, "banned").await?;
     tx.commit().await?;
     // Outside the server lock: banned, they write nothing new here.
     let deleting = ban_deletion::spawn(state, deletions);
@@ -617,8 +615,7 @@ async fn prune_members(
     .await?;
     info!(server_id = %server_id, count = removed.len(), days = params.days, "members pruned");
     if !removed.is_empty() {
-        let channel_ids = channel_ids(&mut tx, server_id).await?;
-        after_removal_with(&state, server_id, &removed, &channel_ids, "kicked").await?;
+        after_removal(&state, &mut tx, server_id, &removed, "kicked").await?;
     }
     tx.commit().await?;
     if !removed.is_empty() {
@@ -864,11 +861,11 @@ pub(super) async fn after_removal(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     server_id: Uuid,
-    user_id: Uuid,
+    user_ids: &[Uuid],
     reason: &'static str,
 ) -> Result<(), ApiError> {
     let channel_ids = channel_ids(db, server_id).await?;
-    after_removal_with(state, server_id, &[user_id], &channel_ids, reason).await
+    after_removal_with(state, server_id, user_ids, &channel_ids, reason).await
 }
 
 /// The server's channels, whose voice and subscriptions a removal revokes.

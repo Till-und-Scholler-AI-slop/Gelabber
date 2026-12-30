@@ -11,32 +11,26 @@
 //! author never got the message's own push under that topic, and the notice
 //! leaves no receipt, so a recall of the message does not touch it.
 
-use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
 use super::{
-    Extras, Kind, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle,
-    shown_author,
+    Extras, Kind, Payload, Push, TTL_SECS, Urgency, heading, in_background, navigate, own_targets,
+    send_all, shown_author,
 };
 use crate::{error::ApiError, gateway::protocol::ReactionNotice, i18n, state::AppState};
 
 /// Pushes `notice` to `to`, its message's author, in the background.
 pub fn announce(state: &AppState, to: Uuid, notice: ReactionNotice) {
-    let Some(push) = state.push.clone() else {
-        return;
-    };
-    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let state = state.clone();
-    tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, to, &notice).await {
-            debug!(error = err.code(), "reaction push not sent");
-        }
-        drop(slot);
-    });
+    in_background(
+        state,
+        |push| &push.dm_deliveries,
+        |state, push| async move {
+            if let Err(err) = deliver(&state, &push, to, &notice).await {
+                debug!(error = err.code(), "reaction push not sent");
+            }
+        },
+    );
 }
 
 async fn deliver(
@@ -65,7 +59,7 @@ async fn deliver(
     // Each notice is a notification of its own: the worker shows a newer
     // one in place of the one before under the same tag.
     let id = Uuid::new_v4();
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let title = i18n::reacted(locale, &from, &notice.emoji, notice.others);
         let body = if target.hide_content {
@@ -90,18 +84,9 @@ async fn deliver(
         payload
             .encode_with(link, locale, &extras)
             .ok()
-            .map(|raw| (target, raw))
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "normal", notice.message, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await.len();
+            .map(|raw| (target, raw, Urgency::Normal, notice.message))
+    });
+    let sent = send_all(state, push, TTL_SECS, pushes).await.len();
     debug!(message_id = %notice.message, sent, "reaction push delivered");
     Ok(())
 }
