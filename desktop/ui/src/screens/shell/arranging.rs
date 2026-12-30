@@ -8,6 +8,7 @@ use egui::{Context, Id, Key, Modifiers, Rect, Sense, Ui, Vec2};
 use gelabber_client::rank::Direction;
 use uuid::Uuid;
 
+use crate::screens::settings::prefs::{self, Density};
 use crate::theme::motion;
 
 /// A row held this close to the list's upper or lower edge scrolls it.
@@ -142,12 +143,19 @@ pub(super) fn glide(ctx: &Context, list: &str, carried: bool) -> f32 {
 
 /// The rows of `list` are `rows` (a hash of them) now: when others came or
 /// went since the last frame, those that stay glide to their new places.
+/// Another density moves all of them at once.
 pub(super) fn came_or_went(ctx: &Context, list: &str, rows: u64) {
     let id = Id::unique(("arranging-rows", list));
     let frame = ctx.cumulative_frame_nr();
-    let last: Option<(u64, u64)> = ctx.data(|d| d.get_temp(id));
-    ctx.data_mut(|d| d.insert_temp(id, (rows, frame)));
-    if last.is_some_and(|(was, at)| was != rows && at + 1 >= frame) {
+    let density = prefs::get(ctx).density;
+    let last: Option<(u64, Density, u64)> = ctx.data(|d| d.get_temp(id));
+    ctx.data_mut(|d| d.insert_temp(id, (rows, density, frame)));
+    let Some((was, spaced, at)) = last else {
+        return;
+    };
+    if spaced != density {
+        ctx.data_mut(|d| d.remove::<(bool, f64)>(glide_id(list)));
+    } else if was != rows && at + 1 >= frame {
         let now = ctx.input(|i| i.time);
         ctx.data_mut(|d| d.insert_temp(glide_id(list), (false, now)));
     }

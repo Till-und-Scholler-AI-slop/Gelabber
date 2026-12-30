@@ -229,7 +229,9 @@ pub fn show(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let Some((detail, can_manage, views)) = app.client.with_state(|s| {
-        s.detail(server).map(|d| {
+        // What is folded, pinned and hidden is the account's, which the
+        // client may learn after the server: until then the list loads.
+        s.detail(server).filter(|_| s.me().is_some()).map(|d| {
             let me = s.server(server).unwrap_or(&d.server);
             (
                 d.clone(),
@@ -2621,11 +2623,11 @@ mod tests {
         }
 
         fn fold(h: &mut Harness, name: &str) {
-            h.get_by_role_and_label(Role::Button, name).click();
+            crate::app::testkit::click_role(h, Role::Button, name);
             crate::app::testkit::wait_until_idle(h);
         }
 
-        fn listed(h: &Harness, name: &str) -> bool {
+        fn listed(h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str) -> bool {
             h.query_by_role_and_label(Role::Link, name).is_some()
         }
 
@@ -2639,7 +2641,9 @@ mod tests {
             assert_eq!(expanded(&h, "Plaudern"), Some(true));
             fold(&mut h, "Plaudern");
             assert_eq!(expanded(&h, "Plaudern"), Some(false));
-            assert!(!listed(&h, "spiele") && !listed(&h, "musik"));
+            wait_for(&mut h, "its channels to be gone", |h| {
+                !listed(h, "spiele") && !listed(h, "musik")
+            });
             assert!(listed(&h, "allgemein"));
             // From the open channel past "Sprachkanäle" and its room.
             h.key_press(egui::Key::Tab);
@@ -2666,6 +2670,42 @@ mod tests {
             assert!(!listed(&h, "spiele"));
         }
 
+        /// The app's own check of the session opens the page, the client's
+        /// can come after the server's answer: nothing shows unfolded on the
+        /// way.
+        #[test]
+        fn a_folded_category_waits_for_the_account() {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            use crate::app::testkit::wait_until;
+            let _config = TempConfig::new("sidebar-fold-start");
+            let [me, server, plaudern] =
+                [LENA, HOME, PLAUDERN].map(|id| uuid::Uuid::parse_str(id).unwrap());
+            let before = egui::Context::default();
+            super::super::collapsed::toggle(&before, me, server, plaudern, [plaudern].into_iter());
+            let (answer, held) = std::sync::mpsc::channel::<()>();
+            let (held, checks) = (parking_lot::Mutex::new(held), AtomicUsize::new(0));
+            let api = FakeApi::with_gateway(true, move |method, path, _| {
+                let check = (method, path) == ("GET", "/auth/session");
+                if check && checks.fetch_add(1, Ordering::SeqCst) > 0 {
+                    held.lock().recv().expect("the test lets it go");
+                }
+                workspace(method, path)
+            });
+            let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+            wait_until(&mut h, "the server", |h| {
+                let app = h.state_mut().app();
+                app.is_some_and(|app| app.client().with_state(|s| s.detail(server).is_some()))
+            });
+            h.run_steps(3);
+            assert!(!listed(&h, "spiele"));
+            answer.send(()).expect("the stand-in API");
+            wait_for(&mut h, "the list", |h| {
+                assert!(!listed(h, "spiele"));
+                listed(h, "allgemein")
+            });
+        }
+
         /// The workspace with a voice channel that is not named like the
         /// server's tile on the rail.
         fn with_lounge(method: &str, path: &str) -> Option<Reply> {
@@ -2689,7 +2729,9 @@ mod tests {
             let mut h = open(&api, SPIELE);
             wait_for_label(&mut h, UNREAD_MUSIK);
             fold(&mut h, "Plaudern");
-            assert!(!listed(&h, "spiele") && !listed(&h, UNREAD_MUSIK));
+            wait_for(&mut h, "its channels to be gone", |h| {
+                !listed(h, "spiele") && !listed(h, UNREAD_MUSIK)
+            });
             h.get_by_role_and_label(Role::Button, "Plaudern, Ungelesene Nachrichten");
             fold(&mut h, "Sprachkanäle");
             api.gateway.push(json!({
@@ -2700,7 +2742,7 @@ mod tests {
                 h.query_by_role_and_label(Role::Button, "Sprachkanäle, 1 Person")
                     .is_some()
             });
-            assert!(!listed(&h, "Lounge"));
+            wait_for(&mut h, "its room to be gone", |h| !listed(h, "Lounge"));
         }
 
         /// The channels fold in and out, and what is under them glides; with

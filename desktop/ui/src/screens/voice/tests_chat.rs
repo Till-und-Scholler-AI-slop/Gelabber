@@ -537,8 +537,8 @@ fn the_overview_counts_an_unread_voice_chat_and_opens_it() {
         .map(id_of)
     }
     wait_for(&mut harness, "the voice chat's line", |h| line(h).is_some());
-    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
     wait_until_idle(&mut harness);
+    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
     click_node(&mut harness, "the voice chat's line", line);
     wait_for(&mut harness, "the chat", chat_open);
     assert!(layout::sidebars(&harness.ctx).chat_open);
@@ -556,7 +556,7 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
             return Some(Reply::json(json!([{
                 "id": "00000000-0000-4000-8000-0000000003f1",
                 "filename": "plan.pdf", "content_type": "application/pdf", "size": 2048,
-                "message_id": "00000000-0000-4000-8000-0000000002e1",
+                "message_id": "00000000-0000-4000-8000-0000000002d1",
                 "channel_id": LOUNGE,
                 "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
                 "created_at": "2026-11-05T16:21:00Z",
@@ -569,10 +569,11 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "plan.pdf");
     wait_for(&mut harness, "the chat", chat_open);
-    // At the file's message: the chat asks for the messages around it.
+    // At the file's message, which is older than the newest ones: the chat
+    // asks for the messages around it.
     wait_for(&mut harness, "the message's context", |_| {
         api.saw(&format!(
-            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002e1/context"
+            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002d1/context"
         ))
     });
 }
