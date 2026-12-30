@@ -1238,8 +1238,11 @@ fn a_refused_text_keeps_the_rest_of_the_save() {
     wait_for(&mut harness, "the picture", |h| {
         h.query_by_label("Bild ändern").is_some()
     });
+    // The closing dialog gives the focus back, away from what is typed.
+    wait_until_idle(&mut harness);
     type_into(&mut harness, "Benutzername", "2");
     wait_until_idle(&mut harness);
+    assert_eq!(value(&harness, "Benutzername"), "lena2");
     click_role(&mut harness, Role::Button, "Speichern");
     wait_for(&mut harness, "the refusal", |h| {
         input(h, "Benutzername")
