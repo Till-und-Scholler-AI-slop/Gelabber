@@ -23,6 +23,8 @@ crate::strings! {
     controls_deafened = "Taub"
         | "Deafened";
     controls_ptt_badge = "Push-to-Talk" | "Push to talk";
+    /// The same where the bar has no room for words.
+    controls_ptt_short = "PTT" | "PTT";
     controls_mic_silent = "Dein Mikrofon sendet keinen Ton"
         | "Your microphone isn’t picking up any sound";
     /// The mark on the call bar's microphone where another noise filter

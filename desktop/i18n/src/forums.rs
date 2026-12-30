@@ -13,8 +13,8 @@ crate::strings! {
     list_no_files = "Du darfst hier keine Dateien senden." | "You can’t send files here.";
     list_tags = "Nach Tags filtern" | "Filter by tag";
     list_posts = "Beiträge" | "Posts";
-    list_empty = "Noch keine Beiträge" | "No posts yet";
-    list_empty_filtered = "Keine Beiträge mit diesen Tags" | "No posts with these tags";
+    list_empty = "Noch keine Beiträge." | "No posts yet.";
+    list_empty_filtered = "Keine Beiträge mit diesen Tags." | "No posts with these tags.";
     list_failed = "Beiträge nicht geladen." | "Posts not loaded.";
     list_more = "Weitere Beiträge laden" | "Load more posts";
     list_loading_more = "Wird geladen …" | "Loading…";

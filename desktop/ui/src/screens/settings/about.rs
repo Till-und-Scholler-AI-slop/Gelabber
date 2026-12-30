@@ -298,7 +298,7 @@ mod tests {
         let _config = TempConfig::new("settings-about-copy");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/app");
-        wait_for_label(&mut harness, "Angaben für den Support kopieren");
+        wait_for_label(&mut harness, "Angaben für den Support");
         clipboard::set_copier(&harness.ctx, |_, _| false);
         click_role(&mut harness, Role::Button, "Kopieren");
         wait_for_label(&mut harness, "Nicht kopiert.");
@@ -341,7 +341,7 @@ mod tests {
         let mut harness = launcher(&api, "/settings/app");
         for label in [
             "Imprint",
-            "Copy details for support",
+            "Details for support",
             "Third-party licences",
             "Older versions",
         ] {

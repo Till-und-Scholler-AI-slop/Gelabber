@@ -19,7 +19,7 @@ crate::strings! {
     conversation_gone = "Diese Unterhaltung gibt es nicht mehr." | "This conversation no longer exists.";
     index_load_failed = "Direktnachrichten nicht geladen." | "Direct messages not loaded.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";
-    index_empty = "Keine Direktnachrichten" | "No direct messages";
+    index_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
 
     // The official messages from the operators (GEL-191): their entry at
     // the top of the list and their read-only conversation.

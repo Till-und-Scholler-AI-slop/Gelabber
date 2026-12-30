@@ -48,7 +48,7 @@ crate::strings! {
     contrast_hint_text = "Dein Gerät nutzt hohen Kontrast." | "Your device uses high contrast.";
     contrast_hint_dismiss = "Nicht jetzt" | "Not now";
 
-    gallery_empty = "Noch kein eigenes Theme" | "No theme of your own yet";
+    gallery_empty = "Noch kein eigenes Theme." | "No theme of your own yet.";
     system_name = "System" | "System";
 
     /// The desktop's own colours as a theme, on this device only.

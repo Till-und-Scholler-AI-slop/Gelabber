@@ -421,7 +421,7 @@ crate::strings! {
     // The desktop app's "App" area.
     app_updates_title = "Updates" | "Updates";
     app_help_title = "Hilfe" | "Help";
-    app_support = "Angaben für den Support kopieren" | "Copy details for support";
+    app_support = "Angaben für den Support" | "Details for support";
     app_auto_check = "Automatisch nach Updates suchen" | "Check for updates automatically";
     /// Prevents: losing the call to a restart.
     app_restart_note = "Zum Installieren startet die App neu." | "The app restarts to install.";

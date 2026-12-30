@@ -31,7 +31,7 @@ crate::strings! {
     page_bans = "Gesperrt" | "Banned";
     page_audit = "Verlauf" | "History";
     page_bots = "Bots und Webhooks" | "Bots and webhooks";
-    page_handover = "Weitergeben oder löschen" | "Hand over or delete";
+    page_handover = "Weitergeben oder löschen" | "Transfer or delete";
     nav_back = "Zurück zum Server" | "Back to the server";
     leave_title = "Änderungen speichern?" | "Save changes?";
     leave_stay = "Weiter bearbeiten" | "Keep editing";
@@ -180,7 +180,7 @@ crate::strings! {
         | "Change name, picture, description, invites and roles.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
     /// Prevents: giving away more than intended.
-    permission_manage_channels_hint = "Anlegen, ändern, löschen, auf Rollen beschränken."
+    permission_manage_channels_hint = "Erstellen, ändern, löschen, auf Rollen beschränken."
         | "Create, change, delete, limit to roles.";
     permission_manage_messages_label = "Nachrichten löschen" | "Delete messages";
     /// Prevents: taking it for deleting alone.
@@ -334,7 +334,7 @@ crate::strings! {
     members_role_none = "Keine Rolle" | "No role";
     members_invite = "Einladung" | "Invite";
     members_invite_all = "Alle Einladungen" | "All invites";
-    members_none_match = "Keine Mitglieder gefunden" | "No members match";
+    members_none_match = "Keine Mitglieder gefunden." | "No members found.";
     // How a member joined, for moderators (GEL-166).
     members_via_directory = "Verzeichnis" | "Directory";
     members_via_request = "Beitrittsanfrage" | "Join request";
@@ -351,7 +351,7 @@ crate::strings! {
     bans_revoke_all_title = "Alle aktiven Einladungslinks widerrufen?" | "Revoke all active invite links?";
     bans_revoke_all_message = "Mit diesen Links kann niemand mehr beitreten."
         | "Nobody can join with these links any more.";
-    bans_revoke_all_none = "Keine aktiven Einladungslinks" | "No active invite links";
+    bans_revoke_all_none = "Keine aktiven Einladungslinks." | "No active invite links.";
     bans_loading = "Sperren werden geladen …" | "Loading bans…";
     bans_load_failed = "Sperren nicht geladen." | "Bans didn’t load.";
     bans_empty = "Niemand ist gesperrt." | "Nobody is banned.";

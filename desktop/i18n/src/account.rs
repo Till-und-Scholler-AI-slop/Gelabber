@@ -60,7 +60,7 @@ crate::strings! {
         | "Hidden until you sign in again.";
     /// Prevents: looking for why the button is missing.
     deactivate_owned_lead = "Übergib oder lösche zuerst diese Server:"
-        | "Hand over or delete these servers first:";
+        | "Transfer or delete these servers first:";
     deactivate_confirm_title = "Konto deaktivieren?" | "Deactivate your account?";
     /// Prevents: fearing that everything is lost.
     deactivate_confirm_lead = "Du wirst überall abgemeldet. Beim nächsten Anmelden ist alles wieder da."
@@ -73,7 +73,7 @@ crate::strings! {
     delete_hint = "Lässt sich nicht rückgängig machen." | "This cannot be undone.";
     /// Prevents: looking for why the button is missing.
     delete_owned_lead = "Übergib oder lösche zuerst diese Server:"
-        | "Hand over or delete these servers first:";
+        | "Transfer or delete these servers first:";
     delete_owned_settings = "Servereinstellungen" | "Server settings";
     delete_confirm_title = "Konto endgültig löschen?" | "Delete your account for good?";
     delete_submit = "Löschen" | "Delete";

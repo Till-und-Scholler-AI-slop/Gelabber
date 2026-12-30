@@ -63,7 +63,14 @@ const GERMAN: &[Word] = &[
     word("domain*", "Webseite"),
     word("upload*", "Datei oder Hochladen"),
     word("popup*", "Hinweis in der App"),
-    word("ptt", "Push-to-Talk"),
+    Word {
+        not: "ptt",
+        write: "Push-to-Talk",
+        but: &[(
+            "voice::controls_ptt_short",
+            "the narrow call bar has no room for the word",
+        )],
+    },
 ];
 
 const ENGLISH: &[Word] = &[
@@ -74,7 +81,14 @@ const ENGLISH: &[Word] = &[
     word("e-mail*", "email"),
     word("dms", "direct messages"),
     word("audit log", "history"),
-    word("ptt", "push to talk"),
+    Word {
+        not: "ptt",
+        write: "push to talk",
+        but: &[(
+            "voice::controls_ptt_short",
+            "the narrow call bar has no room for the word",
+        )],
+    },
     word("popup*", "in-app notification"),
 ];
 
@@ -508,6 +522,10 @@ fn one_punctuation() {
         }
         if text.contains("...") {
             wrong("Write the one character “…”.");
+        }
+        let empty = ["Noch kein ", "Noch keine ", "Noch nichts ", "Noch niemand "];
+        if empty.iter().any(|start| text.starts_with(start)) && !text.ends_with(['.', '?']) {
+            wrong("An empty list is said in a sentence, with a full stop.");
         }
         // A path or an address with a gap in it is no pause.
         if text.contains(['/', '\\']) {

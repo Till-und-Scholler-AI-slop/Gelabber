@@ -365,7 +365,7 @@ crate::strings! {
     /// `too_many_mentions` without the answer's `limit`.
     error_too_many_mentions_plain = "Zu viele Erwähnungen." | "Too many mentions.";
     error_owns_servers = "Übergib oder lösche zuerst deine Server."
-        | "Hand over or delete your servers first.";
+        | "Transfer or delete your servers first.";
     error_export_pending = "Dein Export wird schon erstellt." | "Your export is already being prepared.";
     error_dm_not_allowed = "Schick zuerst eine Freundschaftsanfrage."
         | "Send a friend request first.";

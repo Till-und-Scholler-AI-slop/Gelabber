@@ -522,7 +522,7 @@ fn no_post_with_the_chosen_tag_says_so() {
     board.posts.remove(0);
     let (_board, _api, mut harness) = board.open_forum(CARDS);
     click_role(&mut harness, Role::Button, "🎧 Technik");
-    wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags");
+    wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags.");
     // The way back stays.
     click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for_label(&mut harness, CARDS);
@@ -531,7 +531,7 @@ fn no_post_with_the_chosen_tag_says_so() {
 #[test]
 fn an_empty_forum_shows_its_guideline_and_offers_the_first_post() {
     let _config = TempConfig::new("forum-empty");
-    let (_board, _api, mut harness) = Board::new(Vec::new()).open_forum("Noch keine Beiträge");
+    let (_board, _api, mut harness) = Board::new(Vec::new()).open_forum("Noch keine Beiträge.");
     harness.get_by_label("Leitfaden");
     click(&mut harness, "Neuer Beitrag");
     wait_for_label(&mut harness, "Veröffentlichen");

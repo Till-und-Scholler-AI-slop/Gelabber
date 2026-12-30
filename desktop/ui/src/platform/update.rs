@@ -1857,7 +1857,10 @@ mod tests {
         let link = Notice::new("0.9.1", Offer::Download);
         assert_eq!(link.text(), "Gelabber 0.9.1 ist da.");
         let pacman = Notice::new("0.9.1", Offer::PackageManager(Manager::Pacman));
-        assert!(pacman.text().contains("pacman (Paket gelabber-desktop)"));
+        assert_eq!(
+            pacman.text(),
+            "Gelabber 0.9.1 ist da. Aktualisiere das Paket gelabber-desktop."
+        );
         // The Flatpak's update is the software centre's: no download.
         let flatpak = Notice::new("0.9.1", Offer::PackageManager(Manager::Flatpak));
         assert_eq!(

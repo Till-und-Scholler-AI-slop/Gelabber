@@ -194,12 +194,12 @@ pub fn bar_outgoing_full(name: &str) -> String {
     }
 }
 
-/// "Bis zur Annahme {count} Nachrichten, nur Text ohne Links": the line
+/// "Bis zur Annahme {count} Nachrichten, nur Text ohne Links.": the line
 /// under a message request in the new-message dialog (GEL-261).
 /// Prevents: sending more than arrives.
 pub fn new_message_request_rule(count: i64) -> String {
     match get() {
-        Locale::De => format!("Bis zur Annahme {count} Nachrichten, nur Text ohne Links"),
-        Locale::En => format!("{count} messages until they accept, text only without links"),
+        Locale::De => format!("Bis zur Annahme {count} Nachrichten, nur Text ohne Links."),
+        Locale::En => format!("{count} messages until they accept, text only without links."),
     }
 }

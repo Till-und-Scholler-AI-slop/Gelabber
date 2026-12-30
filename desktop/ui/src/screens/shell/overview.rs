@@ -99,7 +99,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     let rooms = rooms::of(app, &detail);
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
     let body = super::rules::row(ui, app, server, body);
-    let body = super::rules::row(ui, app, server, body);
     let mut child = ui.new_child(UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
     let scroll = egui::ScrollArea::vertical()
