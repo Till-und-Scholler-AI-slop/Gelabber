@@ -1060,6 +1060,7 @@ export function MessagePane({
                 textOnly={textOnly}
                 mention={voice ? "" : mention}
                 voice={voice}
+                post={begin !== undefined}
                 author={author}
                 attempts={channelAttempts}
                 onSent={toLatest}

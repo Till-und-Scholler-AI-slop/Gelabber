@@ -54,6 +54,7 @@ it("shows its title, tags and messages, and leads back to the forum", async () =
   await expect.element(page.getByText("Text von frage")).toBeVisible();
   await expect.element(page.getByText(/Technik/).first()).toBeVisible();
   await expect.element(composer).toBeVisible();
+  await expect.element(composer).toHaveAttribute("placeholder", "Antworten");
   await page.getByRole("link", { name: "Zurück zu hilfe" }).click();
   await expect.poll(at).toBe("hilfe");
 });

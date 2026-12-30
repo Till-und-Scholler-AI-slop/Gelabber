@@ -138,6 +138,7 @@ export function Composer({
   textOnly = false,
   mention,
   voice = false,
+  post = false,
   author,
   attempts,
   onSent,
@@ -167,6 +168,8 @@ export function Composer({
   /** A voice channel's chat (GEL-512): its column is narrow, so the field
    *  shows only "Message"; the label keeps the channel's name. */
   voice?: boolean;
+  /** A forum post's chat: its title stands above, the field says "Antworten". */
+  post?: boolean;
   author: { id: string; name: string; avatar_url: string | null } | null;
   attempts: SendAttempt[];
   /** A message left: the list shows the end, where it appears. */
@@ -855,6 +858,11 @@ export function Composer({
     }
   };
 
+  const placeholder = post
+    ? t("row.reply")
+    : voice
+      ? t("composer.message")
+      : t("composer.messageTo", { target: `${mention}${channelName}` });
   if (!canSend) {
     const note = (
       <p className="lr-composer-readonly">
@@ -862,9 +870,6 @@ export function Composer({
       </p>
     );
     if (!preview) return note;
-    const placeholder = voice
-      ? t("composer.message")
-      : t("composer.messageTo", { target: `${mention}${channelName}` });
     return (
       <div className="lr-composer lr-composer--preview">
         <FieldShell className="lr-composer-field">
@@ -1138,13 +1143,7 @@ export function Composer({
                 setPasted({ channelId, text });
               }}
               rows={1}
-              placeholder={
-                voice
-                  ? t("composer.message")
-                  : t("composer.messageTo", {
-                      target: `${mention}${channelName}`,
-                    })
-              }
+              placeholder={placeholder}
             />
             {formatting.floating}
             {draft ? formatting.button : null}
