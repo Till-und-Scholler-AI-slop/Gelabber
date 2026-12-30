@@ -13,11 +13,11 @@ use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::controls::{self, RowButton, Status, action_row_buttons};
 use super::sign_in::{
-    Request, confirm_flow, dialog_actions, dialog_error, reauth_note, signed_in_afresh,
+    Request, confirm_flow, dialog_actions, dialog_error, reauth_note, take_confirm,
 };
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message};
-use crate::screens::auth::oidc::{self, Flow, poll_flow};
+use crate::screens::auth::oidc::Flow;
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, corner};
@@ -293,17 +293,13 @@ fn confirm_dialog(
             }
         }
     }
-    if let Some(result) = poll_flow(&mut s.confirm) {
-        match result {
-            Ok(done) => {
-                if signed_in_afresh(app, done) {
-                    s.reauth = false;
-                    s.errors = FormErrors::default();
-                }
-            }
-            Err(error) => oidc::fail(&mut s.errors, &error, &["current_password"]),
-        }
-    }
+    take_confirm(
+        app,
+        &mut s.confirm,
+        &mut s.reauth,
+        &mut s.errors,
+        &["current_password"],
+    );
     let ctx = ui.ctx().clone();
     let pending = s.request.is_some();
     let confirm_label = s.confirm.as_ref().map(Flow::label);

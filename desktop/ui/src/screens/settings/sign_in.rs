@@ -80,6 +80,27 @@ pub(super) fn signed_in_afresh(app: &mut AppCtx, done: Done) -> bool {
     }
 }
 
+/// Takes up a finished "Mit … bestätigen" of a dialog: signed in afresh, it
+/// no longer asks for that; a failed one says so, by the fields in `order`.
+pub(super) fn take_confirm(
+    app: &mut AppCtx,
+    confirm: &mut Option<Flow>,
+    reauth: &mut bool,
+    errors: &mut FormErrors,
+    order: &[&str],
+) {
+    match poll_flow(confirm) {
+        None => {}
+        Some(Ok(done)) => {
+            if signed_in_afresh(app, done) {
+                *reauth = false;
+                *errors = FormErrors::default();
+            }
+        }
+        Some(Err(error)) => oidc::fail(errors, &error, order),
+    }
+}
+
 /// "Mit … bestätigen": a sign-in through the browser that comes back to
 /// Sicherheit.
 pub(super) fn confirm_flow(
@@ -332,17 +353,13 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
             }
         }
     }
-    if let Some(result) = poll_flow(&mut row.confirm) {
-        match result {
-            Ok(done) => {
-                if signed_in_afresh(app, done) {
-                    row.reauth = false;
-                    row.errors = FormErrors::default();
-                }
-            }
-            Err(error) => oidc::fail(&mut row.errors, &error, &["password"]),
-        }
-    }
+    take_confirm(
+        app,
+        &mut row.confirm,
+        &mut row.reauth,
+        &mut row.errors,
+        &["password"],
+    );
 
     let provider = sign_in_provider(methods);
     let hint = if methods.password {
