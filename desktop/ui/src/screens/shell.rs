@@ -107,7 +107,7 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::chat::composer::Tool;
-use crate::screens::layout::{self, RAIL_WIDTH};
+use crate::screens::layout::{self, Columns, RAIL_WIDTH, Right};
 use crate::screens::{chat, discover, server_settings, settings, voice, whiteboard};
 use crate::theme::motion::{PANEL, PANEL_EXIT};
 use crate::theme::{Theme, in_sidebar, layout::DOCK_HEIGHT};
@@ -223,25 +223,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     };
     let chat_room = fold.is_some() && layout::sidebars(ui.ctx()).chat_open;
     layout::set_members_chat_room(ui.ctx(), chat_room);
-    // A DM's profile takes the member list's place (GEL-324).
-    let profile = match route {
-        // The stage of its call takes that room.
-        Route::Dm(c) if stage.is_none() && layout::profile_visible(ui.ctx()) => {
-            profile_peer(app, c)
-        }
-        _ => None,
+    let right = if blocked_route(app, &route).is_none() && notice.is_none() {
+        right_of(ui.ctx(), app, &route, stage.is_some())
+    } else {
+        None
     };
-    let readable = blocked_route(app, &route).is_none() && notice.is_none();
-    let members_shown = match route {
-        // The overview's panel opens and closes as on the channel pages.
-        Route::Server(_) | Route::Channel(..) => layout::members_visible(ui.ctx()),
-        Route::Dm(_) => profile.is_some(),
-        _ => false,
-    } && readable;
-    // A narrow window shows the list over the page instead (GEL-259).
-    let roomy = layout::members_beside(screen.width());
-    let beside = members_shown && roomy;
-    let mut cols = layout::columns(ui.ctx(), screen, members_shown);
+    layout::set_right(ui.ctx(), right);
+    let mut cols = layout::columns(ui.ctx(), screen, right);
     let bare = sidebarless(ui.ctx(), app, &route);
     let folded = layout::collapsed(ui.ctx()) || bare;
     let list_width = cols.sidebar_open;
@@ -258,27 +246,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let narrow = layout::channels_narrow(screen.width());
     let list_open = slide(egui::Id::unique(("channel-list", narrow)), !folded);
     let list_edge = screen.left() + RAIL_WIDTH + list_width * list_open;
-    // What stands at the page's right belongs to a server or to a person:
-    // going elsewhere is a new page, not a column that closes.
-    let side_of = match route {
-        Route::Server(s) | Route::Channel(s, _) if readable => Some(s),
-        Route::Dm(c) if readable && stage.is_none() => Some(c),
-        _ => None,
-    };
-    let side_open = side_of.map_or(0.0, |id| {
-        slide(egui::Id::unique(("side", id, roomy)), members_shown)
-    });
-    // Leaving, it still has the width it had beside the page.
-    let side_width = layout::columns(ui.ctx(), screen, true).members;
-    let side_edge = if roomy {
-        screen.right() - side_width * side_open
-    } else {
-        screen.right()
-    };
     // The bar starts where the page does.
     let bar_left = cols.page_left(screen);
     let bar = bar_height(ui.ctx(), app);
     let content = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - bar));
+    let aside = place_right(ui.ctx(), &route, content, cols, right);
+    let covered = aside.is_some_and(|aside| aside.full && !matches!(aside.right, Right::Lookup(_)));
+    layout::set_page_covered(ui.ctx(), covered);
 
     let rail_full = Rect::from_min_max(
         screen.min,
@@ -399,26 +373,24 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             edges::channels(ui, column, cols, !folded);
         }
         // Where the settings have their list as a page, "Zurück" stands here.
-        if !bare && !(folded && lists_pages) {
+        // A view in the page's place has the way back there.
+        let full = aside.is_some_and(|aside| aside.full);
+        if !full && !bare && !(folded && lists_pages) {
             edges::toggle(ui, main_at.x, main_at.y);
         }
         crate::app::content_anchor(ui, main_at);
-        // Esc closes a drawer, before the page under it but after a menu, a
-        // card or a dialog over it.
+        // Esc closes the list over the page, before the page under it but
+        // after a menu, a card or a dialog over it.
         let covered = other_modal || dialog_open(ui.ctx()) || overlays::is_open(ui.ctx());
-        if layout::drawer_open(ui.ctx())
-            && !covered
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            if cols.over {
-                ui.memory_mut(|m| m.request_focus(edges::toggle_id()));
-            }
+        if cols.over && !covered && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            ui.memory_mut(|m| m.request_focus(edges::toggle_id()));
             layout::close_drawer(ui.ctx());
         }
     };
     // SelectedServer: a server an operator blocked opens to its notice.
     let blocked_server = blocked_route(app, &route);
-    let page = layout::page_rect(content, cols, beside);
+    let ends = right.filter(|_| !layout::right_full(ui.ctx()));
+    let page = layout::page_rect(content, cols, ends.map_or(0.0, |_| cols.members));
     let page = if narrow {
         page
     } else {
@@ -428,19 +400,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         page,
         view: Rect::from_min_max(
             pos2(list_edge, content.top()),
-            pos2(side_edge, content.bottom()),
+            pos2(
+                content.right() - aside.map_or(0.0, |aside| aside.taken),
+                content.bottom(),
+            ),
         ),
         waits: cols.over,
-    };
-    let side = Side {
-        page,
-        rect: Rect::from_min_size(
-            pos2(side_edge, content.top()),
-            vec2(side_width, content.height()),
-        ),
-        open: side_open,
-        beside: roomy,
-        shown: members_shown,
+        covered,
     };
     match route.clone() {
         _ if crate::screens::missing(ui.ctx(), app) => {
@@ -478,8 +444,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             panel(ui, app);
             overview::show(&mut page_ui(ui, place), app, page, s);
-            edges::members(ui, side_edge, content.y_range(), cols, beside);
-            side.show(ui, |ui, rect| members::show(ui, app, rect, s, None));
         }
         Route::Channel(s, c) => {
             // A post stands in the lists as its forum.
@@ -503,8 +467,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 let mut main = page_ui(ui, place);
                 chat::channel_page(&mut main, app, s, c);
             }
-            edges::members(ui, side_edge, content.y_range(), cols, beside);
-            side.show(ui, |ui, rect| members::show(ui, app, rect, s, Some(listed)));
         }
         Route::ServerSettings(s) => {
             if open {
@@ -575,12 +537,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             } else {
                 chat::dm_page(&mut page_ui(ui, place), app, c);
             }
-            // After the page: the column follows the composer in Tab order.
-            if let Some(peer) = profile.or_else(|| profile_peer(app, c)) {
-                side.show(ui, |ui, rect| {
-                    overlays::profile::column(ui, app, rect, peer);
-                });
-            }
         }
         Route::Discover(search) => {
             panel(ui, app);
@@ -609,6 +565,29 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 );
             }
         }
+    }
+    // After the page: it follows the composer in Tab order.
+    if let Some(aside) = aside {
+        show_right(ui, app, &route, aside);
+        if aside.full && !matches!(aside.right, Right::Lookup(_)) {
+            edges::back(ui, main_at.x, main_at.y);
+        }
+        // A chat beside it looks after its Esc itself.
+        let waits = crate::widgets::popover::any_open(ui.ctx())
+            || crate::widgets::modal::any_open(ui.ctx())
+            || overlays::is_open(ui.ctx());
+        let closes = match aside.right {
+            Right::Lookup(_) => false,
+            Right::Person { .. } => true,
+            Right::Members | Right::Profile => aside.full || layout::drawer_open(ui.ctx()),
+        };
+        if closes && !waits && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            layout::close_right(ui.ctx());
+        }
+    }
+    if matches!(route, Route::Server(_) | Route::Channel(..)) && blocked_server.is_none() {
+        let beside = aside.is_some_and(|p| p.right == Right::Members && !p.full && right.is_some());
+        edges::members(ui, place.view.right(), content.y_range(), cols, beside);
     }
     if narrow && open {
         // The page waits under the channel list, dimmed, and a click on it
@@ -644,11 +623,14 @@ fn chat_fold(
     server: Uuid,
     channel: Uuid,
 ) -> Option<f32> {
-    let page =
-        |members| layout::page_rect(screen, layout::columns(ctx, screen, members), members).width();
-    let without = page(false);
+    let page = |right: Option<Right>| {
+        let cols = layout::columns(ctx, screen, right);
+        let taken = right.map_or(0.0, |_| cols.members);
+        layout::page_rect(screen, cols, taken).width()
+    };
+    let (with, without) = (page(Some(Right::Members)), page(None));
     let stage = voice::chat::stage_min(app, server, channel);
-    voice::chat::foldable(ctx, page(true), without, stage).then_some(without)
+    voice::chat::foldable(ctx, with, without, stage).then_some(without)
 }
 
 /// Where the page is drawn: `page` is the room it ends with, `view` what of
@@ -659,62 +641,8 @@ struct PageAt {
     view: Rect,
     /// A channel list lies over it (GEL-259).
     waits: bool,
-}
-
-/// What stands at the page's right end: the member list or a DM's profile.
-#[derive(Clone, Copy)]
-struct Side {
-    page: Rect,
-    /// Its place as a column, as far out as it is now.
-    rect: Rect,
-    /// How far out it is, 0 to 1.
-    open: f32,
-    /// There is room for it beside the page; else it lies over the page.
-    beside: bool,
-    shown: bool,
-}
-
-impl Side {
-    fn show(self, ui: &mut Ui, draw: impl FnOnce(&mut Ui, Rect)) {
-        if self.open <= 0.0 {
-            return;
-        }
-        if self.beside {
-            in_column(ui, self.rect, |ui| draw(ui, self.rect));
-        } else {
-            self.over_page(ui, draw);
-        }
-    }
-
-    /// Under the page's header, so the button that opened it stays in view
-    /// to close it. The rest of the page waits, dimmed; a click there closes
-    /// it too.
-    fn over_page(self, ui: &Ui, draw: impl FnOnce(&mut Ui, Rect)) {
-        let mut under = self.page;
-        under.min.y += layout::HEADER_HEIGHT;
-        let width = self.rect.width().min(under.width());
-        let left = under.right() - width * self.open;
-        let rect = Rect::from_min_size(pos2(left, under.top()), vec2(width, under.height()));
-        egui::Area::new(egui::Id::unique("gelabber-side-over"))
-            .order(egui::Order::Middle)
-            .fixed_pos(under.min)
-            .constrain(false)
-            .interactable(self.shown)
-            // It slides in whole, the page's text never shows through.
-            .fade_in(false)
-            .show(ui.ctx(), |ui| {
-                ui.set_min_size(under.size());
-                ui.set_clip_rect(under);
-                let dim = Theme::of(ui.ctx()).c.backdrop.gamma_multiply(self.open);
-                ui.painter().rect_filled(under, 0.0, dim);
-                let id = egui::Id::unique("gelabber-side-backdrop");
-                let beside = Rect::from_min_max(under.min, pos2(left, under.bottom()));
-                if self.shown && ui.interact(beside, id, egui::Sense::click()).clicked() {
-                    layout::close_drawer(ui.ctx());
-                }
-                in_column(ui, rect, |ui| draw(ui, rect));
-            });
-    }
+    /// A view of its own has its place: it stays, unseen.
+    covered: bool,
 }
 
 /// Draws in the sidebars' colours and only inside `view`: a column that
@@ -786,11 +714,16 @@ fn voice_page(
 /// it waits (GEL-259).
 fn page_ui(ui: &mut Ui, place: PageAt) -> Ui {
     let mut builder = UiBuilder::new().max_rect(place.page);
+    let mut clip = place.page.intersect(place.view).intersect(ui.clip_rect());
     if place.waits {
         builder = builder.disabled();
     }
+    if place.covered {
+        builder = builder.disabled();
+        clip = Rect::NOTHING;
+    }
     let mut main = ui.new_child(builder);
-    main.set_clip_rect(place.page.intersect(place.view).intersect(ui.clip_rect()));
+    main.set_clip_rect(clip);
     main
 }
 
@@ -864,6 +797,128 @@ fn profile_peer(app: &AppCtx, channel: Uuid) -> Option<Uuid> {
     })
 }
 
+/// What stands right of the page of `route` now.
+fn right_of(ctx: &egui::Context, app: &AppCtx, route: &Route, staged: bool) -> Option<Right> {
+    match layout::asked(ctx) {
+        Some(Right::Lookup(of)) => {
+            let here = match *route {
+                Route::Channel(_, c) | Route::Dm(c) => c == of,
+                _ => false,
+            };
+            if !here {
+                layout::ask(ctx, None);
+            } else if !staged && !is_voice(app, of) {
+                return Some(Right::Lookup(of));
+            }
+        }
+        asked @ Some(_) => return asked,
+        None => {}
+    }
+    match *route {
+        // The overview's panel opens and closes as on the channel pages.
+        Route::Server(_) | Route::Channel(..) => {
+            layout::members_visible(ctx).then_some(Right::Members)
+        }
+        // The stage of its call takes that room.
+        Route::Dm(c) if !staged && layout::profile_visible(ctx) => {
+            profile_peer(app, c).map(|_| Right::Profile)
+        }
+        _ => None,
+    }
+}
+
+/// Where [`Right`] is drawn in this frame.
+#[derive(Clone, Copy)]
+struct PlaceRight {
+    right: Right,
+    rect: Rect,
+    /// How much of the page's end it takes.
+    taken: f32,
+    /// A view of its own in the page's place.
+    full: bool,
+}
+
+/// The place of `right`; of what stood there last on its way out.
+fn place_right(
+    ctx: &egui::Context,
+    route: &Route,
+    content: Rect,
+    cols: Columns,
+    right: Option<Right>,
+) -> Option<PlaceRight> {
+    let last = egui::Id::unique("gelabber-right-last");
+    if let Some(right) = right.filter(|_| layout::right_full(ctx)) {
+        layout::right_drawn(ctx, route.path(), 0.0);
+        let page = layout::page_rect(content, cols, 0.0);
+        let place = PlaceRight {
+            right,
+            rect: page,
+            taken: 0.0,
+            full: true,
+        };
+        layout::set_place(ctx, Some((place.right, place.rect)));
+        return Some(place);
+    }
+    let target = right.map_or(0.0, |_| cols.members);
+    let taken = layout::right_drawn(ctx, route.path(), target);
+    if let Some(right) = right {
+        ctx.data_mut(|d| d.insert_temp(last, (right, cols.members)));
+    }
+    let shown: Option<(Right, f32)> = ctx.data(|d| d.get_temp(last));
+    let place = shown.filter(|_| taken > 0.0).map(|(right, width)| {
+        let left = content.right() - taken;
+        PlaceRight {
+            right,
+            rect: Rect::from_min_size(
+                pos2(left, content.top()),
+                egui::vec2(width.max(taken), content.height()),
+            ),
+            taken,
+            full: false,
+        }
+    });
+    layout::set_place(ctx, place.map(|place| (place.right, place.rect)));
+    place
+}
+
+/// Draws it; what is looked up belongs to the conversation, which has drawn
+/// it already.
+fn show_right(ui: &mut Ui, app: &mut AppCtx, route: &Route, place: PlaceRight) {
+    let shown = if place.full {
+        let page = match place.right {
+            Right::Members => "members",
+            Right::Profile => "profile",
+            Right::Person { .. } => "person",
+            Right::Lookup(_) => "lookup",
+        };
+        page_nav::enter(ui.ctx(), "shell-right", page, None).shown
+    } else {
+        1.0
+    };
+    in_sidebar(ui, |ui| {
+        let mut side = ui.new_child(UiBuilder::new().max_rect(place.rect));
+        side.set_clip_rect(place.rect.intersect(ui.clip_rect()));
+        side.multiply_opacity(shown);
+        let (ui, rect) = (&mut side, place.rect);
+        match (place.right, route) {
+            (Right::Members, Route::Server(s)) => members::show(ui, app, rect, *s, None),
+            (Right::Members, Route::Channel(s, c)) => {
+                let listed = app.client.with_state(|state| state.listed_channel(*c));
+                members::show(ui, app, rect, *s, Some(listed));
+            }
+            (Right::Profile, Route::Dm(c)) => {
+                if let Some(peer) = profile_peer(app, *c) {
+                    overlays::profile::column(ui, app, rect, None, peer);
+                }
+            }
+            (Right::Person { server, user }, _) => {
+                overlays::profile::column(ui, app, rect, server, user);
+            }
+            _ => {}
+        }
+    });
+}
+
 /// What a route does besides drawing: the client's view (topics, history,
 /// read marks), the remembered places, and leaving a server that is gone.
 fn effects(ui: &Ui, app: &mut AppCtx) {
@@ -881,6 +936,13 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
     // A narrow window's open list closes with its page.
     if first {
         layout::close_drawer(ui.ctx());
+        let stays = match (layout::asked(ui.ctx()), &route) {
+            (Some(Right::Lookup(of)), Route::Channel(_, c) | Route::Dm(c)) => of == *c,
+            _ => false,
+        };
+        if !stays {
+            layout::ask(ui.ctx(), None);
+        }
     }
     let user = app.client.with_state(|s| s.me().map(|m| m.id));
     let blocked = blocked_route(app, &route).is_some();

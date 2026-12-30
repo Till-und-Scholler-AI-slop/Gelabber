@@ -232,22 +232,22 @@ fn a_search_leaves_out_titles_behind_an_unconfirmed_notice() {
     board.forum["content_warning"] = json!("adult");
     board.unconfirmed = true;
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_label(&mut harness, "Suchen");
+    wait_for_label(&mut harness, "Nachschlagen");
     wait_until_idle(&mut harness);
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .focus();
-    harness.step();
+    click(&mut harness, "Nachschlagen");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
     harness.event(egui::Event::Text("urlaub".into()));
     wait_for_painted(
         &mut harness,
         "Wird erst angezeigt, wenn du den Kanal öffnest.",
     );
-    for left_out in ["Beiträge", "Urlaub", "Wie viele Karten?"] {
+    for left_out in ["Urlaub", "Wie viele Karten?"] {
         assert!(!painted(&harness, left_out), "{left_out}");
     }
 
     api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
     wait_for_painted(&mut harness, "hilfe › Wie viele Karten?");
-    assert!(painted(&harness, "Beiträge") && painted(&harness, "Urlaub"));
+    assert!(painted(&harness, "Urlaub"));
 }

@@ -18,6 +18,7 @@ use super::dm_note::{DmAction, DmNote};
 use super::draft_look::Names;
 use super::forum::chips;
 use super::glide::{Glide, Laid};
+use super::header;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
@@ -79,10 +80,15 @@ pub enum Start {
     Post { title: String, tags: Vec<String> },
 }
 
-/// A post's title over its first message, beside the forum's icon.
+/// A post's title over its first message, with room for the arrow behind it.
 fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::wrapped(ui, title, text::PAGE, c.text, width)
+    Block::wrapped(ui, title, text::PAGE, c.text, width - header::CHEVRON)
+}
+
+/// The large title of the post `channel`.
+pub fn post_title_id(channel: Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-post-title", channel))
 }
 
 /// A line under the start's first one, as "Nur für …"
@@ -323,11 +329,11 @@ pub struct PaneState {
     /// The reaction picker, and for which message.
     pub picker: Option<(Uuid, super::emoji::PickerState)>,
     pub confirm_delete: Option<Uuid>,
-    /// The details, open over the history.
-    pub panel: Option<super::details::DetailsState>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
+    /// The answer the pointer rests on, and who voted for it.
+    pub poll_peek: Option<super::poll_dialogs::Peek>,
     /// "Reaktionen ansehen" (GEL-100): the message and the emoji whose
     /// people show.
     pub reactors: Option<(Uuid, String)>,
@@ -350,6 +356,12 @@ pub struct PaneState {
     pills_shown: bool,
     /// A loaded row to scroll to and highlight.
     pub focus: Option<Uuid>,
+    /// The list glides to it from where it stands.
+    pub focus_glides: bool,
+    /// The row the look-up is on: tinted for as long as it is.
+    pub lit: Option<Uuid>,
+    /// Whether the history's start is in view; `None` before the first list.
+    pub big_title: Option<bool>,
     /// A loaded row to put this far below the list's top (going back, a
     /// context the list takes over from).
     pub place_at: Option<(Uuid, f32)>,
@@ -432,7 +444,6 @@ impl PaneState {
     /// message.
     pub fn go_latest(&mut self) {
         self.to_latest = true;
-        self.panel = None;
         self.back.clear();
     }
 }
@@ -500,6 +511,8 @@ pub enum ListAction {
     Invite,
     /// A button of a DM's history start (GEL-289).
     Dm(DmAction),
+    /// A post's large title was pressed, which opens the post's menu.
+    Menu(Rect),
 }
 
 /// A row of the list: a loaded message or my own pending send.
@@ -737,6 +750,7 @@ struct Snap {
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
+    lit: Option<Uuid>,
     /// [`PaneState::quotes_shown`].
     quotes_shown: HashSet<Uuid>,
     empty: HashSet<usize>,
@@ -805,7 +819,8 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                     (1.0 - (age - 2.0) / 0.6).max(0.0)
                 }
             })
-            .unwrap_or(0.0),
+            .unwrap_or(0.0)
+            .max(f32::from(u8::from(snap.lit == Some(m.id)))),
         uploads: item.uploads.clone(),
         gif_url: m.gif.as_ref().map(|g| {
             input
@@ -1083,6 +1098,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             }),
         copied: pane.copied,
         highlight: pane.highlight,
+        lit: pane.lit,
         quotes_shown: pane.quotes_shown.clone(),
         empty: HashSet::new(),
         now_t,
@@ -1189,7 +1205,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
     }
     // Whoever goes elsewhere meanwhile stays there.
-    let mut jumped = None;
+    let (mut jumped, mut moved) = (None, None);
     if pane.to_latest {
         pane.to_latest = false;
         jumped = (!pane.stick).then_some(max_offset - pane.offset);
@@ -1202,7 +1218,14 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.opened = true;
         pane.stick = false;
         pane.anchor = None;
+        let was = pane.offset;
         pane.offset = (starts[i] + heights[i] / 2.0 - viewport / 2.0).clamp(0.0, max_offset);
+        moved = Some(if pane.focus_glides {
+            pane.offset - was
+        } else {
+            0.0
+        });
+        pane.focus_glides = false;
         // A message being edited shows its field.
         let edited = pane.editing.as_ref().is_some_and(|(id, _)| *id == target);
         pane.highlight = (!edited).then_some((target, now_t));
@@ -1392,6 +1415,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             room: pill_space,
             viewport,
             jumped,
+            moved,
             typed: pane.editing.is_some(),
         },
     );
@@ -1463,6 +1487,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let start_shown = items.first().is_some_and(|item| item.start)
         && drawn_at[0] + start_h >= view_top - 20.0
         && drawn_at[0] <= view_bottom + 20.0;
+    // A post's large title, which the header has once it is scrolled away.
+    let big_title =
+        items.first().is_some_and(|item| item.start) && drawn_at[0] + start_h > view_top + 32.0;
+    if pane.big_title != Some(big_title) {
+        pane.big_title = Some(big_title);
+        ui.ctx().request_repaint();
+    }
     if start_shown
         && let Some(action) = paint_start(
             &mut child,
@@ -1574,6 +1605,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 autofocus,
                 ui: &mut pane.edit_ui,
                 enter: row::Enter::Saves,
+                bare: None,
             }),
         );
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {
@@ -1870,7 +1902,7 @@ fn paint_state(ui: &mut Ui, rect: Rect, message: &str, actions: &mut Vec<ListAct
 
 /// Rows as they will come, from the bottom of `rect` up: names and lines
 /// of varying width, in the measures of real ones.
-fn paint_skeleton(ui: &Ui, rect: Rect, pad_x: f32, share: f32) {
+pub(super) fn paint_skeleton(ui: &Ui, rect: Rect, pad_x: f32, share: f32) {
     const NAMES: [f32; 4] = [92.0, 64.0, 118.0, 76.0];
     const LINES: [&[f32]; 6] = [
         &[0.38],
@@ -1930,14 +1962,26 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x, y));
         }
         Start::Post { title, tags } => {
-            let title = post_title(ui, title, width - 2.0 * input.pad_x);
-            title.paint(ui.painter(), pos2(x, y));
+            let block = post_title(ui, title, width - 2.0 * input.pad_x);
+            block.paint(ui.painter(), pos2(x, y));
+            // It stands for the header's name until it is scrolled away, and
+            // opens the same menu.
+            let end = block
+                .galley
+                .rows
+                .last()
+                .map_or(Rect::ZERO, |row| row.rect());
+            let size = vec2(block.width() + header::CHEVRON, block.height());
+            let place = Rect::from_min_size(pos2(x, y), size);
+            let arrow = pos2(x + end.right() + 4.0, y + end.center().y - 8.0);
+            let id = post_title_id(input.channel);
+            let pressed = header::name_button(ui, place, arrow, title, id).clicked();
             if !tags.is_empty() {
-                let mid = y + title.height() + 4.0 + chips::HEIGHT / 2.0;
+                let mid = y + block.height() + 4.0 + chips::HEIGHT / 2.0;
                 let id = egui::Id::unique("gelabber-post-start");
                 chips::line(ui, tags, (x, at.x + width - input.pad_x), mid, id);
             }
-            return None;
+            return pressed.then_some(ListAction::Menu(place));
         }
     }
     y += START_NAME;
@@ -2300,8 +2344,8 @@ pub struct ContextFrame {
 }
 
 /// The rows of a message's context, each a whole row (`continued: false`)
-/// below 12px of padding; the found one, if any, framed in the accent
-/// (`mx-1 rounded border-2`, 12% accent fill) and scrolled to the middle.
+/// below 12px of padding; the found one, if any, tinted as after a jump and
+/// scrolled to the middle.
 /// `room` is left free under the last row, for the pills over it.
 #[allow(clippy::too_many_arguments)]
 pub fn context_rows(
@@ -2314,8 +2358,6 @@ pub fn context_rows(
     scroll: &mut ContextScroll,
     revealed: &HashMap<Uuid, HashSet<usize>>,
 ) -> ContextFrame {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let now_t = ui.input(|i| i.time);
     // Spoilers open as in the list; the rows are shown only (`RowCx::actions`),
     // and fold nothing, as their blocked messages do not.
@@ -2338,6 +2380,7 @@ pub fn context_rows(
         edit_suggestions: Suggestions::default(),
         copied: None,
         highlight: None,
+        lit: target,
         quotes_shown: HashSet::new(),
         empty: HashSet::new(),
         now_t,
@@ -2356,21 +2399,13 @@ pub fn context_rows(
             fold: None,
         })
         .collect();
-    // The found row is 4px in from both sides and has a 2px border.
-    const INSET: f32 = 4.0 + 2.0;
     let mut layouts = Vec::with_capacity(items.len());
     let mut y = 12.0;
     let mut spans = Vec::with_capacity(items.len());
     for item in &items {
         let cx = make_cx(item, input, &snap);
-        let found = Some(item.msg.id) == target;
-        let width = if found {
-            rect.width() - 2.0 * INSET
-        } else {
-            rect.width()
-        };
-        let layout = row::layout(ui, &cx, width);
-        let h = layout.height.round() + if found { 2.0 * 2.0 } else { 0.0 };
+        let layout = row::layout(ui, &cx, rect.width());
+        let h = layout.height.round();
         spans.push((y, h));
         y += h;
         layouts.push(layout);
@@ -2421,21 +2456,7 @@ pub fn context_rows(
             continue;
         }
         let cx = make_cx(item, input, &snap);
-        let found = Some(item.msg.id) == target;
-        let outer = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), h));
-        let row_rect = if found {
-            let frame = outer.shrink2(vec2(4.0, 0.0));
-            child.painter().rect(
-                frame,
-                corner(theme.radius.xs),
-                mix(c.bg, c.accent, 0.12),
-                Stroke::new(2.0, c.accent),
-                StrokeKind::Inside,
-            );
-            frame.shrink(2.0)
-        } else {
-            outer
-        };
+        let row_rect = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), h));
         let hovered = pointer.is_some_and(|p| row_rect.contains(p) && rect.contains(p));
         let painted = row::paint(
             &mut child,

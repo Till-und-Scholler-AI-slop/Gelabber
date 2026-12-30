@@ -620,7 +620,7 @@ pub(super) fn run(ctx: &egui::Context, app: &mut AppCtx, act: Act) {
         }
         Act::Saved => {
             opened();
-            super::overlays::open_saved(ctx, app.client);
+            super::overlays::open_saved(ctx);
         }
         Act::Scheduled => {
             opened();

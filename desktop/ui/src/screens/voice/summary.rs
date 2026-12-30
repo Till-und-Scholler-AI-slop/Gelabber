@@ -13,6 +13,14 @@ pub fn name_list(names: &[String]) -> String {
     }
 }
 
+/// [`name_list`] after "mit", in the dative: "Mia, Lena und 2 weiteren".
+pub fn name_list_dative(names: &[String]) -> String {
+    match names {
+        [a, b, _, _, ..] => texts::names_more_dative(a, b, &(names.len() - 2).to_string()),
+        _ => name_list(names),
+    }
+}
+
 /// The viewer among the names of [`live_sentence`]: "Du" / "You".
 pub fn you_name() -> String {
     texts::names_you().to_owned()

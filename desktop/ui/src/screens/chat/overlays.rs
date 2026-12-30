@@ -134,7 +134,7 @@ pub(super) fn overlays(
     let pane = chat.panes.entry(channel).or_default();
     text_file::show(&ctx, app, &mut pane.text_view);
     if let Some(from) = attachments::show_lightbox(&ctx, app, &mut pane.lightbox) {
-        let place = here(chat, channel, now_t);
+        let place = here(chat, channel);
         jump_to(chat, client, channel, from.message, Some(place));
     }
     // An alt text being written for one of my sent pictures (#575), or a

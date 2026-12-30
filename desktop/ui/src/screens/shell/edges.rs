@@ -110,6 +110,23 @@ pub fn toggle(ui: &mut Ui, page_left: f32, top: f32) {
     record(ui, |p| p.toggle = Some(look));
 }
 
+/// The way back from a view that has the page's place, where the channel
+/// list's button is otherwise.
+pub fn back(ui: &mut Ui, page_left: f32, top: f32) {
+    let rect = Rect::from_min_size(
+        pos2(page_left + 12.0, top + (HEADER_HEIGHT - 32.0) / 2.0),
+        Vec2::splat(32.0),
+    );
+    let button = crate::widgets::IconButton::new(Icon::Back, gelabber_i18n::common::back());
+    let pressed = ui
+        .push_id("gelabber-right-back", |ui| ui.add(button.at(rect)))
+        .inner
+        .clicked();
+    if pressed {
+        layout::close_right(ui.ctx());
+    }
+}
+
 /// The channel list's right edge; `column` is the list's column (folded:
 /// none wide, at the rail's edge).
 pub fn channels(ui: &mut Ui, column: Rect, cols: Columns, open: bool) {

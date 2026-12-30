@@ -53,6 +53,32 @@ pub(super) fn sent(board: &Mutex<Board>) -> Option<Value> {
     wrote(board, &format!("POST /channels/{HILFE}/posts"))
 }
 
+/// In the smallest window the title, the text, both tools and the buttons
+/// are all inside it, and the post still goes out.
+#[test]
+fn the_dialog_fits_the_smallest_window() {
+    let _config = TempConfig::new("new-post-small");
+    let (board, _api, mut harness) = open(three());
+    let size = egui::vec2(480.0, 360.0);
+    harness.set_size(size);
+    wait_until_idle(&mut harness);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for (role, label) in [
+        (Role::TextInput, "Titel"),
+        (Role::MultilineTextInput, "Text"),
+        (Role::Button, "Emoji einfügen"),
+        (Role::Button, "Datei anhängen"),
+        (Role::Button, POST),
+    ] {
+        let at = harness.get_by_role_and_label(role, label).rect();
+        assert!(window.contains_rect(at), "{label} at {at}");
+    }
+    write_title(&mut harness, "Wo ist der Drucker?");
+    write_text(&mut harness, "Im Keller war er nicht.");
+    click(&mut harness, POST);
+    wait_for(&mut harness, "the post", |_| sent(&board).is_some());
+}
+
 #[test]
 fn a_new_post_goes_out_with_its_tags_and_opens() {
     let _config = TempConfig::new("new-post");

@@ -680,10 +680,7 @@ mod tests {
 
     /// Files that still set sizes, radii or capitals of their own. Whoever
     /// moves one of them to the scale takes it off; nothing is added.
-    const NOT_YET: &[&str] = &[
-        "screens/shell/overlays/inbox.rs",
-        "screens/shell/overlays/profile.rs",
-    ];
+    const NOT_YET: &[&str] = &[];
 
     /// Sizes and weights come from the scale above, radii from the theme,
     /// and only "LIVE" is set in capitals.

@@ -11,7 +11,7 @@ use egui::{
 
 use super::{IconButton, field_border, field_focus_ring, snap};
 use crate::icons::Icon;
-use crate::text::{self, Block};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
 
 /// What a field reports after a frame.
@@ -42,6 +42,7 @@ pub struct TextField<'a> {
     char_limit: Option<usize>,
     alert: bool,
     invalid: bool,
+    bare: Option<TextStyle>,
 }
 
 impl<'a> TextField<'a> {
@@ -60,6 +61,7 @@ impl<'a> TextField<'a> {
             char_limit: None,
             alert: false,
             invalid: false,
+            bare: None,
         }
     }
 
@@ -123,6 +125,13 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// Without a box, in letters of `style`: a heading written where it will
+    /// stand. Its placeholder names it.
+    pub fn bare(mut self, style: TextStyle) -> Self {
+        self.bare = Some(style);
+        self
+    }
+
     /// `maxLength`.
     pub fn char_limit(mut self, limit: usize) -> Self {
         self.char_limit = Some(limit);
@@ -150,7 +159,9 @@ impl<'a> TextField<'a> {
             y += layout_unit(block.height()) + space::S1_5;
         }
 
-        let field_rect = Rect::from_min_size(pos2(top.x, y), Vec2::new(width, 37.0));
+        let style = self.bare.unwrap_or(text::BODY);
+        let height = style.line_px() + 16.0;
+        let field_rect = Rect::from_min_size(pos2(top.x, y), Vec2::new(width, height));
         let shown_key = self.id.with("shown");
         // A new form is a new <input>: the last one's undo steps (a password
         // typed before sign-in) and "Passwort anzeigen" do not carry over.
@@ -176,18 +187,21 @@ impl<'a> TextField<'a> {
         let f = theme.field;
         let invalid = self.error.is_some() || self.invalid;
         let border = field_border(&theme, focused, invalid);
-        painter.rect(
-            box_rect,
-            corner(f.radius),
-            if self.disabled { c.surface } else { f.bg },
-            super::line(ui.ctx(), border),
-            StrokeKind::Inside,
-        );
-        if focused {
+        if self.bare.is_none() {
+            painter.rect(
+                box_rect,
+                corner(f.radius),
+                if self.disabled { c.surface } else { f.bg },
+                super::line(ui.ctx(), border),
+                StrokeKind::Inside,
+            );
+        }
+        if focused && self.bare.is_none() {
             field_focus_ring(&painter, box_rect, f.radius, &theme, invalid);
         }
 
-        let right_pad = if self.password { 48.0 } else { 11.0 };
+        let side = if self.bare.is_some() { 0 } else { 11 };
+        let right_pad = if self.password { 48 } else { side };
         let color = if self.disabled { c.subtle } else { c.text };
         let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
             let shown_text = if masked {
@@ -195,7 +209,7 @@ impl<'a> TextField<'a> {
             } else {
                 buf.as_str().to_owned()
             };
-            let mut job = LayoutJob::single_section(shown_text, text::BODY.format(color));
+            let mut job = LayoutJob::single_section(shown_text, style.format(color));
             job.keep_trailing_whitespace = true;
             ui.fonts_mut(|f| f.layout_job(job))
         };
@@ -203,8 +217,8 @@ impl<'a> TextField<'a> {
         let mut edit = TextEdit::singleline(self.text)
             .id(self.id)
             .frame(Frame::NONE.inner_margin(Margin {
-                left: 11,
-                right: right_pad as i8,
+                left: side,
+                right: right_pad,
                 top: 7,
                 bottom: 7,
             }))
@@ -220,10 +234,10 @@ impl<'a> TextField<'a> {
             edit = edit.char_limit(limit);
         }
         if let Some(placeholder) = self.placeholder {
-            // The typed text's 21px line box, so both sit on one baseline.
+            // The typed text's line box, so both sit on one baseline.
             edit = edit.hint_text(LayoutJob::single_section(
                 placeholder.to_owned(),
-                text::BODY.format(c.subtle),
+                style.format(c.subtle),
             ));
         }
         let output = ui

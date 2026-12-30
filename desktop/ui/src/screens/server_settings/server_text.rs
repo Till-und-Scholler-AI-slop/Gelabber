@@ -109,6 +109,7 @@ impl Form {
             field: of.field,
             label: (of.label)(),
             hint: "",
+            bare: false,
             max: of.max,
             gap: space::S2,
             min_height: MIN_HEIGHT,

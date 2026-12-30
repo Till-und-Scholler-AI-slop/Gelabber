@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_last, click_role, gone, launcher, press_at,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role, gone, launcher, press_at,
     wait_for, wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -428,8 +428,8 @@ fn a_saved_message_says_only_where_it_is() {
     wait_until_idle(&mut h);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
     wait_for_label(&mut h, "Gespeichert");
-    click_last(&mut h, Role::Button, "Gespeichert");
-    wait_for_label(&mut h, HIDDEN);
+    click_role(&mut h, Role::Tab, "Gespeichert");
+    wait_for_painted(&mut h, HIDDEN);
     assert!(!painted(&h, SECRET) && !painted(&h, "Mia"));
 }
 
@@ -439,8 +439,11 @@ fn a_search_hit_says_only_where_it_is() {
     let _config = TempConfig::new("notice-hit");
     let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(MUSIK));
     wait_until_idle(&mut h);
-    h.get_by_role_and_label(Role::TextInput, "Suchen").focus();
-    h.step();
+    click(&mut h, "Nachschlagen");
+    wait_for(&mut h, "the field", |h| {
+        h.query_by_role_and_label(Role::TextInput, "Suchen")
+            .is_some()
+    });
     h.get_by_role_and_label(Role::TextInput, "Suchen")
         .type_text("Gärtner");
     let hit = |h: &egui_kittest::Harness<'_, crate::Launcher>| {

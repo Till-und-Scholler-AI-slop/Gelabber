@@ -232,7 +232,7 @@ fn a_deleted_account_has_no_profile() {
 fn a_message_without_reactions_has_no_entry_for_them() {
     let (_config, _api, mut h) = open("reactors-none", ALLGEMEIN, &[], json!([]));
     h.get_by_label("Hallo").click_secondary();
-    open_group(&mut h, "Mehr", "An Moderation melden");
+    open_group(&mut h, "Mehr", "Melden");
     assert!(h.query_by_label("Reaktionen ansehen").is_none());
 }
 
