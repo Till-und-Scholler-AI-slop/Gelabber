@@ -840,14 +840,7 @@ mod tests {
     /// words in both languages (`shortcutGroups`, GEL-438).
     #[test]
     fn the_sheet_lists_the_message_list_keys() {
-        let group = |groups: Vec<(&'static str, Vec<Shortcut>)>| {
-            let (title, shortcuts) = groups[4].clone();
-            let rows: Vec<(String, &str)> = shortcuts
-                .into_iter()
-                .map(|(keys, label)| (keys, label))
-                .collect();
-            (title, rows)
-        };
+        let group = |groups: Vec<(&'static str, Vec<Shortcut>)>| groups[4].clone();
         assert_eq!(
             group(shortcut_groups(System::Linux, &Default::default(), false)),
             (

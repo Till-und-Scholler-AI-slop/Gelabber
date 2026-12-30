@@ -1437,7 +1437,7 @@ mod tests {
         );
         wait_until_idle(&mut h);
         assert!(
-            h.query_by_label_contains("Die Anfrage wurde nicht gesendet")
+            h.query_by_label_contains("Anfrage nicht gesendet")
                 .is_none(),
             "no toast"
         );
@@ -1455,7 +1455,7 @@ mod tests {
         wait_for_error(&mut h, "Diesen Freundescode gibt es nicht.");
         wait_until_idle(&mut h);
         assert!(
-            h.query_by_label_contains("Die Anfrage wurde nicht gesendet")
+            h.query_by_label_contains("Anfrage nicht gesendet")
                 .is_none(),
             "no toast"
         );
