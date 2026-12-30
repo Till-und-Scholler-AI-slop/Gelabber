@@ -534,15 +534,15 @@ const VOICE_STATES = {
 
 const CALL_BAR = ".voice-session-dock";
 
-/** Where the unblock row and the rows it shares the call bar with are. */
+/** Where "Ton starten" over the call bar and the bar itself are. */
 const call = (page) =>
   page.evaluate((selector) => {
     const box = (element) => {
       const rect = element?.getBoundingClientRect();
       return rect && rect.height > 0 ? rect : null;
     };
-    const root = document.querySelector(selector);
-    const button = root?.querySelector(".voice-session-playback button");
+    const bubble = document.querySelector(".voice-bubble");
+    const button = bubble?.querySelector("button");
     const rect = box(button);
     return {
       button: rect && [Math.round(rect.top), Math.round(rect.bottom)],
@@ -557,10 +557,10 @@ const call = (page) =>
             button.contains(document.elementFromPoint(x, y)),
           ),
         ),
-      others: [...(root?.children ?? [])]
-        .filter((row) => !row.matches(".voice-session-playback"))
-        .map((row) => box(row)?.top)
-        .filter((top) => top !== undefined),
+      above:
+        bubble !== null &&
+        bubble.getBoundingClientRect().bottom <=
+          document.querySelector(selector).getBoundingClientRect().top,
       height: innerHeight,
     };
   }, CALL_BAR);
@@ -572,7 +572,6 @@ async function blockedSound() {
     [915, 412],
     [740, 360],
     [667, 375],
-    // Upright: the row keeps its place below the controls.
     [390, 664],
   ];
   for (const [width, height] of sizes) {
@@ -585,7 +584,7 @@ async function blockedSound() {
         ...state,
         playbackBlocked: true,
       });
-      await page.locator(`${CALL_BAR} .voice-session-playback`).waitFor();
+      await page.locator(".voice-bubble").waitFor();
       await frames(page);
       // The call bar rises from the bottom edge when it opens; measure where
       // it comes to rest, not a frame of the way up.
@@ -600,23 +599,11 @@ async function blockedSound() {
       );
       const seen = await call(page);
       const where = `${width}x${height}, ${name}`;
-      assert.equal(
-        await page
-          .locator(CALL_BAR)
-          .getByRole("button", { name: "Live-Ton", exact: true })
-          .count(),
-        state.sourceSubscriptions ? 1 : 0,
-        `${where}: "Live-Ton" is there while a Live is watched, and only then`,
-      );
       assert.ok(
         seen.reachable,
         `${where}: "Ton starten" at ${seen.button} is not on a screen ${seen.height}px high`,
       );
-      if (height > width)
-        assert.ok(
-          seen.others.every((top) => top < seen.button[0]),
-          `${where}: upright, the unblock row belongs below the controls`,
-        );
+      assert.ok(seen.above, `${where}: "Ton starten" covers the call bar`);
     }
     await done(device);
   }
@@ -625,7 +612,7 @@ async function blockedSound() {
 const IN_A_CALL = VOICE_STATES["in a call"];
 
 /** The call bar's buttons that are drawn, which of them are not whole on the
- * screen or lie under another, and whether the status word is whole. */
+ * screen or lie under another, and whether the channel's name is whole. */
 const phoneBar = (page) =>
   page.evaluate(() => {
     const buttons = [
@@ -637,7 +624,7 @@ const phoneBar = (page) =>
     return {
       names: buttons.map(name),
       status: (() => {
-        const word = document.querySelector(".voice-session-status strong");
+        const word = document.querySelector(".voice-session-link span");
         return word.scrollWidth <= word.clientWidth;
       })(),
       cut: buttons
@@ -680,13 +667,12 @@ async function goLiveOnPhone() {
     "Verlassen",
   ];
   for (const [width, height, state, fits, callView = true] of [
-    [320, 568, inACall, true],
-    // One button more, and the narrowest phone has no room left.
-    [320, 568, watching, false],
+    // The narrowest phone keeps the channel's name instead.
+    [320, 568, inACall, false],
     [360, 640, watching, true],
     [390, 664, watching, true],
     // On its side the controls share a row with the call's status and people.
-    [568, 320, watching, false, false],
+    [568, 320, watching, false],
     [740, 360, watching, true],
     // The channel list takes its place beside the bar from 801px on.
     [844, 390, watching, false, false],
@@ -709,13 +695,13 @@ async function goLiveOnPhone() {
     );
     const bar = await phoneBar(page);
     assert.deepEqual(bar.cut, [], `${where}: controls cut off or covered`);
-    if (fits) assert.ok(bar.status, `${where}: "Verbunden" is cut off`);
+    if (fits) assert.ok(bar.status, `${where}: the channel's name is cut off`);
     assert.deepEqual(
       [...bar.names].sort(),
       [
         ...always,
-        ...(state === watching ? ["Live-Ton"] : []),
         ...(fits ? [GO_LIVE] : []),
+        ...(width > 800 ? ["Whiteboard"] : []),
         ...(callView ? [CALL_VIEW] : []),
       ].sort(),
       `${where}: the call bar's controls`,
@@ -726,7 +712,7 @@ async function goLiveOnPhone() {
   await page.getByRole("button", { name: GO_LIVE }).tap({ force: true });
   await page
     .getByRole("dialog", { name: "Live gehen" })
-    .getByText("Live gehen geht nur am Computer")
+    .getByText("Live gehen kannst du nur am Computer.")
     .waitFor();
   await done(device);
 }
@@ -980,9 +966,7 @@ try {
   );
   step = "phone on its side";
   await blockedSound();
-  console.log(
-    'PASS: "Ton starten" is on screen on a phone on its side, in the call bar',
-  );
+  console.log('PASS: "Ton starten" is on screen on a phone, over the call bar');
   step = "go live on a phone";
   await goLiveOnPhone();
   console.log(

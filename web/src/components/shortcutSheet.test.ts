@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 import { callSheetKeys } from "../voice/shortcuts.ts";
-import { accountStep } from "./accountKeys.ts";
 import { enterSends } from "./composerEnter.ts";
 import { messageKey } from "./messageKeys.ts";
 import { orderStep } from "./railOrder.ts";
@@ -66,7 +65,7 @@ describe("the shortcut sheet", () => {
       keys: ["Strg", "Umschalt", "7"],
       label: "Diese Übersicht",
     });
-    expect(help(true)?.keys).toEqual(["⌘", "⇧", "7"]);
+    expect(help(true)?.keys).toEqual(["⇧", "⌘", "7"]);
     inEnglish(() => {
       expect(help(false)).toEqual({
         keys: ["Ctrl", "/"],
@@ -82,16 +81,16 @@ describe("the shortcut sheet", () => {
         (entry) => `${entry.keys.join("+")}: ${entry.label}`,
       );
     expect(lines("writing")?.slice(0, 4)).toEqual([
-      "Eingabe: Nachricht senden oder Bearbeitung speichern",
+      "Eingabe: Senden oder speichern",
       "Umschalt+Eingabe: Neue Zeile",
       "Esc: Antwort oder Bearbeitung abbrechen",
-      "↑: Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten",
+      "↑: Letzte eigene Nachricht bearbeiten",
     ]);
     expect(lines("lists")?.slice(0, 4)).toEqual([
       "Umschalt+F10: Menü des Eintrags oder der Nachricht öffnen",
       "Menütaste: Menü des Eintrags oder der Nachricht öffnen",
       "↑ / ↓: Vorheriger oder nächster Eintrag",
-      "Pos1 / Ende: Im Menü: erster oder letzter Eintrag",
+      "Pos1 / Ende: Erster oder letzter Eintrag",
     ]);
     expect(lines("viewer")).toEqual([
       "← / →: Vorheriges oder nächstes Bild",
@@ -111,7 +110,7 @@ describe("the shortcut sheet", () => {
   it("lists the channel list's key in the sheet", () => {
     const general = shortcutGroups(false)[0]?.shortcuts ?? [];
     const row = general.find(
-      (entry) => entry.label === "Kanalliste ein- oder ausblenden",
+      (entry) => entry.label === "Kanalliste ein oder aus",
     );
     expect(row?.keys).toEqual(["Strg", "Alt", "S"]);
   });
@@ -135,13 +134,13 @@ describe("the shortcut sheet", () => {
       "Strg+Umschalt+D",
       "Strg+Umschalt+L",
       "Strg+Alt+V",
-      "K",
+      "F",
       "C",
       "M / Leertaste",
     ]);
     expect(voice(true, {}, false, true)?.shortcuts[0]?.keys).toEqual([
-      "⌘",
       "⇧",
+      "⌘",
       "M",
     ]);
     // Assigned keys show, cleared ones not, in the actions' order.
@@ -162,9 +161,9 @@ describe("the shortcut sheet", () => {
       "Strg+Umschalt+L Live gehen oder Live beenden",
       "F9 Anruf verlassen",
       "Strg+Alt+V Zum Sprachkanal deines Anrufs",
-      "K Kino ein oder aus",
+      "F Anruf im Vollbild",
       "C Chat öffnen oder schließen",
-      "M / Leertaste Im Vollbild: Stummschaltung ein oder aus",
+      "M / Leertaste Stumm im Vollbild",
     ]);
     // Push-to-talk's key only while it has one and is on.
     expect(
@@ -182,19 +181,19 @@ describe("the shortcut sheet", () => {
   it("lists the keys for mentions, the first unread and the newest message", () => {
     const general = shortcutGroups(false)[0]?.shortcuts ?? [];
     const labels = general.map((entry) => entry.label);
-    expect(labels.indexOf("Vorheriger oder nächster Kanal mit Erwähnung")).toBe(
-      labels.indexOf("Vorheriger oder nächster ungelesener Kanal") + 1,
+    expect(labels.indexOf("Zur nächsten Erwähnung")).toBe(
+      labels.indexOf("Zum nächsten ungelesenen Kanal") + 1,
     );
     const keysOf = (mac: boolean, label: string) =>
       all(mac)
         .filter((entry) => entry.label === label)
         .map((entry) => entry.keys);
-    expect(
-      keysOf(false, "Vorheriger oder nächster Kanal mit Erwähnung"),
-    ).toEqual([["Strg", "Alt", "Umschalt", "↑ / ↓"]]);
-    expect(
-      keysOf(true, "Vorheriger oder nächster Kanal mit Erwähnung"),
-    ).toEqual([["⌘", "⌥", "⇧", "↑ / ↓"]]);
+    expect(keysOf(false, "Zur nächsten Erwähnung")).toEqual([
+      ["Strg", "Alt", "Umschalt", "↑ / ↓"],
+    ]);
+    expect(keysOf(true, "Zur nächsten Erwähnung")).toEqual([
+      ["⌥", "⇧", "⌘", "↑ / ↓"],
+    ]);
     const messages = group("messages")?.shortcuts ?? [];
     expect(messages.slice(-3)).toEqual([
       {
@@ -232,15 +231,11 @@ describe("the shortcut sheet", () => {
         .find((entry) => entry.label === label)
         ?.keys.join("+");
     for (const [label, other, mac] of [
-      ["Emoji einfügen", "Strg+Alt+O", "⌘+⌥+O"],
-      ["GIF suchen", "Strg+Alt+G", "⌘+⌥+G"],
-      ["Datei anhängen", "Strg+Alt+A", "⌘+⌥+A"],
-      [
-        "Mitgliederliste oder Profil ein- oder ausblenden",
-        "Strg+Alt+Y",
-        "⌘+⌥+Y",
-      ],
-      ["Zum Sprachkanal deines Anrufs", "Strg+Alt+V", "⌘+⌥+V"],
+      ["Emoji einfügen", "Strg+Alt+O", "⌥+⌘+O"],
+      ["GIF suchen", "Strg+Alt+G", "⌥+⌘+G"],
+      ["Datei anhängen", "Strg+Alt+A", "⌥+⌘+A"],
+      ["Mitgliederliste ein oder aus", "Strg+Alt+Y", "⌥+⌘+Y"],
+      ["Zum Sprachkanal deines Anrufs", "Strg+Alt+V", "⌥+⌘+V"],
       ["Einstellungen öffnen", "Strg+,", "⌃+,"],
     ] as const) {
       expect(keysOf(false, label), label).toBe(other);
@@ -250,7 +245,7 @@ describe("the shortcut sheet", () => {
 
   it("says what Esc does when nothing is open", () => {
     expect(all(false).find((entry) => entry.keys.join() === "Esc")?.label).toBe(
-      "Schließen, sonst Unterhaltung als gelesen markieren",
+      "Schließen oder als gelesen markieren",
     );
   });
 
@@ -359,7 +354,7 @@ describe("the table of fixed keys", () => {
     expect(
       unlisted(["lists"], (event) => plain(event) && isMenuKey(event)),
     ).toEqual([]);
-    for (const step of [rowStep, listStep, accountStep])
+    for (const step of [rowStep, listStep])
       expect(
         unlisted(
           ["lists"],

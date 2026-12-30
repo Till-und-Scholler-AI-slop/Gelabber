@@ -12,7 +12,6 @@ pub mod protocol;
 pub mod redis_connection;
 pub mod sfu;
 pub mod state;
-pub mod telemetry;
 pub mod ticket;
 pub mod ws;
 

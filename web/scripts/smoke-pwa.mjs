@@ -561,7 +561,7 @@ async function androidInstallAndOffline() {
   await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
   await page
     .getByRole("status")
-    .filter({ hasText: "bereits als App" })
+    .filter({ hasText: "schon installiert" })
     .waitFor();
   assert.equal(await installButton(page).count(), 0);
   const cacheEntries = await page.evaluate(async () => {
@@ -761,7 +761,11 @@ async function savedConversations() {
   server.answers = new Promise((resolve) => (answer = resolve));
   await page.reload();
   await text("Hallo von Ada").waitFor();
-  await page.getByText("Gespeicherte Nachrichten.", { exact: false }).waitFor();
+  await page
+    .getByText("Gespeicherte Nachrichten, sie werden gerade aktualisiert.", {
+      exact: false,
+    })
+    .waitFor();
   assert.equal(await field.count(), 0, "no writing before the server answered");
   answer();
   await field.waitFor();
@@ -781,7 +785,7 @@ async function savedConversations() {
   await page.locator(`a[href$="/d/${GRACE.id}"]`).first().click();
   await text("Hallo von Grace").waitFor();
   await page
-    .getByText("Offline – gespeicherte Nachrichten.", { exact: false })
+    .getByText("Offline. Das sind gespeicherte Nachrichten.", { exact: false })
     .waitFor();
   assert.equal(await field.count(), 0, "no writing without a connection");
   // The app itself is not stored: a start without the network is the offline
@@ -838,7 +842,7 @@ async function installPanelPlacement() {
   await ios.close();
 
   // Inside the installed app there is nothing left to install, but the App
-  // area stays listed and says so (GEL-133).
+  // area stays listed, with its other settings (GEL-133).
   const installed = await contextFor(devices["Pixel 7"], {
     standalone: true,
     authenticated: true,
@@ -849,16 +853,15 @@ async function installPanelPlacement() {
     .getByRole("link", { name: "Darstellung", exact: true })
     .waitFor();
   const appArea = standalonePage.getByRole("link", {
-    name: "App",
+    name: "App & Hilfe",
     exact: true,
   });
   assert.equal(await appArea.count(), 1);
   await appArea.click();
   await standalonePage
-    .getByText("Gelabber ist bereits als App geöffnet oder installiert.", {
-      exact: true,
-    })
+    .getByRole("heading", { name: "App & Hilfe", exact: true })
     .waitFor();
+  assert.equal(await installEntry(standalonePage).count(), 0);
   assert.equal(await installButton(standalonePage).count(), 0);
   await installed.close();
   const installedAnonymous = await contextFor(devices["Pixel 7"], {
@@ -871,9 +874,7 @@ async function installPanelPlacement() {
     .waitFor();
   assert.equal(await installEntry(standaloneLogin).count(), 0);
   await installedAnonymous.close();
-  console.log(
-    "PASS: standalone mode lists the App area, says it is installed and offers no install",
-  );
+  console.log("PASS: standalone mode lists the App area and offers no install");
 
   // A desktop browser gets the panel on the login page only once it offers a
   // prompt, and without the phone wording.
@@ -896,8 +897,13 @@ async function installPanelPlacement() {
   });
   const settingsPage = await settings.newPage();
   await settingsPage.goto(url("/settings"));
-  await settingsPage.getByRole("link", { name: "App", exact: true }).click();
-  await installHeading(settingsPage).waitFor();
+  await settingsPage
+    .getByRole("link", { name: "App & Hilfe", exact: true })
+    .click();
+  await installEntry(settingsPage).click();
+  await settingsPage
+    .getByText("Wähle im Browsermenü", { exact: false })
+    .waitFor();
   assert.equal(
     await settingsPage.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,

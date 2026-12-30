@@ -115,6 +115,32 @@ pub fn account(user: &Value, method: &str, path: &str) -> Option<Reply> {
     }
 }
 
+/// The servers in a reply of [`workspace`]: every one of the list, or the
+/// one it describes.
+pub fn servers_of(reply: &mut Reply) -> Vec<&mut Value> {
+    match &mut reply.body {
+        Value::Array(list) => list.iter_mut().collect(),
+        one => vec![one],
+    }
+}
+
+/// Members with these ids and names join the server `detail`, otherwise
+/// like its first.
+pub fn add_members<'a>(
+    detail: &mut Value,
+    people: impl IntoIterator<Item = (impl std::fmt::Display, &'a str)>,
+) {
+    let members = detail["members"].as_array_mut().expect("members");
+    for (id, name) in people {
+        let mut member = members[0].clone();
+        member["user_id"] = json!(id.to_string());
+        member["name"] = json!(name);
+        member["username"] = json!(name.to_lowercase());
+        member["role"] = json!("member");
+        members.push(member);
+    }
+}
+
 /// The stand-in API. Signed in as Lena (no servers, no DMs) or signed out.
 pub struct FakeApi {
     pub origin: String,
@@ -992,6 +1018,11 @@ pub fn wait_for(
     wait_until(harness, what, |h| done(h));
 }
 
+/// Steps until nothing is labelled `label`.
+pub fn gone(harness: &mut Harness<'_, Launcher>, label: &str) {
+    wait_for(harness, "it to go", |h| h.query_by_label(label).is_none());
+}
+
 /// Steps until `done`, which may reach into the app ([`Launcher::app`]).
 pub fn wait_until<'h>(
     harness: &mut Harness<'h, Launcher>,
@@ -1185,16 +1216,39 @@ pub fn click_now(
 /// node. The pointer goes there a frame before, since egui gives a press to
 /// what its hit test found then.
 pub fn press_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    mouse_at(harness, pos, egui::PointerButton::Primary);
+}
+
+/// [`press_at`] with the right button, and the frames its menu needs.
+pub fn right_click_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    mouse_at(harness, pos, egui::PointerButton::Secondary);
+    harness.run_steps(2);
+}
+
+fn mouse_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2, button: egui::PointerButton) {
     harness.hover_at(pos);
     harness.step();
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         });
         harness.step();
+    }
+}
+
+/// A file dropped on the window, which no test may read on the UI thread.
+#[derive(Debug)]
+pub struct Dropped(pub std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        panic!("read on the UI thread")
     }
 }
 
@@ -1271,6 +1325,16 @@ pub fn click_last(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Ro
     });
 }
 
+/// Whether the last button `label`, a dialog's over the page's, can be
+/// pressed (GEL-918: not before its required fields are filled).
+pub fn pressable(harness: &Harness<'_, Launcher>, label: &str) -> bool {
+    let button = harness
+        .query_all_by_label(label)
+        .rfind(|n| n.accesskit_node().role() == egui::accesskit::Role::Button);
+    let button = button.unwrap_or_else(|| panic!("no button {label:?}"));
+    !button.accesskit_node().is_disabled()
+}
+
 /// Clicks the one "Speichern" of a server's settings that has something to
 /// save: each form there has its own.
 pub fn click_save(harness: &mut Harness<'_, Launcher>) {
@@ -1298,7 +1362,7 @@ pub fn account_button<'a>(
         .max_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y))
 }
 
-/// Opens the account popover from `name`'s avatar, once it is drawn.
+/// Opens the account's menu from `name`'s avatar, once it is drawn.
 pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     wait_for(harness, "the user panel", |h| {
         account_button(h, name).is_some()
@@ -1306,7 +1370,24 @@ pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     click_node(harness, "the avatar", |h| {
         account_button(h, name).map(|n| n.accesskit_node().locate().0)
     });
-    wait_for_label(harness, "Abmelden");
+    wait_for_label(harness, "Anwesenheit");
+}
+
+/// Chooses from the open menu: every label but the last opens its submenu
+/// or unfolds.
+pub fn choose(harness: &mut Harness<'_, Launcher>, path: &[&str]) {
+    use egui::accesskit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
+    for label in path {
+        click_node(harness, label, |h| {
+            [MenuItem, MenuItemCheckBox, MenuItemRadio]
+                .into_iter()
+                .find_map(|role| {
+                    h.query_by_role_and_label(role, label)
+                        .map(|n| n.accesskit_node().locate().0)
+                })
+        });
+        harness.run_steps(3);
+    }
 }
 
 /// Two answers without content on one connection stay apart: the first

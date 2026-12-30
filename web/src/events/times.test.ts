@@ -18,12 +18,12 @@ it.each([
   [
     "with an end on the same day",
     at("2026-12-24T19:00:00Z", "2026-12-24T21:30:00Z"),
-    "Morgen, 20:00 – 22:30",
+    "Morgen, 20:00 bis 22:30",
   ],
   [
     "past midnight, which names the other day",
     at("2026-12-23T21:00:00Z", "2026-12-24T01:00:00Z"),
-    "Heute, 22:00 – Morgen, 02:00",
+    "Heute, 22:00 bis Morgen, 02:00",
   ],
 ])("says when an event is in the reader's time zone, %s", (_, event, text) => {
   expect(eventTime(event, now)).toBe(text);

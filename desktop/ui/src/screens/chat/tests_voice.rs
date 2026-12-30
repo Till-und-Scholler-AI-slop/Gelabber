@@ -336,7 +336,7 @@ fn a_right_lost_meanwhile_drops_the_recording() {
 #[test]
 fn a_call_ends_the_recording_and_keeps_the_next_one_away() {
     let mut bench = Bench::open("voice-call", json!([]));
-    let why = "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen.";
+    let why = "Im Anruf gehen keine Sprachnachrichten.";
     bench.record(700);
     bench.call.count_joins_only();
     bench
@@ -411,6 +411,22 @@ fn a_voice_message_plays_pauses_and_seeks() {
     crate::app::testkit::press_at(&mut bench.app, slider.center());
     wait_until_place(&mut bench, "0:02");
     assert!(!bench.speakers.is_playing(), "paused, it waits there");
+}
+
+/// ← goes back in the voice message and leaves the focus on its slider.
+#[test]
+fn the_arrows_seek_in_a_voice_message_and_keep_the_focus() {
+    let mut bench = Bench::open("voice-arrows", history());
+    bench.play(0);
+    bench.speakers.heard(2_000);
+    wait_until_place(&mut bench, "0:02");
+    click(&mut bench.app, PAUSE);
+    bench.slider().focus();
+    bench.app.run_steps(2);
+    bench.app.key_press(egui::Key::ArrowLeft);
+    wait_until_place(&mut bench, "0:00");
+    bench.app.run_steps(2);
+    assert_eq!(focused_label(&bench.app).as_deref(), Some("Position"));
 }
 
 fn wait_until_place(bench: &mut Bench, place: &str) {

@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
+import { InboxPanel } from "../components/InboxPanel.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import { setTimeFormat } from "../i18n/locale.ts";
 import { localDateTime } from "../lib/localDateTime.ts";
@@ -41,7 +42,6 @@ import { resetPendingMessages } from "../messages/pending.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Scheduled } from "./api.ts";
 import { closeScheduled, openScheduled } from "./dialogStore.ts";
-import { ScheduledDialog } from "./ScheduledDialog.tsx";
 import "../components/ui/ui.css";
 import "../index.css";
 import "../components/chat.css";
@@ -242,7 +242,7 @@ async function open(pane: Partial<Parameters<typeof MessagePane>[0]> = {}) {
     {
       beside: (
         <>
-          <ScheduledDialog />
+          <InboxPanel />
           <ConfirmHost />
         </>
       ),
@@ -255,7 +255,13 @@ const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 const field = () =>
   page.getByRole("combobox", { name: "Nachricht an #planung" });
-const arrow = () => button("Planen…");
+const send = () => button("Senden");
+const askWhen = () => send().click({ button: "right" });
+/** Asks for the menu of times although there is nothing to plan. */
+const offersNoTime = async () => {
+  await send().click({ button: "right", force: true });
+  await expect.element(menu()).not.toBeInTheDocument();
+};
 const menu = () => page.getByRole("menu", { name: "Nachricht planen" });
 const entry = (name: string) => menu().getByRole("menuitem", { name });
 const attach = (...files: File[]) =>
@@ -279,8 +285,8 @@ describe("the composer", () => {
     await button("Speichern").click();
     await field().fill("Ich ");
     const from = Date.now();
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
 
     await expect.element(page.getByText("1 Nachricht geplant")).toBeVisible();
     expect(created()).toEqual([
@@ -316,25 +322,25 @@ describe("the composer", () => {
     setTimeFormat("h12");
     await open();
     await field().fill("Guten Morgen");
-    await arrow().click();
+    await askWhen();
     await expect.element(entry("Morgen um 9:00 AM")).toBeVisible();
   });
 
   it("takes a time from the dialog, which a right click leads to as well", async () => {
     await open();
     await field().fill("Guten Morgen");
-    await button("Senden").click({ button: "right" });
-    await entry("Datum und Uhrzeit wählen…").click();
+    await askWhen();
+    await entry("Datum und Uhrzeit wählen …").click();
     const when = page.getByLabelText("Datum und Uhrzeit");
     await when.fill(localDateTime(inHours(31 * 24)));
     await button("Planen").click();
     await expect
-      .element(page.getByText("Du kannst höchstens 30 Tage im Voraus planen."))
+      .element(page.getByText("Höchstens 30 Tage im Voraus."))
       .toBeVisible();
     await when.fill(localDateTime(inHours(-1)));
     await button("Planen").click();
     await expect
-      .element(page.getByText(/mindestens eine Minute in der Zukunft/))
+      .element(page.getByText("Wähle eine spätere Zeit."))
       .toBeVisible();
     expect(changes).toEqual([]);
 
@@ -350,13 +356,11 @@ describe("the composer", () => {
     await attach(new File(["Text"], "plan.txt", { type: "text/plain" }));
     await field().fill("Guten Morgen");
     refusal = { status: 409, error: "scheduled_full" };
-    await arrow().click();
+    await askWhen();
     await entry("Morgen um 09:00").click();
     await expect
       .element(
-        page.getByText(
-          "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
-        ),
+        page.getByText("Höchstens 25 geplant. Sende oder lösche zuerst eine."),
       )
       .toBeVisible();
     await expect.element(field()).toHaveValue("Guten Morgen");
@@ -366,7 +370,7 @@ describe("the composer", () => {
       )
       .toBeVisible();
     // The file that is up is not sent up again.
-    await arrow().click();
+    await askWhen();
     await entry("Morgen um 09:00").click();
     await expect.element(field()).toHaveValue("");
     expect(uploads).toBe(1);
@@ -377,37 +381,38 @@ describe("the composer", () => {
     await field().fill("Guten Morgen");
     let go = () => {};
     held = new Promise((resolve) => (go = resolve));
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.element(button("Senden")).toBeDisabled();
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
     go();
     await expect.element(field()).toHaveValue("");
     expect(created()).toHaveLength(1);
   });
 
-  it("does not schedule a GIF, and says so at the arrow", async () => {
+  it("does not schedule a GIF, and says so", async () => {
     await open();
     await field().fill("Schau mal");
     await button("GIF senden").click();
     await button("GIF: Hund").click();
     await expect.element(button("GIF: Hund entfernen")).toBeVisible();
-    await expect.element(arrow()).toHaveAttribute("aria-disabled", "true");
+    await offersNoTime();
+    await button("Anhängen").click();
+    const plan = page.getByRole("menuitem", { name: /^Planen …/ });
+    await expect.element(plan).toHaveAttribute("aria-disabled", "true");
     await expect
-      .element(arrow())
-      .toHaveAttribute("title", "Ein GIF lässt sich nicht planen.");
-    await arrow().click({ force: true });
-    await expect.element(menu()).not.toBeInTheDocument();
+      .element(plan)
+      .toHaveAccessibleDescription("GIFs kannst du nicht planen.");
   });
 
   it("schedules what a slash command writes, not one that opens something", async () => {
     await open();
     await field().fill("/msg Bea");
     await expect.element(button("Senden")).toBeEnabled();
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
     await field().fill("/me winkt");
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.poll(created).toHaveLength(1);
     expect(created()[0]!.body.content).toBe("*winkt*");
   });
@@ -424,8 +429,8 @@ describe("the composer", () => {
     // Who will be online then is not known.
     const question = page.getByText("Das benachrichtigt bis zu 25 Personen.");
     await field().fill("Essen um 12 @here ");
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.element(question).toBeVisible();
     await expect.element(button("Planen")).toHaveFocus();
     await userEvent.keyboard("{Escape}");
@@ -434,8 +439,8 @@ describe("the composer", () => {
     expect(changes).toEqual([]);
 
     const from = Date.now();
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.element(button("Planen")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("1 Nachricht geplant")).toBeVisible();
@@ -453,9 +458,9 @@ describe("the composer", () => {
   it("does not schedule a text command", async () => {
     await open();
     await field().fill("s/mit/nach");
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
     await field().fill("+👍");
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
   });
 });
 
@@ -473,13 +478,11 @@ describe("the line above the composer", () => {
     await open({ canSend: false });
     await expect.element(page.getByText("2 Nachrichten geplant")).toBeVisible();
     await expect
-      .element(
-        page.getByText("Geplant: 1 Nachricht konnte nicht gesendet werden"),
-      )
+      .element(page.getByText("1 geplante Nachricht nicht gesendet"))
       .toBeVisible();
     await show().click();
     await expect
-      .element(page.getByRole("dialog", { name: "Geplante Nachrichten" }))
+      .element(page.getByRole("tabpanel", { name: "Geplant" }))
       .toBeVisible();
   });
 
@@ -487,14 +490,12 @@ describe("the line above the composer", () => {
     rows = [scheduled({ id: "d", channel_id: "c2" })];
     await open();
     await field().fill("Da");
-    await expect.element(arrow()).toBeVisible();
     await expect.element(show()).not.toBeInTheDocument();
   });
 });
 
 describe("the list", () => {
-  const dialog = () =>
-    page.getByRole("dialog", { name: "Geplante Nachrichten" });
+  const dialog = () => page.getByRole("tabpanel", { name: "Geplant" });
   const row = (text: string) =>
     dialog().getByRole("article").filter({ hasText: text });
   const act = (text: string, name: string) =>
@@ -550,11 +551,9 @@ describe("the list", () => {
       .map((element) => element.textContent);
     expect(texts[0]).toContain("Gelöschte Unterhaltung");
     expect(texts[0]).toContain(
-      "Konnte nicht gesendet werden: Du hast keinen Zugriff mehr auf diese Unterhaltung.",
+      "Nicht gesendet: Du hast keinen Zugriff mehr auf diese Unterhaltung.",
     );
-    expect(texts[1]).toContain(
-      "Konnte nicht gesendet werden: Der Server hat sie abgelehnt.",
-    );
+    expect(texts[1]).toContain("Nicht gesendet: Der Server hat sie abgelehnt.");
     expect(texts[2]).toContain("Hallo @Bea");
     expect(texts[2]).toContain("plan.txt");
     expect(texts[2]).toContain("Antwort");
@@ -563,7 +562,7 @@ describe("the list", () => {
       .element(row("Hallo").getByRole("link", { name: "@Bea" }))
       .toHaveAttribute("href", "/d/dm1");
     await expect
-      .element(row("Spät").getByRole("link", { name: "#planung · Verein" }))
+      .element(row("Spät").getByRole("link", { name: "#planung, Verein" }))
       .toHaveAttribute("href", "/s/s1/c/c1");
     // There is nowhere left to send it to.
     await expect.element(act("Weg", "Löschen")).toBeVisible();
@@ -733,8 +732,8 @@ describe("the list", () => {
 
   // GEL-264
   it.each([
-    ["only its forum before", true, "hilfe · Verein"],
-    ["its title after", false, "hilfe › Wer kommt? · Verein"],
+    ["only its forum before", true, "hilfe, Verein"],
+    ["its title after", false, "hilfe › Wer kommt?, Verein"],
   ])(
     "names of a post %s the forum's content warning is confirmed",
     async (_, content_hidden, named) => {
@@ -777,7 +776,7 @@ describe("the list", () => {
     await openList(scheduled({ id: "a", content: "Los", failure: "files" }));
     const reason = () =>
       row("Los").getByText(
-        "Konnte nicht gesendet werden: Eine Datei fehlt oder ist nicht erlaubt.",
+        "Nicht gesendet: Eine Datei fehlt oder ist nicht erlaubt.",
       );
     await expect.element(reason()).toBeVisible();
     await act("Los", "Verschieben").click();

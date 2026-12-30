@@ -6,7 +6,7 @@ use crate::icons::Icon;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::{self, Theme, motion as times};
-use crate::widgets::{IconButton, Popover, menu_item, motion};
+use crate::widgets::{IconButton, Popover, float, motion};
 
 pub(super) fn list_top(ui: &mut Ui) {
     let theme = Theme::of(ui.ctx());
@@ -45,6 +45,7 @@ pub(super) fn more_menu<T: Copy>(
     at: Rect,
     label: &str,
     items: &[(&str, T)],
+    harms: impl Fn(T) -> bool,
 ) -> Option<T> {
     let id = egui::Id::unique(("gelabber-row-more", id));
     // In place: a widget put into the row would take the list's cursor back.
@@ -52,7 +53,7 @@ pub(super) fn more_menu<T: Copy>(
         let button = IconButton::new(Icon::More, label).size(at.height());
         ui.add(button.pressed(menu_open(ui, id)).at(at))
     });
-    menu_of(ui, id, &button, at, items)
+    menu_of(ui, id, &button, at, items, harms)
 }
 
 /// Whether the menu `id` is open.
@@ -61,13 +62,15 @@ pub(super) fn menu_open(ui: &Ui, id: egui::Id) -> bool {
 }
 
 /// The menu `id` of `items` that a click on `button` opens and closes under
-/// `at`; the one chosen, which closes it too.
+/// `at`; the one chosen, which closes it too. What `harms` stands under a
+/// line, in the colour of danger.
 pub(super) fn menu_of<T: Copy>(
     ui: &Ui,
     id: egui::Id,
     button: &egui::Response,
     at: Rect,
     items: &[(&str, T)],
+    harms: impl Fn(T) -> bool,
 ) -> Option<T> {
     let mut open = menu_open(ui, id) != button.clicked();
     let mut picked = None;
@@ -77,8 +80,13 @@ pub(super) fn menu_of<T: Copy>(
             .min_width(200.0)
             .show(ui.ctx(), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for (label, item) in items {
-                    if menu_item(ui, None, label, false).clicked() {
+                for (i, (label, item)) in items.iter().enumerate() {
+                    let harm = harms(*item);
+                    if harm && i > 0 && !harms(items[i - 1].1) {
+                        float::rule(ui);
+                    }
+                    let row = float::Row::new(label).danger(harm);
+                    if row.role(egui::Role::Button).show(ui).clicked() {
                         picked = Some(*item);
                     }
                 }

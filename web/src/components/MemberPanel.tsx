@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -72,20 +73,26 @@ import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 import { memberPicture } from "../people/displayName.ts";
 
-/** Header button: show or hide the member list on wide screens. */
-export function MemberPanelToggle() {
+/** Header button: show or hide the member list on wide screens. A voice
+ * channel's says how many there are, where its header has room (stage.css). */
+export function MemberPanelToggle({ count }: { count?: number }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   return (
     <button
       type="button"
-      className={`lr-header-icon member-panel-toggle${hidden ? "" : " is-on"}`}
+      className={`lr-header-icon member-panel-toggle${count === undefined ? "" : " voice-header-word"}${hidden ? "" : " is-on"}`}
       aria-pressed={!hidden}
       aria-label={t("toggle.label")}
       title={hidden ? t("toggle.show") : t("toggle.hide")}
       onClick={() => toggleMemberPanel()}
     >
       <UsersIcon size={18} />
+      {count === undefined ? null : (
+        <span aria-hidden="true">
+          {t("panel.title")} {count}
+        </span>
+      )}
     </button>
   );
 }
@@ -95,14 +102,18 @@ export function MemberPanelToggle() {
 export function MemberPanel({
   server,
   channel,
+  action,
 }: {
   server: ServerDetail;
   channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">;
+  /** Beside the count, such as the way to get people into the call. */
+  action?: ReactNode;
 }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   const serverId = server.id;
   const limited = channel?.limited ? channel : null;
+  const incomplete = server.saved || server.members_left_out;
   const members = useMemo(
     () => (limited ? membersWhoSee(server, limited) : server.members),
     [server, limited],
@@ -168,7 +179,7 @@ export function MemberPanel({
         type="button"
         className="member-drawer-trigger"
         aria-label={
-          server.saved
+          incomplete
             ? t("panel.title")
             : t("panel.countLabel", { count: members.length })
         }
@@ -178,7 +189,7 @@ export function MemberPanel({
       >
         <UsersIcon size={18} />
         <span className="member-drawer-trigger-label">{t("panel.title")}</span>
-        {server.saved ? null : (
+        {incomplete ? null : (
           <span className="member-drawer-trigger-count">{members.length}</span>
         )}
       </button>
@@ -199,17 +210,22 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            {server.saved ? null : <p>{members.length}</p>}
+            <span>
+              {incomplete ? null : <p>{members.length}</p>}
+              {action}
+            </span>
           </header>
-          {limited ? (
+          {limited && !server.members_left_out ? (
             <p className="member-panel-access">
               {t("panel.access", {
                 summary: roleListSummary("see", accessOf(limited), server),
               })}
             </p>
           ) : null}
-          {server.saved ? (
-            <SkeletonRows count={6} avatars />
+          {incomplete ? (
+            <div className="p-4">
+              <SkeletonRows count={6} avatars />
+            </div>
           ) : (
             <MemberList
               groups={groups}
@@ -370,7 +386,7 @@ function MemberList({
             >
               {row.kind === "heading" ? (
                 <h3 className="member-group-heading">
-                  {row.label} — {row.count}
+                  {row.label} {row.count}
                 </h3>
               ) : (
                 <MemberRow
@@ -504,7 +520,7 @@ function MemberRow({
     <>
       <button
         type="button"
-        title={`${label} · @${member.username}`}
+        title={`${label}, @${member.username}`}
         aria-label={label}
         aria-describedby={hintId}
         aria-haspopup="dialog"
@@ -549,8 +565,8 @@ function MemberRow({
                 <ClockIcon size={14} />
               </span>
             ) : null}
-            {self && <small> · {t("row.you")}</small>}
-            {deactivated ? <small> · {deactivated}</small> : null}
+            {self && <small> ({t("row.you")})</small>}
+            {deactivated ? <small> ({deactivated})</small> : null}
           </strong>
           {/* The group's heading says who is online; a row repeats only what
             is its own. */}

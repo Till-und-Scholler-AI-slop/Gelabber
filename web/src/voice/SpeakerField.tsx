@@ -10,7 +10,14 @@ import { useMediaSettings } from "./settings.ts";
 
 /** The speaker, where the browser lets Gelabber choose it; nothing
  * elsewhere, as on an iPhone. */
-export function SpeakerField({ focus = false }: { focus?: boolean }) {
+export function SpeakerField({
+  focus = false,
+  bare = false,
+}: {
+  focus?: boolean;
+  /** Without its word above: where the menu says what it is. */
+  bare?: boolean;
+}) {
   const t = useT(voiceSettings);
   const id = useId();
   const chosen = useMediaSettings((s) => s.audioOutputId);
@@ -20,9 +27,10 @@ export function SpeakerField({ focus = false }: { focus?: boolean }) {
   const speaker = deviceChoices(devices.audiooutput, chosen);
   return (
     <div className="voice-quick-field">
-      <label htmlFor={id}>{t("output.speaker")}</label>
+      {bare ? null : <label htmlFor={id}>{t("output.speaker")}</label>}
       <Select
         id={id}
+        aria-label={bare ? t("output.speaker") : undefined}
         {...dialogFocusWhen(focus)}
         value={speaker.value}
         onChange={(event) => patch({ audioOutputId: event.target.value })}

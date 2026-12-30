@@ -91,9 +91,7 @@ describe("gif picker status", () => {
           ...base,
           error: new ApiError("upstream_quota", 503, "x", {}, 61),
         }),
-      ).toBe(
-        "This server has used up its GIF quota for now. Try again in 2 min.",
-      );
+      ).toBe("No GIFs left. Try again in 2 min.");
     } finally {
       setLocale("de", { persist: false });
     }
@@ -102,7 +100,7 @@ describe("gif picker status", () => {
   it("says when the GIF budget allows the next request", () => {
     const limited = new ApiError("rate_limited", 429, "x", {}, 12);
     expect(gifFeedStatus({ ...base, error: limited })).toBe(
-      "Zu viele GIF-Anfragen. Bitte in 12 s noch einmal versuchen.",
+      "Zu viele GIF-Anfragen. Versuche es in 12 s noch einmal.",
     );
     expect(
       gifFeedStatus({
@@ -120,10 +118,10 @@ describe("gif picker status", () => {
         error: new ApiError("upstream_quota", 503, "x", {}, retryAfter),
       });
     expect(quota(45)).toBe(
-      "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte in 45 s noch einmal versuchen.",
+      "Keine GIFs mehr übrig. Versuche es in 45 s noch einmal.",
     );
     expect(quota(61)).toContain("in 2 Min. noch einmal");
-    expect(quota(null)).toContain("später noch einmal");
+    expect(quota(null)).toContain("Versuche es später.");
   });
 
   it("names a provider outage and other failures apart", () => {
@@ -132,13 +130,13 @@ describe("gif picker status", () => {
         ...base,
         error: new ApiError("upstream_unavailable", 502, "x"),
       }),
-    ).toContain("GIF-Dienst");
+    ).toBe("GIFs gehen gerade nicht. Versuche es später.");
     expect(gifFeedStatus({ ...base, error: new Error("boom") })).toBe(
-      "GIFs konnten nicht geladen werden.",
+      "GIFs nicht geladen.",
     );
     expect(
       gifFeedStatus({ ...base, error: new Error("boom"), count: 24 }),
-    ).toBe("Weitere GIFs konnten nicht geladen werden.");
+    ).toBe("Weitere GIFs nicht geladen.");
   });
 
   it("counts results otherwise", () => {

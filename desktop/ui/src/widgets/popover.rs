@@ -1,17 +1,17 @@
-//! `Popover`: an elevated panel 6px under (or over) the control that opens
-//! it, closed by Esc or a press outside; plus the menu rows inside it.
+//! `Popover`: what floats 6px under (or over) the control that opens it,
+//! closed by Esc or a press outside. Its rows run from edge to edge
+//! ([`super::float::Row`]).
 //!
 //! It is never higher than the window: what is longer scrolls between soft
-//! edges, and after the window shrank it moves back inside. It grows out of
-//! the corner that touches its control and fades out where it stands.
+//! edges, and after the window shrank it moves back inside. It comes
+//! from its control and fades out where it stands.
 
-use egui::{Id, Order, Pos2, Rect, Response, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Id, Margin, Order, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::motion::{self, Entrance};
-use super::{eased, scroll};
-use crate::icons::{self, Icon};
-use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
+use super::{float, scroll};
+use crate::icons::Icon;
+use crate::theme::Theme;
 
 #[must_use]
 pub struct Popover {
@@ -27,12 +27,19 @@ pub struct Popover {
     beside: Option<Rect>,
     /// Presses here are not outside (an open submenu).
     inside: Option<Rect>,
-    /// Inside the 1px border; 8 unless a popover sets its own.
-    padding: f32,
+    /// Inside the 1px border: 4 over and under the rows, and nothing beside
+    /// them, unless a popover sets its own.
+    padding: Margin,
     /// `matchAnchorWidth`: at least the anchor's width, past the 360 cap.
     anchor_width: bool,
+    /// Between it and its anchor: 6, none at the pointer.
+    gap: f32,
+    /// Opened with the keyboard: it is there at once.
+    still: bool,
 }
 
+/// The least width of a popover that names none.
+const LEAST: f32 = 200.0;
 /// Between a popover and the window's edge.
 const WINDOW_GAP: f32 = 8.0;
 /// Between a popover and its control.
@@ -40,8 +47,10 @@ const ANCHOR_GAP: f32 = 6.0;
 
 /// `SUBMENU_INSET` of RowMenu.tsx: the submenu's padding and border, so its
 /// first entry meets the entry that opened it.
-const SUBMENU_INSET: f32 = 9.0;
+const SUBMENU_INSET: f32 = 5.0;
 const SUBMENU_GAP: f32 = 4.0;
+/// How far it moves as it comes.
+const WAY: f32 = 4.0;
 
 impl Popover {
     pub fn new(id: impl std::hash::Hash + std::fmt::Debug, anchor: Rect) -> Self {
@@ -49,15 +58,30 @@ impl Popover {
             id: Id::unique(("gelabber-popover", id)),
             anchor,
             align_end: false,
-            min_width: 180.0,
+            min_width: LEAST,
             max_width: 360.0,
             above: false,
             takes_focus: true,
             beside: None,
             inside: None,
-            padding: 8.0,
+            padding: Margin::symmetric(0, 4),
             anchor_width: false,
+            gap: ANCHOR_GAP,
+            still: false,
         }
+    }
+
+    /// Its corner at `pointer`, as a right click opens it.
+    pub fn at(mut self, pointer: Pos2) -> Self {
+        self.anchor = Rect::from_min_size(pointer, Vec2::ZERO);
+        self.gap = 0.0;
+        self
+    }
+
+    /// Without its movement: the keyboard opened it.
+    pub fn still(mut self, still: bool) -> Self {
+        self.still = still;
+        self
     }
 
     /// A submenu of the menu at `menu`, opened by the entry at `anchor`:
@@ -104,9 +128,9 @@ impl Popover {
         self
     }
 
-    /// Its own padding inside the border (the role picker's 12).
+    /// For what is no list of rows: this much inside the border all round.
     pub fn padding(mut self, padding: f32) -> Self {
-        self.padding = padding;
+        self.padding = Margin::same(padding.round() as i8);
         self
     }
 
@@ -131,16 +155,16 @@ impl Popover {
         crate::theme::on_page(ctx, || self.draw(ctx, content))
     }
 
-    /// Where a popover of `size` goes in `screen`, and the corner of it at
-    /// its control.
-    fn place(&self, size: Vec2, screen: Rect) -> (Rect, Pos2) {
+    /// Where a popover of `size` goes in `screen`, and which way its control
+    /// lies.
+    fn place(&self, size: Vec2, screen: Rect) -> (Rect, Vec2) {
         let room = screen.shrink(WINDOW_GAP);
         let size = vec2(size.x, size.y.min(room.height()));
-        let over = self.anchor.top() - ANCHOR_GAP - size.y;
-        let under = self.anchor.bottom() + ANCHOR_GAP;
+        let over = self.anchor.top() - self.gap - size.y;
+        let under = self.anchor.bottom() + self.gap;
         // Over the control, right of the menu it belongs to.
         let mut above = false;
-        let mut leftwards = self.align_end;
+        let mut leftwards = false;
         let top = if self.beside.is_some() {
             self.anchor.top() - SUBMENU_INSET
         } else {
@@ -169,23 +193,24 @@ impl Popover {
             top.clamp(room.top(), (room.bottom() - size.y).max(room.top())),
         );
         let rect = Rect::from_min_size(min, size);
-        let corner = pos2(
-            if leftwards { rect.right() } else { rect.left() },
-            if above { rect.bottom() } else { rect.top() },
-        );
-        (rect, corner)
+        let from = match (self.beside.is_some(), leftwards, above) {
+            (true, false, _) => vec2(-1.0, 0.0),
+            (true, true, _) => vec2(1.0, 0.0),
+            (_, _, false) => vec2(0.0, -1.0),
+            (_, _, true) => vec2(0.0, 1.0),
+        };
+        (rect, from)
     }
 
     fn draw<R>(self, ctx: &egui::Context, content: impl FnOnce(&mut Ui) -> R) -> Option<R> {
         let theme = Theme::of(ctx);
-        let c = theme.c;
         let screen = ctx.content_rect();
         let size_id = self.id.with("size");
         // What the content asks for, higher than the window or not.
         let wanted: Vec2 = ctx
             .data(|d| d.get_temp(size_id))
             .unwrap_or(Vec2::new(self.min_width, 100.0));
-        let (panel, corner_at) = self.place(wanted, screen);
+        let (panel, from) = self.place(wanted, screen);
         // `focusInside`: the frame it opens in (all passes of it), so the
         // content can take the focus as the web's autofocus does.
         let frame = ctx.cumulative_frame_nr();
@@ -214,11 +239,7 @@ impl Popover {
                 },
             );
         });
-        ctx.data_mut(|d| {
-            let list = d.get_temp_mut_or_default::<Vec<(u64, Rect)>>(shown_id());
-            list.retain(|(at, _)| at + 1 >= frame);
-            list.push((frame, self.anchor));
-        });
+        hold_keys(ctx, self.anchor);
         // The areas of the popovers drawn inside this one's content (a
         // select's list) come after this mark.
         let nested_from = ctx.data_mut(|d| {
@@ -235,48 +256,41 @@ impl Popover {
             .constrain(false)
             .fade_in(false)
             .show(ctx, |ui| {
-                let shown = motion::shown(ctx, ui.layer_id(), Entrance::From(corner_at));
+                let entrance = if self.still {
+                    Entrance::Still
+                } else {
+                    Entrance::From(from * WAY)
+                };
+                let shown = motion::shown(ctx, ui.layer_id(), entrance);
                 let painter = ui.painter().clone();
-                let radius = corner(theme.radius.lg);
-                painter.add(motion::faded(
-                    theme.shadow_1.as_shape(panel, radius).into(),
-                    shown.surface,
-                ));
-                painter.rect(
-                    panel,
-                    radius,
-                    c.elevated.gamma_multiply(shown.surface),
-                    super::line(ctx, c.border.gamma_multiply(shown.surface)),
-                    StrokeKind::Inside,
-                );
+                float::frame(&painter, &theme, panel, shown.surface);
                 ui.multiply_opacity(shown.content);
-                // The padding above and below scrolls with the content, so
-                // that this runs out at the panel's edge.
-                let inset = self.padding + 1.0;
+                // The padding scrolls with the content, so that this runs out
+                // at the panel's edges.
                 let room = screen.height() - 2.0 * WINDOW_GAP - 2.0;
                 let view = Rect::from_min_size(
-                    panel.min + vec2(inset, 1.0),
-                    vec2(
-                        (panel.width() - 2.0 * inset).max(self.min_width - 2.0 * inset),
-                        room,
-                    ),
+                    panel.min + Vec2::splat(1.0),
+                    vec2(panel.width().max(self.min_width) - 2.0, room),
                 );
-                let outer: Option<Rect> = ctx.data(|d| d.get_temp(panel_id()));
-                ctx.data_mut(|d| d.insert_temp(panel_id(), panel));
+                let widest = float::set_widest(ctx, self.max_width.max(self.min_width) - 2.0);
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(view));
+                // As wide as the panel, not as its longest entry: the wheel
+                // turns it wherever the pointer is.
                 let area = egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
                     .max_height(room)
                     .min_scrolled_height(room);
-                let margin = egui::Margin::symmetric(0, self.padding.round() as i8);
-                let scrolled = scroll::soft(&mut child, area, c.elevated, self.padding, |ui| {
-                    egui::Frame::NONE
-                        .inner_margin(margin)
-                        .show(ui, content)
-                        .inner
+                let scrolled = scroll::soft(&mut child, area, theme.c.elevated, 0.0, |ui| {
+                    float::inside(ui, self.id, panel, |ui| {
+                        egui::Frame::NONE
+                            .inner_margin(self.padding)
+                            .show(ui, content)
+                            .inner
+                    })
                 });
                 out = Some(scrolled.inner);
-                ctx.data_mut(|d| d.insert_temp(panel_id(), outer.unwrap_or(Rect::NOTHING)));
-                let width = scrolled.content_size.x + 2.0 * inset;
+                float::set_widest(ctx, widest);
+                let width = scrolled.content_size.x + 2.0;
                 let measured = Vec2::new(
                     if self.anchor_width {
                         width.min(self.max_width).max(self.min_width)
@@ -310,7 +324,12 @@ impl Popover {
                         && !nested.iter().any(|r| r.contains(p))
                 })
         });
-        if escape || outside { None } else { out }
+        // Esc closes the innermost.
+        if (escape && nested.is_empty()) || outside {
+            None
+        } else {
+            out
+        }
     }
 }
 
@@ -340,17 +359,6 @@ fn shown_id() -> Id {
     Id::unique("gelabber-popover-shown")
 }
 
-fn panel_id() -> Id {
-    Id::unique("gelabber-popover-panel")
-}
-
-/// The panel of the popover whose content is being drawn, however far that
-/// content has scrolled.
-pub fn panel(ctx: &egui::Context) -> Rect {
-    ctx.data(|d| d.get_temp(panel_id()))
-        .unwrap_or(Rect::NOTHING)
-}
-
 /// The anchors of the popovers drawn in this frame or the one before:
 /// open ones, wherever in the frame they are drawn.
 fn shown(ctx: &egui::Context) -> Vec<Rect> {
@@ -363,9 +371,29 @@ fn shown(ctx: &egui::Context) -> Vec<Rect> {
         .collect()
 }
 
+/// What opens out of the page itself (the composer's tray) at the control
+/// `anchor` owns the keys as a popover does: called while it is open.
+pub fn hold_keys(ctx: &egui::Context, anchor: Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let list = d.get_temp_mut_or_default::<Vec<(u64, Rect)>>(shown_id());
+        list.retain(|(at, _)| at + 1 >= frame);
+        list.push((frame, anchor));
+    });
+}
+
+/// Whether a submenu `width` wide has room right or left of the menu at
+/// `menu`.
+pub fn fits_beside(menu: Rect, width: f32, screen: Rect) -> bool {
+    let room = screen.shrink(WINDOW_GAP);
+    let width = width.max(LEAST);
+    menu.right() + SUBMENU_GAP + width <= room.right()
+        || menu.left() - SUBMENU_GAP - width >= room.left()
+}
+
 /// Whether a popover is open. Its Esc is its own to close it, as
-/// Popover.tsx stops the key: the page's Esc (als gelesen markieren, Kino
-/// verlassen) waits for the next.
+/// Popover.tsx stops the key: the page's Esc (als gelesen markieren,
+/// Vollbild beenden) waits for the next.
 pub fn any_open(ctx: &egui::Context) -> bool {
     !shown(ctx).is_empty()
 }
@@ -408,47 +436,16 @@ pub fn autofocus(response: &Response) {
     }
 }
 
-/// A row in a popover menu: optional 16px icon, label in `--lr-type-ui`,
-/// hover fill, danger tone for destructive items.
+/// An entry of a menu ([`float::Row`]) that is a plain button for screen
+/// readers.
 pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, label: &str, danger: bool) -> Response {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let width = ui.available_width().max(160.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    focus_first(&response);
-    if ui.is_rect_visible(rect) {
-        let fill = eased(
-            ui.ctx(),
-            response.id.with("hover"),
-            response.hovered(),
-            egui::Color32::TRANSPARENT,
-            c.hover,
-        );
-        let painter = ui.painter();
-        painter.rect_filled(rect, corner(theme.radius.sm), fill);
-        let color = if danger { c.danger } else { c.text };
-        let mut x = rect.left() + 8.0;
-        if let Some(icon) = icon {
-            icons::paint(
-                painter,
-                icon,
-                Pos2::new(x, rect.center().y - 8.0),
-                16.0,
-                color,
-            );
-            x += 16.0 + 8.0;
-        }
-        let block = Block::single(ui, label, text::UI, color);
-        block.paint(
-            painter,
-            Pos2::new(x, rect.center().y - block.height() / 2.0),
-        );
+    let mut row = float::Row::new(label)
+        .role(egui::Role::Button)
+        .danger(danger);
+    if let Some(icon) = icon {
+        row = row.icon(icon);
     }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
+    row.show(ui)
 }
 
 #[cfg(test)]
@@ -568,7 +565,7 @@ mod tests {
         use egui_kittest::kittest::Queryable as _;
         let size = vec2(480.0, 360.0);
         let mut harness = long_menu(size);
-        let window = Rect::from_min_size(Pos2::ZERO, size);
+        let window = Rect::from_min_size(egui::Pos2::ZERO, size);
         let panel = panel_of(&harness);
         assert!(window.contains_rect(panel), "{panel:?}");
         harness.hover_at(panel.center());
@@ -606,31 +603,29 @@ mod tests {
         harness.set_size(size);
         harness.run_steps(3);
         let panel = panel_of(&harness);
-        let window = Rect::from_min_size(Pos2::ZERO, size);
+        let window = Rect::from_min_size(egui::Pos2::ZERO, size);
         assert!(window.contains_rect(panel), "{panel:?}");
     }
 
-    /// It grows out of the corner that touches its control.
+    /// It comes from where its control is.
     #[test]
-    fn a_menu_grows_from_its_control() {
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    fn a_menu_comes_from_its_control() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
         let size = vec2(200.0, 100.0);
         let anchor = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(36.0, 36.0));
-        let corner = |popover: Popover| {
-            let (rect, corner) = popover.place(size, screen);
+        let from = |popover: Popover| {
+            let (rect, from) = popover.place(size, screen);
             assert!(screen.contains_rect(rect));
-            corner - rect.min
+            from
         };
-        assert_eq!(
-            corner(Popover::new("a", anchor(20.0, 20.0))),
-            vec2(0.0, 0.0)
-        );
+        let up = vec2(0.0, -1.0);
+        assert_eq!(from(Popover::new("a", anchor(20.0, 20.0))), up);
         let end = Popover::new("b", anchor(700.0, 20.0)).align_end();
-        assert_eq!(corner(end), vec2(200.0, 0.0));
+        assert_eq!(from(end), up);
         let low = Popover::new("c", anchor(20.0, 550.0));
-        assert_eq!(corner(low), vec2(0.0, 100.0), "no room under it");
+        assert_eq!(from(low), -up, "no room under it");
         let menu = Rect::from_min_size(pos2(590.0, 100.0), vec2(200.0, 200.0));
         let beside = Popover::new("d", anchor(600.0, 120.0)).beside(menu);
-        assert_eq!(corner(beside), vec2(200.0, 0.0), "no room right of it");
+        assert_eq!(from(beside), vec2(1.0, 0.0), "no room right of it");
     }
 }

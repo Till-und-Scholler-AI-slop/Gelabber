@@ -1,7 +1,8 @@
 //! Replies (issue #251): same-channel target, compact preview of the
 //! original in every payload, and a marker once the original is gone.
 
-use crate::common;
+use crate::common::{self, create_server, history, join, text_channel_id};
+use crate::roles::user;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -10,28 +11,9 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws::{self, send, until};
 
-async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn text_channel(client: &mut Client, name: &str) -> String {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    let res = create_server(client, name).await;
+    text_channel_id(&res)
 }
 
 async fn post(client: &mut Client, channel: &str, body: Value) -> (StatusCode, Value) {
@@ -43,18 +25,6 @@ async fn post(client: &mut Client, channel: &str, body: Value) -> (StatusCode, V
         )
         .await;
     (res.status, res.body)
-}
-
-async fn history(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"].as_array().unwrap().clone()
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -223,16 +193,9 @@ async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
     };
     let mut ada = user("ada@example.com", "Ada").await;
     let mut bob = user("bob@example.com", "Bob").await;
-    let res = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let sid = res.body["id"].as_str().unwrap().to_owned();
-    let channel = res.body["channels"][0]["id"].as_str().unwrap().to_owned();
+    let res = create_server(&mut ada, "Team").await;
+    let sid = res["id"].as_str().unwrap().to_owned();
+    let channel = res["channels"][0]["id"].as_str().unwrap().to_owned();
     let res = ada
         .send(
             Method::PATCH,
@@ -243,18 +206,7 @@ async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let (_, old) = post(&mut ada, &channel, json!({ "content": "alt" })).await;
     let old = old["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut ada, &mut bob, &sid).await;
 
     let mut ws = ws::connect(addr, &bob).await;
     send(&mut ws, json!({ "op": "s", "s": sid, "c": channel })).await;
@@ -326,28 +278,10 @@ async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
 
 /// A server of Ada's with Bob as a member: its id and its text channel.
 async fn shared_server(ada: &mut Client, bob: &mut Client) -> (String, String) {
-    let res = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let sid = res.body["id"].as_str().unwrap().to_owned();
-    let channel = res.body["channels"][0]["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(ada, "Team").await;
+    let sid = res["id"].as_str().unwrap().to_owned();
+    let channel = res["channels"][0]["id"].as_str().unwrap().to_owned();
+    join(ada, bob, &sid).await;
     (sid, channel)
 }
 

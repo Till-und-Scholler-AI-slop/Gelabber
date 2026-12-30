@@ -94,7 +94,7 @@ pub(super) fn section(
         if a.failed {
             failed(ui, app, a, server, None);
         } else {
-            super::hint(ui, texts::audit_loading());
+            controls::hint(ui, texts::audit_loading());
         }
         return;
     }
@@ -104,7 +104,7 @@ pub(super) fn section(
         } else {
             texts::audit_empty()
         };
-        super::hint(ui, empty);
+        controls::hint(ui, empty);
         return;
     }
     let now = app.client.http().server_now();
@@ -142,7 +142,7 @@ pub(super) fn section(
 
 /// A page that did not come, with "Erneut versuchen".
 fn failed(ui: &mut Ui, app: &AppCtx, a: &mut Audit, server: Uuid, before: Option<i64>) {
-    super::hint(ui, texts::audit_load_failed());
+    controls::hint(ui, texts::audit_load_failed());
     ui.add_space(8.0);
     if ui.add(Button::new(common::try_again()).small()).clicked() {
         a.fetch(app, server, before);
@@ -711,12 +711,10 @@ pub(super) fn describe(
     // in their sentence, not lines of their own.
     let new = |field: &str| changes.and_then(|c| c.get(field)?.new.as_ref());
     let end = |field: &str| match new(field) {
-        Some(AuditValue::Text(end)) => {
-            Some(end.parse::<chrono::DateTime<chrono::Utc>>().map_or_else(
-                |_| end.clone(),
-                crate::screens::settings::feedback::message_time,
-            ))
-        }
+        Some(AuditValue::Text(end)) => Some(
+            end.parse::<chrono::DateTime<chrono::Utc>>()
+                .map_or_else(|_| end.clone(), super::dates::medium_date_time),
+        ),
         _ => None,
     };
     let pause = e.action == "server.joins_pause";
@@ -806,7 +804,7 @@ fn change_lines(
     known.chain(unknown).collect()
 }
 
-/// "Farbe: #ff0000 → #00ff00", "Berechtigungen: +Kanäle verwalten,
+/// "Farbe: #ff0000 → #00ff00", "Rechte: +Kanäle verwalten,
 /// −Mitglieder moderieren".
 fn change_line(
     label: &str,
@@ -1044,7 +1042,7 @@ mod tests {
             "action": "server.listing",
             "changes": {"topic": {"old": "other", "new": "music"}}
         }));
-        assert_eq!(lines(&e).1, ["Thema: Sonstiges → Musik"]);
+        assert_eq!(lines(&e).1, ["Kategorie: Sonstiges → Musik"]);
     }
 
     /// The server's own emoji (GEL-349).
@@ -1103,7 +1101,7 @@ mod tests {
                 vec![
                     "Name: Mod \u{2192} Mods".into(),
                     "Farbe: #ff0000 \u{2192} keine".into(),
-                    "Berechtigungen: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
+                    "Rechte: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
                     "Getrennt anzeigen: an".into(),
                     "zeta: 1 \u{2192} 2".into(),
                 ],
@@ -1155,10 +1153,7 @@ mod tests {
         }));
         assert_eq!(
             describe(&e, None, &[]).changes,
-            [
-                "Benutzerlimit: 5",
-                "Audioqualität: Standard, 128 kbit/s \u{2192} Musik, 256 kbit/s"
-            ]
+            ["Benutzerlimit: 5", "Audioqualität: Standard \u{2192} Musik"]
         );
     }
 
@@ -1176,8 +1171,8 @@ mod tests {
         assert_eq!(
             describe(&e, None, &[]).changes,
             [
-                "AFK-Kanal: Pause",
-                "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
+                "Kanal für Abwesende: Pause",
+                "Abwesend nach: 15 Min. \u{2192} 30 Min."
             ]
         );
     }
@@ -1245,7 +1240,7 @@ mod tests {
             "action": "channel.update",
             "changes": {"channel_topic": {"old": null, "new": null}}
         }));
-        assert_eq!(describe(&e, None, &[]).changes, ["Thema geändert"]);
+        assert_eq!(describe(&e, None, &[]).changes, ["Kanalthema geändert"]);
     }
 
     /// GEL-264: a channel's content warning by its label, an 18+ server as
@@ -1389,7 +1384,7 @@ mod tests {
     fn a_timeout_says_its_end() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let end = "2026-12-17T09:30:00Z";
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         let bob = json!({"id": Uuid::from_u128(2), "name": "Bob", "avatar_url": null});
         let e = entry(json!({
             "action": "member.timeout", "user": bob, "reason": "Spam",
@@ -1413,7 +1408,7 @@ mod tests {
             )
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         assert_eq!(
             describe(&e, None, &[]).sentence,
             format!("Ada gave Bob a timeout until {local}")
@@ -1487,7 +1482,7 @@ mod tests {
     fn a_pause_of_joins_says_its_end() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let end = "2026-12-17T09:30:00Z";
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         let pause = |until: serde_json::Value, dms: bool| {
             entry(json!({
                 "action": "server.joins_pause",
@@ -1520,7 +1515,7 @@ mod tests {
             ("Ada hat Beitritte fortgesetzt".into(), vec![], None)
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         assert_eq!(
             describe(&pause(json!(end), true), None, &[]).sentence,
             format!("Ada paused joins and new direct messages until {local}")
@@ -1547,8 +1542,8 @@ mod tests {
         assert_eq!(
             lines(&e).1,
             [
-                "Wartezeit für neue Mitglieder: 1 Stunde",
-                "Mindestalter des Kontos: 7 Tage → 3",
+                "Wartezeit für neue Mitglieder: 1 Std.",
+                "Mindestalter des Kontos: 1 Woche → 3",
             ]
         );
     }
@@ -1565,13 +1560,6 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("audit-section");
         let api = FakeApi::start(true, |method, path, _| {
-            // The audit log came with v0.20 (GEL-140).
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             // The flags stand above the log (GEL-136); an error there would
             // grow that section after the jump.
             if (method, path) == ("GET", &*format!("/servers/{HOME}/flags")) {

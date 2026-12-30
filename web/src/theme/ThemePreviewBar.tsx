@@ -54,7 +54,7 @@ export function ThemePreviewBar() {
         <T
           catalog={themes}
           k="previewBar.showing"
-          params={{ name: name || t("workbench.newTheme") }}
+          params={{ name: name || t("action.new") }}
           tags={{ b: (text) => <strong>{text}</strong> }}
         />
       </p>

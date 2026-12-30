@@ -699,17 +699,16 @@ pub(super) mod tests {
             write
         }
 
-        /// Kai and Mia join Wohnzimmer; Mia holds `mia`.
-        pub(crate) fn with_kai_and_mia(mut self, mia: &[Uuid]) -> Self {
+        /// Kai and Mia join Wohnzimmer, holding `kai` and `mia`.
+        pub(crate) fn join(&mut self, kai: &[Uuid], mia: &[Uuid]) {
             let mut member = self.detail.members[0].clone();
             member.role = Role::Member;
-            for (user, name, roles) in [(KAI, "Kai", &[][..]), (MIA, "Mia", mia)] {
+            for (user, name, roles) in [(KAI, "Kai", kai), (MIA, "Mia", mia)] {
                 member.user_id = user;
                 member.name = name.into();
                 member.role_ids = roles.to_vec();
                 self.detail.members.push(member.clone());
             }
-            self
         }
 
         /// Whether `user` holds `role` as the panel shows it.
@@ -789,17 +788,6 @@ pub(super) mod tests {
                 run(ui, &mut app, r, detail);
             });
             output.textures_delta.clear();
-        }
-
-        /// Kai and Mia join Wohnzimmer, holding `kai` and `mia`.
-        fn join(&mut self, kai: &[Uuid], mia: &[Uuid]) {
-            let mut member = self.detail.members[0].clone();
-            member.role = gelabber_client::Role::Member;
-            for (user, roles) in [(KAI, kai), (MIA, mia)] {
-                member.user_id = user;
-                member.role_ids = roles.to_vec();
-                self.detail.members.push(member.clone());
-            }
         }
 
         /// The flags of `target` on the server.
@@ -903,7 +891,8 @@ pub(super) mod tests {
     #[test]
     fn added_members_show_ahead_until_the_detail_has_them() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let mut p = Panel::new().with_kai_and_mia(&[]);
+        let mut p = Panel::new();
+        p.join(&[], &[]);
         let role = p.role();
         let write = p.holders(role, &[KAI, MIA], &[]);
         assert!(p.holds(KAI, role) && p.holds(MIA, role));
@@ -928,7 +917,8 @@ pub(super) mod tests {
     fn a_refused_change_leaves_the_others_ahead() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for refused_first in [true, false] {
-            let mut p = Panel::new().with_kai_and_mia(&[]);
+            let mut p = Panel::new();
+            p.join(&[], &[]);
             let role = p.role();
             let kai = p.holders(role, &[KAI], &[]);
             let mia = p.holders(role, &[MIA], &[]);
@@ -957,7 +947,7 @@ pub(super) mod tests {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let mut p = Panel::new();
         let role = p.role();
-        p = p.with_kai_and_mia(&[role]);
+        p.join(&[], &[role]);
         let write = p.holders(role, &[], &[MIA]);
         assert!(!p.holds(MIA, role));
         p.settle(&write, Err(gelabber_client::ApiError::timeout("10 s")));
@@ -971,17 +961,7 @@ pub(super) mod tests {
 
     /// A refusal from the server with `code`.
     fn refused(code: &str) -> gelabber_client::ApiError {
-        gelabber_client::ApiError::Api {
-            status: 403,
-            code: code.into(),
-            message: "refused".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        }
+        gelabber_client::ApiError::api(403, code, "refused", serde_json::Value::Null)
     }
 
     fn with(extra: &[Permission]) -> Vec<Permission> {
@@ -1194,17 +1174,7 @@ pub(super) mod tests {
                     gelabber_client::NetworkFault::Interrupted,
                     "connection reset",
                 ),
-                gelabber_client::ApiError::Api {
-                    status: 504,
-                    code: "internal".into(),
-                    message: "gateway".into(),
-                    fields: serde_json::Value::Null,
-                    retry_after: None,
-                    request_id: None,
-                    scope: None,
-                    limit: None,
-                    measure: None,
-                },
+                gelabber_client::ApiError::api(504, "internal", "gateway", serde_json::Value::Null),
             ]
         };
         for rename in [false, true] {
@@ -1344,7 +1314,7 @@ pub(super) mod tests {
     /// while people in voice would lose it, and counts them: Kai and Mia
     /// hold it through Moderation alone, Lena owns the server. Cancelling
     /// keeps the switch and sends nothing; once Mia keeps it through
-    /// Stammgäste, the question counts only Kai, and "Abschalten" sends.
+    /// Stammgäste, the question counts only Kai, and "Ausschalten" sends.
     #[test]
     fn switching_off_a_voice_right_asks_when_it_disconnects_people() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -1359,11 +1329,8 @@ pub(super) mod tests {
         assert_eq!(
             p.question(),
             Some((
-                "„Sprachkanälen beitreten“ für „Moderation“ abschalten?".to_owned(),
-                Some(
-                    "2 Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."
-                        .to_owned()
-                )
+                "„Sprachkanälen beitreten“ für „Moderation“ ausschalten?".to_owned(),
+                Some("2 Personen im Sprachkanal werden sofort getrennt.".to_owned())
             ))
         );
         p.reply(false);
@@ -1379,7 +1346,7 @@ pub(super) mod tests {
         let (_, message) = p.question().expect("asked");
         assert_eq!(
             message.as_deref(),
-            Some("1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.")
+            Some("1 Person im Sprachkanal wird sofort getrennt.")
         );
         p.reply(true);
         assert!(!p.shows(moderation, Permission::JoinVoice));
@@ -1429,7 +1396,7 @@ pub(super) mod tests {
         p.r = Roles::default();
         p.flip(lena, &[KAI], Choice::Base, Permission::GoLive, false);
         let (title, _) = p.question().expect("Kai loses it");
-        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ abschalten?");
+        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ ausschalten?");
         p.reply(false);
         // On never asks.
         p.r = Roles::default();
@@ -1517,8 +1484,8 @@ pub(super) mod tests {
         assert_eq!(
             p.question(),
             Some((
-                "„Server verwalten“ an deiner eigenen Rolle abschalten?".to_owned(),
-                Some("Du verlierst das Recht, wenn keine andere Rolle es hat.".to_owned())
+                "„Server verwalten“ an deiner eigenen Rolle ausschalten?".to_owned(),
+                Some("Ohne andere Rolle verlierst du das Recht.".to_owned())
             ))
         );
         p.reply(false);

@@ -991,7 +991,7 @@ impl Http {
         seconds: u32,
         reason: Option<&str>,
     ) -> Result<TimeoutSet> {
-        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        let reason = given(reason);
         self.send(
             Method::PUT,
             &format!("/servers/{server}/members/{user}/timeout"),
@@ -1518,6 +1518,16 @@ impl Http {
     pub async fn invite_preview(&self, code: &str) -> Result<InvitePreview> {
         self.get(&format!("/invites/{}", encode_component(code.trim())))
             .await
+    }
+
+    /// Revokes a link nobody was given, unless someone joined through it:
+    /// others may be holding it then.
+    pub async fn revoke_unused_invite(&self, server: Uuid, code: &str) -> Result<()> {
+        let own = self.own_invites(server).await?;
+        if own.iter().any(|i| i.code == code && i.uses > 0) {
+            return Ok(());
+        }
+        self.revoke_invite(code).await
     }
 
     pub async fn revoke_invite(&self, code: &str) -> Result<()> {
@@ -2467,24 +2477,24 @@ impl Http {
     /// it next to the pages) and a read, so no CSRF header. A 404, an
     /// unreachable server, invalid JSON or another version all mean that
     /// nothing is published (web `fetchPublicPages`); this never fails.
-    pub async fn public_pages(&self) -> Result<PublicPages> {
+    pub async fn public_pages(&self) -> PublicPages {
         let Ok(res) = self
             .reqwest()
             .get(self.url("/public-pages.json"))
             .send()
             .await
         else {
-            return Ok(PublicPages::default());
+            return PublicPages::default();
         };
         if !res.status().is_success() {
-            return Ok(PublicPages::default());
+            return PublicPages::default();
         }
         let Ok(bytes) = crate::http::read_answer(res).await else {
-            return Ok(PublicPages::default());
+            return PublicPages::default();
         };
-        Ok(serde_json::from_slice::<serde_json::Value>(&bytes)
+        serde_json::from_slice::<serde_json::Value>(&bytes)
             .map(|json| PublicPages::parse(&json))
-            .unwrap_or_default())
+            .unwrap_or_default()
     }
 
     // --------------------------------------------------------------- notice
@@ -2748,7 +2758,7 @@ mod tests {
     fn fetch(base: &str) -> PublicPages {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let http = Http::new(base).unwrap();
-        runtime.block_on(http.public_pages()).unwrap()
+        runtime.block_on(http.public_pages())
     }
 
     #[test]

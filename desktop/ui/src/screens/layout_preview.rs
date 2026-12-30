@@ -30,7 +30,11 @@ pub fn boxed(ui: &mut Ui, layout: &Layout) {
         0.0
     };
     let frame = egui::Frame::NONE
-        .stroke(border)
+        .stroke(if theme.floats {
+            egui::Stroke::NONE
+        } else {
+            border
+        })
         .corner_radius(corner(theme.radius.sm))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -42,7 +46,10 @@ pub fn boxed(ui: &mut Ui, layout: &Layout) {
                         ui.scroll_with_delta(vec2(0.0, -step));
                     }
                     egui::Frame::NONE
-                        .inner_margin(vec2(space::S4, space::S3))
+                        .inner_margin(match theme.floats {
+                            true => egui::Vec2::ZERO,
+                            false => vec2(space::S4, space::S3),
+                        })
                         .show(ui, |ui| show(ui, layout));
                 });
         });
@@ -181,7 +188,12 @@ pub fn limited(ui: &mut Ui, message: &str, names: &[&str]) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let inner = width - 2.0 * space::S4;
+    // In a dialog a sign at the left says what the frame says on a page.
+    let (left, over) = match theme.floats {
+        true => (24.0, 0.0),
+        false => (space::S4, space::S3),
+    };
+    let inner = width - left - if theme.floats { 0.0 } else { left };
     let mut lines = vec![(
         message.to_owned(),
         Block::wrapped(ui, message, text::UI, c.text, inner),
@@ -192,16 +204,21 @@ pub fn limited(ui: &mut Ui, message: &str, names: &[&str]) {
     }
     let height: f32 = lines.iter().map(|(_, block)| block.height()).sum();
     let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(width, height + space::S2 + 2.0 * space::S3),
+        Vec2::new(width, height + space::S2 + 2.0 * over),
         Sense::hover(),
     );
-    ui.painter().rect_stroke(
-        rect,
-        corner(theme.radius.sm),
-        crate::widgets::line(ui.ctx(), c.warning),
-        egui::StrokeKind::Inside,
-    );
-    let mut at = rect.min + vec2(space::S4, space::S3);
+    if theme.floats {
+        let sign = rect.min + vec2(0.0, (text::UI.line_px() - icons::MD) / 2.0);
+        icons::paint(ui.painter(), Icon::Warning, sign, icons::MD, c.warning);
+    } else {
+        ui.painter().rect_stroke(
+            rect,
+            corner(theme.radius.sm),
+            crate::widgets::line(ui.ctx(), c.warning),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let mut at = rect.min + vec2(left, over);
     for (i, (said, block)) in lines.iter().enumerate() {
         let row = Rect::from_min_size(at, vec2(inner, block.height()));
         let read = ui.interact(row, ui.scope_id().with(("limited-name", i)), Sense::hover());

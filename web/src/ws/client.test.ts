@@ -676,10 +676,10 @@ describe("gateway client", () => {
     };
 
     it("opens the gateway on the page's host", () => {
-      expect(gatewayUrl()).toBe("/ws?knows=events,forums");
+      expect(gatewayUrl()).toBe("/ws");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
-        expect(gatewayUrl()).toBe("wss://chat.test/ws?knows=events,forums");
+        expect(gatewayUrl()).toBe("wss://chat.test/ws");
       } finally {
         vi.unstubAllGlobals();
       }
@@ -1027,6 +1027,25 @@ describe("epoch-aware transport", () => {
         { op: "lp", s: "s", c: "lounge", u: "ada" },
       ]);
       expect(events).toEqual([]);
+    } finally {
+      gateway.stop();
+    }
+  });
+  it("follows a topic from its confirmation until a gap or the unsubscribe", () => {
+    const { gateway, frame } = setup();
+    const topic = { s: "s", c: "c" };
+    try {
+      gateway.setTopics([topic]);
+      expect(gateway.follows(topic)).toBe(false);
+      frame({ op: "ok", s: "s", c: "c", n: 4, ep: "one" });
+      expect(gateway.follows(topic)).toBe(true);
+      frame({ op: "gap", s: "s", c: "c", ep: "one" });
+      expect(gateway.follows(topic)).toBe(false);
+      for (const gap of gateway.gapRecoveries()) gateway.completeGap(gap);
+      frame({ op: "ok", s: "s", c: "c", n: 9, ep: "one" });
+      expect(gateway.follows(topic)).toBe(true);
+      gateway.setTopics([]);
+      expect(gateway.follows(topic)).toBe(false);
     } finally {
       gateway.stop();
     }

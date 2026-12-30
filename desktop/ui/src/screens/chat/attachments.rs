@@ -10,7 +10,7 @@
 //! cannot play; a direct video or audio link (GEL-159) opens in the system
 //! browser.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::images::{Fit, INLINE, ImageState, Images, MAX_PIXELS, cover_uv};
+use crate::images::{Fit, INLINE, ImageState, Images, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Colors, Theme, contrast, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -40,22 +40,22 @@ use super::video_player::{self, VideoRow};
 
 /// `DOWNLOAD_STARTED_MS`.
 const DOWNLOAD_STARTED: f64 = 4.0;
-/// `.lr-attachment-file` and a text card's head: padding 7, a 13px line.
-pub(super) const FILE_H: f32 = 35.5;
+/// `.lr-attachment-file` and a text card's head: one line of the name.
+pub(super) const FILE_H: f32 = 36.0;
 /// What [`FILE_H`] adds to the name's line or lines.
-const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
+const FILE_PAD: f32 = FILE_H - FILE_STYLE.size * FILE_STYLE.line_height;
 /// How much further in the name of an audio file starts: its button is
 /// wider than the paperclip.
 const PLAYER_INDENT: f32 = 6.0;
-pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
-pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+pub(super) const FILE_STYLE: TextStyle = crate::text::UI.weight(600.0);
+pub(super) const SIZE_STYLE: TextStyle = crate::text::TIME;
 /// The corners of a picture.
 pub const RADIUS: f32 = 7.0;
 /// `.lr-attachment-play`.
-const PLAY_STYLE: TextStyle = TextStyle::new(11.0, 700.0, 1.5).tracking(0.04);
+const PLAY_STYLE: TextStyle = crate::text::TIME.weight(600.0);
 /// `.lr-spoiler-label`.
-const SPOILER_STYLE: TextStyle = TextStyle::new(13.0, 700.0, 1.5);
-pub(super) const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const SPOILER_STYLE: TextStyle = crate::text::UI.weight(600.0);
+pub(super) const STATE_STYLE: TextStyle = crate::text::META;
 
 pub fn is_image(content_type: &str) -> bool {
     matches!(
@@ -506,8 +506,9 @@ struct Shown {
     gifs: HashMap<Uuid, bool>,
     /// Animated preview pictures the reader started or stopped (GEL-159).
     pictures: HashMap<egui::Id, bool>,
-    /// The spoilers the reader opened in this view (`spoiler_id`, GEL-112).
-    revealed: HashSet<egui::Id>,
+    /// The spoilers the reader opened in this view (`spoiler_id`, GEL-112),
+    /// and since when their picture is there.
+    revealed: HashMap<egui::Id, Option<f64>>,
     /// Files being fetched to open in another program, and how far
     /// (GEL-271).
     opening: HashMap<Uuid, Progress>,
@@ -531,7 +532,7 @@ fn preview_id(message: Uuid, url: &str) -> egui::Id {
 }
 
 fn hidden(ctx: &egui::Context, id: egui::Id) -> bool {
-    !shown(ctx).lock().revealed.contains(&id)
+    !shown(ctx).lock().revealed.contains_key(&id)
 }
 
 /// Whether `att` is a spoiler that still needs its click.
@@ -556,6 +557,7 @@ pub(super) fn link_covered(ctx: &egui::Context, message: Uuid, url: &str) -> boo
 }
 
 fn reveal(ctx: &egui::Context, ids: impl IntoIterator<Item = egui::Id>) {
+    let ids = ids.into_iter().map(|id| (id, None));
     shown(ctx).lock().revealed.extend(ids);
     ctx.request_repaint();
 }
@@ -615,7 +617,7 @@ enum Piece {
     },
     /// A single picture that is a spoiler, in its box.
     CoveredPicture {
-        id: Uuid,
+        att: Attachment,
         size: Vec2,
         upload: Option<UploadState>,
     },
@@ -869,11 +871,11 @@ pub fn layout(
         let a = pictures[0];
         let (size, _) = image_box(pictures::known_size(a));
         let upload = upload_of(a);
-        let id = a.id;
+        let att = a.clone();
         push(
             &mut pieces,
             size.y,
-            Piece::CoveredPicture { id, size, upload },
+            Piece::CoveredPicture { att, size, upload },
         );
     } else if pictures.len() == 1 {
         let a = pictures[0];
@@ -1114,6 +1116,9 @@ pub(super) fn paint_image(
             egui::epaint::RectShape::filled(inner, corner(radius - 1.0), Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
+        clear_up(ui, images, att, (rect, radius));
+    } else if att.spoiler && !hidden(ui.ctx(), spoiler_id(att.id)) {
+        paint_blurred(ui, images, att, (rect, radius), 1.0);
     }
     painter.rect_stroke(
         rect,
@@ -1138,8 +1143,11 @@ fn paint_animated_badge(ui: &Ui, att: &Attachment, url: &str, rect: Rect) {
         ),
         vec2(block.width() + 8.0, block.height() + 2.0),
     );
-    ui.painter()
-        .rect_filled(badge, corner(3.0), Color32::from_black_alpha(160));
+    ui.painter().rect_filled(
+        badge,
+        corner(Theme::of(ui.ctx()).radius.xs),
+        Color32::from_black_alpha(160),
+    );
     block.paint(ui.painter(), pos2(badge.left() + 4.0, badge.top() + 1.0));
 }
 
@@ -1155,8 +1163,11 @@ fn paint_capped_badge(ui: &Ui, images: &Images, url: &str, fit: Fit, rect: Rect)
         pos2(rect.right() - 6.0 - block.width() - 8.0, rect.top() + 6.0),
         vec2(block.width() + 8.0, block.height() + 2.0),
     );
-    ui.painter()
-        .rect_filled(badge, corner(3.0), Color32::from_black_alpha(160));
+    ui.painter().rect_filled(
+        badge,
+        corner(Theme::of(ui.ctx()).radius.xs),
+        Color32::from_black_alpha(160),
+    );
     block.paint(ui.painter(), pos2(badge.left() + 4.0, badge.top() + 1.0));
     status(ui, badge, text);
 }
@@ -1199,9 +1210,17 @@ fn paint_alt_badge(
     }
     let painter = ui.painter();
     if text.is_some() {
-        painter.rect_filled(badge, corner(3.0), Color32::from_black_alpha(166));
+        painter.rect_filled(
+            badge,
+            corner(Theme::of(ui.ctx()).radius.xs),
+            Color32::from_black_alpha(166),
+        );
     } else {
-        painter.rect_filled(badge, corner(3.0), Color32::from_black_alpha(115));
+        painter.rect_filled(
+            badge,
+            corner(Theme::of(ui.ctx()).radius.xs),
+            Color32::from_black_alpha(115),
+        );
         dashed(painter, badge, Color32::from_white_alpha(204));
     }
     block.paint(painter, pos2(badge.left() + 5.0, badge.top() + 1.0));
@@ -1223,7 +1242,7 @@ fn paint_alt_badge(
         let body = Block::wrapped(
             ui,
             text,
-            TextStyle::new(13.0, 400.0, 1.4),
+            crate::text::UI.weight(400.0),
             Color32::WHITE,
             width,
         );
@@ -1234,7 +1253,11 @@ fn paint_alt_badge(
         let layer = ui
             .ctx()
             .layer_painter(egui::LayerId::new(egui::Order::Tooltip, id.with("bubble")));
-        layer.rect_filled(bubble, corner(4.0), Color32::from_black_alpha(217));
+        layer.rect_filled(
+            bubble,
+            corner(Theme::of(ui.ctx()).radius.xs),
+            Color32::from_black_alpha(217),
+        );
         body.paint(&layer, bubble.min + vec2(8.0, 6.0));
     }
     let message = message?;
@@ -1254,12 +1277,7 @@ fn paint_more(ui: &Ui, rect: Rect, hidden: usize) {
         CornerRadius::same(6),
         Color32::from_black_alpha(140),
     );
-    let text = Block::single(
-        ui,
-        &format!("+{hidden}"),
-        TextStyle::new(24.0, 700.0, 1.2),
-        Color32::WHITE,
-    );
+    let text = Block::single(ui, &format!("+{hidden}"), crate::text::PAGE, Color32::WHITE);
     text.paint(painter, rect.center() - text.size() / 2.0);
 }
 
@@ -1269,7 +1287,7 @@ fn paint_more_corner(ui: &Ui, rect: Rect, hidden: usize, id: egui::Id) {
     let text = Block::single(
         ui,
         &format!("+{hidden}"),
-        TextStyle::new(13.0, 700.0, 1.2),
+        crate::text::UI.weight(600.0),
         Color32::WHITE,
     );
     let pill = Rect::from_min_size(
@@ -1296,30 +1314,92 @@ fn cover_button(ui: &Ui, rect: Rect, id: egui::Id) -> bool {
     response.clicked()
 }
 
-/// A solid cover that says "Spoiler", in a picture's place.
-pub fn paint_spoiler(ui: &Ui, rect: Rect, radius: f32) {
+/// How long a revealed picture takes to be sharp.
+const CLEARS_UP: f32 = 0.2;
+
+/// The picture `att` out of focus and darkened, `alpha` of it: a plain area
+/// while it is not there.
+fn paint_blurred(
+    ui: &Ui,
+    images: &Images,
+    att: &Attachment,
+    (rect, radius): (Rect, f32),
+    alpha: f32,
+) {
     let c = Theme::of(ui.ctx()).c;
-    ui.painter()
-        .rect_filled(rect, corner(radius), mix(c.bg, c.text, 0.22));
-    let label = Block::single(
-        ui,
-        texts::attachment_spoiler(),
-        SPOILER_STYLE,
-        Color32::WHITE,
+    let painter = ui.painter();
+    let texture = (!att.id.is_nil() && is_image(&att.content_type)).then(|| {
+        let url = pictures::still_url(att, Vec2::ZERO, 1.0);
+        let state = images.shown(ui.ctx(), &url, Fit::Blurred);
+        state.texture().cloned()
+    });
+    let Some(texture) = texture.flatten() else {
+        let plain = mix(c.bg, c.text, 0.22).gamma_multiply(alpha);
+        painter.rect_filled(rect, corner(radius), plain);
+        return;
+    };
+    let uv = cover_uv(texture.resolution_vec2(), rect.size());
+    let white = Color32::WHITE.gamma_multiply(alpha);
+    painter.add(
+        egui::epaint::RectShape::filled(rect, corner(radius), white).with_texture(texture.id(), uv),
     );
+    let veil = Color32::from_black_alpha(90).gamma_multiply(alpha);
+    painter.rect_filled(rect, corner(radius), veil);
+}
+
+/// The blur going off a picture the reader just revealed.
+fn clear_up(ui: &Ui, images: &Images, att: &Attachment, place: (Rect, f32)) {
+    if !att.spoiler {
+        return;
+    }
+    let now = ui.input(|i| i.time);
+    let since = {
+        let shown = shown(ui.ctx());
+        let mut shown = shown.lock();
+        let Some(since) = shown.revealed.get_mut(&spoiler_id(att.id)) else {
+            return;
+        };
+        *since.get_or_insert(now)
+    };
+    let time = crate::theme::motion::time(ui.ctx(), CLEARS_UP);
+    let gone = (now - since) as f32;
+    if gone < time {
+        let left = 1.0 - crate::widgets::motion::ease_out(gone / time);
+        paint_blurred(ui, images, att, place, left);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The spoiler `att` in a picture's place: out of focus, under `label`.
+pub fn paint_spoiler(ui: &Ui, images: &Images, att: &Attachment, place: (Rect, f32), label: &str) {
+    paint_blurred(ui, images, att, place, 1.0);
+    let rect = place.0;
+    let label = Block::single(ui, label, SPOILER_STYLE, Color32::WHITE);
     let pill = Rect::from_center_size(rect.center(), label.size() + vec2(20.0, 8.0));
+    if pill.width() > rect.width() - 8.0 {
+        icons::paint_centered(ui.painter(), Icon::EyeOff, rect, 18.0, Color32::WHITE);
+        return;
+    }
     ui.painter().rect_filled(
         pill,
         corner(pill.height() / 2.0),
-        Color32::from_black_alpha(214),
+        Color32::from_black_alpha(150),
     );
     label.paint(ui.painter(), pill.center() - label.size() / 2.0);
 }
 
 /// [`paint_spoiler`] whose press reveals `files`. A file still on its way up
 /// has no id yet and stays covered.
-pub(super) fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
-    paint_spoiler(ui, rect, RADIUS);
+pub(super) fn paint_cover(
+    ui: &Ui,
+    images: &Images,
+    att: &Attachment,
+    rect: Rect,
+    id: egui::Id,
+    files: &[Uuid],
+) {
+    let label = texts::content_show_spoiler_label();
+    paint_spoiler(ui, images, att, (rect, RADIUS), label);
     if cover_button(ui, rect, id) {
         let sent = files.iter().filter(|file| !file.is_nil());
         reveal(ui.ctx(), sent.map(|file| spoiler_id(*file)));
@@ -1359,7 +1439,7 @@ fn paint_covered_row(ui: &Ui, label: &Block, size: Vec2, at: Pos2) -> Rect {
     let hovered = ui.rect_contains_pointer(rect);
     ui.painter().rect(
         rect,
-        corner(7.0),
+        corner(Theme::of(ui.ctx()).radius.lg),
         if hovered { c.hover } else { c.panel },
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -1574,7 +1654,7 @@ pub(super) fn text_action(
     response
 }
 
-/// `AttachmentImageFailed`: name, "Bild konnte nicht geladen werden." (or
+/// `AttachmentImageFailed`: name, "Bild nicht geladen." (or
 /// why it never shows), "Erneut laden" and "Herunterladen", centred in a
 /// dashed box.
 fn paint_failed(
@@ -1592,18 +1672,18 @@ fn paint_failed(
     let inner = rect.shrink(12.0 + 1.0);
     let mut name_job = crate::text::job(
         &att.filename,
-        TextStyle::new(13.0, 400.0, 1.5),
+        crate::text::UI.weight(400.0),
         c.text,
         Some(inner.width()),
     );
     name_job.wrap.max_rows = 1;
-    let name = Block::new(ui, name_job, TextStyle::new(13.0, 400.0, 1.5));
+    let name = Block::new(ui, name_job, crate::text::UI.weight(400.0));
     let said = if images.too_large(&attachment_url(att.id), decoded(rect.width())) {
-        texts::attachment_image_too_large(MAX_PIXELS / 1_000_000)
+        texts::attachment_image_too_large()
     } else {
-        texts::attachment_image_failed().to_owned()
+        texts::attachment_image_failed()
     };
-    let status = Block::wrapped(ui, &said, STATE_STYLE, c.muted, inner.width());
+    let status = Block::wrapped(ui, said, STATE_STYLE, c.muted, inner.width());
     let actions_h = STATE_STYLE.line_px();
     let total = 15.0 + 6.0 + name.height() + 6.0 + status.height() + 6.0 + actions_h;
     let mut y = rect.center().y - total / 2.0;
@@ -1621,7 +1701,7 @@ fn paint_failed(
     self::status(
         ui,
         Rect::from_min_size(pos2(inner.left(), y), status.size()),
-        &said,
+        said,
     );
     y += status.height() + 6.0;
     let mut action = None;
@@ -1804,13 +1884,9 @@ impl Media {
                     }
                     action = file_menu(ui, rect, att).or(action);
                 }
-                Piece::CoveredPicture {
-                    id: file,
-                    size,
-                    upload,
-                } => {
+                Piece::CoveredPicture { att, size, upload } => {
                     let rect = Rect::from_min_size(pos2(origin.x, top), *size);
-                    paint_cover(ui, rect, id.with(("image", n)), &[*file]);
+                    paint_cover(ui, images, att, rect, id.with(("image", n)), &[att.id]);
                     paint_upload_badge(ui, rect, *upload);
                 }
                 Piece::CoveredFile(file) => {
@@ -1834,7 +1910,7 @@ impl Media {
                         let hidden = if i == last { *more } else { 0 };
                         if !covers.is_empty() {
                             let cell_id = id.with(("cell", n, i));
-                            paint_cover(ui, rect, cell_id, covers);
+                            paint_cover(ui, images, att, rect, cell_id, covers);
                             if hidden > 0 {
                                 paint_more_corner(ui, rect, hidden, cell_id.with("more"));
                             }
@@ -1964,7 +2040,7 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
     let fill = if response.hovered() { c.hover } else { c.panel };
     ui.painter().rect(
         row,
-        corner(7.0),
+        corner(Theme::of(ui.ctx()).radius.lg),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -2262,13 +2338,7 @@ fn lightbox(
         if let Some(alt) = &item.alt {
             // The alt text under the picture (#575); read out as its label.
             let width = 640f32.min(screen.width() - 32.0) - 24.0;
-            let body = Block::wrapped(
-                ui,
-                alt,
-                TextStyle::new(14.0, 400.0, 1.45),
-                Color32::WHITE,
-                width,
-            );
+            let body = Block::wrapped(ui, alt, crate::text::BODY, Color32::WHITE, width);
             // At most 30% of the window, then it scrolls (web: 30vh).
             let max_body = (screen.height() * 0.3 - 16.0).max(40.0);
             let shown = vec2(body.width(), body.height().min(max_body));
@@ -2278,8 +2348,11 @@ fn lightbox(
                 screen.bottom() - 16.0 - size.y,
             );
             let caption = Rect::from_min_size(at, size);
-            ui.painter()
-                .rect_filled(caption, corner(7.0), Color32::from_black_alpha(178));
+            ui.painter().rect_filled(
+                caption,
+                corner(Theme::of(ui.ctx()).radius.lg),
+                Color32::from_black_alpha(178),
+            );
             let inner = Rect::from_min_size(caption.min + vec2(12.0, 8.0), shown);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 egui::ScrollArea::vertical()
@@ -2295,7 +2368,7 @@ fn lightbox(
         }
         let white = Color32::WHITE;
         let quiet = Color32::from_white_alpha(200);
-        let style = TextStyle::new(14.0, 400.0, 1.5);
+        let style = crate::text::BODY;
         // The buttons, right-aligned in the order of the keys.
         let buttons: Vec<ViewerAction> = [
             (view.from.is_some(), ViewerAction::Jump),
@@ -2360,10 +2433,10 @@ fn lightbox(
             super::row::paint_avatar(ui, images, avatar, author, &from.name, picture, 14.0);
             left_edge = avatar.right() + 8.0;
             let width = title_right - left_edge;
-            let small = TextStyle::new(12.0, 400.0, 1.35);
+            let small = crate::text::META;
             let when = super::time::format_when(from.at, chrono::Utc::now());
             let when = Block::single(ui, &when, small, quiet);
-            let name_style = TextStyle::new(14.0, 700.0, 1.35);
+            let name_style = crate::text::BODY.weight(600.0);
             let bot = BotLabel::of(ui, from.kind);
             let bot_w = bot_label::width(bot.as_ref());
             let room = width - when.width() - 8.0 - bot_w;
@@ -2494,7 +2567,8 @@ pub fn paint_gif(
     }
     let played = images.client().http().gif_media_url(&gif.url);
     let url = if playing { played.as_str() } else { still };
-    ui.painter().rect_filled(rect, corner(7.0), c.panel);
+    ui.painter()
+        .rect_filled(rect, corner(theme.radius.lg), c.panel);
     match images.frame(ui.ctx(), url, playing, Fit::Inline) {
         ImageState::Ready(texture) => {
             ui.painter().add(
@@ -2510,18 +2584,13 @@ pub fn paint_gif(
             );
         }
         _ => {
-            let block = Block::single(
-                ui,
-                "GIF",
-                TextStyle::new(13.0, 700.0, 1.5).tracking(0.04),
-                c.muted,
-            );
+            let block = Block::single(ui, "GIF", crate::text::UI.weight(600.0), c.muted);
             block.paint(ui.painter(), rect.center() - block.size() / 2.0);
         }
     }
     ui.painter().rect_stroke(
         rect,
-        corner(7.0),
+        corner(theme.radius.lg),
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
     );
@@ -2537,12 +2606,7 @@ pub fn paint_gif(
 
 /// Paused: the "GIF" badge bottom-left (`.lr-message-gif-badge`).
 fn paint_gif_badge(ui: &Ui, rect: Rect) {
-    let badge_text = Block::single(
-        ui,
-        "GIF",
-        TextStyle::new(11.0, 700.0, 1.5).tracking(0.04),
-        Color32::WHITE,
-    );
+    let badge_text = Block::single(ui, "GIF", crate::text::TIME.weight(600.0), Color32::WHITE);
     let badge = Rect::from_min_size(
         pos2(
             rect.left() + 6.0,
@@ -2738,7 +2802,7 @@ pub fn layout_previews(
                 let address = Block::wrapped(
                     ui,
                     &p.url,
-                    TextStyle::new(13.0, 400.0, 1.5),
+                    crate::text::UI.weight(400.0),
                     c.accent_text,
                     (size.x - 16.0).max(1.0),
                 );
@@ -2754,12 +2818,12 @@ pub fn layout_previews(
             (PreviewKind::Video | PreviewKind::Audio, _) => {
                 let inner = card_w - 3.0 - 1.0 - 24.0;
                 let site_name = host(&p.url);
-                let small = TextStyle::new(12.0, 400.0, 1.5);
+                let small = crate::text::META;
                 let site = Block::wrapped(ui, &site_name, small, c.muted, inner);
                 let title = Block::wrapped(
                     ui,
                     p.title.as_deref().unwrap_or(&site_name),
-                    TextStyle::new(14.0, 600.0, 1.5),
+                    crate::text::BODY.weight(600.0),
                     c.accent_text,
                     inner,
                 );
@@ -2812,9 +2876,8 @@ pub fn layout_previews(
         let inner = card_w - 3.0 - 1.0 - 24.0;
         let text_w = if thumb { inner - 80.0 - 10.0 } else { inner };
         let host = host(&p.url);
-        let small = |text: &str, color: Color32| {
-            Block::wrapped(ui, text, TextStyle::new(12.0, 400.0, 1.5), color, text_w)
-        };
+        let small =
+            |text: &str, color: Color32| Block::wrapped(ui, text, crate::text::META, color, text_w);
         let quiet = mix(c.muted, c.text, 0.85);
         let site = small(p.site_name.as_deref().unwrap_or(&host), c.muted);
         let author = p.author.as_deref().map(|author| small(author, quiet));
@@ -2827,16 +2890,15 @@ pub fn layout_previews(
             Block::wrapped(
                 ui,
                 t,
-                TextStyle::new(14.0, 600.0, 1.5),
+                crate::text::BODY.weight(600.0),
                 c.accent_text,
                 text_w,
             )
         });
         let description = p.description.as_deref().map(|d| {
-            let mut job =
-                crate::text::job(d, TextStyle::new(13.0, 400.0, 1.4), quiet, Some(text_w));
+            let mut job = crate::text::job(d, crate::text::UI.weight(400.0), quiet, Some(text_w));
             job.wrap.max_rows = 4;
-            Block::new(ui, job, TextStyle::new(13.0, 400.0, 1.4))
+            Block::new(ui, job, crate::text::UI.weight(400.0))
         });
         let text_h = site.height()
             + [&author, &title, &description, &date]
@@ -2994,7 +3056,7 @@ impl Card {
         let painter = ui.painter();
         painter.rect(
             rect,
-            corner(5.0),
+            corner(theme.radius.xs),
             c.panel,
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
@@ -3031,7 +3093,7 @@ impl Card {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 crate::widgets::link::underline(
                     ui.painter(),
-                    TextStyle::new(14.0, 600.0, 1.5),
+                    crate::text::BODY.weight(600.0),
                     title_rect.top(),
                     x,
                     title_rect.right(),
@@ -3051,13 +3113,11 @@ impl Card {
         for (n, (url, place)) in self.images.iter().enumerate() {
             let place = place.translate(at.to_vec2());
             if self.youtube {
-                ui.painter().rect_filled(place, corner(5.0), Color32::BLACK);
+                ui.painter()
+                    .rect_filled(place, corner(theme.radius.xs), Color32::BLACK);
             }
             if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
-                ui.painter().add(
-                    egui::epaint::RectShape::filled(place, CornerRadius::same(5), Color32::WHITE)
-                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), place.size())),
-                );
+                crate::images::paint_cover(ui.painter(), place, CornerRadius::same(5), &t);
             }
             let response = ui.interact(place, id.with(("image", n)), Sense::click());
             response.widget_info(|| {
@@ -3077,8 +3137,7 @@ impl Card {
                 };
                 ui.painter()
                     .rect_filled(badge, CornerRadius::same(10), fill);
-                let play = Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
-                play.paint(ui.painter(), badge.center() - play.size() / 2.0);
+                icons::paint_centered(ui.painter(), Icon::Play, badge, 18.0, Color32::WHITE);
             }
             if response.hovered() {
                 ui.ctx().set_cursor_icon(if self.youtube {
@@ -3116,10 +3175,11 @@ impl PictureCard {
         let rect = Rect::from_min_size(at, self.size);
         let response = ui.interact(rect, id, Sense::click());
         if images.failed(ui.ctx(), &self.image, Fit::Inline) {
-            ui.painter().rect_filled(rect, corner(7.0), c.panel);
+            ui.painter()
+                .rect_filled(rect, corner(theme.radius.lg), c.panel);
             ui.painter().rect_stroke(
                 rect,
-                corner(7.0),
+                corner(theme.radius.lg),
                 Stroke::new(1.0, c.border),
                 StrokeKind::Inside,
             );
@@ -3142,22 +3202,17 @@ impl PictureCard {
             let pointed = response.hovered() || keyboard_focused(ui, id);
             picture_plays(chosen, animate(ui), pointed)
         };
-        ui.painter().rect_filled(rect, corner(7.0), c.panel);
+        ui.painter()
+            .rect_filled(rect, corner(theme.radius.lg), c.panel);
         if let ImageState::Ready(texture) =
             images.frame(ui.ctx(), &self.image, playing, Fit::Inline)
         {
             let inner = rect.shrink(1.0);
-            ui.painter().add(
-                egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        cover_uv(texture.resolution_vec2(), inner.size()),
-                    ),
-            );
+            crate::images::paint_cover(ui.painter(), inner, CornerRadius::same(6), &texture);
         }
         ui.painter().rect_stroke(
             rect,
-            corner(7.0),
+            corner(theme.radius.lg),
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
         );
@@ -3211,7 +3266,7 @@ impl MediaCard {
         let rect = Rect::from_min_size(at, self.size);
         ui.painter().rect(
             rect,
-            corner(5.0),
+            corner(theme.radius.xs),
             c.panel,
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
@@ -3242,7 +3297,7 @@ impl MediaCard {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             crate::widgets::link::underline(
                 ui.painter(),
-                TextStyle::new(14.0, 600.0, 1.5),
+                crate::text::BODY.weight(600.0),
                 ty,
                 x,
                 x + self.title.width(),
@@ -3278,8 +3333,7 @@ impl MediaCard {
         };
         ui.painter()
             .rect_filled(badge, CornerRadius::same(10), fill);
-        let glyph = Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
-        glyph.paint(ui.painter(), badge.center() - glyph.size() / 2.0);
+        icons::paint_centered(ui.painter(), Icon::Play, badge, 18.0, Color32::WHITE);
         if play.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -3340,6 +3394,7 @@ mod tests {
         let drawn = images.clone();
         let harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(700.0, 500.0))
+            .with_step_dt(1.0 / 60.0)
             .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
@@ -3858,7 +3913,7 @@ mod tests {
     fn a_picture_that_did_not_load_says_so() {
         let (mut harness, images) = harness(vec![attachment(1, "banner.png", "image/png")], None);
         settle(&mut harness, &images);
-        harness.get_by_label("Bild konnte nicht geladen werden.");
+        harness.get_by_label("Bild nicht geladen.");
         harness.get_by_label("Herunterladen");
         // "Erneut laden" asks again; here it fails again, a failure of its own.
         let url = attachment_url(Uuid::from_u128(1));
@@ -3870,7 +3925,7 @@ mod tests {
             images.failed_at(&url).is_some_and(|at| Some(at) != first)
         });
         harness.run_steps(2);
-        harness.get_by_label("Bild konnte nicht geladen werden.");
+        harness.get_by_label("Bild nicht geladen.");
         images.retry(&url);
         assert!(matches!(
             images.get(&harness.ctx, &url),
@@ -3878,10 +3933,10 @@ mod tests {
         ));
     }
 
-    /// A picture over the decoder's limit names it and points to the
+    /// A picture over the decoder's limit says so and points to the
     /// download, in German and in English.
     #[test]
-    fn a_picture_too_large_to_show_names_the_limit() {
+    fn a_picture_too_large_to_show_says_so() {
         let origin = crate::images::tests::serve(vec![(
             "/api/attachments/00000000-0000-0000-0000-000000000001",
             crate::images::tests::png_header(8000, 8000),
@@ -3892,14 +3947,11 @@ mod tests {
             &origin,
         );
         settle(&mut harness, &images);
-        harness.get_by_label(
-            "Bilder über 50 Megapixel können hier nicht angezeigt werden. Lade es herunter, um es anzusehen.",
-        );
+        harness.get_by_label("Zu groß für die Vorschau. Lade es herunter.");
         harness.get_by_label("Herunterladen");
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         harness.run_steps(2);
-        harness
-            .get_by_label("Pictures over 50 megapixels can't be shown here. Download it to view.");
+        harness.get_by_label("Too large to preview. Download it.");
     }
 
     #[test]
@@ -3929,11 +3981,7 @@ mod tests {
         );
         assert_eq!(harness.query_all_by_label("Wartet").count(), 2);
         // A picture still uploading is no failed picture.
-        assert!(
-            harness
-                .query_by_label("Bild konnte nicht geladen werden.")
-                .is_none()
-        );
+        assert!(harness.query_by_label("Bild nicht geladen.").is_none());
         assert_eq!(upload_text(UploadState::Done), None);
     }
 
@@ -4092,13 +4140,12 @@ mod tests {
             spoiler(attachment(2, "Ende.pdf", "application/pdf")),
             attachment(3, "Plan.pdf", "application/pdf"),
         ];
-        let (mut harness, images) = harness(files, None);
+        let (mut harness, _) = harness(files, None);
         harness.run_steps(2);
         assert_eq!(harness.query_all_by_label(REVEAL).count(), 2);
         assert!(harness.query_by_label_contains("p1.jpg").is_none());
         assert!(harness.query_by_label_contains("Ende.pdf").is_none());
         assert!(harness.query_by_label_contains("Plan.pdf").is_some());
-        assert!(!images.busy(), "a covered picture loads nothing");
         let of_file = harness.query_all_by_label(REVEAL).last();
         of_file.expect("the file's cover").click();
         harness.run_steps(3);
@@ -4392,5 +4439,75 @@ mod tests {
         );
         assert_eq!(image_box(None, 656.0), (vec2(400.0, 300.0), false));
         assert_eq!(image_box(None, 250.0), (vec2(250.0, 300.0), false));
+    }
+
+    /// A revealed picture clears up: the blur over it goes off frame by
+    /// frame, under reduced motion at once.
+    #[test]
+    fn a_revealed_picture_clears_up() {
+        use crate::screens::settings::prefs::{self, Motion};
+        for motion in [Motion::Full, Motion::Reduce] {
+            let id = Uuid::from_u128(1);
+            let path: &'static str = Box::leak(attachment_url(id).into_boxed_str());
+            let still: &'static str = Box::leak(format!("{path}?size=400").into_boxed_str());
+            let picture = crate::images::tests::png(400, 300);
+            let origin = crate::images::tests::serve(vec![(still, picture)]);
+            let (mut h, images) = served_harness(vec![spoiler(photo(1))], None, &origin);
+            prefs::update(&h.ctx, |p| p.motion = motion);
+            settle(&mut h, &images);
+            // The blur's opacity where it stands.
+            let blur = |h: &egui_kittest::Harness<'_>| {
+                let manager = h.ctx.tex_manager();
+                let manager = manager.read();
+                let mut shapes = h.output().shapes.iter();
+                shapes.find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) => {
+                        let name = &manager.meta(r.brush.as_ref()?.fill_texture_id)?.name;
+                        name.ends_with("@blurred").then_some(r.fill.a())
+                    }
+                    _ => None,
+                })
+            };
+            assert_eq!(blur(&h), Some(255));
+            h.get_by_label(REVEAL).click();
+            h.step();
+            crate::app::testkit::eventually("the picture", || {
+                h.step();
+                blur(&h) != Some(255)
+            });
+            let mut seen: Vec<u8> = Vec::new();
+            for _ in 0..20 {
+                seen.extend(blur(&h));
+                h.step();
+            }
+            assert_eq!(blur(&h), None);
+            match motion {
+                Motion::Reduce => assert!(seen.is_empty(), "{seen:?}"),
+                _ => {
+                    assert!(seen.len() >= 3, "{seen:?}");
+                    assert!(seen.is_sorted_by(|a, b| a >= b), "{seen:?}");
+                }
+            }
+        }
+    }
+
+    /// A page's card and a picture's card show the picture the server kept.
+    #[test]
+    fn preview_cards_show_their_picture() {
+        for (preview, url) in [
+            (page_preview(1), "/api/previews/x/0"),
+            (
+                picture_preview("https://a.example/b.png", false),
+                "/api/previews/x/y",
+            ),
+        ] {
+            let at = crate::images::tests::drawn_picture(url, |ui, images| {
+                let one = std::slice::from_ref(&preview);
+                let laid = layout_previews(ui, Uuid::nil(), one, 500.0, false).expect("a card");
+                let id = egui::Id::unique("card");
+                laid.paint(ui, images, pos2(10.0, 10.0), id, None, &mut None);
+            });
+            assert!(at.width() > 200.0, "{at:?}");
+        }
     }
 }

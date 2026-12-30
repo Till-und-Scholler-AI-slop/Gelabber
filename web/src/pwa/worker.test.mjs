@@ -18,15 +18,15 @@ const offlinePage = readFileSync(
 // cannot import the route table and keeps a pattern of its own (APP_PAGE).
 const appPages = [
   ...readFileSync(new URL("../routes.tsx", import.meta.url), "utf8").matchAll(
-    /\bpath:\s*"([^"]+)"/g,
+    /\bpath:\s*"(\/[^"]*)"/g,
   ),
 ].map(([, path]) => path.replace(/\$\w+/g, "x1"));
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v5";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v6";
 const OFFLINE_PAGE_SHA256 =
-  "b3baa70bcc8b9fccfbde47f945922448be8d99913011164b9ea13d2e223132a7";
+  "30c0674568f2310a42e95aee1fbd08c901288fb70ca7e8373f374f2a6070e150";
 
 function appWindow(path, state = {}) {
   const client = {
@@ -866,7 +866,6 @@ describe("PWA push: read elsewhere and mark as read", () => {
       headers: {
         "Content-Type": "application/json",
         "X-CSRF-Token": "token-1",
-        "X-Gelabber-Knows": "forums",
       },
       body: JSON.stringify({ message_id: "m2" }),
     });

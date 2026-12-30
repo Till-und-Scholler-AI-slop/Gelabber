@@ -222,7 +222,7 @@ impl Webhooks {
     pub(crate) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
         let Some(list) = &self.list else {
             if !self.failed {
-                super::hint(ui, texts::webhooks_loading());
+                controls::hint(ui, texts::webhooks_loading());
             } else if crate::widgets::load_error(
                 ui,
                 texts::webhooks_load_failed(),
@@ -264,7 +264,7 @@ impl Webhooks {
             ui.add_space(space::S3);
         }
         if list.is_empty() {
-            super::hint(ui, texts::webhooks_empty());
+            controls::hint(ui, texts::webhooks_empty());
             return;
         }
         list_top(ui);
@@ -337,7 +337,9 @@ impl Webhooks {
             (common::delete(), Pick::Delete),
         ];
         let label = texts::more_actions_for(&webhook.name);
-        let picked = rows::more_menu(ui, ("webhook", webhook.id), place, &label, &items);
+        let picked = rows::more_menu(ui, ("webhook", webhook.id), place, &label, &items, |pick| {
+            matches!(pick, Pick::Delete)
+        });
         // One call at a time: its answer names the webhook the question was
         // about.
         if self.token.is_some() || self.deleting.is_some() {
@@ -528,7 +530,7 @@ impl Dialog {
 
     fn channel_field(&mut self, ui: &mut Ui, channels: &[&Channel]) {
         let label = texts::webhooks_channel_label();
-        text::label(ui, label, text::UI, Theme::of(ui.ctx()).c.text);
+        crate::widgets::field::label(ui, label);
         ui.add_space(6.0);
         let options: Vec<(String, String)> = channels
             .iter()
@@ -545,8 +547,7 @@ impl Dialog {
         let turned = controls::switch_row(
             ui,
             "server-webhook-mentions",
-            texts::webhooks_mentions(),
-            Some(texts::webhooks_mentions_hint()),
+            controls::Named::new(texts::webhooks_mentions()).hint(texts::webhooks_mentions_hint()),
             &mut on,
             self.mentions.is_some(),
         );
@@ -778,10 +779,7 @@ mod tests {
         act(&mut harness, "CI", "Bearbeiten");
         wait_for_label(&mut harness, "Webhook bearbeiten");
         click_last(&mut harness, Role::Switch, "Erwähnungen erlauben");
-        wait_for_text(
-            &mut harness,
-            "Das kann nur einschalten, wer selbst alle erwähnen darf.",
-        );
+        wait_for_text(&mut harness, "Dafür musst du selbst alle erwähnen dürfen.");
         assert_eq!(sent_to(&sent, &one), Some(json!({"allow_mentions": true})));
         sent.lock().clear();
 
@@ -900,7 +898,7 @@ mod tests {
         harness
             .get_by_role_and_label(Role::Link, "allgemein")
             .click_secondary();
-        click_last(&mut harness, Role::MenuItem, "Kanal bearbeiten");
+        crate::app::testkit::choose(&mut harness, &["Kanal verwalten", "Bearbeiten"]);
         click_last(&mut harness, Role::Tab, "Webhooks");
         wait_for_label(&mut harness, "CI, Erstellt von Lena am 01.12.2026");
         assert!(harness.query_by_label_contains("Spielstand").is_none());

@@ -328,6 +328,11 @@ impl LogBuffer {
     /// is this thread's only, so the tests that run beside it in the
     /// process log nowhere.
     pub(crate) fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        self.capture_level("info")
+    }
+
+    /// [`Self::capture`] with the levels of `filter`.
+    pub(crate) fn capture_level(&self, filter: &str) -> tracing::subscriber::DefaultGuard {
         // While at most one subscriber is alive, tracing-core 0.1 asks the
         // thread that first reaches a log statement whether it is enabled,
         // and remembers the answer for every thread: a test on another
@@ -336,8 +341,8 @@ impl LogBuffer {
         // every subscriber instead.
         static OTHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
         OTHER.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
-        tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
-            tracing_subscriber::EnvFilter::new("info"),
+        tracing::subscriber::set_default(gelabber_shared::telemetry::subscriber(
+            tracing_subscriber::EnvFilter::new(filter),
             self.clone(),
         ))
     }

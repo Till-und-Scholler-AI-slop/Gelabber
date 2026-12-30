@@ -1,50 +1,43 @@
-//! The menu of a channel, category, server or conversation (web
-//! RowMenu.tsx, rowMenuEntries.ts): a right click, Umschalt+F10 or the
-//! context-menu key on the row, or its "…" button. "Als gelesen
-//! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
-//! aufheben"), "Benachrichtigen bei" (the levels as radio entries, the one
-//! that holds named under it) and "Benachrichtigungseinstellungen…"; once
-//! saved, a change there says so in a toast with "Rückgängig". The DM
-//! button's adds "Alles als gelesen markieren" (GEL-225). A channel and a
-//! category (GEL-171) add their entries for those who manage channels, a
-//! channel "Kanal anheften" or "Lösen" for everyone (GEL-182), a
-//! server "Leute einladen", "Nach oben" and "Nach unten" on the rail
-//! (GEL-189), "Zu Ordner hinzufügen…" and "Aus Ordner entfernen" (GEL-192)
-//! and "Server verlassen". A folder on the rail has one with its moves, its
-//! name and colour and "Ordner auflösen". A voice
-//! channel's menu starts with "Beitreten" for who may join it, and "Kanal
-//! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
-//! entfernen" for who may (GEL-162).
-//! Someone live in a voice channel has one with "Zuschauen" and their
-//! profile (GEL-234). A conversation's adds "Anheften" or "Lösen" and
-//! "Unterhaltung schließen" (GEL-282).
+//! The app's one menu: of a channel, category, server, folder, conversation
+//! or person, and of the own account. A right click opens it at the pointer,
+//! Umschalt+F10 or the context-menu key at the row, a button under itself.
+//! What is needed every day comes first; the rest lies in submenus, at most
+//! one level down: "Benachrichtigungen", "Kanal verwalten", "Mehr". A length
+//! ("Stumm für") unfolds where it stands. A voice channel's menu starts with
+//! who is there and "Beitreten", the account's with the own status
+//! (`user_panel`).
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
-//! the submenu first, then the menu, and focus goes back to the row.
+//! the submenu first, then the menu, and focus goes back to the row. Where
+//! no submenu fits beside the menu it takes the menu's place, "Zurück" above
+//! it.
 
-use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
+use std::sync::Arc;
+
+use egui::{Id, Key, Modifiers, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{
-    Category, Channel, ChannelKind, ListRow, Notice, NotificationLevel, NotificationSetting,
-    RailItem, RoleColor, SettingScope, Undo,
+    Category, Channel, ChannelKind, JoinsPause, ListRow, ModeDuration, Notice, NotificationLevel,
+    NotificationSetting, Permission, PresenceMode, RailItem, Role, RoleColor, SettingScope, Undo,
 };
-use gelabber_i18n::{dms, notifications, shell, voice};
+use gelabber_i18n::{dms, notifications, servers, shell, voice};
 use uuid::Uuid;
 
 use super::call_status;
-use super::common::{self, paint_mid};
 use super::overlays::notify::{MutedAbove, muted_above};
 use super::overlays::shortcut_sheet::{self, Row};
 use super::overlays::{self, Target, notify};
 use super::person_menu::{self, Person, Surface};
-use super::personal_list::{Personal, PinMove};
-use super::{rail, state};
+use super::personal_list::{self, Personal, PinMove};
+use super::{rail, state, user_panel};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::chat::forum::menu::{self as post_menu, PostAct};
-use crate::screens::server_settings::roles::{self, color_name};
-use crate::text::{self, Block};
-use crate::theme::Theme;
-use crate::widgets::{Popover, hairline_h, popover};
+use crate::screens::server_settings::roles::color_name;
+use crate::screens::shell::common::{self, paint_mid};
+use crate::text;
+use crate::theme::{Theme, control, motion as times};
+use crate::widgets::float::{self, Lead, ROW_SIDE};
+use crate::widgets::{Button, Popover, Presence, motion, popover, set_keyboard_focus};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
 #[derive(Clone, Debug)]
@@ -74,6 +67,8 @@ pub enum Owner {
     Person(Box<Person>),
     /// An open post (GEL-272).
     Post(Uuid),
+    /// The own account, at the user panel.
+    Account,
 }
 
 impl Owner {
@@ -86,7 +81,7 @@ impl Owner {
             | Owner::RailFolder(id, _)
             | Owner::Dm(id, _)
             | Owner::RailDm(id, _) => *id,
-            Owner::AllDms => Uuid::nil(),
+            Owner::AllDms | Owner::Account => Uuid::nil(),
             Owner::Live { user, .. } => *user,
             Owner::Listing(id, ..) | Owner::Post(id) => *id,
             Owner::Person(p) => p.user,
@@ -107,7 +102,8 @@ impl Owner {
             | Owner::Live { .. }
             | Owner::Listing(..)
             | Owner::Person(_)
-            | Owner::Post(_) => None,
+            | Owner::Post(_)
+            | Owner::Account => None,
         }
     }
 
@@ -125,38 +121,109 @@ impl Owner {
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
             Owner::Person(p) => voice::participant_options_label(&p.name),
             Owner::Post(_) => gelabber_i18n::forums::post_menu().into(),
+            Owner::Account => gelabber_i18n::settings::group_account().into(),
         }
+    }
+}
+
+/// Draws something of the width it gets, and returns whether the menu closes.
+type Draw = dyn Fn(&mut Ui, f32) -> bool + Send + Sync;
+
+/// What stands over the entries: the topic, in the menu of a conversation's
+/// name.
+#[derive(Clone)]
+pub struct Above(pub Arc<Draw>);
+
+impl std::fmt::Debug for Above {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Above")
     }
 }
 
 /// The open menu.
 #[derive(Clone, Debug)]
 pub struct Open {
-    pub owner: Owner,
-    /// The row (or its "…") it hangs under.
-    pub anchor: Rect,
+    owner: Owner,
+    above: Option<Above>,
+    /// The row (or its button) it hangs under.
+    anchor: Rect,
+    /// Where a right click opened it.
+    pointer: Option<Pos2>,
+    /// The keyboard opened it: it does not move.
+    still: bool,
     /// What takes focus back when it closes.
-    pub opener: Option<Id>,
-    /// The open submenu, by entry index, and whether focus goes into it.
-    pub sub: Option<(usize, bool)>,
+    opener: Option<Id>,
+    sub: Option<OpenSub>,
+    fold: Option<Fold>,
     /// Where the menu and its submenu were drawn last.
-    pub menu_rect: Option<Rect>,
-    pub sub_rect: Option<Rect>,
+    menu_rect: Option<Rect>,
+    sub_rect: Option<Rect>,
+    /// The controls above the entries.
+    head: Vec<Id>,
 }
 
-/// Opens `owner`'s menu under `anchor`; `opener` gets the focus back.
+#[derive(Clone, Copy, Debug)]
+struct OpenSub {
+    /// The entry it belongs to.
+    index: usize,
+    /// The focus goes into it.
+    focus: bool,
+    /// It takes the menu's place, for want of room beside it.
+    inside: bool,
+}
+
+/// Opens `owner`'s menu under `anchor`, or where the pointer is when a right
+/// click asked for it; `opener` gets the focus back.
 pub fn open(ctx: &egui::Context, owner: Owner, anchor: Rect, opener: Option<Id>) {
+    open_below(ctx, None, owner, anchor, opener);
+}
+
+/// [`open`], with the entries below `above`.
+pub fn open_below(
+    ctx: &egui::Context,
+    above: Option<Above>,
+    owner: Owner,
+    anchor: Rect,
+    opener: Option<Id>,
+) {
+    let pointer = ctx.input(|i| {
+        let clicked = i.pointer.secondary_clicked();
+        i.pointer.interact_pos().filter(|_| clicked)
+    });
+    let still = pointer.is_none() && crate::widgets::keyboard_focus(ctx);
     state::with(ctx, |s| {
         s.row_menu = Some(Open {
             owner,
+            above,
             anchor,
+            pointer,
+            still,
             opener,
             sub: None,
+            fold: None,
             menu_rect: None,
             sub_rect: None,
+            head: Vec::new(),
         });
     });
     ctx.request_repaint();
+}
+
+/// A press on the button `opener`: opens its menu, or closes it.
+pub fn toggle(ctx: &egui::Context, owner: Owner, anchor: Rect, opener: Id) {
+    if is_open_from(ctx, opener) {
+        state::with(ctx, |s| s.row_menu = None);
+    } else {
+        open(ctx, owner, anchor, Some(opener));
+    }
+}
+
+/// Whether the open menu is the button `opener`'s.
+pub fn is_open_from(ctx: &egui::Context, opener: Id) -> bool {
+    state::with(ctx, |s| {
+        let menu = s.row_menu.as_ref();
+        menu.is_some_and(|m| m.opener == Some(opener) && m.pointer.is_none())
+    })
 }
 
 /// Whether the menu of the row `id` (a channel, category, server or
@@ -189,7 +256,7 @@ pub fn menu_key(ui: &Ui, response: &egui::Response) -> bool {
 
 /// What an entry does.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Act {
+pub(super) enum Act {
     MarkRead,
     /// Every conversation (GEL-225).
     MarkEverythingRead,
@@ -208,7 +275,7 @@ enum Act {
     ClearStatus,
     /// A channel's address (GEL-310).
     CopyLink,
-    /// "Kanal anheften" or "Lösen" (GEL-182).
+    /// "Kanal anheften" or "Abpinnen" (GEL-182).
     PinChannel,
     EditChannel,
     DuplicateChannel,
@@ -226,6 +293,21 @@ enum Act {
     NewFolder,
     LeaveFolder,
     Leave,
+    /// What waits on a server: requests to join, flags, a running pause.
+    JoinRequests,
+    Flags,
+    ResumeJoins,
+    NewChannel,
+    NewCategory,
+    NewEvent,
+    HideMuted(bool),
+    AvatarsOnly(bool),
+    ServerProfile,
+    ChooseRoles,
+    Rules,
+    ServerSettings,
+    ServerMembers,
+    ReportServer,
     /// A folder on the rail.
     RenameFolder,
     FolderColor(RoleColor),
@@ -236,9 +318,10 @@ enum Act {
     /// Entdecken: "Melden" and "Anfrage zurückziehen".
     Report,
     Withdraw,
-    /// A conversation: "Anheften" (true) or "Lösen", and "Unterhaltung
+    /// A conversation: "Anpinnen" (true) or "Abpinnen", and "Unterhaltung
     /// schließen" (GEL-282).
     PinDm(bool),
+    CallDm,
     CloseDm,
     /// A group's "Gruppe verlassen" (GEL-311), after a question.
     LeaveGroup,
@@ -246,20 +329,30 @@ enum Act {
     Person(person_menu::Act),
     /// A post's (GEL-272).
     Post(PostAct),
+    /// The own presence, for how long.
+    Presence(PresenceMode, ModeDuration),
+    /// The account menu's.
+    Account(user_panel::Act),
+}
+
+impl Act {
+    /// A switch: the menu stays open to show it.
+    fn stays(self) -> bool {
+        matches!(self, Self::HideMuted(_) | Self::AvatarsOnly(_))
+    }
+}
+
+/// A length to choose, unfolded under its entry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Fold {
+    Mute,
+    Folder,
+    Presence(PresenceMode),
 }
 
 #[derive(Clone, Debug)]
-enum Leaf {
-    Item {
-        label: String,
-        icon: Option<Icon>,
-        /// A second line: how long a mute still holds.
-        hint: Option<String>,
-        danger: bool,
-        /// Dimmed and does nothing (nothing unread to mark read).
-        disabled: bool,
-        act: Act,
-    },
+pub(super) enum Entry {
+    Item(Item),
     Radio {
         label: String,
         checked: bool,
@@ -267,41 +360,153 @@ enum Leaf {
         swatch: Option<RoleColor>,
         act: Act,
     },
+    /// As `Radio`, with what an [`Item`] has.
+    Choice {
+        item: Item,
+        checked: bool,
+    },
+    Switch {
+        label: &'static str,
+        on: bool,
+        act: Act,
+    },
+    Fold {
+        key: Fold,
+        /// Its [`Item::checked`] says whether what it leads to holds.
+        item: Item,
+        checked: Option<bool>,
+        entries: Vec<Entry>,
+    },
+    Sub {
+        item: Item,
+        entries: Vec<Entry>,
+    },
     Separator,
 }
 
 #[derive(Clone, Debug)]
-enum Entry {
-    Leaf(Leaf),
-    Sub {
-        label: &'static str,
-        icon: Icon,
-        /// A second line: the level that holds.
-        hint: Option<String>,
-        entries: Vec<Leaf>,
-    },
+pub(super) struct Item {
+    label: String,
+    icon: Option<Icon>,
+    presence: Option<Presence>,
+    /// A second line: how long a mute still holds.
+    hint: Option<String>,
+    /// Muted at the end of the line: a count, what is set.
+    aside: Option<String>,
+    danger: bool,
+    /// Dimmed and does nothing (nothing unread to mark read).
+    disabled: bool,
+    /// Leaves the app for the browser, which is read out (GEL-270).
+    outside: bool,
+    act: Act,
+}
+
+impl Item {
+    pub(super) fn new(label: impl Into<String>, icon: impl Into<Option<Icon>>, act: Act) -> Self {
+        Self {
+            label: label.into(),
+            icon: icon.into(),
+            presence: None,
+            hint: None,
+            aside: None,
+            danger: false,
+            disabled: false,
+            outside: false,
+            act,
+        }
+    }
+
+    /// It opens the system browser.
+    pub(super) fn outside(self) -> Self {
+        Self {
+            outside: true,
+            ..self
+        }
+    }
+
+    pub(super) fn presence(self, dot: Presence) -> Self {
+        Self {
+            presence: Some(dot),
+            ..self
+        }
+    }
+
+    pub(super) fn hint(self, hint: Option<String>) -> Self {
+        Self { hint, ..self }
+    }
+
+    pub(super) fn aside(self, aside: Option<String>) -> Self {
+        Self { aside, ..self }
+    }
+
+    pub(super) fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+
+    fn danger(self) -> Self {
+        Self {
+            danger: true,
+            ..self
+        }
+    }
+
+    pub(super) fn entry(self) -> Entry {
+        Entry::Item(self)
+    }
+
+    /// An entry that is the one chosen or not.
+    pub(super) fn checked(self, checked: bool) -> Entry {
+        Entry::Choice {
+            item: self,
+            checked,
+        }
+    }
+
+    /// An entry that opens `entries`; what it does by itself is nothing.
+    pub(super) fn sub(self, entries: Vec<Entry>) -> Entry {
+        Entry::Sub {
+            item: self,
+            entries,
+        }
+    }
 }
 
 fn item(label: &str, icon: Icon, act: Act) -> Entry {
-    Entry::Leaf(Leaf::Item {
-        label: label.to_owned(),
-        icon: Some(icon),
-        hint: None,
-        danger: false,
-        disabled: false,
-        act,
-    })
+    Item::new(label, icon, act).entry()
 }
 
-fn danger(label: &str, act: Act) -> Entry {
-    Entry::Leaf(Leaf::Item {
-        label: label.to_owned(),
-        icon: Some(Icon::Trash),
-        hint: None,
-        danger: true,
-        disabled: false,
-        act,
-    })
+/// A submenu under `label`.
+pub(super) fn sub(label: &str, icon: Icon, entries: Vec<Entry>) -> Entry {
+    // A submenu's own act is never asked for.
+    Item::new(label, icon, Act::Settings).sub(entries)
+}
+
+/// Joins `groups` with a line between those that hold something.
+pub(super) fn grouped(groups: impl IntoIterator<Item = Vec<Entry>>) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for group in groups {
+        if !out.is_empty() && !group.is_empty() {
+            out.push(Entry::Separator);
+        }
+        out.extend(group);
+    }
+    out
+}
+
+/// The entries with their numbers in the menu, those folded away numbered
+/// but only `shown` if they are: an entry keeps its number as something
+/// above it unfolds.
+fn numbered(entries: &[Entry], fold: Option<Fold>) -> Vec<(usize, &Entry, bool)> {
+    let mut out = Vec::new();
+    for entry in entries {
+        out.push((out.len(), entry, true));
+        if let Entry::Fold { key, entries, .. } = entry {
+            for entry in entries {
+                out.push((out.len(), entry, fold == Some(*key)));
+            }
+        }
+    }
+    out
 }
 
 /// Which ways an entry can go in its list (`Moves`).
@@ -320,19 +525,13 @@ struct FolderChoices {
     inside: bool,
 }
 
-/// `moveEntries`.
-fn move_entries(Moves { up, down }: Moves) -> [Entry; 2] {
-    let step = |label: &str, icon, direction, possible: bool| {
-        Entry::Leaf(Leaf::Item {
-            label: label.to_owned(),
-            icon: Some(icon),
-            hint: None,
-            danger: false,
-            disabled: !possible,
-            act: Act::Move(direction),
-        })
+/// "Nach oben" and "Nach unten".
+fn move_entries(Moves { up, down }: Moves) -> Vec<Entry> {
+    let step = |label, icon, direction, possible: bool| {
+        let item = Item::new(label, icon, Act::Move(direction));
+        item.disabled(!possible).entry()
     };
-    [
+    vec![
         step(
             shell::server_menu_move_up(),
             Icon::ArrowUp,
@@ -348,34 +547,18 @@ fn move_entries(Moves { up, down }: Moves) -> [Entry; 2] {
     ]
 }
 
-/// `folderChoices`.
+/// `folderChoices`: the folders unfold under "Zu Ordner hinzufügen".
 fn folder_choices(choices: FolderChoices) -> Vec<Entry> {
-    let leaf = |label: String, icon, act| Leaf::Item {
-        label,
-        icon,
-        hint: None,
-        danger: false,
-        disabled: false,
-        act,
-    };
-    let mut sub: Vec<Leaf> = choices
-        .others
-        .into_iter()
-        .map(|(id, label)| leaf(label, None, Act::AddToFolder(id)))
+    let others = choices.others.into_iter();
+    let mut folders: Vec<Entry> = others
+        .map(|(id, label)| Item::new(label, Icon::Folder, Act::AddToFolder(id)).entry())
         .collect();
-    if !sub.is_empty() {
-        sub.push(Leaf::Separator);
-    }
-    sub.push(leaf(
-        shell::rail_folder_new().to_owned(),
-        Some(Icon::Plus),
-        Act::NewFolder,
-    ));
-    let mut entries = vec![Entry::Sub {
-        label: shell::rail_folder_add_to(),
-        icon: Icon::Folder,
-        hint: None,
-        entries: sub,
+    folders.push(item(shell::rail_folder_new(), Icon::Plus, Act::NewFolder));
+    let mut entries = vec![Entry::Fold {
+        key: Fold::Folder,
+        item: Item::new(shell::rail_folder_add_to(), Icon::Folder, Act::NewFolder),
+        checked: None,
+        entries: folders,
     }];
     if choices.inside {
         entries.push(item(
@@ -390,57 +573,200 @@ fn folder_choices(choices: FolderChoices) -> Vec<Entry> {
 /// `folderEntries`: the menu of a folder on the rail in `color`.
 fn folder_entries(moves: Moves, color: Option<RoleColor>) -> Vec<Entry> {
     let chosen = color.unwrap_or(RoleColor::NoColor);
-    let colors = RoleColor::ALL.map(|color| Leaf::Radio {
+    let colors = RoleColor::ALL.map(|color| Entry::Radio {
         label: color_name(color).to_owned(),
         checked: color == chosen,
         swatch: Some(color),
         act: Act::FolderColor(color),
     });
-    let mut entries = Vec::from(move_entries(moves));
-    entries.extend([
-        Entry::Leaf(Leaf::Separator),
-        item(shell::rail_folder_rename(), Icon::Pencil, Act::RenameFolder),
-        Entry::Sub {
-            label: shell::rail_folder_color(),
-            icon: Icon::Folder,
-            hint: None,
-            entries: colors.into(),
-        },
-        Entry::Leaf(Leaf::Separator),
-        item(shell::rail_folder_ungroup(), Icon::Close, Act::Ungroup),
-    ]);
-    entries
+    grouped([
+        vec![
+            item(shell::rail_folder_rename(), Icon::Pencil, Act::RenameFolder),
+            sub(shell::rail_folder_color(), Icon::Folder, colors.into()),
+        ],
+        move_entries(moves),
+        vec![item(
+            shell::rail_folder_ungroup(),
+            Icon::Close,
+            Act::Ungroup,
+        )],
+    ])
 }
 
-/// `serverEntries`: invite for those who may, up and down the rail and into
-/// its folders where it can be arranged, and for everyone but the owner a
-/// separator and leave.
-fn server_entries(
+/// What a server's menu depends on.
+#[derive(Default)]
+struct ServerFacts {
     owner: bool,
-    can_invite: bool,
-    moves: Option<Moves>,
+    invites: bool,
+    /// May create channels and categories.
+    creates: bool,
+    /// There is a voice channel an event could be in.
+    events: bool,
+    settings: bool,
+    /// A preview of the server as a role (GEL-110): it changes nothing.
+    preview: bool,
+    hide_muted: bool,
+    avatars_only: bool,
+    chooses: bool,
+    rules: bool,
+    /// What waits there: requests to join, open flags, a running pause.
+    requests: u64,
+    flags: u64,
+    paused: bool,
+}
+
+/// What waits on the server, above everything else.
+fn waiting_entries(facts: &ServerFacts) -> Vec<Entry> {
+    let mut out = Vec::new();
+    if facts.requests > 0 {
+        let label = gelabber_i18n::servers::overview_join_requests_waiting(facts.requests);
+        out.push(item(&label, Icon::UserPlus, Act::JoinRequests));
+    }
+    if facts.flags > 0 {
+        let label = gelabber_i18n::server_settings::flags_count(facts.flags);
+        out.push(item(&label, Icon::Flag, Act::Flags));
+    }
+    if facts.paused {
+        let label = shell::server_menu_resume_joins();
+        out.push(item(label, Icon::Lock, Act::ResumeJoins));
+    }
+    out
+}
+
+/// A server's menu, the same from its name and from the rail: what waits,
+/// inviting and creating, its `notifications` and how it shows, its
+/// settings, and leaving it.
+fn server_entries(
+    facts: &ServerFacts,
+    notifications: Vec<Entry>,
+    moves: Moves,
     folders: Option<FolderChoices>,
 ) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    if can_invite {
-        entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
+    let mut start = Vec::new();
+    if facts.invites && !facts.preview {
+        start.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
     }
-    entries.extend(moves.into_iter().flat_map(move_entries));
-    entries.extend(folders.into_iter().flat_map(folder_choices));
-    if !owner {
-        if !entries.is_empty() {
-            entries.push(Entry::Leaf(Leaf::Separator));
+    if facts.creates {
+        let mut new = vec![
+            item(shell::server_menu_channel(), Icon::Hash, Act::NewChannel),
+            item(
+                shell::server_menu_category(),
+                Icon::Folder,
+                Act::NewCategory,
+            ),
+        ];
+        if facts.events && !facts.preview {
+            new.push(item(shell::server_menu_event(), Icon::Clock, Act::NewEvent));
         }
-        entries.push(Entry::Leaf(Leaf::Item {
-            label: shell::server_menu_leave().to_owned(),
-            icon: Some(Icon::ArrowRight),
-            hint: None,
-            danger: true,
-            disabled: false,
-            act: Act::Leave,
-        }));
+        start.push(sub(shell::server_menu_new(), Icon::Plus, new));
     }
-    entries
+    let mut own = notifications;
+    own.push(sub(
+        shell::server_menu_view(),
+        Icon::Eye,
+        vec![
+            Entry::Switch {
+                label: shell::server_menu_hide_muted(),
+                on: facts.hide_muted,
+                act: Act::HideMuted(!facts.hide_muted),
+            },
+            Entry::Switch {
+                label: shell::server_menu_avatars_only(),
+                on: facts.avatars_only,
+                act: Act::AvatarsOnly(!facts.avatars_only),
+            },
+        ],
+    ));
+    if !facts.preview {
+        own.push(item(
+            shell::server_menu_profile(),
+            Icon::Pencil,
+            Act::ServerProfile,
+        ));
+    }
+    let mut about = Vec::new();
+    if facts.chooses {
+        about.push(item(
+            servers::role_choice_title(),
+            Icon::Check,
+            Act::ChooseRoles,
+        ));
+    }
+    if facts.rules {
+        about.push(item(servers::rules_label(), Icon::File, Act::Rules));
+    }
+    let mut place = Vec::new();
+    if !facts.preview {
+        place = move_entries(moves);
+        place.extend(folders.into_iter().flat_map(folder_choices));
+    }
+    let mut report = Vec::new();
+    if !facts.owner && !facts.preview {
+        let label = shell::server_menu_report();
+        report.push(item(label, Icon::Warning, Act::ReportServer));
+    }
+    let mut end = vec![if facts.settings {
+        item(
+            shell::server_menu_settings(),
+            Icon::Gear,
+            Act::ServerSettings,
+        )
+    } else {
+        item(
+            shell::server_menu_members(),
+            Icon::Users,
+            Act::ServerMembers,
+        )
+    }];
+    let more = grouped([about, place, report]);
+    if !more.is_empty() {
+        end.push(sub(shell::row_menu_more(), Icon::More, more));
+    }
+    let mut leave = Vec::new();
+    if !facts.owner && !facts.preview {
+        let item = Item::new(shell::server_menu_leave(), Icon::ArrowRight, Act::Leave);
+        leave.push(item.danger().entry());
+    }
+    grouped([waiting_entries(facts), start, own, end, leave])
+}
+
+fn server_facts(ctx: &egui::Context, app: &AppCtx, id: Uuid) -> ServerFacts {
+    let now = app.client.http().server_now();
+    let chooses = super::role_choice::offered(app, id);
+    let moderates = app
+        .client
+        .with_state(|s| s.server(id).is_some_and(|me| me.moderates_flags()));
+    if moderates {
+        app.client.load_flag_count(id);
+    }
+    app.client.with_state(|s| {
+        let account = s.me().map(|me| me.id).unwrap_or_default();
+        let options = personal_list::options(ctx, account, id);
+        let me = s.server(id);
+        let can = |permission| me.is_some_and(|me| me.can(permission));
+        let detail = s.detail(id);
+        let voice = |d: &gelabber_client::ServerDetail| {
+            d.channels.iter().any(|c| c.kind == ChannelKind::Voice)
+        };
+        let flags = s.flags.get(&id).filter(|_| moderates);
+        ServerFacts {
+            owner: me.is_some_and(|me| me.role == Role::Owner),
+            invites: me.is_some_and(|me| me.may_invite()),
+            creates: detail.is_some() && can(Permission::ManageChannels),
+            events: detail.is_some_and(voice),
+            settings: can(Permission::ManageServer),
+            preview: s.previewing(id),
+            hide_muted: options.hide_muted,
+            avatars_only: options.avatars_only,
+            chooses,
+            rules: detail.is_some_and(|d| d.rules.is_some()),
+            requests: s.open_join_requests(id),
+            flags: flags.map_or(0, |f| f.pending.max(0) as u64),
+            paused: !s.previewing(id)
+                && s.raw_server(id)
+                    .is_some_and(|me| JoinsPause::running(me.joins_pause, now).is_some()),
+        }
+    })
 }
 
 /// Which ways the server or folder `id` can go on the rail.
@@ -488,10 +814,11 @@ fn rail_folders(client: &gelabber_client::Client, server: Uuid) -> Option<Folder
     })
 }
 
-/// `notificationEntries`: what the menu offers for `target` with `own` and
-/// what it `follows` without a level of its own; while the server or
-/// category `above` it is muted it offers to unmute that; marking read
-/// waits for something `unread`.
+/// What a menu offers about the notifications of `target` with `own` and
+/// what it `follows` without a level of its own: marking read, which waits
+/// for something `unread`, and "Benachrichtigungen" with the levels, muting
+/// and the dialog with the rest. While the server or category `above` it is
+/// muted it offers to unmute that.
 fn notification_entries(
     target: &Target,
     own: notify::Setting,
@@ -500,127 +827,64 @@ fn notification_entries(
     unread: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Entry> {
-    let label = if target.all_dms {
-        shell::row_menu_mark_all_dms_read()
-    } else {
-        shell::row_menu_mark_read()
+    let read = |label| {
+        let item = Item::new(label, Icon::CheckCheck, Act::MarkRead);
+        item.disabled(!unread).entry()
     };
-    let mut entries = vec![Entry::Leaf(Leaf::Item {
-        label: label.to_owned(),
-        icon: Some(Icon::CheckCheck),
-        hint: None,
-        danger: false,
-        disabled: !unread,
-        act: Act::MarkRead,
-    })];
     if target.all_dms {
-        return entries;
+        return vec![read(shell::row_menu_mark_all_dms_read())];
     }
-    let muted = own.is_muted(now);
-    // A voice channel's chat in one submenu (design review F22): its level,
-    // its mute and the dialog; a submenu holds no submenu, so the mute here
-    // holds until it is lifted and the dialog keeps the timed ones. The
-    // entries name the chat, not the microphone (design review F6).
-    if target.voice_chat {
-        let mut sub = levels(own, follows);
-        sub.push(Leaf::Separator);
-        sub.push(Leaf::Item {
-            label: if muted {
-                shell::row_menu_unmute_chat()
-            } else {
-                shell::row_menu_mute_chat()
-            }
-            .to_owned(),
-            icon: Some(Icon::BellOff),
-            hint: muted.then(|| notify::muted_line(own.until)),
-            danger: false,
-            disabled: false,
-            act: if muted { Act::Unmute } else { Act::Mute(None) },
-        });
-        sub.push(Leaf::Separator);
-        sub.push(Leaf::Item {
-            label: shell::row_menu_notification_settings().to_owned(),
-            icon: Some(Icon::Gear),
-            hint: None,
-            danger: false,
-            disabled: false,
-            act: Act::Settings,
-        });
-        entries.push(Entry::Sub {
-            label: shell::row_menu_chat_notifications(),
-            icon: Icon::Bell,
-            hint: None,
-            entries: sub,
-        });
-        return entries;
-    }
-    entries.push(if muted {
-        Entry::Leaf(Leaf::Item {
-            label: shell::row_menu_unmute().into(),
-            // Where "Stummschalten" was, with its icon: the levels keep
-            // the bell.
-            icon: Some(Icon::BellOff),
-            hint: Some(notify::muted_line(own.until)),
-            danger: false,
-            disabled: false,
-            act: Act::Unmute,
-        })
+    // A conversation has no level of its own: every message is for you.
+    let levels = if target.dm {
+        Vec::new()
+    } else {
+        levels(own, follows)
+    };
+    // Where muting stands: how it ends, or for how long it could hold.
+    let (mute, muted) = if own.is_muted(now) {
+        let line = notify::muted_line(own.until);
+        let item = Item::new(shell::row_menu_unmute(), Icon::Bell, Act::Unmute);
+        (item.hint(Some(line.clone())).entry(), Some(line))
     } else if let Some(above) = above {
         // Muting this too would change nothing you notice.
-        Entry::Leaf(Leaf::Item {
-            label: if above.scope == SettingScope::Category {
-                shell::row_menu_unmute_category()
-            } else {
-                shell::row_menu_unmute_server()
-            }
-            .into(),
-            icon: Some(Icon::BellOff),
-            hint: Some(shell::row_menu_muted_through(&above.name)),
-            danger: false,
-            disabled: false,
-            act: Act::UnmuteAbove,
-        })
+        let label = if above.scope == SettingScope::Category {
+            shell::row_menu_unmute_category()
+        } else {
+            shell::row_menu_unmute_server()
+        };
+        let line = shell::row_menu_muted_through(&above.name);
+        (item(label, Icon::Bell, Act::UnmuteAbove), Some(line))
     } else {
-        Entry::Sub {
-            label: shell::row_menu_mute(),
-            icon: Icon::BellOff,
-            hint: None,
-            entries: notify::MUTES
-                .iter()
-                .map(|(label, minutes)| Leaf::Item {
-                    label: label().to_owned(),
-                    icon: None,
-                    hint: None,
-                    danger: false,
-                    disabled: false,
-                    act: Act::Mute(*minutes),
-                })
-                .collect(),
-        }
-    });
-    // A conversation has no level of its own: every message is for you.
-    if !target.dm {
-        entries.push(Entry::Sub {
-            label: shell::row_menu_notify_about(),
-            icon: Icon::Bell,
-            hint: Some(level_hint(own.level, follows)),
-            entries: levels(own, follows),
-        });
-    }
-    entries.push(item(
-        shell::row_menu_notification_settings(),
-        Icon::Gear,
-        Act::Settings,
-    ));
-    entries
+        let lengths = notify::MUTES
+            .iter()
+            .map(|(label, minutes)| Item::new(label(), None, Act::Mute(*minutes)).entry());
+        let fold = Entry::Fold {
+            key: Fold::Mute,
+            item: Item::new(shell::row_menu_mute_for(), Icon::BellOff, Act::Mute(None)),
+            checked: None,
+            entries: lengths.collect(),
+        };
+        (fold, None)
+    };
+    let more = item(shell::row_menu_more(), Icon::Gear, Act::Settings);
+    let icon = if muted.is_some() {
+        Icon::BellOff
+    } else {
+        Icon::Bell
+    };
+    let own = Item::new(shell::row_menu_notifications(), icon, Act::Settings);
+    vec![
+        read(shell::row_menu_mark_read()),
+        own.hint(muted).sub(grouped([levels, vec![mute, more]])),
+    ]
 }
 
 /// The level choices (`levelEntries`): what the target follows where it
 /// follows something, then each level.
-fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
+fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Entry> {
     let mut levels = Vec::new();
     if let Some(follows) = follows {
-        levels.push(Leaf::Radio {
+        levels.push(Entry::Radio {
             label: follows.label(),
             checked: own.level.is_none(),
             swatch: None,
@@ -628,7 +892,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
         });
     }
     for (level, label) in notify::LEVELS {
-        levels.push(Leaf::Radio {
+        levels.push(Entry::Radio {
             label: label().to_owned(),
             checked: if follows.is_some() {
                 own.level == Some(level)
@@ -736,308 +1000,310 @@ fn until_next_minute(
     minute.min(end).max(std::time::Duration::from_millis(10))
 }
 
-/// Every entry of `owner`'s menu; `manage` whether the user manages
-/// channels (edit and delete).
+/// Every entry of `owner`'s menu.
 fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
     let now = app.client.http().server_now();
-    let manage = match owner {
-        Owner::Channel(server, _) | Owner::Category(server, _) => app.client.with_state(|s| {
-            s.server(*server)
-                .is_some_and(|me| me.can(gelabber_client::Permission::ManageChannels))
-        }),
-        _ => false,
+    let notifications = owner.target().map_or_else(Vec::new, |target| {
+        let (own, follows, above, unread) = app.client.with_state(|s| {
+            (
+                notify::setting_of(s, target.scope, target.id),
+                notify::follows(s, &target),
+                muted_above(s, &target, now),
+                notify::has_unread(s, &target),
+            )
+        });
+        notification_entries(&target, own, follows, above.as_ref(), unread, now)
+    });
+    let manages = |server: Uuid| {
+        app.client.with_state(|s| {
+            s.server(server)
+                .is_some_and(|me| me.can(Permission::ManageChannels))
+        })
     };
-    let mut out = match owner.target() {
-        Some(target) => {
-            let (own, follows, above, unread) = app.client.with_state(|s| {
-                (
-                    notify::setting_of(s, target.scope, target.id),
-                    notify::follows(s, &target),
-                    muted_above(s, &target, now),
-                    notify::has_unread(s, &target),
-                )
-            });
-            notification_entries(&target, own, follows, above.as_ref(), unread, now)
-        }
-        None => Vec::new(),
-    };
-    if let Owner::AllDms = owner {
-        let unread = app.client.with_state(notify::anything_unread);
-        out.push(Entry::Leaf(Leaf::Item {
-            label: shell::mark_everything_read().to_owned(),
-            icon: Some(Icon::CheckCheck),
-            hint: None,
-            danger: false,
-            disabled: !unread,
-            act: Act::MarkEverythingRead,
-        }));
-    }
-    // The list as the user has it, for a channel's entries.
-    let personal = match owner {
-        Owner::Channel(server, _) => {
-            let detail = app.client.with_state(|s| s.detail(*server).cloned());
-            detail.map(|detail| Personal::of(ctx, app, &detail))
-        }
-        _ => None,
-    };
-    if let Owner::Channel(_, ch) = owner {
-        out.push(Entry::Leaf(Leaf::Separator));
-        out.push(item(
-            gelabber_i18n::chat::place_link_copy(),
-            Icon::Link,
-            Act::CopyLink,
-        ));
-        if let Some(Personal { pinned, .. }) = &personal {
-            let way = |direction| PinMove::step(pinned, ch.id, direction).is_some();
-            if pinned.contains(&ch.id) {
-                let label = shell::row_menu_unpin_channel();
-                out.push(item(label, Icon::Pin, Act::PinChannel));
-                out.extend(move_entries(Moves {
-                    up: way(Direction::Up),
-                    down: way(Direction::Down),
-                }));
-            } else {
-                let label = shell::row_menu_pin_channel();
-                out.push(item(label, Icon::Pin, Act::PinChannel));
-            }
-        }
-    }
     match owner {
-        Owner::Channel(server, ch) if manage => {
-            out.push(Entry::Leaf(Leaf::Separator));
-            out.push(item(
-                shell::row_menu_edit_channel(),
-                Icon::Pencil,
-                Act::EditChannel,
-            ));
-            out.push(item(
-                shell::row_menu_duplicate_channel(),
-                Icon::Copy,
-                Act::DuplicateChannel,
-            ));
-            // A pinned channel moves among the pinned ones.
-            let shared = personal.filter(|p| !p.pinned.contains(&ch.id));
-            let moves = shared
-                .and_then(|p| list_moves(app.client, *server, ListRow::Channel(ch.id), &p.unseen));
-            out.extend(moves.into_iter().flat_map(move_entries));
-            out.push(Entry::Leaf(Leaf::Separator));
-            out.push(danger(
-                shell::channels_delete_channel_confirm(),
-                Act::DeleteChannel,
-            ));
+        Owner::AllDms => {
+            let unread = app.client.with_state(notify::anything_unread);
+            let label = shell::mark_everything_read();
+            let all = Item::new(label, Icon::CheckCheck, Act::MarkEverythingRead);
+            let mut out = notifications;
+            out.push(all.disabled(!unread).entry());
+            out
         }
-        Owner::Category(server, cat) if manage => {
-            if !out.is_empty() {
-                out.push(Entry::Leaf(Leaf::Separator));
+        Owner::Channel(server, ch) => {
+            channel_entries(ctx, app, *server, ch, notifications, manages(*server))
+        }
+        Owner::Category(server, cat) => {
+            let mut out = vec![notifications];
+            if manages(*server) {
+                let moves = list_moves(app.client, *server, ListRow::Category(cat.id), &[]);
+                let manage = grouped([
+                    vec![item(
+                        shell::row_menu_edit(),
+                        Icon::Pencil,
+                        Act::RenameCategory,
+                    )],
+                    moves.map_or_else(Vec::new, move_entries),
+                    vec![delete(Act::DeleteCategory)],
+                ]);
+                out.push(vec![
+                    item(
+                        shell::row_menu_create_channel_here(),
+                        Icon::Plus,
+                        Act::AddChannel,
+                    ),
+                    sub(shell::row_menu_manage_category(), Icon::Gear, manage),
+                ]);
             }
-            out.push(item(
-                shell::row_menu_create_channel_here(),
-                Icon::Plus,
-                Act::AddChannel,
-            ));
-            out.push(item(
-                shell::row_menu_edit_category(),
-                Icon::Pencil,
-                Act::RenameCategory,
-            ));
-            let moves = list_moves(app.client, *server, ListRow::Category(cat.id), &[]);
-            out.extend(moves.into_iter().flat_map(move_entries));
-            out.push(Entry::Leaf(Leaf::Separator));
-            out.push(danger(
-                shell::channels_delete_category_confirm(),
-                Act::DeleteCategory,
-            ));
+            grouped(out)
         }
         Owner::Server(id, _) => {
-            // A preview of the server as a role (GEL-110) changes nothing:
-            // no invite and no leaving, as in the channel list's menu.
-            let previewing = app.client.with_state(|s| s.previewing(*id));
-            let (owner, can_invite) = app.client.with_state(|s| {
-                s.server(*id).map_or((false, false), |me| {
-                    (me.role == gelabber_client::Role::Owner, me.may_invite())
-                })
-            });
-            if !previewing {
-                let moves = Some(rail_moves(app.client, *id));
-                let folders = rail_folders(app.client, *id);
-                out.push(Entry::Leaf(Leaf::Separator));
-                out.extend(server_entries(owner, can_invite, moves, folders));
-            }
+            let facts = server_facts(ctx, app, *id);
+            let moves = rail_moves(app.client, *id);
+            server_entries(&facts, notifications, moves, rail_folders(app.client, *id))
         }
         // No entries close the menu of a folder that is gone.
-        Owner::RailFolder(id, _) => {
-            let color = app
-                .client
-                .with_state(|s| Some(s.rail_layout().folder(*id)?.0.role_color()));
-            if let Some(color) = color {
-                out.extend(folder_entries(rail_moves(app.client, *id), color));
-            }
-        }
+        Owner::RailFolder(id, _) => app
+            .client
+            .with_state(|s| Some(s.rail_layout().folder(*id)?.0.role_color()))
+            .map_or_else(Vec::new, |color| {
+                folder_entries(rail_moves(app.client, *id), color)
+            }),
         // No entries close the menu: it does not outlast the Live.
         Owner::Live {
             server,
             channel,
             user,
             ..
-        } => {
-            if let Some(label) =
-                crate::screens::voice::hint::watch_offer(app, *server, *channel, *user)
-            {
-                out.push(item(label, Icon::Eye, Act::Watch));
-                out.push(item(
-                    crate::screens::voice::session::profile_label(app, *server, *channel),
-                    Icon::Users,
-                    Act::Profile,
-                ));
-            }
-        }
-        Owner::Person(person) => out.extend(person_leaves(ctx, app, person)),
-        Owner::Post(post) => out.extend(post_leaves(ctx, app, *post)),
-        // A conversation's menu: its own entries (GEL-282), then the
-        // person's (GEL-313).
+        } => crate::screens::voice::hint::watch_offer(app, *server, *channel, *user).map_or_else(
+            Vec::new,
+            |label| {
+                let profile = crate::screens::voice::session::profile_label(app, *server, *channel);
+                vec![
+                    item(label, Icon::Eye, Act::Watch),
+                    item(profile, Icon::Users, Act::Profile),
+                ]
+            },
+        ),
+        Owner::Person(person) => person_entries(person_menu::entries(ctx, app, person)),
+        Owner::Post(post) => post_entries(ctx, app, *post),
         Owner::Dm(id, _) | Owner::RailDm(id, _) => {
-            if matches!(owner, Owner::Dm(..))
-                && let Some(dm) = app
-                    .client
-                    .with_state(|s| s.dms.iter().find(|d| d.id() == *id).cloned())
-            {
-                out.extend(dm_entries(&dm));
-            }
-            if let Some(person) = dm_person(app, *id) {
-                let leaves = person_leaves(ctx, app, &person);
-                if !leaves.is_empty() {
-                    out.push(Entry::Leaf(Leaf::Separator));
-                    out.extend(leaves);
-                }
-            }
+            conversation_entries(ctx, app, *id, notifications)
         }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
         Owner::Listing(_, _, pending) => {
-            let plain = |label: &str, act| {
-                Entry::Leaf(Leaf::Item {
-                    label: label.to_owned(),
-                    icon: None,
-                    hint: None,
-                    danger: false,
-                    disabled: false,
-                    act,
-                })
-            };
-            out.push(plain(
-                gelabber_i18n::discovery::actions_report(),
-                Act::Report,
-            ));
+            use gelabber_i18n::discovery;
+            let mut out = vec![item(discovery::actions_report(), Icon::Flag, Act::Report)];
             if *pending {
-                out.push(plain(
-                    gelabber_i18n::discovery::actions_withdraw(),
-                    Act::Withdraw,
-                ));
+                let label = discovery::actions_withdraw();
+                out.push(item(label, Icon::Close, Act::Withdraw));
             }
+            out
         }
-        _ => {}
+        Owner::Account => user_panel::entries(ctx, app),
     }
-    // "Beitreten" and "Kanal öffnen" lead a voice channel's menu, apart from
-    // what follows.
-    if let Owner::Channel(server, ch) = owner
-        && ch.kind == ChannelKind::Voice
-    {
-        let mut lead = Vec::new();
-        if super::channel_sidebar::offers_join(app, *server, ch) {
-            lead.push(item(shell::row_menu_join(), Icon::Phone, Act::Join));
+}
+
+fn delete(act: Act) -> Entry {
+    Item::new(shell::row_menu_delete(), Icon::Trash, act)
+        .danger()
+        .entry()
+}
+
+/// A channel's menu; `manage` whether the user manages channels.
+fn channel_entries(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    server: Uuid,
+    ch: &Channel,
+    notifications: Vec<Entry>,
+    manage: bool,
+) -> Vec<Entry> {
+    // The list as the user has it.
+    let detail = app.client.with_state(|s| s.detail(server).cloned());
+    let personal = detail.map(|detail| Personal::of(ctx, app, &detail));
+    let mut every_day = notifications;
+    let mut pinned = false;
+    if let Some(personal) = &personal {
+        pinned = personal.pinned.contains(&ch.id);
+        let label = if pinned {
+            dms::row_unpin()
+        } else {
+            dms::row_pin()
+        };
+        every_day.push(item(label, Icon::Pin, Act::PinChannel));
+        if pinned {
+            let way = |direction| PinMove::step(&personal.pinned, ch.id, direction).is_some();
+            let moves = Moves {
+                up: way(Direction::Up),
+                down: way(Direction::Down),
+            };
+            every_day.push(sub(
+                shell::row_menu_move(),
+                Icon::ArrowDown,
+                move_entries(moves),
+            ));
         }
-        lead.push(item(
+    }
+    every_day.push(item(
+        gelabber_i18n::chat::place_link_copy(),
+        Icon::Link,
+        Act::CopyLink,
+    ));
+    let mut room = Vec::new();
+    if ch.kind == ChannelKind::Voice {
+        room.push(item(
             shell::row_menu_open_channel(),
             Icon::ArrowRight,
             Act::OpenChannel,
         ));
-        let rights = app.client.with_state(|s| s.status_rights(*server, ch.id));
+        let rights = app.client.with_state(|s| s.status_rights(server, ch.id));
         if rights.set {
-            lead.push(item(voice::call_status_set(), Icon::Smile, Act::SetStatus));
+            room.push(item(voice::call_status_set(), Icon::Smile, Act::SetStatus));
         }
         if rights.clear {
-            lead.push(item(
+            room.push(item(
                 voice::call_status_clear(),
-                Icon::Trash,
+                Icon::Close,
                 Act::ClearStatus,
             ));
         }
-        lead.push(Entry::Leaf(Leaf::Separator));
-        out.splice(0..0, lead);
     }
-    out
+    let mut end = Vec::new();
+    if manage {
+        // A pinned channel moves among the pinned ones.
+        let shared = personal.filter(|_| !pinned);
+        let row = ListRow::Channel(ch.id);
+        let moves = shared.and_then(|p| list_moves(app.client, server, row, &p.unseen));
+        let manage = grouped([
+            vec![
+                item(shell::row_menu_edit(), Icon::Pencil, Act::EditChannel),
+                item(
+                    shell::row_menu_duplicate(),
+                    Icon::Copy,
+                    Act::DuplicateChannel,
+                ),
+            ],
+            moves.map_or_else(Vec::new, move_entries),
+            vec![delete(Act::DeleteChannel)],
+        ]);
+        end.push(sub(shell::row_menu_manage_channel(), Icon::Gear, manage));
+    }
+    room.append(&mut end);
+    grouped([every_day, room])
 }
 
-/// A conversation row's own entries (GEL-282): "Anheften" or "Lösen" by
-/// its pin, and "Unterhaltung schließen" but for a message request, which
-/// its recipient declines instead. A group is never closed, only left
-/// (GEL-311).
-fn dm_entries(conversation: &gelabber_client::Conversation) -> Vec<Entry> {
+/// A conversation's menu: the person, their call, its notifications, its
+/// place in the list, and the rest of what can be done to the person under
+/// "Mehr". A message request is declined, not closed; a group (GEL-311) is
+/// only left.
+fn conversation_entries(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    id: Uuid,
+    notifications: Vec<Entry>,
+) -> Vec<Entry> {
     use gelabber_client::Conversation;
-    let pin = match conversation.pinned_at() {
-        Some(_) => item(dms::row_unpin(), Icon::Pin, Act::PinDm(false)),
-        None => item(dms::row_pin(), Icon::Pin, Act::PinDm(true)),
-    };
-    let mut out = vec![Entry::Leaf(Leaf::Separator), pin];
-    match conversation {
-        Conversation::Dm(dm) if dm.request.is_none() => {
-            out.push(item(dms::row_close(), Icon::Close, Act::CloseDm));
-        }
-        Conversation::Dm(_) => {}
-        Conversation::Group(_) => {
-            out.push(Entry::Leaf(Leaf::Item {
-                label: dms::group_leave().to_owned(),
-                icon: Some(Icon::ArrowRight),
-                hint: None,
-                danger: true,
-                disabled: false,
-                act: Act::LeaveGroup,
-            }));
-        }
+    let person = dm_person(app, id).map(|person| person_menu::entries(ctx, app, &person));
+    let of_person = person.unwrap_or_default();
+    let (profile, more): (Vec<_>, Vec<_>) = of_person
+        .into_iter()
+        .partition(|entry| *entry == person_menu::Entry::Act(person_menu::Act::Profile));
+    let conversation = app
+        .client
+        .with_state(|s| s.dms.iter().find(|d| d.id() == id).cloned());
+    let mut talk = person_leaves(profile);
+    if app.client.with_state(|s| s.callable(id)) {
+        talk.push(item(voice::call_start(), Icon::Phone, Act::CallDm));
     }
-    out
+    let mut place = conversation.as_ref().map_or_else(Vec::new, place_entries);
+    let mut leave = Vec::new();
+    if let Some(Conversation::Group(_)) = conversation {
+        let item = Item::new(dms::group_leave(), Icon::ArrowRight, Act::LeaveGroup);
+        leave.push(item.danger().entry());
+    }
+    if !more.is_empty() {
+        let more = person_leaves(more);
+        place.push(sub(shell::row_menu_more(), Icon::More, more));
+    }
+    grouped([talk, notifications, place, leave])
+}
+
+/// Pinning `conversation` or not, and closing it.
+fn place_entries(conversation: &gelabber_client::Conversation) -> Vec<Entry> {
+    use gelabber_client::Conversation;
+    let pinned = conversation.pinned_at().is_some();
+    let label = if pinned {
+        dms::row_unpin()
+    } else {
+        dms::row_pin()
+    };
+    let mut place = vec![item(label, Icon::Pin, Act::PinDm(!pinned))];
+    if matches!(conversation, Conversation::Dm(dm) if dm.request.is_none()) {
+        place.push(item(dms::row_close(), Icon::Close, Act::CloseDm));
+    }
+    place
+}
+
+/// The person menu: what is done every day, the rest under "Mehr", and what
+/// their server's moderators may under "Moderieren".
+fn person_entries(entries: Vec<person_menu::Entry>) -> Vec<Entry> {
+    let mut parts = entries.split(|entry| *entry == person_menu::Entry::Separator);
+    let own = parts.next().unwrap_or_default().to_vec();
+    let moderation: Vec<_> = parts.flatten().copied().collect();
+    let (rare, often): (Vec<_>, Vec<_>) = own
+        .into_iter()
+        .partition(|entry| matches!(entry, person_menu::Entry::Act(act) if act.rare()));
+    let mut end = Vec::new();
+    if !rare.is_empty() {
+        end.push(sub(shell::row_menu_more(), Icon::More, person_leaves(rare)));
+    }
+    if !moderation.is_empty() {
+        end.push(sub(
+            shell::row_menu_moderate(),
+            Icon::Flag,
+            person_leaves(moderation),
+        ));
+    }
+    grouped([person_leaves(often), end])
 }
 
 /// The person menu's entries as the menu's own.
-fn person_leaves(ctx: &egui::Context, app: &AppCtx, person: &Person) -> Vec<Entry> {
-    person_menu::entries(ctx, app, person)
-        .into_iter()
-        .map(|entry| {
-            Entry::Leaf(match entry {
-                person_menu::Entry::Act(act) => Leaf::Item {
-                    label: act.label().to_owned(),
-                    icon: Some(act.icon()),
-                    hint: None,
-                    danger: act.danger(),
-                    disabled: false,
-                    act: Act::Person(act),
-                },
-                person_menu::Entry::Separator => Leaf::Separator,
-            })
-        })
-        .collect()
+fn person_leaves(entries: Vec<person_menu::Entry>) -> Vec<Entry> {
+    let own = |entry| match entry {
+        person_menu::Entry::Act(act) => {
+            let item = Item::new(act.label(), act.icon(), Act::Person(act));
+            if act.danger() {
+                item.danger().entry()
+            } else {
+                item.entry()
+            }
+        }
+        person_menu::Entry::Separator => Entry::Separator,
+    };
+    entries.into_iter().map(own).collect()
 }
 
 /// A post's entries as the menu's own.
-fn post_leaves(ctx: &egui::Context, app: &AppCtx, post: Uuid) -> Vec<Entry> {
-    let leaf = |entry| match entry {
-        post_menu::Entry::Separator => Leaf::Separator,
+fn post_entries(ctx: &egui::Context, app: &AppCtx, post: Uuid) -> Vec<Entry> {
+    let own = |entry| match entry {
+        post_menu::Entry::Separator => Entry::Separator,
         post_menu::Entry::Act {
             act,
             label,
             icon,
             disabled,
-        } => Leaf::Item {
-            label: label.to_owned(),
-            icon: Some(icon),
-            hint: None,
-            danger: act == PostAct::Delete,
-            disabled,
-            act: Act::Post(act),
-        },
+        } => {
+            let item = Item::new(label, icon, Act::Post(act)).disabled(disabled);
+            if act == PostAct::Delete {
+                item.danger().entry()
+            } else {
+                item.entry()
+            }
+        }
     };
     let entries = post_menu::entries(ctx, app, post);
-    entries.into_iter().map(leaf).map(Entry::Leaf).collect()
+    entries.into_iter().map(own).collect()
 }
 
 /// The person a DM is with.
@@ -1052,39 +1318,41 @@ pub(crate) fn item_id(level: usize, index: usize) -> Id {
     Id::unique(("row-menu-item", level, index))
 }
 
-/// The focusable entries of a level, by their index in it.
-fn focusable(entries: &[Leaf]) -> Vec<usize> {
-    entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !matches!(e, Leaf::Separator))
-        .map(|(i, _)| i)
+/// Above the entries of a submenu that took its menu's place: "Zurück".
+const BACK: usize = 1000;
+
+/// The entries of a level the arrows walk, by their numbers.
+fn focusable(entries: &[Entry], fold: Option<Fold>) -> Vec<usize> {
+    numbered(entries, fold)
+        .into_iter()
+        .filter(|(_, entry, shown)| *shown && !matches!(entry, Entry::Separator))
+        .map(|(index, ..)| index)
         .collect()
 }
 
 /// ↑/↓/Pos1/Ende within one level (focus wraps), when focus is on one of
 /// its entries; the arrows are the menu's, not egui's spatial moves.
 pub(crate) fn walk(ui: &Ui, level: usize, indices: &[usize]) {
+    let ids: Vec<Id> = indices.iter().map(|i| item_id(level, *i)).collect();
+    walk_ids(ui, &ids);
+}
+
+fn walk_ids(ui: &Ui, ids: &[Id]) {
     let focused = ui.memory(|m| m.focused());
-    let Some(at) = indices
-        .iter()
-        .position(|i| focused == Some(item_id(level, *i)))
-    else {
+    let Some(at) = ids.iter().position(|id| focused == Some(*id)) else {
         return;
     };
-    if let Some(id) = focused {
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    ..Default::default()
-                },
-            )
-        });
-    }
-    let n = indices.len();
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            ids[at],
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        )
+    });
+    let n = ids.len();
     let next = ui.input_mut(|i| {
         if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
             Some((at + 1) % n)
@@ -1099,24 +1367,243 @@ pub(crate) fn walk(ui: &Ui, level: usize, indices: &[usize]) {
         }
     });
     if let Some(next) = next {
-        ui.memory_mut(|m| m.request_focus(item_id(level, indices[next])));
-        crate::widgets::set_keyboard_focus(ui.ctx(), true);
+        ui.memory_mut(|m| m.request_focus(ids[next]));
+        set_keyboard_focus(ui.ctx(), true);
     }
 }
 
 /// What a frame of the menu asks for.
+#[derive(Clone, Copy)]
 enum Pick {
     Act(Act),
     /// Open (focus into it) or close a submenu.
     OpenSub(usize, bool),
     CloseSub,
+    /// Unfold a length, or fold it.
+    Fold(Option<Fold>),
+}
+
+/// What stands above the entries.
+enum Head {
+    /// Who is in a voice channel, and "Beitreten" for who may join it.
+    Room { people: Vec<Face>, joins: bool },
+    /// The own account with its status.
+    Account,
+}
+
+struct Face {
+    id: Uuid,
+    name: String,
+    url: Option<String>,
+}
+
+fn head(app: &AppCtx, owner: &Owner) -> Option<Head> {
+    match owner {
+        Owner::Channel(server, ch) if ch.kind == ChannelKind::Voice => {
+            let call = app.call.state();
+            let people: Vec<Face> = app.client.with_state(|s| {
+                let seats =
+                    crate::screens::voice::session::occupants(s, &call, *server, ch.id, false);
+                let detail = s.detail(*server);
+                let face = |id: Uuid| {
+                    let member = detail.and_then(|d| d.members.iter().find(|m| m.user_id == id));
+                    Face {
+                        id,
+                        name: member.map_or(shell::someone().to_owned(), |m| {
+                            s.shown_member(m).name.to_owned()
+                        }),
+                        url: member.and_then(|m| m.server_avatar()).map(str::to_owned),
+                    }
+                };
+                seats.into_iter().map(|(id, _)| face(id)).collect()
+            });
+            let joins = super::channel_sidebar::offers_join(app, *server, ch);
+            (joins || !people.is_empty()).then_some(Head::Room { people, joins })
+        }
+        Owner::Account => Some(Head::Account),
+        _ => None,
+    }
+}
+
+/// The room of a voice channel's menu: the first faces, how many they are,
+/// and "Beitreten" as wide as the menu. Returns the button.
+fn room_head(
+    ui: &mut Ui,
+    app: &AppCtx,
+    people: &[Face],
+    joins: bool,
+    width: f32,
+) -> Option<egui::Response> {
+    const FACE: f32 = 26.0;
+    const SIDE: f32 = 8.0;
+    const STEP: f32 = 20.0;
+    const FACES: usize = 5;
+    let theme = Theme::of(ui.ctx());
+    if !people.is_empty() {
+        let (row, response) = ui.allocate_exact_size(vec2(width, FACE + 8.0), Sense::hover());
+        let names: Vec<&str> = people.iter().map(|p| p.name.as_str()).collect();
+        let count = shell::row_menu_in_room(people.len() as u64);
+        let said = format!("{count}: {}", names.join(", "));
+        crate::widgets::announce(&response, egui::Role::Label, &said);
+        let mut x = row.left() + ROW_SIDE;
+        for person in people.iter().take(FACES) {
+            let rect = Rect::from_min_size(pos2(x, row.top() + 2.0), Vec2::splat(FACE));
+            let center = rect.center();
+            ui.painter()
+                .circle_filled(center, FACE / 2.0 + 2.0, theme.c.elevated);
+            common::avatar(
+                ui,
+                app.images,
+                rect,
+                Some(person.id),
+                &person.name,
+                person.url.as_deref(),
+                11.0,
+                1.0,
+                theme.c.elevated,
+            );
+            x += STEP;
+        }
+        x += FACE - STEP + 8.0;
+        let count = text::line(
+            ui,
+            &count,
+            text::UI,
+            theme.c.text,
+            row.right() - ROW_SIDE - x,
+        );
+        paint_mid(ui.painter(), &count, x, row.top() + 2.0 + FACE / 2.0);
+    }
+    let button = joins.then(|| {
+        let size = vec2(width - 2.0 * SIDE, control::FLOAT);
+        let (place, _) = ui.allocate_exact_size(vec2(width, size.y + 8.0), Sense::hover());
+        let at = Rect::from_min_size(place.min + vec2(SIDE, 4.0), size);
+        ui.put(
+            at,
+            Button::new(voice::room_join())
+                .primary()
+                .icon(Icon::Phone)
+                .width(size.x),
+        )
+    });
+    float::rule(ui);
+    button
+}
+
+/// One level of the menu as it is drawn.
+struct Level<'a> {
+    level: usize,
+    entries: &'a [Entry],
+    width: f32,
+    /// See [`row`].
+    column: bool,
+    fold: Option<Fold>,
+    /// The open submenu's entry.
+    sub: Option<usize>,
+    /// The first entry takes the focus.
+    focus: bool,
+}
+
+impl Level<'_> {
+    /// Draws the entries; `triggers` takes the rects of those with a
+    /// submenu.
+    fn show(&self, ui: &mut Ui, triggers: &mut Vec<(usize, Rect)>) -> Option<Pick> {
+        let mut pick = None;
+        let mut index = 0;
+        let mut focus = self.focus;
+        for entry in self.entries {
+            let id = item_id(self.level, index);
+            if focus && !matches!(entry, Entry::Separator) {
+                ui.memory_mut(|m| m.request_focus(id));
+                focus = false;
+            }
+            pick = self.entry(ui, id, index, entry, triggers).or(pick);
+            index += 1;
+            let Entry::Fold { key, entries, .. } = entry else {
+                continue;
+            };
+            let open = self.fold == Some(*key);
+            let share = motion::presence_in(
+                ui.ctx(),
+                ("menu-fold", id),
+                open,
+                times::SMALL,
+                times::SMALL_EXIT,
+            );
+            if share > 0.0 {
+                let full = entries.len() as f32 * float::ROW;
+                let size = vec2(self.width, full * share);
+                let (space, _) = ui.allocate_exact_size(size, Sense::hover());
+                let inner = Rect::from_min_size(space.min, vec2(self.width, full));
+                let mut inside = text::clipped(ui, float::span(ui, space));
+                let mut inside = inside.new_child(egui::UiBuilder::new().max_rect(inner));
+                for (i, entry) in entries.iter().enumerate() {
+                    let id = item_id(self.level, index + i);
+                    let picked = self.entry(&mut inside, id, index + i, entry, triggers);
+                    pick = picked.filter(|_| open).or(pick);
+                }
+            }
+            index += entries.len();
+        }
+        pick
+    }
+
+    fn entry(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        index: usize,
+        entry: &Entry,
+        triggers: &mut Vec<(usize, Rect)>,
+    ) -> Option<Pick> {
+        let Some(look) = look(entry, Some(self.sub == Some(index)), self.fold) else {
+            float::rule(ui);
+            return None;
+        };
+        let response = row(ui, id, look, self.column);
+        // A pointer at rest opens and closes nothing: the keys, or an Esc
+        // over the entry, have the word.
+        let pointed = response.hovered() && ui.input(|input| input.pointer.delta() != Vec2::ZERO);
+        match entry {
+            Entry::Sub { .. } => {
+                triggers.push((index, response.rect));
+                let open = self.sub == Some(index);
+                let keyboard = !ui.input(|input| input.pointer.any_click());
+                // A click leaves open what pointing opened just before it.
+                if response.clicked() && (keyboard || !open) {
+                    Some(Pick::OpenSub(index, keyboard))
+                } else {
+                    (pointed && !open).then_some(Pick::OpenSub(index, false))
+                }
+            }
+            Entry::Fold { key, .. } if response.clicked() => {
+                Some(Pick::Fold((self.fold != Some(*key)).then_some(*key)))
+            }
+            Entry::Item(Item {
+                disabled: false,
+                act,
+                ..
+            })
+            | Entry::Choice {
+                item: Item { act, .. },
+                ..
+            }
+            | Entry::Radio { act, .. }
+            | Entry::Switch { act, .. }
+                if response.clicked() =>
+            {
+                Some(Pick::Act(*act))
+            }
+            _ => (pointed && self.sub.is_some()).then_some(Pick::CloseSub),
+        }
+    }
 }
 
 /// Draws the open menu, if any, and does what is picked. Call before the
 /// pages: it takes Esc and the arrows first.
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let ctx = ui.ctx().clone();
-    let Some(open) = state::with(&ctx, |s| s.row_menu.clone()) else {
+    let Some(mut open) = state::with(&ctx, |s| s.row_menu.clone()) else {
         return;
     };
     let entries = entries(&ctx, app, &open.owner);
@@ -1124,242 +1611,283 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         state::with(&ctx, |s| s.row_menu = None);
         return;
     }
+    let head = head(app, &open.owner);
     // A timed mute listed: its line and its end are shown by the minute.
     if let Some(wait) = timed_mute_wait(app, &open.owner) {
         ctx.request_repaint_after(wait);
     }
-    let longest_sub = entries
-        .iter()
-        .map(|entry| match entry {
-            Entry::Sub { entries, .. } => entries.len(),
-            Entry::Leaf(_) => 0,
-        })
-        .max()
-        .unwrap_or_default();
-    let focus_in_menu = |ctx: &egui::Context| {
-        let focused = ctx.memory(|m| m.focused());
-        focused.is_some_and(|f| {
-            (0..2).any(|level| (0..entries.len().max(longest_sub)).any(|i| item_id(level, i) == f))
-        })
-    };
 
-    // Esc: the submenu first, then the menu; focus goes back. The menu
-    // stays drawn while only its submenu closes (a frame without it would
-    // open it anew, with focus on its first entry).
-    let mut open = open;
-    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        match open.sub {
-            Some((index, _)) => {
-                ctx.memory_mut(|m| m.request_focus(item_id(0, index)));
-                open.sub = None;
-                state::with(&ctx, |s| {
-                    if let Some(m) = s.row_menu.as_mut() {
-                        m.sub = None;
-                    }
-                });
-            }
-            None => {
-                close(&ctx, &open, true);
-                return;
-            }
-        }
+    // Esc: what is being written first, then the submenu, then the menu;
+    // focus goes back. The menu stays drawn while only its submenu closes
+    // (a frame without it would open it anew, with focus on its first
+    // entry).
+    let writes = matches!(open.owner, Owner::Account) && user_panel::takes_escape(&ctx);
+    if !writes && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        let Some(sub) = open.sub.take() else {
+            close(&ctx, &open, true);
+            return;
+        };
+        ctx.memory_mut(|m| m.request_focus(item_id(0, sub.index)));
+        change(&ctx, |m| m.sub = None);
     }
+    let focused = ctx.memory(|m| m.focused());
+    let on = |level: usize, count: usize| {
+        let numbers = (0..count).chain([BACK]);
+        focused.is_some_and(|f| numbers.into_iter().any(|i| item_id(level, i) == f))
+    };
+    let own = open.sub.and_then(|sub| match entries.get(sub.index) {
+        Some(Entry::Sub { item, entries }) => Some((item.label.as_str(), entries.as_slice())),
+        _ => None,
+    });
+    let count = |entries: &[Entry]| numbered(entries, None).len();
+    let in_sub = own.is_some_and(|(_, entries)| on(1, count(entries)));
     // A submenu opened by a key takes the focus until its first entry has
     // it (a pass may be discarded while the submenu measures itself).
-    if let Some((index, true)) = open.sub
-        && ctx
-            .memory(|m| m.focused())
-            .is_some_and(|f| (0..longest_sub).any(|i| f == item_id(1, i)))
-    {
-        open.sub = Some((index, false));
-        state::with(&ctx, |s| {
-            if let Some(m) = s.row_menu.as_mut() {
-                m.sub = Some((index, false));
+    if in_sub && let Some(sub) = &mut open.sub {
+        sub.focus = false;
+        change(&ctx, |m| {
+            if let Some(sub) = &mut m.sub {
+                sub.focus = false;
             }
         });
     }
-
-    let top_leaves: Vec<Leaf> = entries
-        .iter()
-        .map(|e| match e {
-            Entry::Leaf(leaf) => leaf.clone(),
-            Entry::Sub { label, hint, .. } => Leaf::Item {
-                label: (*label).to_owned(),
-                icon: None,
-                hint: hint.clone(),
-                danger: false,
-                disabled: false,
-                act: Act::Settings,
-            },
-        })
-        .collect();
-    walk(ui, 0, &focusable(&top_leaves));
-    let sub_entries = open.sub.and_then(|(i, _)| match entries.get(i) {
-        Some(Entry::Sub { entries, .. }) => Some(entries.clone()),
-        _ => None,
-    });
-    if let Some(sub) = &sub_entries {
-        walk(ui, 1, &focusable(sub));
+    let inside = open.sub.is_some_and(|sub| sub.inside);
+    if !inside {
+        let own = focusable(&entries, None);
+        let ids = open.head.iter().copied();
+        let ids: Vec<Id> = ids.chain(own.iter().map(|i| item_id(0, *i))).collect();
+        walk_ids(ui, &ids);
     }
-    // → on a submenu's entry opens it; ← in a submenu goes back.
-    let focused = ctx.memory(|m| m.focused());
     let mut pick: Option<Pick> = None;
+    if let (Some((_, own)), Some(sub)) = (own, open.sub) {
+        let mut numbers = focusable(own, open.fold);
+        if sub.inside {
+            numbers.insert(0, BACK);
+        }
+        walk(ui, 1, &numbers);
+        let left = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        for (index, entry, _) in numbered(own, open.fold) {
+            if let Entry::Fold { key, .. } = entry
+                && focused == Some(item_id(1, index))
+            {
+                let unfolded = open.fold == Some(*key);
+                if !unfolded && left(Key::ArrowRight) {
+                    pick = Some(Pick::Fold(Some(*key)));
+                } else if unfolded && left(Key::ArrowLeft) {
+                    pick = Some(Pick::Fold(None));
+                }
+            }
+        }
+        if in_sub && pick.is_none() && left(Key::ArrowLeft) {
+            pick = Some(Pick::CloseSub);
+        }
+    }
+    // → on a submenu's entry opens it.
     for (i, entry) in entries.iter().enumerate() {
         if matches!(entry, Entry::Sub { .. })
             && focused == Some(item_id(0, i))
-            && ctx.input_mut(|inp| inp.consume_key(Modifiers::NONE, Key::ArrowRight))
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowRight))
         {
             pick = Some(Pick::OpenSub(i, true));
         }
     }
-    if let Some((index, _)) = open.sub
-        && sub_entries
-            .as_ref()
-            .is_some_and(|sub| (0..sub.len()).any(|i| focused == Some(item_id(1, i))))
-        && ctx.input_mut(|inp| inp.consume_key(Modifiers::NONE, Key::ArrowLeft))
-    {
-        ctx.memory_mut(|m| m.request_focus(item_id(0, index)));
-        pick = Some(Pick::CloseSub);
-    }
 
-    let width = menu_width(ui, &entries);
+    let key = open.owner.key();
+    let screen = ctx.content_rect();
+    // A menu is as wide as its longest entry, a submenu in its place too.
+    let most = screen.width() - 2.0 * 8.0 - POPOVER_INSET;
+    let sub_width = own.map_or(0.0, |(_, own)| menu_width(ui, own).min(most));
+    let mut width = menu_width(ui, &entries);
+    match head {
+        Some(Head::Account) => width = width.max(user_panel::MENU_WIDTH),
+        Some(Head::Room { .. }) => width = width.max(200.0),
+        None => {}
+    }
+    if open.above.is_some() {
+        width = width.max(ABOVE);
+    }
+    if inside {
+        width = width.max(sub_width);
+    }
+    let width = width.min(most);
     let menu_label = open.owner.label();
-    let mut trigger_rects = vec![Rect::NOTHING; entries.len()];
+    let mut triggers = Vec::new();
     let mut menu_rect = None;
-    let shown = Popover::new(("row-menu", open.owner.key()), open.anchor)
+    let mut left = false;
+    let mut menu = Popover::new(("row-menu", key), open.anchor)
         .also_inside(open.sub.and(open.sub_rect))
-        .show(&ctx, |ui| {
-            let panel = popover::panel(ui.ctx());
-            menu_rect = Some(panel);
-            // `role="menu"` named by its row.
-            let named = ui.interact(panel, Id::unique("row-menu-name"), Sense::hover());
-            crate::widgets::announce(&named, egui::Role::Menu, &menu_label);
-            ui.spacing_mut().item_spacing.y = 2.0;
+        .still(open.still);
+    if let Some(pointer) = open.pointer {
+        menu = menu.at(pointer);
+    }
+    if matches!(open.owner, Owner::Account) {
+        menu = menu.above();
+    }
+    let mut heads = Vec::new();
+    let shown = menu.show(&ctx, |ui| {
+        let panel = float::panel(ui.ctx());
+        menu_rect = Some(panel);
+        // `role="menu"` named by its row.
+        let named = ui.interact(panel, Id::unique("row-menu-name"), Sense::hover());
+        crate::widgets::announce(&named, egui::Role::Menu, &menu_label);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.set_min_width(width);
+        let step = Some(usize::from(inside));
+        motion::steps(ui, ("row-menu-steps", key), step, |ui| {
+            if let (true, Some(sub), Some((label, own))) = (inside, open.sub, own) {
+                let back = RowLook {
+                    label,
+                    icon: Some(Icon::Back),
+                    ..RowLook::default()
+                };
+                let id = item_id(1, BACK);
+                let back = row(ui, id, back, true);
+                let hint = shell::row_menu_back();
+                ui.ctx()
+                    .accesskit_node_builder(id, |node| node.set_description(hint));
+                float::rule(ui);
+                let level = Level {
+                    level: 1,
+                    entries: own,
+                    width,
+                    column: column(own),
+                    fold: open.fold,
+                    sub: None,
+                    focus: sub.focus,
+                };
+                let picked = level.show(ui, &mut Vec::new());
+                return if back.clicked() {
+                    Some(Pick::CloseSub)
+                } else {
+                    picked
+                };
+            }
+            if let Some(Above(draw)) = &open.above {
+                left |= draw(ui, width);
+                float::rule(ui);
+            }
             let mut picked = None;
-            for (i, entry) in entries.iter().enumerate() {
-                match entry {
-                    Entry::Leaf(leaf) => {
-                        let response = leaf_row(ui, item_id(0, i), leaf, width);
-                        if let Some(response) = response {
-                            if response.hovered() && open.sub.is_some() {
-                                picked = Some(Pick::CloseSub);
-                            }
-                            if response.clicked()
-                                && let Some(act) = leaf_act(leaf)
-                            {
-                                picked = Some(Pick::Act(act));
-                            }
-                        }
-                    }
-                    Entry::Sub {
-                        label, icon, hint, ..
-                    } => {
-                        let expanded = open.sub.is_some_and(|(s, _)| s == i);
-                        let response = row(
-                            ui,
-                            item_id(0, i),
-                            RowLook {
-                                label,
-                                icon: Some(*icon),
-                                hint: hint.as_deref(),
-                                aside: None,
-                                danger: false,
-                                disabled: false,
-                                checked: None,
-                                swatch: None,
-                                expanded: Some(expanded),
-                            },
-                            width,
-                        );
-                        trigger_rects[i] = response.rect;
-                        let keyboard = !ui.input(|inp| inp.pointer.any_click());
-                        if response.clicked() {
-                            picked = Some(if expanded && !keyboard {
-                                Pick::CloseSub
-                            } else {
-                                Pick::OpenSub(i, keyboard)
-                            });
-                        } else if response.hovered() && !expanded {
-                            picked = Some(Pick::OpenSub(i, false));
+            match &head {
+                Some(Head::Room { people, joins }) => {
+                    if let Some(button) = room_head(ui, app, people, *joins, width) {
+                        heads.push(button.id);
+                        if button.clicked() {
+                            picked = Some(Pick::Act(Act::Join));
                         }
                     }
                 }
+                Some(Head::Account) => heads = user_panel::you(ui, app, width),
+                None => {}
             }
-            picked
-        });
+            let level = Level {
+                level: 0,
+                entries: &entries,
+                width,
+                column: column(&entries),
+                fold: None,
+                sub: open.sub.map(|sub| sub.index),
+                focus: false,
+            };
+            level.show(ui, &mut triggers).or(picked)
+        })
+    });
     let Some(picked) = shown else {
         // A press outside, a right one too: a row opens its own menu once
         // the button is released (`secondary_clicked`).
         close(&ctx, &open, false);
         return;
     };
+    if left {
+        close(&ctx, &open, false);
+        return;
+    }
     pick = pick.or(picked);
 
     // The submenu beside the menu.
     let mut sub_rect = None;
-    if let (Some((index, focus)), Some(sub), Some(menu)) = (open.sub, &sub_entries, menu_rect) {
-        let anchor = trigger_rects[index];
-        let width = leaves_width(ui, sub);
-        let first = (0..sub.len()).find(|i| !matches!(sub[*i], Leaf::Separator));
-        let sub_shown = Popover::new(("row-submenu", open.owner.key(), index), anchor)
+    if let (Some(sub), Some((label, own)), Some(menu)) = (open.sub, own, menu_rect)
+        && !sub.inside
+        && let Some((_, anchor)) = triggers.iter().find(|(index, _)| *index == sub.index)
+    {
+        let level = Level {
+            level: 1,
+            entries: own,
+            width: sub_width,
+            column: column(own),
+            fold: open.fold,
+            sub: None,
+            focus: sub.focus,
+        };
+        let shown = Popover::new(("row-submenu", key, sub.index), *anchor)
             .beside(menu)
             .takes_focus(false)
+            .still(sub.focus || open.still)
             .show(&ctx, |ui| {
-                let panel = popover::panel(ui.ctx());
+                let panel = float::panel(ui.ctx());
                 sub_rect = Some(panel);
                 let named = ui.interact(panel, Id::unique("row-submenu-name"), Sense::hover());
-                if let Some(Entry::Sub { label, .. }) = entries.get(index) {
-                    crate::widgets::announce(&named, egui::Role::Menu, label);
-                }
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let mut picked = None;
-                for (i, leaf) in sub.iter().enumerate() {
-                    let id = item_id(1, i);
-                    if focus && Some(i) == first {
-                        ui.memory_mut(|m| m.request_focus(id));
-                    }
-                    let Some(response) = leaf_row(ui, id, leaf, width) else {
-                        continue;
-                    };
-                    if response.clicked() {
-                        picked = leaf_act(leaf);
-                    }
-                }
-                picked
+                crate::widgets::announce(&named, egui::Role::Menu, label);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.set_min_width(sub_width);
+                level.show(ui, &mut Vec::new())
             });
-        if focus {
-            crate::widgets::set_keyboard_focus(&ctx, true);
+        if let Some(Some(picked)) = shown {
+            pick = Some(picked);
         }
-        if let Some(Some(act)) = sub_shown {
-            pick = Some(Pick::Act(act));
-        }
+    }
+    if open.sub.is_some_and(|sub| sub.focus) {
+        set_keyboard_focus(&ctx, true);
     }
 
     // Another frame only when something moved or was picked: the rects
     // feed the next frame's hit tests, a pick changes the menu.
-    let changed = open.menu_rect != menu_rect || open.sub_rect != sub_rect || pick.is_some();
-    state::with(&ctx, |s| {
-        if let Some(m) = s.row_menu.as_mut() {
+    if open.menu_rect != menu_rect || open.sub_rect != sub_rect || pick.is_some() {
+        ctx.request_repaint();
+    }
+    change(&ctx, |m| {
+        if !inside {
             m.menu_rect = menu_rect;
-            m.sub_rect = sub_rect;
         }
+        m.sub_rect = sub_rect;
+        m.head = heads;
     });
     match pick {
         None => {}
-        Some(Pick::OpenSub(index, focus)) => state::with(&ctx, |s| {
-            if let Some(m) = s.row_menu.as_mut()
-                && (m.sub.map(|(i, _)| i) != Some(index) || focus)
+        Some(Pick::OpenSub(index, focus)) => {
+            let Some(Entry::Sub { entries, .. }) = entries.get(index) else {
+                return;
+            };
+            let wide = menu_width(ui, entries) + POPOVER_INSET;
+            let fits = menu_rect.is_none_or(|menu| popover::fits_beside(menu, wide, screen));
+            // Without a pointer's click nothing takes the menu's place.
+            let clicked = focus || ctx.input(|i| i.pointer.any_click());
+            if fits || clicked {
+                change(&ctx, |m| {
+                    m.fold = None;
+                    m.sub = Some(OpenSub {
+                        index,
+                        focus,
+                        inside: !fits,
+                    });
+                });
+            }
+        }
+        Some(Pick::CloseSub) => {
+            if let Some(sub) = open.sub
+                && (in_sub || sub.inside)
             {
-                m.sub = Some((index, focus));
+                ctx.memory_mut(|m| m.request_focus(item_id(0, sub.index)));
             }
-        }),
-        Some(Pick::CloseSub) => state::with(&ctx, |s| {
-            if let Some(m) = s.row_menu.as_mut() {
+            change(&ctx, |m| {
                 m.sub = None;
-            }
-        }),
+                m.fold = None;
+            });
+        }
+        Some(Pick::Fold(fold)) => change(&ctx, |m| m.fold = fold),
+        Some(Pick::Act(act)) if act.stays() => run(&ctx, app, &open.owner, act),
         Some(Pick::Act(act)) => {
-            let refocus = focus_in_menu(&ctx);
+            let refocus =
+                in_sub || on(0, count(&entries)) || open.head.iter().any(|id| focused == Some(*id));
             // The row is drawn after the menu, with the focus again: the
             // key that picked the entry would click it too.
             ctx.input_mut(|i| {
@@ -1370,9 +1898,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             run(&ctx, app, &open.owner, act);
         }
     }
-    if changed {
-        ctx.request_repaint();
-    }
+}
+
+/// Changes the open menu, if there still is one.
+fn change(ctx: &egui::Context, f: impl FnOnce(&mut Open)) {
+    state::with(ctx, |s| s.row_menu.as_mut().map(f));
 }
 
 /// Closes the menu; `refocus` gives the focus back to its opener.
@@ -1380,14 +1910,6 @@ fn close(ctx: &egui::Context, open: &Open, refocus: bool) {
     state::with(ctx, |s| s.row_menu = None);
     if refocus && let Some(opener) = open.opener {
         ctx.memory_mut(|m| m.request_focus(opener));
-    }
-}
-
-/// What picking `leaf` does; a disabled entry does nothing.
-fn leaf_act(leaf: &Leaf) -> Option<Act> {
-    match leaf {
-        Leaf::Item { disabled: true, .. } | Leaf::Separator => None,
-        Leaf::Item { act, .. } | Leaf::Radio { act, .. } => Some(*act),
     }
 }
 
@@ -1512,6 +2034,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Server(server, name), Act::Leave) => {
             overlays::ask(ctx, overlays::Question::leave(*server, name))
         }
+        (Owner::Server(server, name), act) => run_server(ctx, app, *server, name, act),
+        (Owner::Account, Act::Presence(mode, length)) => app.client.set_presence_mode(mode, length),
+        (Owner::Account, Act::Account(act)) => user_panel::run(ctx, app, act),
+        (Owner::Dm(id, _) | Owner::RailDm(id, _), Act::CallDm) => {
+            if crate::screens::voice::session::call(ctx, app, *id) {
+                app.nav.navigate(&format!("/d/{id}"));
+            }
+        }
         (
             Owner::Live {
                 server,
@@ -1556,6 +2086,43 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     }
 }
 
+/// What a server's menu alone does.
+fn run_server(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, name: &str, act: Act) {
+    let account = app.client.with_state(|s| s.me().map(|me| me.id));
+    let account = account.unwrap_or_default();
+    match act {
+        Act::JoinRequests => app
+            .nav
+            .navigate(&crate::platform::notify::rules::join_requests_path(server)),
+        Act::Flags | Act::ServerSettings => app.nav.navigate(&format!("/s/{server}/settings")),
+        Act::ServerMembers => {
+            let page = crate::screens::server_settings::Page::Members;
+            app.nav.navigate(&page.href(server));
+        }
+        Act::ResumeJoins => app.client.resume_joins(server),
+        Act::NewChannel => super::dialogs::open_channel(ctx, server, None, None),
+        Act::NewCategory => super::dialogs::open_category(ctx, server, None),
+        Act::NewEvent => super::events::open_new(ctx, app, server),
+        Act::HideMuted(on) => {
+            personal_list::change(ctx, account, server, |options| options.hide_muted = on);
+        }
+        Act::AvatarsOnly(on) => {
+            personal_list::change(ctx, account, server, |options| options.avatars_only = on);
+        }
+        Act::ServerProfile => super::server_profile::open(ctx, server),
+        Act::ChooseRoles => super::role_choice::open(ctx, server),
+        Act::Rules => super::rules::open(ctx, server),
+        Act::ReportServer => overlays::open_report(
+            ctx,
+            overlays::report::Target::Server {
+                id: server,
+                name: name.to_owned(),
+            },
+        ),
+        _ => {}
+    }
+}
+
 /// How an entry looks.
 #[derive(Default)]
 pub(crate) struct RowLook<'a> {
@@ -1566,262 +2133,220 @@ pub(crate) struct RowLook<'a> {
     pub aside: Option<&'a str>,
     pub danger: bool,
     pub disabled: bool,
+    /// It opens the system browser.
+    pub outside: bool,
     /// A radio entry: whether it is the one set.
     pub checked: Option<bool>,
+    /// A switch at the end of the line.
+    pub on: Option<bool>,
     /// A radio entry's colour, as a dot before its label.
     pub swatch: Option<RoleColor>,
+    /// A presence as a dot before its label.
+    pub presence: Option<Presence>,
     /// A submenu's entry: whether it is open.
     pub expanded: Option<bool>,
+    /// An entry that unfolds in place: whether it is open.
+    pub unfolded: Option<bool>,
 }
 
-fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Response> {
-    match leaf {
-        Leaf::Separator => {
-            // `hr`: 1px border line, margin 4px 6px.
-            let (r, _) = ui.allocate_exact_size(Vec2::new(width, 9.0), Sense::hover());
-            let theme = Theme::of(ui.ctx());
-            hairline_h(
-                ui.painter(),
-                &theme,
-                r.left() + 6.0..=r.right() - 6.0,
-                r.top() + 4.0,
-            );
-            None
+impl Item {
+    fn look(&self) -> RowLook<'_> {
+        RowLook {
+            label: &self.label,
+            icon: self.icon,
+            hint: self.hint.as_deref(),
+            aside: self.aside.as_deref(),
+            danger: self.danger,
+            disabled: self.disabled,
+            outside: self.outside,
+            presence: self.presence,
+            ..RowLook::default()
         }
-        Leaf::Item {
-            label,
-            icon,
-            hint,
-            danger,
-            disabled,
-            ..
-        } => Some(row(
-            ui,
-            id,
-            RowLook {
-                label,
-                icon: *icon,
-                hint: hint.as_deref(),
-                aside: None,
-                danger: *danger,
-                disabled: *disabled,
-                checked: None,
-                swatch: None,
-                expanded: None,
-            },
-            width,
-        )),
-        Leaf::Radio {
-            label,
-            checked,
-            swatch,
-            ..
-        } => Some(row(
-            ui,
-            id,
-            RowLook {
-                label,
-                icon: None,
-                hint: None,
-                aside: None,
-                danger: false,
-                disabled: false,
-                checked: Some(*checked),
-                swatch: *swatch,
-                expanded: None,
-            },
-            width,
-        )),
     }
 }
 
-/// `.shell-menu-item`: 36 high (more with a hint: padding 6 around two
-/// lines), radius 5, 18px icon at 10, label at 38, hover fill; a radio's
-/// check in the accent's text colour, a submenu's chevron at the end. A
-/// disabled one is subtle, without hover, and still takes the arrow keys.
-pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
+/// An entry as [`float::Row`] draws it: at its left the icon, a presence or a
+/// colour, then the label, and at the right what is set, the tick of the one
+/// that holds, a switch or the arrow of what it opens. With `column` it
+/// starts where the others do, after their icons. A disabled one still takes
+/// the arrow keys.
+pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, column: bool) -> egui::Response {
     let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let color = if look.disabled {
-        c.subtle
-    } else if look.danger {
-        c.danger
-    } else {
-        c.text
-    };
-    let label = Block::single(ui, look.label, text::UI, color);
-    let hint = look.hint.map(|h| Block::single(ui, h, text::META, c.muted));
-    let height = match &hint {
-        Some(h) => (6.0 + label.height() + h.height() + 6.0).max(36.0),
-        None => 36.0,
-    };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let response = ui.interact(rect, id, Sense::click());
-    let role = match (look.checked, look.expanded) {
-        (Some(_), _) => egui::Role::MenuItemRadio,
-        _ => egui::Role::MenuItem,
-    };
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(role, !look.disabled, look.label);
-        info.selected = look.checked;
-        info
-    });
-    // The hint is the entry's description (`aria-describedby`), not its name.
-    if let Some(hint) = look.hint.or(look.aside) {
+    let entry = look.entry(ui, &theme, column);
+    let response = entry.show_as(ui, id);
+    if look.outside {
+        let browser = gelabber_i18n::app::opens_in_browser();
+        let said = [look.hint.or(look.aside), Some(browser)];
+        let said: Vec<&str> = said.into_iter().flatten().collect();
         ui.ctx()
-            .accesskit_node_builder(id, |node| node.set_description(hint));
+            .accesskit_node_builder(id, |node| node.set_description(said.join(", ")));
     }
-    popover::focus_first(&response);
-    let painter = ui.painter();
-    if (response.hovered() && !look.disabled) || look.expanded == Some(true) {
-        common::fill(painter, rect, theme.radius.sm, c.hover);
-    }
-    if response.hovered() && !look.disabled {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    common::focus_visible(ui, &response, rect, theme.radius.sm);
-    let icon_color = if look.disabled {
-        c.subtle
-    } else if look.danger {
-        c.danger
-    } else if look.checked == Some(true) {
-        c.accent_text
-    } else {
-        c.muted
-    };
-    let icon = match look.checked {
-        Some(true) => Some(Icon::Check),
-        Some(false) => None,
-        None => look.icon,
-    };
-    if let Some(icon) = icon {
-        icons::paint(
-            painter,
-            icon,
-            pos2(rect.left() + 10.0, rect.center().y - 9.0),
-            18.0,
-            icon_color,
-        );
-    }
-    // Without an icon (a submenu's lengths) the label starts at the padding.
-    let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
-    if let Some(swatch) = look.swatch {
-        let center = pos2(x + SWATCH / 2.0, rect.center().y);
-        roles::dot(painter, center, theme.role_color(swatch), &theme);
-        x += SWATCH + 10.0;
-    }
-    match hint {
-        Some(h) => {
-            let top = rect.top() + 6.0;
-            label.paint(painter, pos2(x, top));
-            h.paint(painter, pos2(x, top + label.height()));
-        }
-        None => paint_mid(painter, &label, x, rect.center().y),
-    }
-    if let Some(aside) = look.aside {
-        let aside = Block::single(ui, aside, text::META, c.muted);
-        let x = rect.right() - 10.0 - aside.width();
-        paint_mid(painter, &aside, x, rect.center().y);
-    }
-    if look.expanded.is_some() {
-        icons::paint_turned(
-            painter,
-            Icon::Chevron,
-            pos2(rect.right() - 10.0 - 16.0 + 4.0, rect.center().y - 8.0),
-            16.0,
-            c.muted,
-            3,
-        );
+    if let Some(presence) = look.presence {
+        let at = entry.lead_rect(response.rect).center();
+        let lit = response.hovered() || response.has_focus() || look.expanded == Some(true);
+        let under = if lit { theme.c.hover } else { theme.c.elevated };
+        presence.paint(ui.painter(), &theme, at, SWATCH, under);
     }
     response
 }
 
-/// Wide enough for the longest entry (padding 10, icon 18, gap 10, label,
-/// gap and chevron, padding 10), at least the popover's 180.
-fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
-    let widest = entries
-        .iter()
-        .map(|e| match e {
-            Entry::Leaf(leaf) => leaf_text_width(ui, leaf),
-            Entry::Sub { label, hint, .. } => {
-                let w = |s: &str, style| Block::single(ui, s, style, egui::Color32::WHITE).width();
-                let text = hint.as_deref().map_or(w(label, text::UI), |h| {
-                    w(label, text::UI).max(w(h, text::META))
-                });
-                label_inset(true) + text + 10.0 + 16.0 - 4.0
-            }
-        })
-        .fold(0.0, f32::max);
-    (widest + 10.0).ceil().max(180.0 - 18.0)
-}
+impl RowLook<'_> {
+    fn leads(&self) -> bool {
+        self.icon.is_some() || self.presence.is_some() || self.swatch.is_some()
+    }
 
-/// `.role-dot`.
-const SWATCH: f32 = 10.0;
-
-/// Where an entry's label starts: after the 18px icon column, or at the
-/// padding when the entry has none.
-fn label_inset(icon: bool) -> f32 {
-    if icon { 38.0 } else { 10.0 }
-}
-
-fn leaves_width(ui: &Ui, leaves: &[Leaf]) -> f32 {
-    let widest = leaves
-        .iter()
-        .map(|leaf| leaf_text_width(ui, leaf))
-        .fold(0.0, f32::max);
-    (widest + 10.0).ceil().max(180.0 - 18.0)
-}
-
-/// The entry's label and hint with what comes before them.
-fn leaf_text_width(ui: &Ui, leaf: &Leaf) -> f32 {
-    let w = |s: &str, style| Block::single(ui, s, style, egui::Color32::WHITE).width();
-    match leaf {
-        Leaf::Item {
-            label, hint, icon, ..
-        } => {
-            let label = w(label, text::UI);
-            let text = hint
-                .as_deref()
-                .map_or(label, |h| label.max(w(h, text::META)));
-            label_inset(icon.is_some()) + text
+    fn entry(&self, ui: &Ui, theme: &Theme, column: bool) -> float::Row<'_> {
+        let lead = match (self.icon, self.swatch) {
+            (Some(icon), _) => Lead::Icon(icon),
+            (_, Some(of)) => Lead::Dot(theme.role_color(of).unwrap_or(theme.c.muted)),
+            _ if self.presence.is_some() => Lead::Own(icons::MD),
+            _ if column => Lead::Room,
+            _ => Lead::Nothing,
+        };
+        let mut row = float::Row::new(self.label)
+            .lead(lead)
+            .danger(self.danger)
+            .disabled(self.disabled);
+        if let Some(checked) = self.checked {
+            row = row.checked(checked);
         }
-        Leaf::Radio { label, swatch, .. } => {
-            let swatch = swatch.map_or(0.0, |_| SWATCH + 10.0);
-            label_inset(true) + swatch + w(label, text::UI)
+        if let Some(on) = self.on {
+            row = row.switch(on);
         }
-        Leaf::Separator => 0.0,
+        if let Some(open) = self.expanded {
+            row = row.submenu(open);
+        }
+        if let Some(open) = self.unfolded {
+            row = row.unfolds(open);
+        }
+        // At the end of its line, or under the label where that would make
+        // the menu wide.
+        let beside = row.note(self.aside.or(self.hint));
+        if self.aside.is_none() && beside.width(ui) > ONE_LINE {
+            row.under(self.hint)
+        } else if self.aside.is_some() {
+            beside.under(self.hint)
+        } else {
+            beside
+        }
     }
 }
 
+/// The width of a menu up to which an entry keeps to one line.
+const ONE_LINE: f32 = 280.0;
+
+/// Whether an entry has something before its label: the others leave the
+/// room for it.
+fn column(entries: &[Entry]) -> bool {
+    numbered(entries, None)
+        .iter()
+        .any(|(_, entry, _)| look(entry, None, None).is_some_and(|look| look.leads()))
+}
+
+/// How `entry` looks (`None`: a line), with the open submenu `sub` and what
+/// is unfolded.
+fn look(entry: &Entry, expanded: Option<bool>, fold: Option<Fold>) -> Option<RowLook<'_>> {
+    Some(match entry {
+        Entry::Separator => return None,
+        Entry::Item(item) => item.look(),
+        Entry::Choice { item, checked } => RowLook {
+            checked: Some(*checked),
+            ..item.look()
+        },
+        Entry::Radio {
+            label,
+            checked,
+            swatch,
+            ..
+        } => RowLook {
+            label,
+            checked: Some(*checked),
+            swatch: *swatch,
+            ..RowLook::default()
+        },
+        Entry::Switch { label, on, .. } => RowLook {
+            label,
+            on: Some(*on),
+            ..RowLook::default()
+        },
+        Entry::Fold {
+            key, item, checked, ..
+        } => RowLook {
+            checked: *checked,
+            unfolded: Some(fold == Some(*key)),
+            ..item.look()
+        },
+        Entry::Sub { item, .. } => RowLook {
+            expanded: Some(expanded == Some(true)),
+            ..item.look()
+        },
+    })
+}
+
+/// Wide enough for the longest entry, unfolded or not.
+fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
+    let theme = Theme::of(ui.ctx());
+    let column = column(entries);
+    numbered(entries, None)
+        .into_iter()
+        .filter_map(|(_, entry, _)| look(entry, None, None))
+        .map(|look| look.entry(ui, &theme, column).width(ui))
+        .fold(LEAST, f32::max)
+        .ceil()
+}
+
+/// The least width of a menu.
+const LEAST: f32 = 180.0;
+/// The least width of a menu with something over its entries.
+const ABOVE: f32 = 280.0;
+/// A popover's edge, left and right.
+const POPOVER_INSET: f32 = 2.0;
+/// A presence before a label.
+const SWATCH: f32 = 11.0;
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use gelabber_client::SettingScope;
 
-    fn outline(entries: &[Entry]) -> Vec<String> {
-        let leaf = |l: &Leaf| match l {
-            Leaf::Item { label, .. } => label.clone(),
-            Leaf::Radio { label, checked, .. } => {
-                format!("{} {label}", if *checked { "(•)" } else { "( )" })
-            }
-            Leaf::Separator => "—".into(),
-        };
+    /// The entries as text: "▸" before what a submenu holds, "▾" before what
+    /// unfolds.
+    pub(in crate::screens::shell) fn outline(entries: &[Entry]) -> Vec<String> {
+        let inside = |entries: &[Entry]| outline(entries).join(" | ");
+        let mark = |on: bool| if on { "(•)" } else { "( )" };
         entries
             .iter()
-            .map(|e| match e {
-                Entry::Leaf(l) => leaf(l),
-                Entry::Sub {
-                    label,
-                    hint,
-                    entries,
-                    ..
-                } => format!(
-                    "{label}{} ▸ {}",
-                    hint.as_ref().map(|h| format!(" · {h}")).unwrap_or_default(),
-                    entries.iter().map(leaf).collect::<Vec<_>>().join(" | ")
-                ),
+            .map(|entry| match entry {
+                Entry::Item(item) => item.label.clone(),
+                Entry::Radio { label, checked, .. } => format!("{} {label}", mark(*checked)),
+                Entry::Choice { item, checked } => format!("{} {}", mark(*checked), item.label),
+                Entry::Switch { label, on, .. } => format!("{} {label}", mark(*on)),
+                Entry::Fold { item, entries, .. } => {
+                    format!("{} ▾ {}", item.label, inside(entries))
+                }
+                Entry::Sub { item, entries } => format!("{} ▸ {}", item.label, inside(entries)),
+                Entry::Separator => "—".into(),
             })
             .collect()
+    }
+
+    /// The item an entry shows.
+    fn item_of(entry: &Entry) -> &Item {
+        match entry {
+            Entry::Item(item)
+            | Entry::Choice { item, .. }
+            | Entry::Fold { item, .. }
+            | Entry::Sub { item, .. } => item,
+            other => panic!("no item: {other:?}"),
+        }
+    }
+
+    /// What "Benachrichtigungen" of `entries` holds.
+    fn notifications(entries: &[Entry]) -> &[Entry] {
+        let Some(Entry::Sub { entries, .. }) = entries.get(1) else {
+            panic!("no submenu: {entries:?}");
+        };
+        entries
     }
 
     /// GEL-225: the DM button's menu and the quick switcher mark every
@@ -1945,50 +2470,23 @@ mod tests {
         client.end_preview();
     }
 
-    /// Design review F6 and F22 (GEL-512): a voice channel's mute and level
-    /// are its chat's, in one submenu with the dialog, as the web's
-    /// rowMenuEntries.test.ts says.
+    /// A voice channel's notifications are the same submenu as a text
+    /// channel's: the levels, muting, and the dialog with the rest.
     #[test]
-    fn a_voice_channels_chat_notifications_are_one_submenu() {
+    fn a_voice_channels_notifications_are_the_same_submenu() {
         let now = chrono::Utc::now();
-        let sofa = Target {
+        let (id, server) = (Uuid::from_u128(2), Uuid::from_u128(1));
+        let text = Target::channel(id, server, "Sofa".into());
+        let voice = Target {
             voice_chat: true,
-            ..Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into())
+            ..Target::channel(id, server, "Sofa".into())
         };
-        let entries = notification_entries(
-            &sofa,
-            notify::Setting::default(),
-            Some(notify::Follows::Server(NotificationLevel::All)),
-            None,
-            true,
-            now,
-        );
-        assert_eq!(
-            outline(&entries),
-            [
-                "Als gelesen markieren",
-                "Chat-Benachrichtigungen ▸ (•) Wie der Server (Alle Nachrichten) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts | — | Chat stummschalten | — | Benachrichtigungseinstellungen…",
-            ]
-        );
-        // Muted until it is lifted: the dialog has the timed mutes.
-        let Entry::Sub { entries: sub, .. } = &entries[1] else {
-            panic!("a submenu");
+        let menu = |target| {
+            let follows = Some(notify::Follows::Server(NotificationLevel::All));
+            let own = notify::Setting::default();
+            outline(&notification_entries(target, own, follows, None, true, now))
         };
-        assert!(sub.iter().any(|l| matches!(
-            l,
-            Leaf::Item {
-                act: Act::Mute(None),
-                ..
-            }
-        )));
-        let muted = notify::Setting {
-            muted: true,
-            ..Default::default()
-        };
-        assert!(
-            outline(&notification_entries(&sofa, muted, None, None, true, now))[1]
-                .contains("— | Chat-Stummschaltung aufheben | —")
-        );
+        assert_eq!(menu(&voice), menu(&text));
     }
 
     #[test]
@@ -2003,90 +2501,103 @@ mod tests {
         assert_eq!(until_next_minute(now, soon).as_secs(), 5);
     }
 
-    /// `serverEntries` (rowMenuEntries.ts): invite for those who may; a
-    /// separator and a red "Server verlassen" for all but the owner.
-    #[test]
-    fn a_server_offers_invite_and_leave() {
-        let member = server_entries(false, true, None, None);
-        assert_eq!(
-            outline(&member),
-            ["Leute einladen", "—", "Server verlassen"]
-        );
-        assert!(matches!(
-            member.first(),
-            Some(Entry::Leaf(Leaf::Item {
-                icon: Some(Icon::Link),
-                danger: false,
-                act: Act::Invite,
-                ..
-            }))
-        ));
-        assert!(matches!(
-            member.last(),
-            Some(Entry::Leaf(Leaf::Item {
-                icon: Some(Icon::ArrowRight),
-                danger: true,
-                act: Act::Leave,
-                ..
-            }))
-        ));
-        assert_eq!(
-            outline(&server_entries(true, true, None, None)),
-            ["Leute einladen"]
-        );
-        // GEL-327: without create_invites only leaving is left.
-        assert_eq!(
-            outline(&server_entries(false, false, None, None)),
-            ["Server verlassen"]
-        );
-    }
+    const STILL: Moves = Moves {
+        up: false,
+        down: false,
+    };
 
-    /// GEL-189: up and down the rail, greyed out at its ends.
+    /// GEL-909: one menu for a server, from the rail and from its name.
+    /// What waits comes first, then what is done every day; the rest is
+    /// under "Mehr", and leaving is last.
     #[test]
-    fn a_server_moves_along_the_rail() {
-        let top = Moves {
-            up: false,
-            down: true,
+    fn a_servers_menu_starts_with_what_waits_and_ends_with_leaving() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let menu = |facts: &ServerFacts| outline(&server_entries(facts, vec![], STILL, None));
+        let member = ServerFacts {
+            invites: true,
+            ..Default::default()
         };
-        let entries = server_entries(false, true, Some(top), None);
         assert_eq!(
-            outline(&entries),
+            menu(&member),
             [
                 "Leute einladen",
-                "Nach oben",
-                "Nach unten",
                 "—",
-                "Server verlassen"
+                "Ansicht ▸ ( ) Stumme Kanäle ausblenden | ( ) Nur Profilbilder",
+                "Serverprofil bearbeiten",
+                "—",
+                "Mitglieder",
+                "Mehr ▸ Nach oben | Nach unten | — | Server melden",
+                "—",
+                "Server verlassen",
             ]
         );
-        let greyed =
-            |entry: &Entry| matches!(entry, Entry::Leaf(Leaf::Item { disabled: true, .. }));
+        let entries = server_entries(&member, vec![], STILL, None);
+        let leave = item_of(entries.last().expect("an entry"));
+        assert!(leave.danger && leave.act == Act::Leave);
+
+        let owner = ServerFacts {
+            owner: true,
+            invites: true,
+            creates: true,
+            events: true,
+            settings: true,
+            requests: 2,
+            paused: true,
+            ..Default::default()
+        };
+        let own = menu(&owner);
         assert_eq!(
-            entries.iter().map(greyed).collect::<Vec<_>>(),
-            [false, true, false, false, false]
+            own[..5],
+            [
+                "2 Personen möchten beitreten",
+                "Beitritte fortsetzen",
+                "—",
+                "Leute einladen",
+                "Neu ▸ Kanal | Kategorie | Event",
+            ]
         );
+        assert!(own.iter().any(|entry| entry == "Servereinstellungen"));
+        assert!(!own.iter().any(|entry| entry.contains("verlassen")));
+        // GEL-327: only those who may invite are offered to.
+        assert!(!menu(&ServerFacts::default()).contains(&"Leute einladen".to_owned()));
     }
 
-    /// GEL-192, as the web's rowMenuEntries.test.ts: into the rail's folders
-    /// and out of them, and a folder's own menu.
+    /// GEL-189 and GEL-192: along the rail, greyed out at its ends, into its
+    /// folders and out of them.
     #[test]
-    fn a_server_goes_into_folders_and_out() {
-        let entries = |others: &[&str], inside| {
+    fn a_server_moves_along_the_rail_and_into_folders() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let more = |others: &[&str], inside| {
             let others = others.iter().map(|name| (Uuid::nil(), (*name).to_owned()));
             let choices = FolderChoices {
                 others: others.collect(),
                 inside,
             };
-            outline(&server_entries(true, false, None, Some(choices)))
+            let top = Moves {
+                up: false,
+                down: true,
+            };
+            let entries = server_entries(&ServerFacts::default(), vec![], top, Some(choices));
+            let more = entries.into_iter().find_map(|entry| match entry {
+                Entry::Sub { item, entries } if item.label == "Mehr" => Some(entries),
+                _ => None,
+            });
+            more.expect("the rest")
         };
+        let alone = more(&[], false);
         assert_eq!(
-            entries(&[], false),
-            ["Zu Ordner hinzufügen… ▸ Neuer Ordner"]
-        );
-        assert_eq!(
-            entries(&["Spiele"], true),
+            outline(&alone)[..3],
             [
-                "Zu Ordner hinzufügen… ▸ Spiele | — | Neuer Ordner",
+                "Nach oben",
+                "Nach unten",
+                "Zu Ordner hinzufügen … ▾ Neuer Ordner"
+            ]
+        );
+        assert!(item_of(&alone[0]).disabled && !item_of(&alone[1]).disabled);
+        assert_eq!(
+            outline(&more(&["Spiele"], true))[2..4],
+            [
+                "Zu Ordner hinzufügen … ▾ Spiele | Neuer Ordner",
                 "Aus Ordner entfernen"
             ]
         );
@@ -2099,7 +2610,7 @@ mod tests {
             down: true,
         };
         let menu = outline(&folder_entries(moves, Some(RoleColor::Teal)));
-        let [up, down, _, rename, color, _, ungroup] = menu.as_slice() else {
+        let [rename, color, _, up, down, _, ungroup] = menu.as_slice() else {
             panic!("{menu:?}");
         };
         assert_eq!(
@@ -2109,92 +2620,65 @@ mod tests {
         assert!(color.starts_with("Farbe ▸ ( ) "), "{color}");
         assert_eq!(color.matches("(•)").count(), 1, "{color}");
         assert!(
-            outline(&folder_entries(moves, None))[4].ends_with("(•) Keine Farbe"),
+            outline(&folder_entries(moves, None))[1].ends_with("(•) Keine Farbe"),
             "the last one without a colour"
         );
     }
 
-    /// The same entries as the web's rowMenuEntries.test.ts.
+    /// What "Benachrichtigungen" holds: the levels with what holds now, how
+    /// long to mute, and the dialog with the rest.
     #[test]
-    fn entries_match_the_web() {
+    fn notifications_offer_levels_muting_and_the_rest() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        const MUTE: &str =
+            "Stumm für ▾ 15 Min. | 1 Std. | 3 Std. | 8 Std. | 1 Tag | 3 Tage | Immer";
         let now = chrono::Utc::now();
         let server = Uuid::from_u128(1);
+        let menu = |target: &Target, own, follows| {
+            let entries = notification_entries(target, own, follows, None, true, now);
+            assert_eq!(item_of(&entries[0]).label, "Als gelesen markieren");
+            outline(notifications(&entries))
+        };
+        let level = |level| notify::Setting {
+            level: Some(level),
+            ..Default::default()
+        };
         let channel = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
-        let inherited = notify::Follows::Server(NotificationLevel::Mentions);
+        let inherited = Some(notify::Follows::Server(NotificationLevel::Mentions));
         assert_eq!(
-            outline(&notification_entries(
-                &channel,
-                notify::Setting::default(),
-                Some(inherited),
-                None,
-                true,
-                now
-            )),
+            menu(&channel, notify::Setting::default(), inherited),
             [
-                "Als gelesen markieren",
-                "Stummschalten ▸ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte",
-                "Benachrichtigen bei · Wie der Server (Nur @Erwähnungen) ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
-                "Benachrichtigungseinstellungen…",
+                "(•) Wie der Server (Nur @Erwähnungen)",
+                "( ) Alle Nachrichten",
+                "( ) Nur @Erwähnungen",
+                "( ) Nichts",
+                "—",
+                MUTE,
+                "Mehr",
             ]
+        );
+        assert_eq!(
+            menu(&channel, level(NotificationLevel::None), inherited)[3],
+            "(•) Nichts"
         );
         // GEL-203: a server follows its default; "all" of its own is a
         // choice apart from it.
         let home = Target::server(server, "Wohnzimmer");
         let default = Some(notify::Follows::Default(NotificationLevel::Mentions));
         assert_eq!(
-            outline(&notification_entries(
-                &home,
-                notify::Setting::default(),
-                default,
-                None,
-                true,
-                now
-            ))[2],
-            "Benachrichtigen bei · Server-Standard: Nur @Erwähnungen ▸ (•) Server-Standard: Nur @Erwähnungen | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
-        );
-        let all = notify::Setting {
-            level: Some(NotificationLevel::All),
-            ..Default::default()
-        };
-        assert_eq!(
-            outline(&notification_entries(&home, all, default, None, true, now))[2],
-            "Benachrichtigen bei · Alle Nachrichten ▸ ( ) Server-Standard: Nur @Erwähnungen | (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
-        );
-        // A channel's own level is the hint, not the server's.
-        let own = notify::Setting {
-            level: Some(NotificationLevel::None),
-            ..Default::default()
-        };
-        assert_eq!(
-            outline(&notification_entries(
-                &channel,
-                own,
-                Some(inherited),
-                None,
-                true,
-                now
-            ))[2],
-            "Benachrichtigen bei · Nichts ▸ ( ) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | (•) Nichts"
-        );
-        let dm = Target::dm(Uuid::from_u128(3), "Jonas".into());
-        assert_eq!(
-            outline(&notification_entries(
-                &dm,
-                notify::Setting::default(),
-                None,
-                None,
-                true,
-                now
-            )),
+            menu(&home, level(NotificationLevel::All), default)[..2],
             [
-                "Als gelesen markieren",
-                "Stummschalten ▸ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte",
-                "Benachrichtigungseinstellungen…",
+                "( ) Server-Standard: Nur @Erwähnungen",
+                "(•) Alle Nachrichten"
             ]
         );
+        // Every message of a conversation is for you: there is no level.
+        let dm = Target::dm(Uuid::from_u128(3), "Jonas".into());
+        assert_eq!(menu(&dm, notify::Setting::default(), None), [MUTE, "Mehr"]);
+        let all = Target::all_dms();
         assert_eq!(
             outline(&notification_entries(
-                &Target::all_dms(),
+                &all,
                 notify::Setting::default(),
                 None,
                 None,
@@ -2205,7 +2689,7 @@ mod tests {
         );
     }
 
-    /// GEL-282: a conversation offers "Anheften" or "Lösen" by its pin,
+    /// GEL-282: a conversation offers "Anpinnen" or "Abpinnen" by its pin,
     /// and "Unterhaltung schließen" but for a message request.
     #[test]
     fn a_conversation_is_pinned_unpinned_and_closed() {
@@ -2222,16 +2706,16 @@ mod tests {
         };
         let open = dm(serde_json::json!({}));
         assert_eq!(
-            outline(&dm_entries(&open)),
-            ["—", "Anheften", "Unterhaltung schließen"]
+            outline(&place_entries(&open)),
+            ["Anpinnen", "Unterhaltung schließen"]
         );
         let pinned = dm(serde_json::json!({"pinned_at": "2026-12-21T08:00:00Z"}));
         assert_eq!(
-            outline(&dm_entries(&pinned)),
-            ["—", "Lösen", "Unterhaltung schließen"]
+            outline(&place_entries(&pinned)),
+            ["Abpinnen", "Unterhaltung schließen"]
         );
         let request = dm(serde_json::json!({"request": {"incoming": false, "remaining": 2}}));
-        assert_eq!(outline(&dm_entries(&request)), ["—", "Anheften"]);
+        assert_eq!(outline(&place_entries(&request)), ["Anpinnen"]);
     }
 
     /// GEL-195: a menu's change says what it did once saved, and its
@@ -2269,7 +2753,7 @@ mod tests {
         );
         assert_eq!(
             text(Act::Mute(Some(60))),
-            "#spiele für 1 Stunde stummgeschaltet"
+            "#spiele für 1 Std. stummgeschaltet"
         );
         assert_eq!(
             text(Act::Mute(None)),
@@ -2323,29 +2807,17 @@ mod tests {
         assert_eq!(confirm(Act::Settings), None);
     }
 
-    /// Marking read waits for something unread, and then does nothing.
+    /// Marking read waits for something unread.
     #[test]
     fn mark_read_waits_for_something_unread() {
         let now = chrono::Utc::now();
         let dm = Target::dm(Uuid::from_u128(3), "Jonas".into());
-        let read = |unread| {
-            notification_entries(&dm, notify::Setting::default(), None, None, unread, now)
-                .into_iter()
-                .next()
-        };
-        let Some(Entry::Leaf(leaf @ Leaf::Item { disabled: true, .. })) = read(false) else {
-            panic!("a disabled entry expected");
-        };
-        assert_eq!(leaf_act(&leaf), None);
-        let Some(Entry::Leaf(
-            leaf @ Leaf::Item {
-                disabled: false, ..
-            },
-        )) = read(true)
-        else {
-            panic!("an entry expected");
-        };
-        assert_eq!(leaf_act(&leaf), Some(Act::MarkRead));
+        for unread in [false, true] {
+            let own = notify::Setting::default();
+            let entries = notification_entries(&dm, own, None, None, unread, now);
+            let read = item_of(&entries[0]);
+            assert_eq!((read.act, read.disabled), (Act::MarkRead, !unread));
+        }
     }
 
     /// GEL-199, as the web's rowMenuEntries.test.ts: a channel whose server
@@ -2377,16 +2849,13 @@ mod tests {
             true,
             now,
         );
-        assert_eq!(outline(&entries)[1], "Server-Stummschaltung aufheben");
-        let Entry::Leaf(Leaf::Item {
-            hint, icon, act, ..
-        }) = &entries[1]
-        else {
-            panic!("an entry expected");
-        };
-        assert_eq!(hint.as_deref(), Some("Stumm über Wohnzimmer"));
-        assert_eq!(*icon, Some(Icon::BellOff));
-        assert_eq!(*act, Act::UnmuteAbove);
+        // The menu says so before the submenu opens.
+        let own = item_of(&entries[1]);
+        assert_eq!(own.hint.as_deref(), Some("Stumm über Wohnzimmer"));
+        assert_eq!(own.icon, Some(Icon::BellOff));
+        let mute = item_of(&notifications(&entries)[5]);
+        assert_eq!(mute.label, "Server-Stummschaltung aufheben");
+        assert_eq!(mute.act, Act::UnmuteAbove);
 
         let Some(Notice::Undoable {
             text,
@@ -2410,15 +2879,9 @@ mod tests {
             muted: true,
             ..Default::default()
         };
+        let entries = notification_entries(&spiele, own, follows, Some(&muted), true, now);
         assert_eq!(
-            outline(&notification_entries(
-                &spiele,
-                own,
-                follows,
-                Some(&muted),
-                true,
-                now
-            ))[1],
+            outline(notifications(&entries))[5],
             "Stummschaltung aufheben"
         );
     }
@@ -2487,15 +2950,11 @@ mod tests {
             true,
             now,
         );
-        assert_eq!(
-            outline(&entries)[1],
-            "Stummschaltung der Kategorie aufheben"
-        );
-        let Entry::Leaf(Leaf::Item { hint, .. }) = &entries[1] else {
-            panic!("an entry expected");
-        };
+        let hint = &item_of(&entries[1]).hint;
         assert_eq!(hint.as_deref(), Some("Stumm über Plaudern"));
-        assert!(outline(&entries)[2].contains("(•) Wie die Kategorie (Nur @Erwähnungen)"));
+        let inside = outline(notifications(&entries));
+        assert_eq!(inside[0], "(•) Wie die Kategorie (Nur @Erwähnungen)");
+        assert_eq!(inside[5], "Stummschaltung der Kategorie aufheben");
         assert!(muted_above(&state, &musik, now).is_none());
 
         state
@@ -2541,20 +3000,11 @@ mod tests {
         };
         let dm = Target::dm(Uuid::from_u128(3), "Jonas".into());
         let entries = notification_entries(&dm, muted, None, None, true, now);
-        let Entry::Leaf(Leaf::Item {
-            label,
-            hint,
-            act,
-            icon,
-            ..
-        }) = &entries[1]
-        else {
-            panic!("an entry expected");
-        };
-        assert_eq!(label, "Stummschaltung aufheben");
-        assert_eq!(*icon, Some(Icon::BellOff));
+        let hint = &item_of(&entries[1]).hint;
         assert_eq!(hint.as_deref(), Some("Stumm, bis du es aufhebst"));
-        assert_eq!(*act, Act::Unmute);
+        let end = item_of(&notifications(&entries)[0]);
+        assert_eq!(end.label, "Stummschaltung aufheben");
+        assert_eq!(end.act, Act::Unmute);
     }
 
     /// Umschalt+F10 on a row opens its menu with focus on the first entry;
@@ -2571,7 +3021,10 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
-        for _ in 0..10 {
+        for _ in 0..20 {
+            if focused_label(&harness).as_deref() == Some("allgemein") {
+                break;
+            }
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }
@@ -2594,27 +3047,27 @@ mod tests {
         press(&mut harness, Row::Entry, 1);
         press(&mut harness, Row::EntrySide, 1);
         press(&mut harness, Row::Escape, 0);
-        assert!(harness.query_by_label("15 Minuten").is_none());
+        assert!(harness.query_by_label("Alle Nachrichten").is_none());
         press(&mut harness, Row::Escape, 0);
         assert_eq!(
             seen,
             [
                 "Als gelesen markieren",
-                "Stummschalten",
-                "15 Minuten",
-                "1 Stunde",
-                "Stummschalten",
-                "Kanal löschen",
+                "Benachrichtigungen",
+                "Wie der Server (Alle Nachrichten)",
+                "Alle Nachrichten",
+                "Benachrichtigungen",
+                "Kanal verwalten",
                 "Als gelesen markieren",
-                "Stummschalten",
-                "15 Minuten",
-                "Stummschalten",
+                "Benachrichtigungen",
+                "Wie der Server (Alle Nachrichten)",
+                "Benachrichtigungen",
                 "allgemein",
             ]
         );
-        assert!(harness.query_by_label("Kanal löschen").is_none());
+        assert!(harness.query_by_label("Kanal verwalten").is_none());
         shortcut_sheet::press(&mut harness, Row::EntryMenuKey, 0);
-        wait_for_label(&mut harness, "Kanal löschen");
+        wait_for_label(&mut harness, "Kanal verwalten");
     }
 
     /// An open menu that nothing happens in lets the app rest.
@@ -2628,13 +3081,16 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
-        for _ in 0..10 {
+        for _ in 0..20 {
+            if focused_label(&harness).as_deref() == Some("allgemein") {
+                break;
+            }
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }
         assert_eq!(focused_label(&harness).as_deref(), Some("allgemein"));
         harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
-        wait_for_label(&mut harness, "Kanal löschen");
+        wait_for_label(&mut harness, "Kanal verwalten");
         crate::app::testkit::wait_for(&mut harness, "the app to stop repainting", |h| {
             !h.ctx.has_requested_repaint()
         });

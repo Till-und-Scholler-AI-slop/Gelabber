@@ -1,9 +1,12 @@
 //! A menu that opens under the button it belongs to.
 
-use egui::{Response, Ui};
+use egui::{CursorIcon, Id, Response, Role, Sense, Ui, pos2, vec2};
 
-use super::Popover;
-use crate::icons::Icon;
+use super::float::Row;
+use super::{Popover, announce, eased, focus_ring_inset, keyboard_focus};
+use crate::icons::{self, Icon};
+use crate::text::{self, Block};
+use crate::theme::{Theme, control, corner, space};
 
 /// Opens and closes the menu of `trigger` with its clicks and draws it.
 /// `entries` returns what was picked, which closes the menu; the focus
@@ -40,9 +43,79 @@ pub fn menu<R>(
 
 /// An entry of a [`menu`].
 pub fn entry(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
-    let entry = super::menu_item(ui, icon, label, false);
-    ui.ctx().accesskit_node_builder(entry.id, |node| {
-        node.set_role(egui::accesskit::Role::MenuItem);
-    });
-    entry
+    toned_entry(ui, icon, label, false)
+}
+
+/// [`entry`], in red with `danger`.
+pub fn toned_entry(ui: &mut Ui, icon: Option<Icon>, label: &str, danger: bool) -> Response {
+    let row = Row::new(label).danger(danger);
+    match icon {
+        Some(icon) => row.icon(icon).show(ui),
+        None => row.show(ui),
+    }
+}
+
+const ARROW: f32 = 14.0;
+
+fn small_label(ui: &Ui, label: &str) -> Block {
+    let c = Theme::of(ui.ctx()).c;
+    Block::single(ui, label, text::META.weight(500.0), c.muted)
+}
+
+/// How wide [`small_trigger`] draws `label`.
+pub fn small_width(ui: &Ui, label: &str) -> f32 {
+    small_label(ui, label).width() + 2.0 * space::S2 + 2.0 + ARROW
+}
+
+/// A quiet word with an arrow that opens a [`menu`]. `name` says what it is
+/// for where the word alone does not.
+pub fn small_trigger(ui: &mut Ui, id: Id, label: &str, name: Option<&str>) -> Response {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let block = small_label(ui, label);
+    let size = vec2(small_width(ui, label), control::XS);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    match name {
+        Some(name) => announce(&response, Role::Button, &format!("{name}: {label}")),
+        None => announce(&response, Role::Button, label),
+    }
+    let ink = eased(
+        ui.ctx(),
+        id.with("ink"),
+        response.hovered(),
+        c.muted,
+        c.text,
+    );
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, corner(theme.radius.xs), c.hover);
+    }
+    let mid = rect.center().y;
+    let at = pos2(rect.left() + space::S2, mid - block.height() / 2.0);
+    block.paint_tinted(ui.painter(), at, Some(ink));
+    let arrow = pos2(rect.right() - space::S2 - ARROW + 2.0, mid - ARROW / 2.0);
+    icons::paint(ui.painter(), Icon::Chevron, arrow, ARROW, ink);
+    if response.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring_inset(ui.painter(), rect, theme.radius.xs, &theme);
+    }
+    response
+}
+
+/// A choice in one word, which opens the others: `name` is what it is
+/// about, for screen readers. The newly chosen one.
+pub fn choice(ui: &mut Ui, id: Id, name: &str, options: &[&str], current: usize) -> Option<usize> {
+    let trigger = small_trigger(ui, id, options[current], Some(name));
+    menu(ui, &trigger, |ui| {
+        let mut chosen = None;
+        for (n, option) in options.iter().enumerate() {
+            if Row::new(option).checked(n == current).show(ui).clicked() {
+                chosen = Some(n);
+            }
+        }
+        chosen
+    })
+    .filter(|n| *n != current)
 }

@@ -12,6 +12,7 @@ pub mod inbox;
 pub mod message_toasts;
 pub mod nickname;
 pub mod notify;
+pub mod person_card;
 pub mod picker;
 pub mod profile;
 pub mod reminder;
@@ -42,15 +43,12 @@ pub use notify::Target;
 pub enum Overlay {
     Switcher(switcher::Switcher),
     Shortcuts,
-    Member(profile::MemberDialog),
-    User(profile::UserDialog),
+    Person(Box<person_card::PersonCard>),
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
     Nickname(nickname::NicknameDialog),
-    Inbox(inbox::Inbox),
-    Scheduled(scheduled::ScheduledDialog),
-    Saved(saved::SavedDialog),
-    Reminder(reminder::ReminderDialog),
+    Inbox(Box<inbox::Inbox>),
+    Reminder(reminder::Reminder),
     /// The listing behind a server tag (GEL-98).
     Listing(Uuid),
 }
@@ -101,8 +99,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
         Route::Dms | Route::Friends | Route::OperatorMessages | Route::Dm(_)
     );
     s.overlay = match s.overlay.take() {
-        Some(Overlay::Member(m)) if Some(m.server()) != server => None,
-        Some(Overlay::User(_)) if !matches!(route, Route::Dm(_)) => None,
+        Some(Overlay::Person(_)) => None,
         other => other,
     };
     drop(s);
@@ -202,41 +199,38 @@ pub fn open_shortcuts(ctx: &egui::Context) {
 /// The inbox on `view` (GEL-221): the rail's button, Strg+I and the
 /// overview's "x weitere Kanäle".
 pub fn open_inbox(ctx: &egui::Context, view: InboxView) {
-    open(ctx, Overlay::Inbox(inbox::Inbox::new(view)));
+    open(ctx, Overlay::Inbox(Box::new(inbox::Inbox::new(view))));
 }
 
 /// The scheduled messages (GEL-96): the line over the composer and the
 /// account menu.
 pub fn open_scheduled(ctx: &egui::Context) {
-    open(
-        ctx,
-        Overlay::Scheduled(scheduled::ScheduledDialog::default()),
-    );
+    open_inbox(ctx, InboxView::Scheduled);
 }
 
 /// The messages saved for later (GEL-120): the user panel's button.
-pub fn open_saved(ctx: &egui::Context, client: &gelabber_client::Client) {
-    client.open_saved();
-    open(ctx, Overlay::Saved(saved::SavedDialog::default()));
+pub fn open_saved(ctx: &egui::Context) {
+    open_inbox(ctx, InboxView::Saved);
 }
 
 /// When to remind of `message`, from its menu.
 pub fn open_reminder(ctx: &egui::Context, client: &gelabber_client::Client, message: Uuid) {
-    let dialog = reminder::ReminderDialog::new(client, message);
-    open(ctx, Overlay::Reminder(dialog));
-}
-
-/// `MemberProfileDialog` for `member` of `server`.
-pub fn open_member(ctx: &egui::Context, server: Uuid, member: Uuid) {
     open(
         ctx,
-        Overlay::Member(profile::MemberDialog::new(server, member)),
+        Overlay::Reminder(reminder::Reminder::new(ctx, client, message)),
     );
 }
 
-/// `UserProfileDialog` for a DM peer.
+/// The card of `member` of `server`, at what was just clicked.
+pub fn open_member(ctx: &egui::Context, server: Uuid, member: Uuid) {
+    let card = person_card::PersonCard::new(ctx, member, Some(server));
+    open(ctx, Overlay::Person(Box::new(card)));
+}
+
+/// The card of `user` outside a server.
 pub fn open_user(ctx: &egui::Context, user: Uuid) {
-    open(ctx, Overlay::User(profile::UserDialog::new(user)));
+    let card = person_card::PersonCard::new(ctx, user, None);
+    open(ctx, Overlay::Person(Box::new(card)));
 }
 
 /// `openListingCard`: `server`'s listing, in place of the overlay whose
@@ -248,24 +242,7 @@ pub fn open_listing(ctx: &egui::Context, server: Uuid) {
 
 /// `openNotificationSettings`.
 pub fn open_notifications(ctx: &egui::Context, target: Target) {
-    open(
-        ctx,
-        Overlay::Notify(notify::NotifyDialog::new(target, None)),
-    );
-}
-
-/// The same as a menu at the bell drawn in `bell`; a second press on the
-/// bell closes it.
-fn toggle_bell(ctx: &egui::Context, target: Target, bell: egui::Rect) {
-    let shared = shared(ctx);
-    let mut s = shared.lock();
-    if matches!(&s.overlay, Some(Overlay::Notify(n)) if n.bell.is_some() && n.target == target) {
-        s.overlay = None;
-        return;
-    }
-    drop(s);
-    let menu = notify::NotifyDialog::new(target, Some(bell));
-    open(ctx, Overlay::Notify(menu));
+    open(ctx, Overlay::Notify(notify::NotifyDialog::new(target)));
 }
 
 /// The report dialog for `target`, in place of the overlay it opens from
@@ -372,7 +349,9 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
     s.opened = ctx.cumulative_frame_nr();
     s.overlay = match what {
         Opens::Inbox if matches!(s.overlay, Some(Overlay::Inbox(_))) => None,
-        Opens::Inbox => Some(Overlay::Inbox(inbox::Inbox::new(InboxView::Mentions))),
+        Opens::Inbox => Some(Overlay::Inbox(Box::new(inbox::Inbox::new(
+            InboxView::Mentions,
+        )))),
         Opens::Switcher => Some(Overlay::Switcher(switcher::Switcher::default())),
         Opens::Shortcuts => Some(Overlay::Shortcuts),
     };
@@ -385,46 +364,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     follow_route(&ctx, app.client, app.nav.route());
     for request in chat::take_requests(&ctx) {
         match request {
-            ChatRequest::Notifications {
-                channel,
-                server,
-                name,
-                bell,
-            } => toggle_bell(
-                &ctx,
-                match server {
-                    Some(server) => Target {
-                        forum: app.client.with_state(|s| s.forum(channel).is_some()),
-                        ..Target::channel(channel, server, name)
-                    },
-                    None => Target::dm(channel, name),
-                },
-                bell,
-            ),
             ChatRequest::Profile { user } => open_user(&ctx, user),
             ChatRequest::Member { server, user } => open_member(&ctx, server, user),
             ChatRequest::Report {
                 message,
                 author,
                 name,
+                excerpt,
+                moderated,
             } => open_report(
                 &ctx,
                 report::Target::Message {
                     id: message,
                     author,
                     name,
-                },
-            ),
-            ChatRequest::Flag {
-                message,
-                name,
-                excerpt,
-            } => open_report(
-                &ctx,
-                report::Target::Flag {
-                    id: message,
-                    name,
                     excerpt,
+                    moderated,
                 },
             ),
         }
@@ -445,15 +400,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let keep = match &mut overlay {
         Some(Overlay::Switcher(s)) => switcher::show(ui, app, s),
         Some(Overlay::Shortcuts) => shortcut_sheet::show(ui),
-        Some(Overlay::Member(m)) => profile::member_dialog(ui, app, m),
-        Some(Overlay::User(u)) => profile::user_dialog(ui, app, u),
+        Some(Overlay::Person(card)) => person_card::show(ui, app, card),
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
         Some(Overlay::Report(r)) => report::show(ui, app, r),
         Some(Overlay::Nickname(d)) => nickname::show(ui, app, d),
         Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
-        Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
-        Some(Overlay::Saved(d)) => saved::show(ui, app, d),
-        Some(Overlay::Reminder(d)) => reminder::show(&ctx, app, d),
+        Some(Overlay::Reminder(r)) => reminder::show(ui, app, r),
         Some(Overlay::Listing(server)) => crate::screens::discover::card(&ctx, app, *server),
         None => false,
     };
@@ -476,7 +428,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     if !answered && s.question.is_none() {
         s.question = question;
     }
-    let saved_open = matches!(s.overlay, Some(Overlay::Saved(_)));
+    let saved_open = matches!(&s.overlay, Some(Overlay::Inbox(i)) if i.view == InboxView::Saved);
     if !saved_open && app.client.with_state(|s| s.saved != SavedView::Closed) {
         app.client.close_saved();
     }

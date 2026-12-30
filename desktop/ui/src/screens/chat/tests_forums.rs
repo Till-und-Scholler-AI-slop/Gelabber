@@ -9,9 +9,12 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::small_row::testing;
+use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher, query,
-    wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle, workspace,
+    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, focused_label,
+    launcher, press_at, query, wait_for, wait_for_label, wait_for_path, wait_for_text,
+    wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -29,7 +32,6 @@ const MICROPHONE: &str = "Mein Mikrofon knackt";
 const CARDS: &str = "Wie viele Karten?";
 const RULES: &str = "So fragst du richtig";
 const BACK: &str = "Zurück zu hilfe";
-const MENU: &str = "Aktionen für den Beitrag";
 const CLOSED: &str = "Dieser Beitrag ist geschlossen.";
 
 pub(crate) fn tag_id(n: u8) -> String {
@@ -446,8 +448,14 @@ fn changed(api: &FakeApi, post: u8, gone: bool) {
     api.gateway.push(frame);
 }
 
-fn open_menu(harness: &mut Harness) -> Vec<String> {
-    click(harness, MENU);
+/// The menu under the open post's title: the large one, else the header's.
+pub(super) fn open_menu(harness: &mut Harness) -> Vec<String> {
+    let chat = super::chat_state(&harness.ctx);
+    let (post, _) = chat.lock().shown.expect("a page");
+    let large = harness.ctx.read_response(super::pane::post_title_id(post));
+    let name = large.or_else(|| harness.ctx.read_response(super::header::name_id(post)));
+    let at = name.expect("the title").rect.center();
+    press_at(harness, at);
     wait_for_label(harness, "Link kopieren");
     let entries = harness.query_all_by_role(Role::MenuItem);
     entries.filter_map(|n| n.accesskit_node().label()).collect()
@@ -481,18 +489,21 @@ fn the_order_and_the_tags_are_chosen_over_the_cards() {
     // Written later than "Mikrofon", and quiet since.
     board.posts[1]["created_at"] = json!(Utc::now());
     let (_board, api, mut harness) = board.open_forum(MICROPHONE);
-    click(&mut harness, "Neueste");
+    click(&mut harness, "Sortieren: Letzte Aktivität");
+    wait_for_label(&mut harness, "Neueste");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::MenuItemRadio, "Neueste");
     wait_for(&mut harness, "the new order", |h| {
         titles(h) == [RULES, CARDS, MICROPHONE]
     });
     assert!(prefs::get(&harness.ctx).newest_posts_first);
 
-    click(&mut harness, "🎧 Technik");
+    click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for(&mut harness, "the posts with the tag", |h| {
         titles(h) == [MICROPHONE]
     });
     // Any of the chosen tags.
-    click(&mut harness, "Regeln");
+    click_role(&mut harness, Role::Button, "Regeln");
     wait_for(&mut harness, "the posts with either tag", |h| {
         titles(h) == [CARDS, MICROPHONE]
     });
@@ -510,17 +521,17 @@ fn no_post_with_the_chosen_tag_says_so() {
     let mut board = three();
     board.posts.remove(0);
     let (_board, _api, mut harness) = board.open_forum(CARDS);
-    click(&mut harness, "🎧 Technik");
-    wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags");
+    click_role(&mut harness, Role::Button, "🎧 Technik");
+    wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags.");
     // The way back stays.
-    click(&mut harness, "🎧 Technik");
+    click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for_label(&mut harness, CARDS);
 }
 
 #[test]
 fn an_empty_forum_shows_its_guideline_and_offers_the_first_post() {
     let _config = TempConfig::new("forum-empty");
-    let (_board, _api, mut harness) = Board::new(Vec::new()).open_forum("Noch keine Beiträge");
+    let (_board, _api, mut harness) = Board::new(Vec::new()).open_forum("Noch keine Beiträge.");
     harness.get_by_label("Leitfaden");
     click(&mut harness, "Neuer Beitrag");
     wait_for_label(&mut harness, "Veröffentlichen");
@@ -621,7 +632,7 @@ fn who_may_not_write_reads_why_and_cannot_post() {
     let (_board, _api, harness) = board.open_forum(MICROPHONE);
     let button = harness.get_by_label("Neuer Beitrag");
     assert!(button.accesskit_node().is_disabled());
-    harness.get_by_label("Du kannst in diesem Kanal nicht schreiben.");
+    harness.get_by_label("Du kannst hier nicht schreiben.");
 }
 
 /// Only followed posts count, and on the forum, which has no messages
@@ -767,17 +778,22 @@ fn a_posts_title_and_tags_are_changed_in_their_dialogs() {
 }
 
 #[test]
-fn a_post_is_followed_and_left_from_its_header() {
+fn a_post_is_followed_and_left_from_its_menu() {
     let _config = TempConfig::new("post-follow");
     let (board, _api, mut harness) = three().open(&page_of(1));
-    wait_for_label(&mut harness, "Folge ich");
-    click(&mut harness, "Folge ich");
-    wait_for_label(&mut harness, "Folgen");
+    wait_for_label(&mut harness, "Weiß jemand Rat?");
+    open_menu(&mut harness);
+    click(&mut harness, "Nicht mehr folgen");
     let line = format!("/posts/{}/follow", post_id(1));
-    assert!(wrote(&board, &format!("DELETE {line}")).is_some());
+    wait_for(&mut harness, "the post left", |_| {
+        wrote(&board, &format!("DELETE {line}")).is_some()
+    });
+    wait_until_idle(&mut harness);
+    open_menu(&mut harness);
     click(&mut harness, "Folgen");
-    wait_for_label(&mut harness, "Folge ich");
-    assert!(wrote(&board, &format!("PUT {line}")).is_some());
+    wait_for(&mut harness, "the post followed", |_| {
+        wrote(&board, &format!("PUT {line}")).is_some()
+    });
 }
 
 #[test]
@@ -788,7 +804,6 @@ fn a_moderator_deletes_a_post_after_a_question() {
     open_menu(&mut harness);
     click(&mut harness, "Beitrag löschen");
     wait_for_label(&mut harness, "Beitrag löschen?");
-    wait_for_text(&mut harness, "und alle Antworten werden gelöscht");
     assert_eq!(board.lock().posts.len(), 3);
     click_last(&mut harness, Role::Button, "Beitrag löschen");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{HILFE}"));
@@ -817,25 +832,28 @@ fn a_post_deleted_by_someone_else_leads_to_its_forum() {
 fn a_search_finds_posts_by_title_and_messages_in_them() {
     let _config = TempConfig::new("forum-search");
     let (_board, api, mut harness) = three().open_forum(MICROPHONE);
-    let field = harness.get_by_role_and_label(Role::TextInput, "Suchen");
-    field.focus();
-    harness.step();
+    click(&mut harness, "Suche");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
     harness.event(egui::Event::Text("knackt".into()));
-    wait_for_label(&mut harness, "Beiträge");
     let hit = format!("Zur Nachricht von Jonas in hilfe › {CARDS}: Bei mir knackt nichts");
     wait_for_label(&mut harness, &hit);
     let title = harness
         .get_by_role_and_label(Role::Button, MICROPHONE)
         .rect();
     assert!(title.bottom() <= harness.get_by_label(&hit).rect().top());
-    click(&mut harness, "Dieses Forum");
+    click(&mut harness, "Bereich: Dieser Server");
+    wait_for_label(&mut harness, "Dieses Forum");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::MenuItemRadio, "Dieses Forum");
     let here = format!("GET /api/channels/{HILFE}/messages/search?q=knackt");
     wait_for(&mut harness, "the search in the forum", |_| {
         api.asked_starting(&here)
     });
     wait_for_label(&mut harness, &hit);
 
-    click_role(&mut harness, Role::Button, &hit);
+    testing::press(&mut harness, &hit);
     wait_for_path(&mut harness, &page_of(2));
 }
 
@@ -847,7 +865,7 @@ fn the_quick_switcher_opens_a_followed_post() {
     wait_for_label(&mut harness, "hilfe, 2 ungelesene Benachrichtigungen");
     wait_until_idle(&mut harness);
     crate::screens::shell::overlays::open_switcher(&harness.ctx.clone());
-    let field = gelabber_i18n::shell::switcher_placeholder();
+    let field = gelabber_i18n::shell::switcher_label();
     wait_for_label(&mut harness, field);
     harness.get_by_label(field).focus();
     harness.run_steps(2);
@@ -866,7 +884,7 @@ fn a_message_is_not_forwarded_to_a_followed_post() {
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
     harness.get_by_label("Weiß jemand Rat?").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
+    wait_for_label(&mut harness, "Weiterleiten");
     click_role(&mut harness, Role::MenuItem, "Weiterleiten");
     wait_for(&mut harness, "the conversations", |h| {
         h.query_by_role_and_label(Role::ListBoxOption, "#allgemein")
@@ -886,39 +904,14 @@ fn only_a_followed_post_is_marked_unread() {
         wait_for_label(&mut harness, "Weiß jemand Rat?");
         wait_until_idle(&mut harness);
         harness.get_by_label("Weiß jemand Rat?").click_secondary();
-        wait_for_label(&mut harness, "Link kopieren");
-        let entry = harness.query_by_label("Als ungelesen markieren");
-        assert_eq!(entry.is_some(), offered, "post {post}");
-    }
-}
-
-/// No card of the overview stands for a forum: its row in the sidebar does.
-#[test]
-fn unread_replies_keep_the_overview_from_saying_that_everything_was_read() {
-    let _config = TempConfig::new("forum-overview");
-    let read = "Alles gelesen";
-    for (unread, all_read) in [(2, false), (0, true)] {
-        let mut board = three();
-        board.posts[0]["unread_count"] = json!(unread);
-        let mut row = read_row(&board.posts[0]);
-        for (field, value) in [
-            ("channel_id", json!(ALLGEMEIN)),
-            ("unread_count", json!(0)),
-            ("mention_count", json!(0)),
-        ] {
-            row[field] = value;
+        if offered {
+            open_group(&mut harness, "Mehr", "Als ungelesen markieren");
+        } else {
+            // Alone it needs no "Mehr".
+            wait_for_label(&mut harness, "Melden");
+            assert!(harness.query_by_label("Mehr").is_none());
+            assert!(harness.query_by_label("Als ungelesen markieren").is_none());
         }
-        let fields = row.as_object_mut().unwrap();
-        fields.retain(|field, _| !["forum_id", "title", "following"].contains(&field.as_str()));
-        board.rows.push(row);
-        let (_board, _api, mut harness) = board.open(&format!("/s/{HOME}"));
-        let forum = match unread {
-            0 => "hilfe".to_owned(),
-            n => format!("hilfe, {n} ungelesene Benachrichtigungen"),
-        };
-        wait_for_label(&mut harness, &forum);
-        wait_until_idle(&mut harness);
-        assert_eq!(painted(&harness, read), all_read, "{unread} unread");
     }
 }
 
@@ -929,14 +922,27 @@ fn a_search_hit_of_the_open_post_closes_the_search() {
     let (_board, _api, mut harness) = three().open(&page_of(1));
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Suchen");
-    harness.run_steps(2);
+    click(&mut harness, "Suche");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
     harness.event(egui::Event::Text("knackt".into()));
-    wait_for_label(&mut harness, "Beiträge");
+    let hits = |h: &AnyHarness<'_>| {
+        let named = h.query_all_by_role_and_label(Role::Button, MICROPHONE);
+        named.map(|n| n.rect()).collect::<Vec<_>>()
+    };
+    // Beside the post's own title.
+    wait_for(&mut harness, "the post among the hits", |h| {
+        hits(h).len() == 2
+    });
     wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Button, MICROPHONE);
-    wait_for_label(&mut harness, "Weiß jemand Rat?");
-    assert!(harness.query_by_label("Beiträge").is_none());
+    let found = hits(&harness);
+    let found = found.iter().max_by(|a, b| a.left().total_cmp(&b.left()));
+    press_at(&mut harness, found.expect("the hit").center());
+    wait_for(&mut harness, "the search to close", |h| {
+        h.query_by_label("Suchen").is_none()
+    });
+    assert!(harness.query_by_label("Weiß jemand Rat?").is_some());
 }
 
 /// The forum goes while one of its posts is open: deleted, or no longer
@@ -1040,10 +1046,10 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         ),
     ];
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_painted(&mut harness, "Weitergeleitet · hilfe");
+    wait_for_painted(&mut harness, "Weitergeleitet, hilfe");
     wait_until_idle(&mut harness);
     api.gateway.push(json!({
-        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
+        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE, "p": true,
         "d": message(63, &post, json!({"mentions": [LENA], "created_at": Utc::now()})),
     }));
     wait_for_painted(&mut harness, "Neue Nachricht");
@@ -1059,7 +1065,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         (
             "the mentions",
             |h| overlays::open_inbox(&h.ctx.clone(), InboxView::Mentions),
-            "Wohnzimmer · hilfe",
+            "hilfe",
         ),
         (
             "the unread ones",
@@ -1068,10 +1074,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         ),
         (
             "the saved messages",
-            |h| {
-                let client = h.state_mut().app().unwrap().client().clone();
-                overlays::open_saved(&h.ctx.clone(), &client);
-            },
+            |h| overlays::open_saved(&h.ctx.clone()),
             "hilfe",
         ),
         (
@@ -1099,7 +1102,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
     api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
     wait_for_painted(
         &mut harness,
-        &format!("Weitergeleitet · hilfe › {MICROPHONE}"),
+        &format!("Weitergeleitet, hilfe › {MICROPHONE}"),
     );
     for (what, open, _) in places {
         open(&mut harness);
@@ -1131,7 +1134,7 @@ fn a_reply_from_mp_pops_up_where_only_mentions_do() {
     });
     wait_until_idle(&mut harness);
     api.gateway.push(json!({
-        "op": "mp", "s": HOME, "c": HILFE, "t": CARDS,
+        "op": "mp", "s": HOME, "c": HILFE, "t": CARDS, "p": true,
         "d": {
             "id": first_message(70), "channel_id": post_id(2),
             "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
@@ -1155,7 +1158,7 @@ fn a_reply_in_a_followed_post_pops_up_as_a_reply() {
     wait_until_idle(&mut harness);
     // The first after a quiet time comes as `mp` to who follows the post.
     api.gateway.push(json!({
-        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
+        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE, "p": false,
         "d": {
             "id": first_message(71), "channel_id": post_id(1),
             "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},

@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, create_server, join, post_message as post, registered, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use common::Client;
@@ -7,66 +7,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn setup(pool: PgPool) -> (Client, Client, String, String) {
-    let mut a = Client::new(pool.clone());
-    a.bootstrap().await;
-    assert_eq!(
-        a.register("a@test.example", "test-pass-123", "Ada")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let mut b = Client::new(pool);
-    b.bootstrap().await;
-    assert_eq!(
-        b.register("b@test.example", "test-pass-123", "Bob")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let server = a
-        .send(Method::POST, "/api/servers", Some(json!({"name":"Chat"})))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let joined = b
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let mut a = registered(&common::state(pool.clone()), "a@test.example", "Ada").await;
+    let mut b = registered(&common::state(pool), "b@test.example", "Bob").await;
+    let server = create_server(&mut a, "Chat").await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    let cid = text_channel_id(&server);
+    join(&mut a, &mut b, &sid).await;
     (a, b, sid, cid)
-}
-async fn post(client: &mut Client, channel: &str, text: &str) -> Value {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content":text})),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body
 }
 async fn read(client: &mut Client, channel: &str, message: &Value) -> Value {
     let r = client
@@ -766,6 +713,34 @@ async fn unread_of_named_channels_shows_only_what_the_caller_sees(pool: PgPool) 
     assert_eq!(unknown.status, StatusCode::OK);
     assert_eq!(hidden.body, json!([]));
     assert_eq!(unknown.body, json!([]));
+}
+
+/// GEL-1009: the poll of a client that gets every event of a server.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unread_leaves_out_the_named_server_alone(pool: PgPool) {
+    let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
+    let other = b
+        .send(Method::POST, "/api/servers", Some(json!({"name":"Other"})))
+        .await;
+    let other = other.body["id"].as_str().unwrap().to_owned();
+    post(&mut a, &channel, "hello").await;
+
+    let all = b.send(Method::GET, "/api/messages/unread", None).await;
+    let of = |answer: &Value, server: &str| -> Vec<Value> {
+        let rows = answer.as_array().unwrap().iter();
+        rows.filter(|row| row["server_id"] == server)
+            .cloned()
+            .collect()
+    };
+    let (here, there) = (of(&all.body, &sid), of(&all.body, &other));
+    assert!(!here.is_empty() && !there.is_empty(), "{}", all.body);
+
+    for (left_out, rest) in [(&sid, there), (&other, here)] {
+        let path = format!("/api/messages/unread?except_server={left_out}");
+        let answer = b.send(Method::GET, &path, None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body, json!(rest));
+    }
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

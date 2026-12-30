@@ -43,20 +43,15 @@ function mute(key: MuteKey, duration: ModeDuration) {
     get label() {
       return translate(notifications, `mute.${key}`);
     },
-    get short() {
-      return translate(notifications, `mute.${key}.short`);
-    },
     ...(minutes ? { minutes } : {}),
   };
 }
 
 /** How long a mute or a presence mode holds (GEL-199): the last one until
- * it is turned off. `short` fits the dialog's single row of chips;
- * `duration` is the presence API's name for it. */
+ * it is turned off. `duration` is the presence API's name for it. */
 export const MUTES: {
   duration: ModeDuration;
   label: string;
-  short: string;
   minutes?: number;
 }[] = [
   mute("quarterHour", "15m"),
@@ -75,13 +70,10 @@ function level(id: NotifyLevel) {
     get label() {
       return translate(notifications, `level.${id}`);
     },
-    get hint() {
-      return translate(notifications, `level.${id}.hint`);
-    },
   };
 }
 
-export const LEVELS: { level: NotifyLevel; label: string; hint: string }[] = [
+export const LEVELS: { level: NotifyLevel; label: string }[] = [
   level("all"),
   level("mentions"),
   level("none"),
@@ -111,6 +103,28 @@ export function inheritLabel(
   return key
     ? translate(notifications, key, { level: levelName(inherited.level) })
     : null;
+}
+
+/** A target's levels to choose from. The one it gets without a choice says so,
+ * and choosing it goes on following what gives it (`null`); a conversation
+ * has nothing to follow. */
+export function levelChoices(
+  target: NotificationTarget,
+  own: NotifyLevel | null,
+  inherited: Inherited,
+): { level: NotifyLevel | null; label: string; checked: boolean }[] {
+  const follows = target.scope === "server" || Boolean(target.serverId);
+  const shown = own ?? (follows ? inherited.level : "all");
+  return LEVELS.map(({ level, label }) => {
+    const standard = follows && inherited.level === level;
+    return {
+      level: standard ? null : level,
+      label: standard
+        ? translate(notifications, "level.standard", { level: label })
+        : label,
+      checked: shown === level,
+    };
+  });
 }
 
 /** The level in force: a level that follows ("Wie der Server (…)", a
@@ -281,12 +295,6 @@ export function useNotificationActions(target: NotificationTarget) {
           level: server?.level ?? serverDefault,
           from: "server",
         }) as Inherited,
-    /** Whether a level choice is the one set; `null` inherits. A direct
-     * message has nothing to inherit, so `null` is "all" there. */
-    isLevel: (level: NotifyLevel | null) =>
-      target.scope === "server" || target.serverId
-        ? own.level === level
-        : (own.level ?? "all") === level,
     mute: (minutes?: number) =>
       change(target.scope, target.id, {
         level: own.level,

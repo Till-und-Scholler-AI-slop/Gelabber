@@ -20,27 +20,14 @@ crate::strings! {
     /// After the name a webhook's message goes by (GEL-337).
     webhook = "Webhook" | "Webhook";
 
-    /// The badges of a profile card (GEL-106): name, what it means on a
-    /// card, and in the settings how one gets it.
-    badge_title = "Abzeichen" | "Badges";
-    badge_hint = "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf."
-        | "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.";
     badge_operator = "Betreiber" | "Operator";
     badge_operator_meaning = "Betreibt Gelabber für euch." | "Runs Gelabber for you.";
-    badge_operator_how = "Für Betreiber, die es unter „Betrieb“ einschalten."
-        | "For operators who turn it on under “Operations”.";
     badge_owner = "Server-Inhaber" | "Server owner";
     badge_owner_meaning = "Inhaber dieses Servers." | "Owner of this server.";
-    badge_owner_how = "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden."
-        | "For the owner of a server, in profiles opened from there.";
 
     profile_own = "Dein Profil" | "Your profile";
-    profile_server = "Server" | "Server";
     /// On the card: it shows values set for this server (GEL-94).
     card_server_profile = "Serverprofil" | "Server profile";
-    profile_membership = "Mitgliedschaft" | "Membership";
-    profile_owner = "Inhaber" | "Owner";
-    profile_member = "Mitglied" | "Member";
     profile_since = "Dabei seit" | "Member since";
     profile_roles = "Rollen" | "Roles";
     profile_created = "Konto erstellt" | "Account created";
@@ -48,20 +35,17 @@ crate::strings! {
     profile_friends_since = "Befreundet seit" | "Friends since";
     profile_mutual_servers = "Gemeinsame Server" | "Mutual servers";
     profile_mutual_friends = "Gemeinsame Freunde" | "Mutual friends";
+    profile_whole = "Ganzes Profil" | "Full profile";
     profile_edit_roles = "Rollen bearbeiten" | "Edit roles";
     profile_edit = "Profil bearbeiten" | "Edit profile";
-    profile_message = "Nachricht senden" | "Send message";
-    profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
     profile_report = "Melden" | "Report";
     profile_copy_username = "Benutzernamen kopieren" | "Copy username";
     /// An uploaded picture on a profile card, which opens it large (GEL-332).
     profile_enlarge_picture = "Profilbild vergrößern" | "Enlarge profile picture";
 
-    moderation_title = "Moderation" | "Moderation";
     moderation_kick = "Vom Server entfernen" | "Remove from server";
     moderation_ban = "Sperren" | "Ban";
-    moderation_kick_message = "Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich."
-        | "They can rejoin with a new invite link.";
+    moderation_kick_message = "Kann mit einer Einladung wieder beitreten." | "Can join again with an invite.";
     /// The kick and ban questions' field; the reason shows in the audit
     /// log (GEL-140).
     moderation_reason_label = "Grund (optional)" | "Reason (optional)";
@@ -74,18 +58,18 @@ crate::strings! {
     moderation_delete_week = "Letzte 7 Tage" | "Last 7 days";
     /// A timeout (GEL-113): the menu's entries, the dialog's choices and
     /// its button.
-    moderation_timeout = "Auszeit …" | "Timeout …";
+    moderation_timeout = "Auszeit …" | "Timeout…";
     moderation_timeout_lift = "Auszeit aufheben" | "Lift timeout";
     /// Takes the member's nickname in the server away (GEL-91).
     moderation_nickname_reset = "Spitznamen zurücksetzen" | "Reset nickname";
     /// The owner hands the server to the member (GEL-134).
-    moderation_transfer = "Besitz übertragen" | "Transfer ownership";
+    moderation_transfer = "Server übergeben" | "Transfer server";
     moderation_timeout_give = "Auszeit geben" | "Give timeout";
     moderation_timeout_duration = "Dauer" | "Duration";
-    moderation_timeout_60s = "60 Sekunden" | "60 seconds";
-    moderation_timeout_5m = "5 Minuten" | "5 minutes";
-    moderation_timeout_10m = "10 Minuten" | "10 minutes";
-    moderation_timeout_1h = "1 Stunde" | "1 hour";
+    moderation_timeout_60s = "1 Min." | "1 min";
+    moderation_timeout_5m = "5 Min." | "5 min";
+    moderation_timeout_10m = "10 Min." | "10 min";
+    moderation_timeout_1h = "1 Std." | "1 h";
     moderation_timeout_1d = "1 Tag" | "1 day";
     moderation_timeout_1w = "1 Woche" | "1 week";
 }
@@ -146,34 +130,6 @@ pub fn badge_age(years: u64) -> String {
     }
 }
 
-/// What it means on a card.
-pub fn badge_age_meaning(years: u64) -> String {
-    match get() {
-        Locale::De => format!(
-            "Das Konto ist mindestens {years} {} alt.",
-            plural(years, "Jahr", "Jahre")
-        ),
-        Locale::En => format!(
-            "The account is at least {years} {} old.",
-            plural(years, "year", "years")
-        ),
-    }
-}
-
-/// How one gets it, in the settings.
-pub fn badge_age_how(years: u64) -> String {
-    match get() {
-        Locale::De => format!(
-            "Für Konten, die mindestens {years} {} alt sind.",
-            plural(years, "Jahr", "Jahre")
-        ),
-        Locale::En => format!(
-            "For accounts at least {years} {} old.",
-            plural(years, "year", "years")
-        ),
-    }
-}
-
 /// "Live in {channel}".
 pub fn row_live_in(channel: &str) -> String {
     match get() {
@@ -211,6 +167,14 @@ pub fn profile_in_room(channel: &str) -> String {
     match get() {
         Locale::De => format!("In {channel}"),
         Locale::En => format!("In {channel}"),
+    }
+}
+
+/// Who sits there with them: "mit Mira und Tom".
+pub fn profile_with(names: &str) -> String {
+    match get() {
+        Locale::De => format!("mit {names}"),
+        Locale::En => format!("with {names}"),
     }
 }
 

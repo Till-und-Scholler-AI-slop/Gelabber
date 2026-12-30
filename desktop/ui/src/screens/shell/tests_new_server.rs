@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click_role, english_account, film_night, launcher, raw_body,
-    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click_role, english_account, film_night, launcher, pressable,
+    raw_body, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -84,6 +84,7 @@ fn a_starter_layout_can_be_chosen() {
         assert!(friends.0 && !empty.0);
         assert!(friends.1 < empty.1);
         wait_until_idle(&mut h);
+        assert!(!pressable(&h, "Erstellen"), "a server without a name");
         type_into(&mut h, "Name", "Werkstatt");
         if let Some(pick) = pick {
             click_role(&mut h, Role::RadioButton, pick);

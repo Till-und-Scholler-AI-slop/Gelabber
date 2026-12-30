@@ -2,7 +2,8 @@
 //! does and answers, whom it mentions, its limits, and what is left once one
 //! is deleted.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, expect, registered as person};
 use crate::http::LogBuffer;
 
 use axum::body::{Body, to_bytes};
@@ -16,31 +17,8 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, until};
 
-/// The head of a 64x64 PNG: all the server looks at.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 fn text(value: &Value) -> String {
     value.as_str().expect("a string").to_owned()
-}
-
-async fn expect(
-    client: &mut Client,
-    status: StatusCode,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> Value {
-    let res = client.send(method.clone(), path, body).await;
-    assert_eq!(res.status, status, "{method} {path}: {}", res.body);
-    res.body
 }
 
 struct Place {
@@ -278,6 +256,7 @@ async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
 
     let shown = messages(&mut ada, &place.text).await;
     assert_eq!(live["d"]["author"], shown[0]["author"], "{live}");
+    assert_eq!(live["d"]["content"], "**Build** fertig");
     assert_eq!(shown[0]["content"], "**Build** fertig");
     assert_eq!(shown[0]["author"]["name"], "CI");
     assert_eq!(shown[1]["author"]["name"], "Release");

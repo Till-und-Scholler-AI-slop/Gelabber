@@ -52,6 +52,7 @@ import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { typed } from "./shortcutSheet.testing.ts";
+import type { MentionMembers } from "../messages/mentions.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's size comes from the stylesheet, with the app's box model
@@ -461,7 +462,7 @@ describe("composer sending", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent(
-        "Ordner können nicht angehängt werden. Häng die Dateien darin an. leer.txt ist leer.",
+        "Ordner gehen nicht. Zieh die Dateien hierher. leer.txt ist leer.",
       );
   });
 
@@ -659,21 +660,14 @@ describe("composer height (GEL-143)", () => {
   });
 });
 
-// GEL-219: switched off by the instance (this file's GIF status), the
-// button stays in the tab order with its reason and opens nothing.
-it("keeps the switched-off GIF button focusable, with its reason, and inert", async () => {
+// GEL-219: this file's GIF status.
+it("shows no GIF button where the instance has GIFs switched off", async () => {
   const { screen } = await renderComposer();
-  const gif = screen.getByRole("button", { name: "GIF senden" });
-  await expect.element(gif).toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(gif)
-    .toHaveAccessibleDescription("GIFs sind auf dieser Instanz ausgeschaltet.");
-  (gif.element() as HTMLElement).focus();
-  expect(document.activeElement).toBe(gif.element());
-  // (Playwright clicks nothing aria-disabled: the page's own click.)
-  (gif.element() as HTMLElement).click();
+    .element(screen.getByRole("button", { name: "Emoji einfügen" }))
+    .toBeVisible();
   await frames();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(page.getByRole("button", { name: "GIF senden" }).query()).toBeNull();
 });
 
 describe("emoji picker (GEL-181)", () => {
@@ -683,7 +677,7 @@ describe("emoji picker (GEL-181)", () => {
     bindEmojiUsageAccount("u1");
   });
 
-  const dialog = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const dialog = page.getByRole("group", { name: "Emoji einfügen" });
   const emoji = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
 
@@ -1543,7 +1537,7 @@ describe("composer attachment names (GEL-307)", () => {
     await dialog().getByRole("button", { name: "Speichern" }).click();
     await expect
       .element(page.getByRole("listitem").filter({ hasText: "ende.pdf" }))
-      .toMatchTextContent(/ · Spoiler/);
+      .toMatchTextContent(/, Spoiler/);
     await edit("b.pdf").click();
     await expect.element(mark()).not.toBeChecked();
     await dialog().getByRole("button", { name: "Abbrechen" }).click();
@@ -1656,7 +1650,7 @@ describe("a message that was not sent coming back (GEL-307)", () => {
 
 // GEL-210: what the shell's Strg+Alt+O, +G and +A open here.
 describe("the composer's tools by shortcut", () => {
-  const dialog = (name: string) => page.getByRole("dialog", { name });
+  const dialog = (name: string) => page.getByRole("group", { name });
   /** Clicks on a file input, which would open the file dialog. */
   function fileDialogs() {
     const opened = vi.fn();
@@ -1703,5 +1697,81 @@ describe("the composer's tools by shortcut", () => {
     openComposerTool("emoji");
     await frames();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+it("holds a message with an @ until all members are there (GEL-1013)", async () => {
+  const MIA = "11111111-1111-4111-8111-111111111111";
+  const everyone = [
+    { id: "u1", name: "Ada" },
+    { id: MIA, name: "Mia" },
+  ];
+  const channelId = `c${channel}`;
+  const pageWith = (members: MentionMembers) => (
+    <MentionContext.Provider
+      value={{
+        members,
+        mentionable: members,
+        roles: [],
+        channels: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={channelId} />
+    </MentionContext.Provider>
+  );
+  const some = Object.assign(everyone.slice(0, 1), { partial: true });
+  const screen = await render(pageWith(some));
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await field.fill("bin da");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).toHaveBeenCalledOnce();
+  await field.fill("danke @Mia!");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).toHaveBeenCalledOnce();
+  await screen.rerender(pageWith(everyone));
+  await expect.poll(() => sent.mutate.mock.calls.length).toBe(2);
+  expect(sent.mutate.mock.calls[1]![0]).toMatchObject({
+    content: `danke <@${MIA}>!`,
+  });
+});
+
+it("sends a held message with an @ once the member list has failed (GEL-1019)", async () => {
+  const channelId = `c${channel}`;
+  const ada = [{ id: "u1", name: "Ada" }];
+  const pageWith = (members: MentionMembers) => (
+    <MentionContext.Provider
+      value={{
+        members,
+        mentionable: members,
+        roles: [],
+        channels: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={channelId} />
+    </MentionContext.Provider>
+  );
+  const screen = await render(
+    pageWith(Object.assign([...ada], { partial: true })),
+  );
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await field.fill("schreib an mia@example.org");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).not.toHaveBeenCalled();
+  await screen.rerender(
+    pageWith(Object.assign([...ada], { partial: true, overdue: true })),
+  );
+  await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
+  expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+    content: "schreib an mia@example.org",
   });
 });

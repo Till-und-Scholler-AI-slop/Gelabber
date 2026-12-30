@@ -22,6 +22,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { ringCandidates, ringMember } from "../servers/api.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
+import { ringKey, untilRingable } from "./ringing.ts";
 import { EMPTY_OCCUPANCY, useVoiceRoster } from "./roster.ts";
 import { memberPicture } from "../people/displayName.ts";
 import { matchesQuery } from "../people/nameSearch.ts";
@@ -77,19 +78,14 @@ function RingPicker({ server, channelId }: RingDialogProps) {
       .sort()
       .join(" "),
   );
-  const key = ["user", me, scopeGeneration(), "ring", channelId];
+  const key = ringKey(me, scopeGeneration(), channelId);
   const candidates = useQuery({
     queryKey: [...key, inside],
     queryFn: ({ signal }) => ringCandidates(channelId, signal),
     staleTime: 0,
     placeholderData: keepPreviousData,
     // Again once the first "Angefragt" is over.
-    refetchInterval: ({ state }) => {
-      const waits = (state.data?.members ?? []).flatMap(
-        (row) => row.retry_after ?? [],
-      );
-      return waits.length > 0 ? Math.min(...waits) * 1000 : false;
-    },
+    refetchInterval: ({ state }) => untilRingable(state.data?.members),
   });
   const ring = useMutation({
     mutationFn: (userId: string) => ringMember(channelId, userId),

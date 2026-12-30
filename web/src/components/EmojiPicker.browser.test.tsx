@@ -34,7 +34,12 @@ beforeEach(() => {
 
 async function renderPicker() {
   const onSelect = vi.fn();
-  const screen = await render(<EmojiPicker onSelect={onSelect} />);
+  // Eight emoji beside each other.
+  const screen = await render(
+    <div style={{ width: 340 }}>
+      <EmojiPicker onSelect={onSelect} />
+    </div>,
+  );
   const search = screen.getByRole("searchbox", { name: "Emoji suchen" });
   const cell = (name: string) =>
     screen.getByRole("button", { name, exact: true });

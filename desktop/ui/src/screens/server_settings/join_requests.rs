@@ -301,7 +301,7 @@ impl JoinRequests {
         result.is_ok() && matches!(answer, Answer::One(_, Reply::Ban))
     }
 
-    /// `JoinRequestQueue`: "Beitrittsanfragen" with "Offen" and "Verlauf",
+    /// `JoinRequestQueue`: "Beitrittsanfragen" with "Offen" and "Frühere Anfragen",
     /// then the one chosen.
     pub(super) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         self.head(ui);
@@ -345,7 +345,7 @@ impl JoinRequests {
     fn open_requests(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         let list = match &self.open {
             None => {
-                super::hint(ui, texts::join_requests_loading());
+                controls::hint(ui, texts::join_requests_loading());
                 return;
             }
             Some(Err(_)) => {
@@ -358,7 +358,7 @@ impl JoinRequests {
                 return;
             }
             Some(Ok(list)) if list.is_empty() => {
-                super::hint(ui, texts::join_requests_empty());
+                controls::hint(ui, texts::join_requests_empty());
                 return;
             }
             Some(Ok(list)) => list.clone(),
@@ -434,7 +434,7 @@ impl JoinRequests {
         let loading = history.load.is_some();
         let Some(pages) = &history.pages else {
             if !history.failed {
-                super::hint(ui, texts::join_requests_history_loading());
+                controls::hint(ui, texts::join_requests_history_loading());
             } else if crate::widgets::load_error(ui, texts::join_requests_history_failed(), loading)
             {
                 history.fetch(app, server, false);
@@ -442,7 +442,7 @@ impl JoinRequests {
             return;
         };
         if pages.entries.is_empty() {
-            super::hint(ui, texts::join_requests_history_empty());
+            controls::hint(ui, texts::join_requests_history_empty());
             return;
         }
         list_top(ui);
@@ -600,7 +600,9 @@ fn request_row(
         (texts::join_requests_ask(), Pressed::Ask),
         (moderation::moderation_ban(), Pressed::Reply(Reply::Ban)),
     ];
-    if let Some(action) = more_menu(ui, ("join-request", user), more, &label, &rest) {
+    if let Some(action) = more_menu(ui, ("join-request", user), more, &label, &rest, |action| {
+        matches!(action, Pressed::Reply(Reply::Ban))
+    }) {
         pressed = Some(action);
     }
     for ((button, action), place) in buttons.into_iter().zip(places) {

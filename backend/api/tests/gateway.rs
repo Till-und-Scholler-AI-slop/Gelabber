@@ -1,7 +1,9 @@
 //! Native WS gateway (issue #6): session auth, subscribe, compact events,
 //! heartbeat, Redis Pub/Sub fan-out, reconnect catch-up.
 
-use crate::common;
+use crate::common::{
+    self, create_server, join as join_member, registered, text_channel_id, two_users,
+};
 
 use std::time::Duration;
 
@@ -16,52 +18,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{COOKIE, HOST, ORIGIN};
 use uuid::Uuid;
 
-use common::ws::{self, Ws, recv, send, until};
+use common::ws::{self, Ws, before_marker, recv, send, subscribe, until};
 use common::{Client, SESSION};
-
-async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut owner = Client::new(pool.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::new(pool);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
-async fn join_member(owner: &mut Client, member: &mut Client, server_id: &str) {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = member
-        .send(
-            Method::POST,
-            &format!("/api/invites/{}/join", res.body["code"].as_str().unwrap()),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
 
 fn session_cookie(client: &Client) -> String {
     client
@@ -130,24 +88,6 @@ async fn publish(
     event.n
 }
 
-/// Publishes a marker on the server topic, which `ws` follows, and returns
-/// the frames that reached `ws` before it. Events go out in the order they
-/// were published, so one published earlier for this socket is among them.
-async fn before_marker(state: &AppState, ws: &mut Ws, server_id: Uuid) -> Vec<Value> {
-    publish_server(
-        state,
-        server_id,
-        EventKind::C,
-        None,
-        Some(json!({ "marker": true })),
-    )
-    .await
-    .unwrap();
-    ws::until_skipping(ws, |f| f["op"] == "e" && f["d"]["marker"] == true)
-        .await
-        .1
-}
-
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upgrade_requires_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
@@ -181,7 +121,6 @@ async fn foreign_origin_is_rejected(pool: PgPool) {
 
     // Same-origin Origin (Vite/Caddy keep Host as the page host) is fine.
     let _ws = connect(addr, &cookie, Some(&format!("http://{addr}"))).await;
-    let _ = owner;
 }
 
 /// A proxy in front may write the scheme's default port into `Host`, and
@@ -217,24 +156,29 @@ async fn default_port_in_host_is_the_same_origin(pool: PgPool) {
     }
 }
 
+/// Removes all that Redis keeps of the channel's events.
+async fn delete_topic(state: &AppState, channel: Uuid) {
+    let topic = gelabber_api::gateway::Topic::Channel(channel);
+    let mut redis = state
+        .redis
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    redis::cmd("DEL")
+        .arg(topic.seq_key())
+        .arg(topic.log_key())
+        .arg(topic.epoch_key())
+        .arg(topic.delivery_key())
+        .query_async::<i32>(&mut redis)
+        .await
+        .unwrap();
+}
+
 /// A gateway of a deployment behind TLS: `API_COOKIE_SECURE=true`.
 async fn serve_behind_tls(pool: PgPool) -> std::net::SocketAddr {
     let mut state = common::ws_state(pool);
     state.cookie_secure = true;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind test listener");
-    let addr = listener.local_addr().expect("local addr");
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .expect("redis pub/sub");
-    addr
+    common::serve_ws_state(state).await
 }
 
 /// Behind TLS the app has no `http://` pages. One under the same host name
@@ -450,12 +394,7 @@ async fn subscribe_failures_name_the_scope_and_spare_a_live_subscription(pool: P
         .query_async::<()>(&mut redis)
         .await
         .unwrap();
-    send(
-        &mut ws,
-        json!({ "op": "s", "s": server_id, "c": channel_id }),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, server_id, channel_id).await;
     let n = publish(&state, server_id, channel_id, EventKind::C, "still here").await;
     let event = until(&mut ws, |f| f["op"] == "e" || f["op"] == "err").await;
     assert_eq!(event["op"], "e", "{event}");
@@ -498,12 +437,7 @@ async fn reconnect_replays_the_gap_without_duplicates(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
 
     let mut ws = connect(addr, &cookie, None).await;
-    send(
-        &mut ws,
-        json!({ "op": "s", "s": server_id, "c": channel_id }),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, server_id, channel_id).await;
 
     let first = publish(&state, server_id, channel_id, EventKind::C, "one").await;
     let second = publish(&state, server_id, channel_id, EventKind::C, "two").await;
@@ -753,20 +687,7 @@ async fn a_replay_past_its_deadline_ends_the_socket(pool: PgPool) {
     })
     .await;
 
-    let topic = gelabber_api::gateway::Topic::Channel(c);
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("DEL")
-        .arg(topic.seq_key())
-        .arg(topic.log_key())
-        .arg(topic.epoch_key())
-        .arg(topic.delivery_key())
-        .query_async::<i32>(&mut redis)
-        .await
-        .unwrap();
+    delete_topic(&state, c).await;
     assert!(
         gave_up.is_ok(),
         "the server kept a socket that stopped reading during its replay"
@@ -826,20 +747,7 @@ async fn a_stalled_subscribe_does_not_hold_off_a_kick(pool: PgPool) {
     .await
     .expect("the kick does not wait for the stalled socket's write");
 
-    let topic = gelabber_api::gateway::Topic::Channel(c);
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("DEL")
-        .arg(topic.seq_key())
-        .arg(topic.log_key())
-        .arg(topic.epoch_key())
-        .arg(topic.delivery_key())
-        .query_async::<i32>(&mut redis)
-        .await
-        .unwrap();
+    delete_topic(&state, c).await;
     // The subscribe's checks hold the lock briefly; its write must not.
     assert_eq!(kicked.status, StatusCode::NO_CONTENT, "{}", kicked.body);
     drop(ws);
@@ -1013,12 +921,7 @@ async fn concurrent_publish_keeps_seq_and_arrival_ordered(pool: PgPool) {
     let (server_id, channel_id) = ids(&server);
     let (addr, state) = common::serve_ws(pool).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
-    send(
-        &mut ws,
-        json!({ "op": "s", "s": server_id, "c": channel_id }),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, server_id, channel_id).await;
 
     let mut tasks = Vec::new();
     for i in 0..16 {
@@ -1132,11 +1035,11 @@ async fn coming_online_publishes_one_presence_frame(pool: PgPool) {
     )
     .await;
     until(&mut member_ws, |f| {
-        f["op"] == "ok" && f["c"] == channel_id.to_string()
+        f["op"] == "p" && f.get("snap").is_some()
     })
     .await;
     until(&mut member_ws, |f| {
-        f["op"] == "p" && f.get("snap").is_some()
+        f["op"] == "ok" && f["c"] == channel_id.to_string()
     })
     .await;
     send(&mut member_ws, json!({ "op": "p", "st": "i" })).await;
@@ -1168,10 +1071,7 @@ async fn presence_snapshot_lists_only_members_with_a_status(pool: PgPool) {
     join_member(&mut owner, &mut bob, &server_id.to_string()).await;
     let mut more = Vec::new();
     for (email, name) in [("cem@example.com", "Cem"), ("dora@example.com", "Dora")] {
-        let mut client = Client::new(pool.clone());
-        client.bootstrap().await;
-        let res = client.register(email, "test-pass-123", name).await;
-        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let mut client = registered(&common::state(pool.clone()), email, name).await;
         join_member(&mut owner, &mut client, &server_id.to_string()).await;
         more.push(client);
     }
@@ -1380,8 +1280,7 @@ async fn typing_carries_the_style_the_account_chose(pool: PgPool) {
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
     let mut member_ws = connect(addr, &session_cookie(&member), None).await;
     for ws in [&mut owner_ws, &mut member_ws] {
-        send(ws, json!({ "op": "s", "s": server_id, "c": channel_id })).await;
-        until(ws, |f| f["op"] == "ok").await;
+        subscribe(ws, server_id, channel_id).await;
     }
 
     let path = "/api/me/typing-style";
@@ -1553,12 +1452,7 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
-    let mut bob = Client::with_state(state.clone());
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob-ws@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bob = registered(&state, "bob-ws@example.com", "Bob").await;
 
     ada.befriend(bob.user_id()).await;
     let opened = ada
@@ -1615,12 +1509,7 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
     assert_eq!(typing["s"], channel_id);
     assert_eq!(typing["c"], channel_id);
 
-    let mut cara = Client::with_state(state);
-    cara.bootstrap().await;
-    let res = cara
-        .register("cara-ws@example.com", "test-pass-123", "Cara")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let cara = registered(&state, "cara-ws@example.com", "Cara").await;
     let mut cara_ws = connect(addr, &session_cookie(&cara), None).await;
     send(
         &mut cara_ws,
@@ -1642,12 +1531,7 @@ async fn dm_presence_arrives_live(pool: PgPool) {
         .register("ada-dmp@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut bob = Client::with_state(state.clone());
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob-dmp@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bob = registered(&state, "bob-dmp@example.com", "Bob").await;
     ada.befriend(bob.user_id()).await;
     let opened = ada
         .send(
@@ -1689,20 +1573,7 @@ async fn redis_topic_reset_changes_epoch_and_old_cursor_gets_gap(pool: PgPool) {
         publish(&state, s, c, EventKind::C, "before").await;
         until(&mut ws, |f| f["op"] == "e").await;
     }
-    let topic = gelabber_api::gateway::Topic::Channel(c);
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("DEL")
-        .arg(topic.seq_key())
-        .arg(topic.log_key())
-        .arg(topic.epoch_key())
-        .arg(topic.delivery_key())
-        .query_async::<i32>(&mut redis)
-        .await
-        .unwrap();
+    delete_topic(&state, c).await;
     send(&mut ws, json!({"op":"s","s":s,"c":c,"n":3,"ep":epoch})).await;
     let gap = until(&mut ws, |f| f["op"] == "gap").await;
     assert_ne!(gap["ep"], epoch);
@@ -1817,7 +1688,7 @@ async fn a_deleted_channel_keeps_no_realtime_keys(pool: PgPool) {
         .await;
     assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
     // Delivered by now, by this pass or an app's worker.
-    delivery::deliver_pending(&state, 32).await.unwrap();
+    delivery::deliver_pending(&state).await.unwrap();
     let topic = Topic::Channel(c);
     let mut redis = state
         .redis
@@ -1976,18 +1847,12 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     // Only the test's own passes deliver: no app's worker takes the row.
     let mut state = common::ws_state(pool.clone());
     state.workers.delivery = None;
-    let mut owner = Client::from_state(state.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut owner = registered(&state, "owner@example.com", "Ada").await;
     let server = create_server(&mut owner, "Outbox").await;
     let (s, c) = ids(&server);
     let addr = common::serve_ws_state(state.clone()).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
-    send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, s, c).await;
     let mut redis = state
         .redis
         .get_multiplexed_async_connection()
@@ -2012,7 +1877,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     assert!(revision > 0);
     let recovery = common::ws_state(pool.clone());
     assert!(
-        delivery::deliver_pending(&recovery, 32).await.is_err(),
+        delivery::deliver_pending(&recovery).await.is_err(),
         "the publish fails"
     );
     let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_outbox WHERE id=$1")
@@ -2031,7 +1896,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(delivery::deliver_pending(&recovery, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&recovery).await.unwrap(), 1);
     let event = until(&mut ws, |f| f["op"] == "e").await;
     assert_eq!(event["r"], revision);
     assert_eq!(event["d"], created.body);
@@ -2039,7 +1904,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     // Simulate process death after Redis publication but before DB acknowledgement.
     sqlx::query("INSERT INTO gateway_outbox(id,channel_id,server_id,kind,entity_id,delta) VALUES($1,$2,$3,'c',$4,$5) ON CONFLICT(id) DO UPDATE SET next_attempt=now()")
         .bind(revision).bind(c).bind(s).bind(created.body["id"].as_str().unwrap().parse::<Uuid>().unwrap()).bind(created.body.clone()).execute(&pool).await.unwrap();
-    assert_eq!(delivery::deliver_pending(&recovery, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&recovery).await.unwrap(), 1);
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_outbox")
         .fetch_one(&pool)
         .await
@@ -2100,8 +1965,7 @@ async fn parallel_message_edits_deliver_in_database_revision_order(pool: PgPool)
     let (s, c) = ids(&server);
     let (addr, _) = common::serve_ws(pool).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
-    send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
-    until(&mut ws, |f| f["op"] == "ok").await;
+    subscribe(&mut ws, s, c).await;
     let created = owner
         .send(
             Method::POST,
@@ -2193,25 +2057,30 @@ async fn pubsub_proxy() -> (redis::Client, tokio::sync::watch::Sender<bool>) {
     )
 }
 
+/// Serves `state` with its Pub/Sub connection behind a [`pubsub_proxy`].
+async fn serve_with_pubsub_proxy(
+    mut state: AppState,
+) -> (
+    std::net::SocketAddr,
+    AppState,
+    tokio::sync::watch::Sender<bool>,
+) {
+    let (proxy, paused) = pubsub_proxy().await;
+    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
+    state.connections = gateway.connections.clone();
+    state.events = gateway.events.clone();
+    state.gateway = gateway;
+    let addr = common::serve_ws_state(state.clone()).await;
+    (addr, state, paused)
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Subscriber outage").await;
     let (s, c) = ids(&server);
-    let (proxy, paused) = pubsub_proxy().await;
-    let mut state = common::ws_state(pool);
-    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
-    state.gateway = gateway.clone();
-    state.connections = gateway.connections.clone();
-    state.events = gateway.events.clone();
-    state.voice = gateway.voice.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
-    });
-    gateway.wait_ready(Duration::from_secs(2)).await.unwrap();
+    let (addr, state, paused) = serve_with_pubsub_proxy(common::ws_state(pool)).await;
+    let gateway = state.gateway.clone();
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
     send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
     let previous = until(&mut ws, |f| f["op"] == "ok").await;
@@ -2315,15 +2184,7 @@ async fn a_read_position_reaches_the_readers_other_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Gelesen").await;
     let s = server["id"].as_str().unwrap().to_owned();
-    let c = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let c = text_channel_id(&server);
     join_member(&mut owner, &mut member, &s).await;
     let posted = owner
         .send(
@@ -2739,6 +2600,233 @@ async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     assert!(answered[1] < Duration::from_millis(2500), "{answered:?}");
     assert!(answered[2] >= Duration::from_secs(5), "{answered:?}");
     assert!(rate_limited(&state, "ws_frames") >= 1);
+}
+
+/// Ends a test that hangs. The tests of GEL-848 below check the order of
+/// frames, which is the same however slow the machine is.
+const HANG: Duration = Duration::from_secs(60);
+
+async fn ordered(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
+    ws::within(ws, HANG, want).await.expect("the frame comes")
+}
+
+fn voice_roster(f: &Value) -> bool {
+    f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
+}
+
+/// A member's socket that follows the channel and has ten more subscribes
+/// waiting, the first of them held up by the server row lock in the returned
+/// transaction, while `events` channel events are queued for the socket. The
+/// server sends its heartbeat every `heartbeat_ms`.
+async fn events_behind_subscribes(
+    pool: &PgPool,
+    events: usize,
+    heartbeat_ms: u64,
+) -> (Ws, Client, sqlx::Transaction<'static, sqlx::Postgres>) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Turns").await;
+    let (s, c) = ids(&server);
+    join_member(&mut owner, &mut member, &s.to_string()).await;
+    let settings = [
+        ("API_WS_HEARTBEAT_MS", heartbeat_ms.to_string()),
+        ("API_WS_DEAD_MS", "60000".to_owned()),
+    ];
+    let state = common::ws_state_with(pool.clone(), &settings);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let topic = gelabber_api::gateway::Topic::Channel(c);
+    loop {
+        // Follows the channel too, to tell when the events have gone out.
+        let (tx, mut witness) = tokio::sync::mpsc::channel(1024);
+        let conn = state.gateway.attach(Uuid::from_u128(1), tx).await;
+        state.gateway.begin_catch_up(conn, topic).await;
+        state.gateway.finish_catch_up(conn, topic, 0).await;
+        let mut ws = connect(addr, &session_cookie(&member), None).await;
+        send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
+        ordered(&mut ws, voice_roster).await;
+
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+            .bind(s)
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        for _ in 0..10 {
+            send(&mut ws, json!({ "op": "s", "s": s })).await;
+        }
+        let mut last = 0;
+        for _ in 0..events {
+            last = publish(&state, s, c, EventKind::C, "live").await;
+        }
+        let queued = tokio::time::timeout(HANG, async {
+            loop {
+                let frame = witness.recv().await.expect("witness open");
+                let frame = serde_json::to_value(&frame).expect("json");
+                if frame["op"] == "resync" {
+                    break false;
+                }
+                if frame["op"] == "e" && frame["n"] == last {
+                    break true;
+                }
+            }
+        })
+        .await
+        .expect("the events go out");
+        // Waits for the fan-out to let go of the sockets: all have the event.
+        state.gateway.detach(conn).await;
+        if queued {
+            return (ws, member, lock);
+        }
+        // Redis Pub/Sub reconnected meanwhile, as it may on a busy machine:
+        // events are lost or wait behind the `resync`. Start over.
+        lock.rollback().await.unwrap();
+    }
+}
+
+async fn take_turns(pool: PgPool, heartbeat_ms: u64) {
+    // More than two batches, so events still wait at the second answer.
+    let (mut ws, _member, lock) = events_behind_subscribes(&pool, 200, heartbeat_ms).await;
+    lock.rollback().await.unwrap();
+
+    let (mut answers, mut events, mut heartbeats) = (0, 0, 0);
+    let (mut events_at_last_answer, mut answers_at_last_event) = (0, 0);
+    while answers < 10 || events < 200 {
+        let frame = ordered(&mut ws, |_| true).await;
+        if frame["op"] == "ok" {
+            answers += 1;
+            events_at_last_answer = events;
+            heartbeats = 0;
+        } else if frame["op"] == "e" {
+            events += 1;
+            answers_at_last_event = answers;
+            heartbeats = 0;
+        } else if frame["op"] == "h" {
+            heartbeats += 1;
+        }
+        assert!(
+            heartbeats < 100,
+            "only heartbeats came after {answers} answers and {events} events"
+        );
+    }
+    assert!(
+        events_at_last_answer > 0,
+        "no event came before the last subscribe's answer"
+    );
+    assert!(
+        answers_at_last_event > 1,
+        "the events held the subscribes back"
+    );
+}
+
+/// GEL-848: queued events and waiting client frames take turns, so neither
+/// a client's many subscribes nor a flood of events holds the other back.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn events_and_waiting_subscribes_take_turns(pool: PgPool) {
+    take_turns(pool, 1_000).await;
+}
+
+/// They still do while a heartbeat of the server is always due, as it is
+/// when checks are slower than its interval.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_due_heartbeat_holds_back_neither_events_nor_subscribes(pool: PgPool) {
+    take_turns(pool, 1).await;
+}
+
+/// A `resync` waits for the subscribes sent before it: a client subscribes
+/// anew on it, for a topic without an answer yet from no position, and would
+/// miss the events queued behind that second answer.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Resync").await;
+    let (s, c) = ids(&server);
+    // A heartbeat of the server is always due and must not hold it back.
+    let settings = [
+        ("API_WS_HEARTBEAT_MS", "1".to_owned()),
+        ("API_WS_DEAD_MS", "60000".to_owned()),
+    ];
+    let state = common::ws_state_with(pool.clone(), &settings);
+    let (addr, state, paused) = serve_with_pubsub_proxy(state).await;
+    let mut ws = connect(addr, &session_cookie(&owner), None).await;
+    send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
+    ordered(&mut ws, voice_roster).await;
+
+    // The first of the subscribes waits for this lock, the others behind it.
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(s)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        send(&mut ws, json!({ "op": "s", "s": s })).await;
+    }
+    // Reads the first one now, so the `resync` finds the others waiting.
+    common::lock_waiters(&pool, 1, || false).await;
+    paused.send_replace(true);
+    tokio::time::timeout(HANG, async {
+        while state.gateway.is_ready() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the subscriber notices the outage");
+    paused.send_replace(false);
+    // Ready again once every socket has its `resync` queued.
+    state.gateway.wait_ready(HANG).await.unwrap();
+    lock.rollback().await.unwrap();
+
+    // One before the first answer is of a reconnect before the subscribes.
+    let mut answers = 0;
+    while answers < 10 {
+        let frame = ordered(&mut ws, |f| f["op"] == "ok" || f["op"] == "resync").await;
+        if frame["op"] == "ok" {
+            answers += 1;
+        } else {
+            assert_eq!(answers, 0, "the resync overtook answers");
+        }
+    }
+    // Then a second one, to an idle socket. The client answers no heartbeat
+    // here: an answer would pass the turn on as well.
+    for second in [false, true] {
+        if second {
+            state.gateway.resync().await;
+        }
+        let mut heartbeats = 0;
+        loop {
+            let next = tokio::time::timeout(HANG, ws.next()).await;
+            let frame = next.expect("a frame").expect("open").unwrap();
+            if frame.to_text().unwrap().contains(r#""op":"resync""#) {
+                break;
+            }
+            heartbeats += 1;
+            assert!(heartbeats < 100, "heartbeats hold the resync back");
+        }
+    }
+}
+
+/// An event that gets its turn between subscribes is checked like any other:
+/// a member removed while it waited does not receive it.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_removal_between_waiting_subscribes_stops_the_events(pool: PgPool) {
+    let (mut ws, member, mut lock) = events_behind_subscribes(&pool, 5, 1_000).await;
+    let removed = sqlx::query("DELETE FROM server_members WHERE user_id = $1::uuid")
+        .bind(member.user_id())
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(removed.rows_affected(), 1);
+    lock.commit().await.unwrap();
+
+    let mut refused = 0;
+    while refused < 10 {
+        let frame = ordered(&mut ws, |_| true).await;
+        assert_ne!(frame["op"], "e", "{frame}");
+        assert_ne!(frame["op"], "ok", "{frame}");
+        if frame["op"] == "err" {
+            assert_eq!(frame["e"], "not_found");
+            refused += 1;
+        }
+    }
 }
 
 /// Who announces the account's messages (GEL-125): every socket of the

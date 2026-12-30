@@ -10,6 +10,7 @@ use gelabber_i18n::voice as texts;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+use super::place::Guest;
 use super::stage::{Kind, PicId};
 use crate::app::AppCtx;
 use crate::route::Route;
@@ -254,7 +255,7 @@ fn call_name(app: &AppCtx, (server, channel): (Uuid, Uuid)) -> String {
 }
 
 /// Starts `join`; `move_here` takes the call from the account's other
-/// devices ("Hierher holen").
+/// devices ("Hierher wechseln").
 pub(super) fn start(ctx: &egui::Context, app: &mut AppCtx, join: Join, move_here: bool) {
     let (server, channel) = (join.server, join.channel);
     match join.way {
@@ -366,8 +367,8 @@ pub struct Person {
 }
 
 impl Person {
-    /// `Taub` / `Stumm` / `Spricht` / `Im Raum` + ` · Live` / ` · Kamera an`
-    /// + ` · Kamera ausgeblendet`.
+    /// `Taub` / `Stumm` / `Spricht` / `Im Raum`, then `Live` / `Kamera an`
+    /// and `Kamera ausgeblendet`: what the stage shows without a word.
     pub fn status(&self) -> String {
         let media = if self.live {
             Some(texts::live_badge())
@@ -381,7 +382,7 @@ impl Person {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(", ")
     }
 }
 
@@ -476,19 +477,20 @@ pub struct Room {
     /// page says so.
     pub full: bool,
     pub me: Option<Uuid>,
+    /// The own account while it is not in this call.
+    pub own_guest: Option<Guest>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
+    /// The Lives in there as who has not joined sees them: no stream, only
+    /// what the owner lets be seen (GEL-222).
+    pub outside: Vec<Picture>,
     pub cameras: Vec<Picture>,
-    /// Names of the others (`Jemand` without a member), for the summary.
-    pub others: Vec<String>,
-    pub others_live: Vec<String>,
     /// The own camera sends and the stage leaves its picture out (GEL-180).
     pub own_picture_hidden: bool,
     /// A watched Live of someone else plays (the stream sound control).
     pub watching_any: bool,
-    /// Per live occupant: who else here watches the Live, and who does
-    /// not, each sorted by name (web `useLiveWatchers`).
-    pub watchers: HashMap<Uuid, (Vec<Uuid>, Vec<Uuid>)>,
+    /// Per live occupant: who else here watches the Live, sorted by name.
+    pub watchers: HashMap<Uuid, Vec<Uuid>>,
 }
 
 impl Room {
@@ -511,29 +513,24 @@ impl Room {
         conversation_call(self.server, self.channel)
     }
 
-    /// "Leute holen" is there: in the call, and not in a preview.
+    /// "Mitglieder anrufen" is there: in the call, and not in a preview.
     pub fn can_ring(&self) -> bool {
         self.here && !self.preview && !self.conversation()
     }
 
-    /// How many cameras run, the hidden ones too.
-    pub fn running_cameras(&self) -> usize {
-        self.occupants.iter().filter(|p| p.camera).count()
-    }
-
-    /// The people the stage shows without a camera's picture, and how many
-    /// it leaves out (GEL-180, web `stagePeople`): everyone, or with
-    /// `only_with_picture` those whose Live is on the stage. The own hidden
-    /// picture leaves nobody here: the line under the stage says that the
-    /// camera sends.
-    pub fn people_without_camera(&self, only_with_picture: bool) -> (Vec<Person>, usize) {
-        let has = |pictures: &[Picture], id| pictures.iter().any(|t| t.id.user == id);
-        let (shown, hidden): (Vec<&Person>, Vec<&Person>) = self
-            .occupants
-            .iter()
-            .filter(|p| !has(&self.cameras, p.id) && !(p.me && self.own_picture_hidden))
-            .partition(|p| !only_with_picture || has(&self.shares, p.id));
-        (shown.into_iter().cloned().collect(), hidden.len())
+    /// Whose place the stage shows, and how many it leaves out (GEL-180):
+    /// everyone, or with `only_with_picture`, while there are pictures, those
+    /// who show one. The own hidden picture counts nobody: the line under the
+    /// stage says that the camera sends.
+    pub fn people(&self, only_with_picture: bool) -> (Vec<&Person>, usize) {
+        let only = only_with_picture && self.staged();
+        let pictures = self.shares.iter().chain(&self.cameras);
+        let has = |id| pictures.clone().any(|t| t.id.user == id);
+        let (shown, hidden): (Vec<_>, Vec<_>) =
+            self.occupants.iter().partition(|p| !only || has(p.id));
+        let own = |p: &&&Person| p.me && self.own_picture_hidden;
+        let own = hidden.iter().filter(own).count();
+        (shown, hidden.len() - own)
     }
 
     pub fn person(&self, id: Uuid) -> Option<&Person> {
@@ -604,6 +601,15 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         full,
         preview: s.previewing(server),
         me,
+        own_guest: me_user.filter(|_| !here).map(|me| {
+            let shown = s.shown(Some(server), me.id, &me.name, me.avatar_url.as_deref());
+            Guest {
+                id: me.id,
+                name: shown.name.to_owned(),
+                avatar: shown.avatar_url.map(str::to_owned),
+                asked: false,
+            }
+        }),
         ..Room::default()
     };
     for (id, flags) in seats {
@@ -693,22 +699,26 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             camera_hidden,
             seat: flags.seat,
         });
-        if !own {
-            let summary_name = if known {
-                shown_name.clone()
-            } else {
-                texts::people_someone().to_owned()
-            };
-            room.others.push(summary_name.clone());
-            if live {
-                room.others_live.push(summary_name);
-            }
-        }
         let shown = if own {
             texts::people_you(&shown_name)
         } else {
             shown_name
         };
+        if live && !here {
+            room.outside.push(Picture {
+                id: PicId {
+                    user: id,
+                    kind: Kind::Live,
+                },
+                key: None,
+                label: texts::room_live_tile(&shown),
+                mirror: false,
+                speaking: false,
+                watching: false,
+                view_mode: None,
+                own,
+            });
+        }
         if sharing {
             room.shares.push(Picture {
                 id: PicId {
@@ -740,8 +750,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             });
         }
     }
-    // Whoever went live first stays first, and in front in Fokus, when
-    // another goes live.
+    // Whoever went live first stays first, and on the wall, when another
+    // goes live.
     let rank = |u: &Uuid| {
         live_order
             .iter()
@@ -749,6 +759,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             .unwrap_or(live_order.len())
     };
     room.shares.sort_by_key(|t| rank(&t.id.user));
+    room.outside.sort_by_key(|t| rank(&t.id.user));
     room.watching_any = room.shares.iter().any(|t| t.watching);
     room.watchers = watchers(s, call, &room);
     Some(room)
@@ -756,15 +767,15 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
 
 /// Who watches each Live in `room`: the gateway's sets, and the own watch
 /// as the call has it, so it does not wait for the echo (web `watchersOf`).
-fn watchers(s: &State, call: &CallState, room: &Room) -> HashMap<Uuid, (Vec<Uuid>, Vec<Uuid>)> {
+fn watchers(s: &State, call: &CallState, room: &Room) -> HashMap<Uuid, Vec<Uuid>> {
     let mut out = HashMap::new();
     for owner in room.occupants.iter().filter(|p| p.live).map(|p| p.id) {
         let (sets, _) = s.watchers_of(room.server, room.channel, owner);
-        let (mut watching, mut not_watching): (Vec<&Person>, Vec<&Person>) = room
+        let mut watching: Vec<&Person> = room
             .occupants
             .iter()
             .filter(|p| p.id != owner)
-            .partition(|p| {
+            .filter(|p| {
                 if p.me {
                     room.here
                         && call
@@ -774,12 +785,10 @@ fn watchers(s: &State, call: &CallState, room: &Room) -> HashMap<Uuid, (Vec<Uuid
                 } else {
                     sets.contains(&p.id)
                 }
-            });
-        let by_name = |p: &&Person| (collation_key(&p.list_name()), p.id);
-        watching.sort_by_cached_key(by_name);
-        not_watching.sort_by_cached_key(by_name);
-        let ids = |people: Vec<&Person>| people.iter().map(|p| p.id).collect();
-        out.insert(owner, (ids(watching), ids(not_watching)));
+            })
+            .collect();
+        watching.sort_by_cached_key(|p| (collation_key(&p.list_name()), p.id));
+        out.insert(owner, watching.iter().map(|p| p.id).collect());
     }
     out
 }
@@ -840,11 +849,11 @@ mod tests {
             camera_hidden: false,
             seat: None,
         };
-        assert_eq!(p.status(), "Spricht · Kamera an");
+        assert_eq!(p.status(), "Spricht, Kamera an");
         p.camera_hidden = true;
-        assert_eq!(p.status(), "Spricht · Kamera ausgeblendet");
+        assert_eq!(p.status(), "Spricht, Kamera ausgeblendet");
         p.muted = true;
         p.live = true;
-        assert_eq!(p.status(), "Stumm · Live · Kamera ausgeblendet");
+        assert_eq!(p.status(), "Stumm, Live, Kamera ausgeblendet");
     }
 }

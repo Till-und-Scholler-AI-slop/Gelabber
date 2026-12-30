@@ -65,8 +65,8 @@ export function SignInDeviceRow({ userId }: { userId: string }) {
   }, [linked]);
   return (
     <ActionRow
-      title={t("approve.title")}
-      hint={t("approve.hint")}
+      setting="approve"
+      title={t("approve.row")}
       status={null}
       action={(describedBy) => (
         <Button
@@ -77,7 +77,7 @@ export function SignInDeviceRow({ userId }: { userId: string }) {
             setOpen(true);
           }}
         >
-          {t("approve.title")}
+          {t("approve.submit")}
         </Button>
       )}
     >

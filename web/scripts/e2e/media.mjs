@@ -12,6 +12,7 @@ import {
   until,
   observe,
 } from "./harness.mjs";
+import { openNewChannel } from "../page-flows.mjs";
 
 export const activePeers = (s) =>
   s.peers.filter((p) => p.connection !== "closed");
@@ -70,14 +71,9 @@ export async function watchSource(
       })
     : all;
   const start = tiles.getByRole("button", { name: "Zuschauen", exact: true });
-  const stop = tiles.getByRole("button", {
-    name: "Nicht mehr zuschauen",
-    exact: true,
-  });
   const controls = await until(
     async () => ({
       start: await start.count(),
-      stop: await stop.count(),
       subscribed: await nativeEvaluate(
         actor,
         (sourceKind) =>
@@ -92,9 +88,7 @@ export async function watchSource(
         "s",
       ),
     }),
-    (state) =>
-      (state.start === 1 && state.stop === 0) ||
-      (state.start === 0 && (state.stop === 1 || state.subscribed)),
+    (state) => state.start === 1 || (state.start === 0 && state.subscribed),
     "source-watch-control-not-ready",
     Math.max(0, deadlineEpochMs - Date.now()),
   );
@@ -584,8 +578,13 @@ export async function mediaScenarios(h, f) {
           (s) => s.captures.every((c) => c.state === "ended"),
           "stopped-capture-still-live",
         );
-        const owner = await snapshot(f.owner),
-          watcher = await snapshot(f.watcher);
+        // The end reaches the watcher a moment later.
+        const watcher = await until(
+          () => snapshot(f.watcher),
+          (s) => s.videos.length === 0,
+          "ended-live-still-shown",
+        );
+        const owner = await snapshot(f.owner);
         cycles.push({
           cycle: i + 1,
           firstFrameMs: frames.firstFrameMs,
@@ -785,9 +784,10 @@ export async function mediaScenarios(h, f) {
               // The call bar sits at the bottom at every width.
               const dock = document.querySelector(".voice-session-dock");
               const dockBounds = dock.getBoundingClientRect();
-              const callControlsUncovered = [
-                ...dock.querySelectorAll("button"),
-              ].every(uncovered);
+              // What has no room in the bar is not drawn there.
+              const callControlsUncovered = [...dock.querySelectorAll("button")]
+                .filter((button) => button.checkVisibility())
+                .every(uncovered);
               return {
                 composerUncovered:
                   composerEnd.length > 0 && composerEnd.every(uncovered),
@@ -826,13 +826,8 @@ export async function mediaScenarios(h, f) {
           );
         }
         // Scroll to the owner's controls, including on short landscape drawers.
-        await page.locator("summary.server-sidebar-menu-button").click();
-        await page
-          .getByRole("button", { name: "Kanal erstellen", exact: true })
-          .click();
-        await page
-          .getByRole("dialog", { name: "Kanal erstellen", exact: true })
-          .waitFor();
+        const newChannel = await openNewChannel(page);
+        await newChannel.waitFor();
         // The drawer makes way for a dialog opened from it; it closes before
         // the dialog opens and is drawn until its exit animation ends.
         if (viewport.width <= 800) {

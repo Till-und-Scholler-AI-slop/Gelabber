@@ -11,6 +11,7 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { formatDate } from "../i18n/format.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import type { MentionMember } from "../messages/mentions.ts";
 import {
@@ -24,13 +25,14 @@ import {
   peopleFor,
   personValue,
   pickAt,
+  splitMarks,
   type DateKey,
+  type Filter,
 } from "../messages/searchFilters.ts";
 import { Avatar } from "./Avatar.tsx";
-import { SearchIcon } from "./Icons.tsx";
-import { isMac, keyNames } from "./shellShortcuts.ts";
+import { CloseIcon, SearchIcon } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Input } from "./ui/Input.tsx";
 
@@ -40,6 +42,7 @@ export function SearchField({
   field,
   value,
   onChange,
+  onEnter,
   people,
   label,
   onLeaveEmpty,
@@ -47,10 +50,12 @@ export function SearchField({
   field: RefObject<HTMLInputElement | null>;
   value: string;
   onChange: (text: string) => void;
+  /** Enter, unless it took a suggestion or ended a composition. */
+  onEnter: () => void;
   /** Whom `from:` and `mentions:` can name. */
   people: readonly MentionMember[];
   label: string;
-  /** The empty field got or lost the focus. */
+  /** The empty field lost the focus. */
   onLeaveEmpty: () => void;
 }) {
   const t = useT(chat);
@@ -61,9 +66,22 @@ export function SearchField({
   const [caret, setCaret] = useState({ text: "", at: 0 });
   const [active, setActive] = useState<number | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  // The filters that stand are marks; the input holds what is typed after.
+  const { marks, head, rest } = splitMarks(value, people);
   const at = caret.text === value ? caret.at : value.length;
   const asked =
-    focused && dismissed !== value ? askedAt(value, at, people) : null;
+    focused && value && dismissed !== value ? askedAt(value, at, people) : null;
+
+  /** A filter as its mark says it: "Von Anna", "Enthält Bild". */
+  const markName = (filter: Filter): string => {
+    const value =
+      "person" in filter
+        ? filter.person.name
+        : "has" in filter
+          ? t(`search.has.${filter.has}`)
+          : formatDate(dayStart(filter.day), { dateStyle: "medium" });
+    return `${t(`search.filter.${filter.key}`)} ${value}`;
+  };
 
   const options = ((): Option[] => {
     if (!asked) return [];
@@ -126,7 +144,10 @@ export function SearchField({
   const current = Math.min(active ?? (asksValue ? 0 : -1), options.length - 1);
 
   const track = (input: HTMLInputElement) => {
-    setCaret({ text: input.value, at: input.selectionStart ?? 0 });
+    setCaret({
+      text: head + input.value,
+      at: head.length + (input.selectionStart ?? 0),
+    });
     setActive(null);
   };
   const take = (text: string) => {
@@ -153,19 +174,46 @@ export function SearchField({
       take(option.text());
       return;
     }
-    if (event.key !== "Escape") return;
-    // Not also "mark as read" (#245).
+    if (
+      event.key === "Backspace" &&
+      marks.length > 0 &&
+      event.currentTarget.selectionEnd === 0
+    ) {
+      event.preventDefault();
+      dropMark(marks.length - 1);
+      return;
+    }
+    if (event.key === "ArrowDown" && !open) {
+      const hit = event.currentTarget
+        .closest(".lr-look-up")
+        ?.querySelector<HTMLElement>(".lr-small-row__open");
+      if (hit) {
+        event.preventDefault();
+        hit.focus();
+      }
+      return;
+    }
+    if (event.key === "Enter") onEnter();
+    // With nothing in the field Esc closes the look-up.
+    if (event.key !== "Escape" || !value) return;
     event.preventDefault();
     if (asksValue && (open || date)) setDismissed(value);
-    else if (value) onChange("");
-    else event.currentTarget.blur();
+    else onChange("");
+  };
+  const dropMark = (index: number) => {
+    onChange(
+      marks
+        .filter((_, other) => other !== index)
+        .map((mark) => `${mark.text} `)
+        .join("") + rest,
+    );
+    field.current?.focus();
   };
 
   return (
     <FieldShell
       className="lr-header-search"
       data-active={value ? "" : undefined}
-      title={open || date ? undefined : t("pane.searchHint")}
       onClick={(event) => {
         // The whole frame is the field: on a phone it is an icon.
         if (!(event.target as Element).closest(".lr-search-suggestions"))
@@ -179,22 +227,36 @@ export function SearchField({
       }}
     >
       <SearchIcon size={16} />
+      {marks.map(({ filter, text }, index) => {
+        const name = markName(filter);
+        return (
+          <span key={text} className="lr-search-mark-filter">
+            <span>{name}</span>
+            <button
+              type="button"
+              aria-label={t("search.filter.remove", { filter: name })}
+              onClick={() => dropMark(index)}
+            >
+              <CloseIcon size={12} />
+            </button>
+          </span>
+        );
+      })}
       <Input
         bare
         ref={field}
         type="search"
         autoComplete="off"
-        value={value}
+        value={rest}
         maxLength={200}
         onChange={(event) => {
           track(event.target);
-          onChange(event.target.value);
+          onChange(head + event.target.value);
         }}
         onSelect={(event) => {
-          if (event.currentTarget.selectionStart !== at)
+          if (head.length + (event.currentTarget.selectionStart ?? 0) !== at)
             track(event.currentTarget);
         }}
-        onFocus={onLeaveEmpty}
         onBlur={onLeaveEmpty}
         onKeyDown={onKeyDown}
         placeholder={t("pane.searchPlaceholder")}
@@ -206,16 +268,24 @@ export function SearchField({
         }
         aria-keyshortcuts="Control+F Meta+F Control+Shift+F Meta+Shift+F"
       />
-      {value ? null : (
-        <kbd aria-hidden="true">
-          {keyNames(isMac()).mod} F{/* i18n-ok: a key name */}
-        </kbd>
-      )}
+      {value ? (
+        <button
+          type="button"
+          className="lr-search-clear"
+          aria-label={t("search.clear")}
+          onClick={() => {
+            onChange("");
+            field.current?.focus();
+          }}
+        >
+          <CloseIcon size={14} />
+        </button>
+      ) : null}
       {open ? (
         <ul
           id={listId}
           role="listbox"
-          className="lr-mention-list lr-search-suggestions"
+          className="ui-float lr-mention-list lr-search-suggestions"
           aria-label={t("search.suggestions")}
         >
           {options.map((option, index) => (
@@ -247,7 +317,10 @@ export function SearchField({
           }}
         />
       ) : asksValue && !asksValue.done && asksValue.key !== "has" ? (
-        <p role="status" className="lr-mention-note lr-search-suggestions">
+        <p
+          role="status"
+          className="ui-float lr-mention-note lr-search-suggestions"
+        >
           {t("search.noPeople")}
         </p>
       ) : null}
@@ -270,21 +343,16 @@ function DayPicker({
   const t = useT(chat);
   useLocalDay();
   const today = localDayOf(new Date());
-  const [day, setDay] = useState("");
   return (
-    <form
-      className="lr-search-suggestions lr-search-day"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (day) onDay(day);
-      }}
+    <div
+      className="ui-float lr-search-suggestions lr-search-day"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
         onEscape();
       }}
     >
-      <ChipGroup
+      <Strip
         label={t("search.dateKind")}
         options={DATE_KEYS.map((key) => ({
           value: key,
@@ -296,8 +364,14 @@ function DayPicker({
       <Input
         type="date"
         aria-label={t("search.day")}
-        value={day}
-        onChange={(event) => setDay(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && event.currentTarget.value)
+            onDay(event.currentTarget.value);
+        }}
+        // Typing a year passes through years that are none.
+        onBlur={(event) => {
+          if (event.currentTarget.value) onDay(event.currentTarget.value);
+        }}
       />
       <div>
         <Button size="sm" variant="ghost" onClick={() => onDay(today)}>
@@ -310,10 +384,7 @@ function DayPicker({
         >
           {t("day.yesterday")}
         </Button>
-        <Button size="sm" variant="primary" type="submit" disabled={!day}>
-          {t("search.useDay")}
-        </Button>
       </div>
-    </form>
+    </div>
   );
 }

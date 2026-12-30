@@ -43,6 +43,13 @@ const fixture = vi.hoisted(() => ({
   card: undefined as PublicProfile | undefined,
 }));
 // Static markup reads a store's initial state: hand the dialog the user.
+/** "Mehr" with its entries, as when it is open. */
+vi.mock("./RowMenu.tsx", () => ({
+  RowMenu: ({ entries }: { entries: { label?: string }[] }) =>
+    entries.map(({ label }) =>
+      label ? <button key={label}>{label}</button> : null,
+    ),
+}));
 vi.mock("../auth/session.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/session.ts")>();
   return {
@@ -417,12 +424,12 @@ describe("member profile, what their settings allow", () => {
       ...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]+)<\/button>/g),
     ].map((m) => m[1]);
 
-  it("offers Nachricht senden only when they may be written to", () => {
+  it("offers Nachricht only when they may be written to", () => {
     fixture.user = user("max", "Max");
     fixture.card = mira({ can_message: false, can_friend: true });
-    expect(actions(render("mira"))).not.toContain("Nachricht senden");
+    expect(actions(render("mira"))).not.toContain("Nachricht");
     fixture.card = mira({ can_message: true, can_friend: true });
-    expect(actions(render("mira"))).toContain("Nachricht senden");
+    expect(actions(render("mira"))).toContain("Nachricht");
   });
 
   it("offers Freund hinzufügen only when they take the request", () => {

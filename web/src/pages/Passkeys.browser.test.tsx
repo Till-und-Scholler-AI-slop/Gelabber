@@ -19,6 +19,7 @@ vi.mock("../pwa/push.ts", () => ({ syncPush: () => Promise.resolve("off") }));
 const search = vi.hoisted(() => ({ now: {} as Record<string, unknown> }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  ...(await import("../components/settingsLink.testing.tsx")),
   useSearch: () => search.now,
   useNavigate: () => () => Promise.resolve(),
 }));
@@ -114,7 +115,7 @@ async function security() {
   });
   await render(
     <QueryClientProvider client={client}>
-      <SignInSection userId={USER} />
+      <SignInSection userId={USER} email="lena@example.test" />
     </QueryClientProvider>,
   );
   await expect.element(page.getByText("Passwort").first()).toBeVisible();
@@ -359,11 +360,7 @@ describe("Sicherheit → Passkeys", () => {
     await expect.element(remove).toHaveAttribute("aria-disabled", "true");
     await userEvent.hover(remove);
     await expect
-      .element(
-        page.getByText(
-          "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu.",
-        ),
-      )
+      .element(page.getByText("Lege zuerst ein Passwort fest."))
       .toBeVisible();
     // Playwright waits for an aria-disabled button to be enabled.
     await userEvent.click(remove, { force: true });

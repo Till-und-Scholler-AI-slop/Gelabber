@@ -1,43 +1,23 @@
 //! Feedback (#542), the routes of signed-in people: the status, staging an
 //! image, creating entries, the list, replies, read marks and the image.
 
-use crate::common;
+use crate::common::{self, PASSWORD, mails, moved, registered};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
+use gelabber_api::AppState;
 use gelabber_api::image_size::fixtures;
-use gelabber_api::mail::{Mailer, Sent};
-use gelabber_api::{AppState, Config};
+use gelabber_api::mail::Mailer;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "test-pass-123";
-
 fn state_with(pool: PgPool, operators: bool, extra: &[(&str, &str)]) -> AppState {
-    let extra: HashMap<String, String> = extra
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    let config = Config::from_source(|key| {
-        if let Some(value) = extra.get(key) {
-            return Some(value.clone());
-        }
-        match key {
-            "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-            "API_LINK_PREVIEWS" => Some("false".to_owned()),
-            "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-            "REDIS_URL" => Some(common::redis_url()),
-            "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-            _ => None,
-        }
-    })
-    .expect("test config");
-    let mut state = AppState::with_pool(&config, pool).expect("state");
+    let mut state = common::state_with(pool, extra);
     if operators {
         state.operators = Arc::new(HashSet::from(["lena@example.test".to_owned()]));
     }
@@ -49,23 +29,10 @@ fn feedback_state(pool: PgPool) -> AppState {
 }
 
 async fn signed_in(state: &AppState, email: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, "Ada").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(state, email, "Ada").await
 }
 
-/// `client`'s session, against another state of the same database.
-fn moved(client: &Client, state: &AppState) -> Client {
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
-}
-
-fn context() -> Value {
+pub fn context() -> Value {
     json!({
         "client": "web",
         "os": "linux",
@@ -745,14 +712,6 @@ async fn the_image_is_served_to_its_owner_only(pool: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-}
-
-/// Mails go out in the background: once every mail task has ended,
-/// exactly `count` went out.
-async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    let sent = common::settled_mails(mailer).await;
-    assert_eq!(sent.len(), count, "{sent:?}");
-    sent
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

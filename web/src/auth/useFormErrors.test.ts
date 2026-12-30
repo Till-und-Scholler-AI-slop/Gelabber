@@ -8,7 +8,7 @@ describe("form errors", () => {
     // One error: focus moves to its field, which reads it out.
     expect(fieldSummary({ email: "E-Mail fehlt." })).toBeNull();
     expect(fieldSummary({ name: "Name fehlt.", email: "E-Mail fehlt." })).toBe(
-      "Bitte die markierten Felder prüfen.",
+      "Prüfe die markierten Felder.",
     );
   });
 });

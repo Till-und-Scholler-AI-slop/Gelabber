@@ -76,19 +76,16 @@ fn another_account_gets_none_of_the_chat_state() {
         reply: None,
     };
     restore_drafts(&ctx, HashMap::from([(channel, secret.clone())]));
-    chat_state(&ctx)
-        .lock()
-        .searches
-        .entry(channel)
-        .or_default()
-        .text = "Urlaub".into();
+    let mut looked = lookup::Lookup::open(lookup::Tab::All, true);
+    looked.search.text = "Urlaub".into();
+    chat_state(&ctx).lock().lookups.insert(channel, looked);
     // The same account again keeps it.
     switch_account(&ctx, a);
     assert_eq!(drafts(&ctx).get(&channel), Some(&secret));
     switch_account(&ctx, b);
     assert!(drafts(&ctx).is_empty());
     assert!(with_drafts(&ctx).is_empty());
-    assert!(chat_state(&ctx).lock().searches.is_empty());
+    assert!(chat_state(&ctx).lock().lookups.is_empty());
 }
 
 #[test]

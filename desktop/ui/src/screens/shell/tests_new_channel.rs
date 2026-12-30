@@ -14,9 +14,9 @@ use uuid::Uuid;
 
 use super::new_channel::copy_name;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, click, click_last,
-    click_role, eventually, focused_label, launcher, member_workspace, wait_for, wait_for_label,
-    wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, choose, click_role,
+    eventually, focused_label, launcher, member_workspace, wait_for, wait_for_label, wait_for_path,
+    wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::layout;
@@ -28,7 +28,7 @@ const SPRACHKANAELE: &str = "00000000-0000-4000-8000-0000000000b2";
 const PLAUDERN: &str = "00000000-0000-4000-8000-0000000000b3";
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const NEW: &str = "00000000-0000-4000-8000-0000000000c9";
-const IN_USE: &str = "Es gibt schon einen Kanal mit diesem Namen";
+const IN_USE: &str = "Diesen Kanalnamen gibt es schon";
 
 /// `rest` with a topic for "spiele" and the voice channel "Lounge" for five
 /// in high quality. It keeps the channel the app creates, and every write.
@@ -142,7 +142,7 @@ fn row_menu(h: &mut Harness, row: &str) {
 
 fn duplicate(h: &mut Harness, row: &str) {
     row_menu(h, row);
-    click(h, "Kanal duplizieren");
+    choose(h, &["Kanal verwalten", "Duplizieren"]);
     wait_for(h, "the dialog", |h| {
         h.query_by_role_and_label(Role::Button, "Erstellen")
             .is_some()
@@ -396,7 +396,7 @@ fn editing_a_channel_does_not_warn_about_its_own_name() {
     let server = Server::start(workspace);
     let mut h = server.open();
     row_menu(&mut h, "spiele");
-    click_last(&mut h, Role::MenuItem, "Kanal bearbeiten");
+    choose(&mut h, &["Kanal verwalten", "Bearbeiten"]);
     wait_for_label(&mut h, "Zugriff");
     assert_eq!(name(&h), "spiele");
     assert!(!warns(&h));
@@ -412,7 +412,7 @@ fn only_managers_duplicate_channels() {
         let mut h = server.open();
         row_menu(&mut h, "musik");
         wait_for_label(&mut h, "Link kopieren");
-        let offered = h.query_by_label("Kanal duplizieren").is_some();
+        let offered = h.query_by_label("Kanal verwalten").is_some();
         assert_eq!(offered, manages);
     }
 }

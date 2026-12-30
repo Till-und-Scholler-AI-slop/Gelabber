@@ -41,9 +41,10 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::config::GifConfig;
 use crate::error::{ApiError, FieldErrors};
-use crate::limits::MINUTE;
+use crate::limits::{self, MINUTE};
 use crate::metrics::HttpMetrics;
 use crate::state::AppState;
+use crate::upstream::read_capped;
 
 use self::klipy::Size;
 
@@ -289,7 +290,9 @@ impl Gifs {
         if !status.is_success() {
             return Err(ApiError::Upstream(format!("klipy returned {status}")));
         }
-        let bytes = read_capped(response, JSON_MAX_BYTES).await?;
+        let bytes = read_capped(response, JSON_MAX_BYTES)
+            .await
+            .map_err(|reason| ApiError::Upstream(format!("klipy {reason}")))?;
         let body: Value = serde_json::from_slice(&bytes)
             .map_err(|err| ApiError::Upstream(format!("klipy json: {err}")))?;
         if !klipy::ok(&body) {
@@ -531,43 +534,13 @@ fn enabled(state: &AppState) -> Result<&Gifs, ApiError> {
 /// One Klipy API request (search, trending, or resolving a GIF to send or
 /// keep) for this user.
 pub(crate) fn rate_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    hit(state, "gif", user_id, state.limits.gif_per_min)
+    limits::account_hit(state, "gif", user_id, state.limits.gif_per_min, MINUTE)
 }
 
 /// One image load through `/api/gifs/media` for this user.
 fn rate_limit_media(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    hit(state, "gif_media", user_id, state.limits.gif_media_per_min)
-}
-
-fn hit(state: &AppState, bucket: &'static str, user_id: Uuid, max: u32) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(bucket, &user_id.to_string(), max, MINUTE)
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(bucket);
-            ApiError::RateLimited { retry_after }
-        })
-}
-
-/// The whole body, or an upstream error once it passes `max` bytes (by its
-/// `Content-Length` or while reading).
-async fn read_capped(mut response: reqwest::Response, max: u64) -> Result<Vec<u8>, ApiError> {
-    let too_large = || ApiError::Upstream("klipy body too large".to_owned());
-    if response.content_length().is_some_and(|length| length > max) {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| ApiError::Upstream(format!("klipy body: {}", err.without_url())))?
-    {
-        if (bytes.len() + chunk.len()) as u64 > max {
-            return Err(too_large());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    let max = state.limits.gif_media_per_min;
+    limits::account_hit(state, "gif_media", user_id, max, MINUTE)
 }
 
 fn page(raw: Option<u32>) -> Result<u32, ApiError> {
@@ -809,17 +782,7 @@ mod tests {
 
     #[test]
     fn customer_id_is_stable_per_user_and_hides_the_account_id() {
-        let gifs = Gifs::new(
-            &GifConfig {
-                api_key: "key".into(),
-                api_base: "https://api.klipy.com".into(),
-                media_origins: vec![],
-                content_filter: "medium".into(),
-                cache_ttl: Duration::from_secs(600),
-            },
-            Arc::new(HttpMetrics::new()),
-        )
-        .unwrap();
+        let gifs = relay(600);
         let user = Uuid::from_u128(7);
         assert_eq!(gifs.customer_id(user), gifs.customer_id(user));
         assert_ne!(gifs.customer_id(user), gifs.customer_id(Uuid::from_u128(8)));

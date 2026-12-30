@@ -441,10 +441,10 @@ impl GelabberApp {
 
         self.sync_workspace();
         self.follow_account_locale(&ctx);
-        screens::settings::appearance::settle_language(&ctx, &self.client, || {
+        screens::settings::locale::settle_language(&ctx, &self.client, || {
             account_locale(&self.session, &self.client).map(|(_, l)| l)
         });
-        screens::settings::appearance::show_time_format(&ctx, &self.client, &self.session);
+        screens::settings::locale::show_time_format(&ctx, &self.client, &self.session);
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
         let in_call = call_busy(&self.call);
@@ -470,7 +470,7 @@ impl GelabberApp {
         hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
         if signed_in {
-            screens::settings::themes::over_pages(&ctx, &mut app);
+            screens::settings::themes::over_pages(ui, &mut app);
         }
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
@@ -482,13 +482,13 @@ impl GelabberApp {
             screens::shell::connection::show(ui, status, refused);
             // The operator's word to everyone (GEL-308).
             let notice = self.client.with_state(|s| s.notice.clone());
-            screens::shell::operator_notice::show(&ctx, notice.as_ref());
+            screens::shell::operator_notice::show(ui, notice.as_ref());
         } else {
             screens::shell::connection::show(ui, gelabber_client::GatewayStatus::Idle, None);
         }
         logout_failed(ui, &self.client, signed_in);
         // This app and the server too far apart: who has to update.
-        screens::shell::version_notice::show(&ctx, &self.client);
+        screens::shell::version_notice::show(ui, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
         if signed_in {
@@ -511,7 +511,7 @@ impl GelabberApp {
             self.toasts.notify_action(
                 gelabber_i18n::app::whats_new_notice(&entry.version.to_string()),
                 gelabber_i18n::app::whats_new_view(),
-                "/settings/about",
+                "/settings/app#about",
             );
         }
     }
@@ -523,7 +523,12 @@ impl GelabberApp {
     /// or a closed conversation ("Rückgängig").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
-        match self.toasts.show(ui, !is_workspace(self.nav.route())) {
+        let client = &self.client;
+        self.toasts
+            .while_deletable(|id| client.with_state(|s| s.can_undo_delete(id)));
+        let acted = self.toasts.show(ui);
+        crate::notices::finish(ui.ctx());
+        match acted {
             Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
             Some(crate::toasts::Acted::CameraWithoutBackground) => {
@@ -544,6 +549,13 @@ impl GelabberApp {
             Some(crate::toasts::Acted::ShowSteps(server)) => {
                 screens::shell::first_steps::show_again(ui.ctx(), &self.client, server);
             }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Deleted(id))) => {
+                self.client.undo_delete(id)
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Pinned {
+                channel,
+                message,
+            })) => self.client.set_pin(channel, message, false),
             None => {}
         }
     }

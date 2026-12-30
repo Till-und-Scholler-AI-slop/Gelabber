@@ -62,6 +62,12 @@ pub fn soft<R>(
     })
 }
 
+/// The content scrolls to the widget `id` itself as it gives it the focus:
+/// [`soft`] leaves that to it.
+pub fn placed(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("scroll-placed"), Some(id)));
+}
+
 /// The keyboard moved the focus: what has it now scrolls into view. What
 /// takes it as the area opens does not: the area finds its height first.
 fn follow_focus(ui: &Ui) {
@@ -72,14 +78,21 @@ fn follow_focus(ui: &Ui) {
         return;
     }
     ui.data_mut(|d| d.insert_temp(id, focused));
+    let placed: Option<Option<Id>> = ui.data_mut(|d| d.remove_temp(Id::unique("scroll-placed")));
+    if focused.is_some() && placed == Some(focused) {
+        return;
+    }
     // Asking for the response of what has the focus takes the focus away in
     // the frame of a click elsewhere: a field that takes it as it opens.
     if last.is_none() || ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
         return;
     }
+    // A row of a menu is as wide as the menu, its content only as the words.
+    let mut content = ui.min_rect();
+    content.max.x = content.max.x.max(ui.clip_rect().right());
     if let Some(response) = focused.and_then(|id| ui.ctx().read_response(id))
         && response.layer_id == ui.layer_id()
-        && ui.min_rect().contains_rect(response.rect)
+        && content.contains_rect(response.rect)
     {
         ui.scroll_to_rect(response.rect.expand(8.0), None);
     }

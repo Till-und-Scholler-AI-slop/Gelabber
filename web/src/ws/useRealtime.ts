@@ -1,7 +1,11 @@
 // Apply sequenced chat/server events and kick/ban errors to the query
 // cache. Message deletes land immediately; the list pin lives in MessagePane.
 
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useQueryClient,
+  type Query,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
@@ -229,6 +233,46 @@ export function attachRealtimeRecovery(
   let discoveryVersion = 0;
   const pendingDms = new Set(gateway.dmDiscoveries());
   const alive = () => active && stampHolds(stamp);
+  const landing = new Map<Query, { round: boolean; done: Promise<void> }>();
+  /**
+   * Reads a query again once the read under way has landed. On the page's
+   * first connection that read missed no more than its successor will bring:
+   * cancelling it only shows the content later (GEL-1011). The round and the
+   * first subscribe of a topic share the second read.
+   *
+   * One that failed is sent again only by the round, and only if it was not
+   * tried again since: the page's own tries are bounded (GEL-1015).
+   */
+  const readAfterLanding = (query: Query, round: boolean): Promise<void> => {
+    const waiting = landing.get(query);
+    if (waiting) {
+      waiting.round ||= round;
+      return waiting.done;
+    }
+    const wait = { round, done: Promise.resolve() };
+    landing.set(query, wait);
+    wait.done = (async () => {
+      await query.promise?.catch(() => undefined);
+      landing.delete(query);
+      // Navigation may have replaced the bridge; the second read is still due.
+      if (!stampHolds(stamp)) return;
+      const { status, data, fetchFailureCount } = query.state;
+      if (
+        status === "error" &&
+        (fetchFailureCount > 1 || (!wait.round && data === undefined))
+      )
+        return;
+      await client.invalidateQueries(
+        {
+          queryKey: query.queryKey,
+          exact: true,
+          refetchType: isHistory(query) ? "active" : "all",
+        },
+        { cancelRefetch: true, throwOnError: false },
+      );
+    })();
+    return wait.done;
+  };
   const schedule = (newConnection = false) => {
     if (!alive()) return;
     force ||= newConnection;
@@ -280,14 +324,35 @@ export function attachRealtimeRecovery(
           if (!alive() || attempt !== version) return;
         }
         snapshot();
-        // Cancel initial reads too: invalidateQueries alone shares a pending
-        // request without data, which may have started before the gap.
-        await client.cancelQueries(filters);
-        if (!alive() || attempt !== version) return;
         const skipped = (query: { queryKey: readonly unknown[] }) =>
           discover &&
           ["servers", "dms"].includes(String(query.queryKey[3])) &&
           query.queryKey[4] === "list";
+        const mayLand =
+          !gateway.reconnected && gaps.length === 0 && resync === undefined;
+        const underWay = new Set(
+          mayLand
+            ? client
+                .getQueryCache()
+                .findAll({ ...filters, fetchStatus: "fetching" })
+                // One between two tries has nothing to show: it starts over.
+                .filter(
+                  (query) =>
+                    !skipped(query) && query.state.fetchFailureCount === 0,
+                )
+            : [],
+        );
+        const landed = Promise.all(
+          [...underWay].map((query) => readAfterLanding(query, true)),
+        );
+        // Cancel initial reads too: invalidateQueries alone shares a pending
+        // request without data, which may have started before the gap.
+        await client.cancelQueries({
+          ...filters,
+          predicate: (query) =>
+            filters.predicate(query) && !underWay.has(query),
+        });
+        if (!alive() || attempt !== version) return;
         const options = { cancelRefetch: true, throwOnError: false };
         // Only histories on screen are read again. An inactive one stays
         // invalidated (live patches keep that flag), so it refetches when it
@@ -295,11 +360,14 @@ export function attachRealtimeRecovery(
         // Workspace lists and details are small and always read again: their
         // live patches do not keep the flag.
         await Promise.all([
+          landed,
           client.invalidateQueries(
             {
               ...filters,
               predicate: (query) =>
-                filters.predicate(query) && isHistory(query),
+                filters.predicate(query) &&
+                isHistory(query) &&
+                !underWay.has(query),
               refetchType: "active",
             },
             options,
@@ -310,7 +378,8 @@ export function attachRealtimeRecovery(
               predicate: (query) =>
                 filters.predicate(query) &&
                 !isHistory(query) &&
-                !skipped(query),
+                !skipped(query) &&
+                !underWay.has(query),
               refetchType: "all",
             },
             options,
@@ -448,21 +517,30 @@ export function attachRealtimeRecovery(
   const offFresh = gateway.onFresh((topic) => {
     const channel = topic.c;
     if (!alive() || !channel) return;
-    void client
-      .invalidateQueries(
-        {
-          queryKey: messageKeys.channel(
-            stamp.userId,
-            stamp.generation,
-            channel,
-          ),
-          refetchType: "active",
-        },
-        { cancelRefetch: true, throwOnError: false },
-      )
-      .then(() => {
-        if (alive()) announceRead({ channel });
-      });
+    const queryKey = messageKeys.channel(
+      stamp.userId,
+      stamp.generation,
+      channel,
+    );
+    const query = client.getQueryCache().find({ queryKey, exact: true });
+    const under = query?.state.fetchStatus === "fetching";
+    const failed =
+      !under &&
+      query?.state.status === "error" &&
+      query.state.data === undefined;
+    const read =
+      under && !gateway.reconnected
+        ? readAfterLanding(query, false)
+        : failed && spreading && running
+          ? // The round about to start reads it, and once is enough.
+            running.catch(() => undefined)
+          : client.invalidateQueries(
+              { queryKey, refetchType: "active" },
+              { cancelRefetch: true, throwOnError: false },
+            );
+    void read.then(() => {
+      if (alive()) announceRead({ channel });
+    });
   });
   const offReady = gateway.onReady(() => schedule(true));
   const offResync = gateway.onResync(() => {

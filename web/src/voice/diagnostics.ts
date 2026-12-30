@@ -1508,18 +1508,10 @@ export type CallQualityLevel = 1 | 2 | 3 | 4;
 export type CallQuality = {
   /** 4 is good, 1 is bad. */
   level: CallQualityLevel;
-  label: string;
   rttMs: number | null;
   /** The worst audio loss in either direction, 0–1. */
   loss: number | null;
   path: TransportSnapshot["path"];
-};
-
-const QUALITY_LABEL: Record<CallQualityLevel, DiagnosticsKey> = {
-  4: "quality.good",
-  3: "quality.fair",
-  2: "quality.weak",
-  1: "quality.poor",
 };
 
 function steps(value: number | null, limits: readonly number[]): number {
@@ -1563,61 +1555,8 @@ export function callQuality(
     )) as CallQualityLevel;
   return {
     level,
-    label: translate(diagnostics, QUALITY_LABEL[level]),
     rttMs,
     loss,
     path: snapshot.transport.path,
   };
-}
-
-function percent(ratio: number): string {
-  return translate(diagnostics, "percent", {
-    percent: Math.round(ratio * 100),
-  });
-}
-
-/** The tooltip line: "Verbindung: gut · 38 ms · 0 % Verlust". */
-export function callQualitySummary(quality: CallQuality): string {
-  return [
-    translate(diagnostics, "quality.summary", { label: quality.label }),
-    quality.rttMs === null ? null : `${Math.round(quality.rttMs)} ms`,
-    quality.loss === null
-      ? null
-      : translate(diagnostics, "quality.lossSummary", {
-          percent: percent(quality.loss),
-        }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** What the figures say in words: "Direkt verbunden, kaum Verlust." Null when
- * there is nothing to add. */
-export function callQualityDetail(quality: CallQuality): string | null {
-  const details = [
-    quality.path === "direct"
-      ? translate(diagnostics, "quality.direct")
-      : quality.path === "turn"
-        ? translate(diagnostics, "quality.relay")
-        : null,
-    quality.loss === null
-      ? null
-      : quality.loss < CALL_QUALITY_LIMITS.loss[0]
-        ? translate(diagnostics, "quality.lowLoss")
-        : translate(
-            diagnostics,
-            quality.loss < CALL_QUALITY_LIMITS.loss[1]
-              ? "quality.someLoss"
-              : "quality.highLoss",
-            { percent: percent(quality.loss) },
-          ),
-    quality.rttMs !== null && quality.rttMs >= CALL_QUALITY_LIMITS.rttMs[1]
-      ? translate(diagnostics, "quality.highDelay", {
-          ms: String(Math.round(quality.rttMs)),
-        })
-      : null,
-  ].filter(Boolean);
-  if (details.length === 0) return null;
-  const sentence = details.join(", ");
-  return `${sentence[0]!.toUpperCase()}${sentence.slice(1)}.`;
 }

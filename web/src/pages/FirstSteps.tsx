@@ -1,85 +1,55 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useId } from "react";
 
-import { CheckIcon } from "../components/Icons.tsx";
-import { InviteDialog } from "../components/InviteDialog.tsx";
-import { ChannelDialog } from "../components/ServerDialogs.tsx";
+import { CloseIcon } from "../components/Icons.tsx";
+import { InviteLinkPanel } from "../components/InviteDialog.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { IconButton } from "../components/ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
-import { useFirstSteps, type FirstStep } from "../servers/firstSteps.ts";
+import { useFirstSteps } from "../servers/firstSteps.ts";
+import { can } from "../servers/permissions.ts";
+import { channelOrder } from "../servers/rows.ts";
 import type { ServerDetail } from "../servers/types.ts";
+import { canJoinVoice, joinCall } from "../voice/joinChannel.ts";
+import { useVoice } from "../voice/session.ts";
+import { currentCall } from "../voice/watchLive.ts";
 
-const LABEL = {
-  invite: "firstSteps.invite",
-  picture: "firstSteps.picture",
-  welcome: "welcomeText.add",
-  channel: "firstSteps.channel",
-  settings: "firstSteps.settings",
-} as const satisfies Record<FirstStep, string>;
-
-/** "Erste Schritte" (GEL-115): each step opens the place where it is done. */
+/** A new server's first steps: into its room, and the link for the others. */
 export function FirstSteps({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const heading = useId();
   const navigate = useNavigate();
-  const { steps, hide } = useFirstSteps(server);
-  const [open, setOpen] = useState<"invite" | "channel" | null>(null);
-  const close = () => setOpen(null);
-  const settings = (hash?: string) =>
+  const call = useVoice(currentCall);
+  const { shown, hide } = useFirstSteps(server);
+  if (!shown) return null;
+  const room = channelOrder(server).find((row) => row.kind === "voice");
+  const enter = (channelId: string, channelName: string) => {
     void navigate({
-      to: "/s/$serverId/settings",
-      params: { serverId: server.id },
-      hash,
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: server.id, channelId },
     });
-  const start: Record<FirstStep, () => void> = {
-    invite: () => setOpen("invite"),
-    picture: () => settings("server-settings-allgemein"),
-    welcome: () => settings("server-settings-allgemein"),
-    channel: () => setOpen("channel"),
-    settings: () => settings(),
+    joinCall({ serverId: server.id, channelId, channelName });
   };
   return (
-    <>
-      {steps ? (
-        <section className="overview-steps" aria-labelledby={heading}>
-          <div className="overview-steps__head">
-            <h2 id={heading}>{t("firstSteps.title")}</h2>
-            <Button size="sm" variant="ghost" onClick={hide}>
-              {t("firstSteps.hide")}
-            </Button>
-          </div>
-          <ul className="overview-steps__list">
-            {steps.map(({ step, done }) => (
-              <li key={step}>
-                <button
-                  type="button"
-                  className={`overview-step ${done ? "is-done" : ""}`}
-                  aria-label={
-                    done
-                      ? `${t(LABEL[step])} ${t("firstSteps.done")}`
-                      : undefined
-                  }
-                  onClick={start[step]}
-                >
-                  <span className="overview-step__tick" aria-hidden="true">
-                    {done ? <CheckIcon size={12} /> : null}
-                  </span>
-                  {t(LABEL[step])}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+    <section className="overview-steps" aria-labelledby={heading}>
+      <div className="overview-steps__head">
+        <h2 id={heading}>{t("firstSteps.title")}</h2>
+        <IconButton
+          size="sm"
+          label={t("firstSteps.hide")}
+          icon={<CloseIcon size={16} />}
+          onClick={hide}
+        />
+      </div>
+      {room && canJoinVoice(server) && call !== `${server.id}/${room.id}` ? (
+        <Button variant="primary" onClick={() => enter(room.id, room.name)}>
+          {t("firstSteps.enter", { room: room.name })}
+        </Button>
       ) : null}
-      {/* Outside the list: the last step done takes the list away, not the
-          dialog it was done in. */}
-      <InviteDialog server={server} open={open === "invite"} onClose={close} />
-      <ChannelDialog
-        server={server}
-        state={open === "channel" ? { mode: "create", categoryId: null } : null}
-        onClose={close}
-      />
-    </>
+      {can(server, "create_invites") ? (
+        <InviteLinkPanel server={server} bare />
+      ) : null}
+    </section>
   );
 }

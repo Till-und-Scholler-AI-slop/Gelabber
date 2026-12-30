@@ -1,7 +1,7 @@
 //! "Server hinzufügen" and "Server erstellen": a name and a word for what
 //! the server starts with.
 
-use egui::{Id, Sense, Ui, pos2, vec2};
+use egui::{Id, Ui};
 use gelabber_client::{Channel, ChannelKind, OpState, StarterLayout};
 use gelabber_i18n::{common, servers};
 use uuid::Uuid;
@@ -9,13 +9,11 @@ use uuid::Uuid;
 use super::state::{self, Dialog};
 use super::{dialogs, join, overlays};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::rules;
-use crate::screens::settings::controls;
 use crate::task::Pending;
-use crate::text::{self, Block};
-use crate::theme::{Theme, control, corner, space};
-use crate::widgets::{Button, Link, Modal, TextField, modal};
+use crate::theme::space;
+use crate::widgets::{Button, Modal, TextField, filled, float, modal};
 
 /// Characters of a server's name.
 const NAME_MAX: usize = 100;
@@ -187,65 +185,46 @@ fn show(ctx: &egui::Context, dialog: Dialog) {
 pub(super) fn choose(ui: &mut Ui, app: &mut AppCtx) -> bool {
     let ctx = ui.ctx().clone();
     let mut close = false;
-    let output = Modal::new("add-server", servers::add_title()).step(0).show(
-        &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = space::S1;
-            let create = way(ui, Icon::Plus, servers::create_title());
-            // The dialog opens on its first control, as showModal does.
-            if crate::widgets::field::mounted(ui.ctx(), Id::unique("gelabber-add-open")) {
-                create.request_focus();
-            }
-            if create.clicked() {
-                open_create(ui.ctx(), app);
-            }
-            if way(ui, Icon::Link, servers::join_title()).clicked() {
-                join::open_chosen(ui.ctx());
-            }
-            // The way to them while the directory is off (GEL-150).
-            if crate::screens::discover::own::any(ui.ctx(), app)
-                && ui
-                    .add(Link::new(servers::add_own_requests()).style(text::UI))
-                    .clicked()
-            {
-                app.nav.navigate(&crate::route::Route::OwnRequests.path());
-                close = true;
-            }
-        },
-        None,
-    );
+    let output = Modal::new("add-server", servers::add_title())
+        .rows()
+        .step(0)
+        .show(
+            &ctx,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let create = way(ui, Icon::Plus, servers::create_title());
+                // The dialog opens on its first control, as showModal does.
+                if crate::widgets::field::mounted(ui.ctx(), Id::unique("gelabber-add-open")) {
+                    create.request_focus();
+                }
+                if create.clicked() {
+                    open_create(ui.ctx(), app);
+                }
+                if way(ui, Icon::Link, servers::join_title()).clicked() {
+                    join::open_chosen(ui.ctx());
+                }
+                // The way to them while the directory is off (GEL-150).
+                if crate::screens::discover::own::any(ui.ctx(), app)
+                    && float::Row::new(servers::add_own_requests())
+                        .tall()
+                        .icon(Icon::Clock)
+                        .role(egui::Role::Link)
+                        .show(ui)
+                        .clicked()
+                {
+                    app.nav.navigate(&crate::route::Route::OwnRequests.path());
+                    close = true;
+                }
+            },
+            None,
+        );
     !(close || output.close_requested)
 }
 
 /// A row of [`choose`].
 fn way(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
-    const HEIGHT: f32 = 48.0;
-    const ICON: f32 = icons::LG;
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let size = vec2(ui.available_width(), HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-    }
-    let fill = if response.hovered() {
-        c.hover
-    } else {
-        c.surface
-    };
-    ui.painter()
-        .rect_filled(rect, corner(theme.radius.sm), fill);
-    let middle = rect.center().y;
-    let at = pos2(rect.left() + space::S4, middle - ICON / 2.0);
-    icons::paint(ui.painter(), icon, at, ICON, c.muted);
-    let block = Block::single(ui, label, text::BODY.weight(600.0), c.text);
-    let x = at.x + ICON + space::S3;
-    block.paint(ui.painter(), pos2(x, middle - block.height() / 2.0));
-    response
+    let row = float::Row::new(label).tall().icon(icon);
+    row.role(egui::Role::Button).show(ui)
 }
 
 /// "Server erstellen"; false once it closes.
@@ -279,14 +258,14 @@ pub(super) fn dialog(ui: &mut Ui, app: &mut AppCtx, form: &mut Form) -> bool {
                     && !layouts.is_empty()
                 {
                     let names: Vec<&str> = layouts.iter().map(|l| l.name.as_str()).collect();
-                    let picked =
-                        controls::chips_wrapped(ui, "starter", &names, *chosen, control::SM);
+                    let picked = float::strip(ui, "starter", &names, Some(*chosen));
                     if let Some(picked) = picked.filter(|_| !pending) {
                         *chosen = picked;
                     }
                 }
                 let main = Button::new(servers::form_create())
                     .primary()
+                    .needs(filled(&[&form.name]))
                     .pending(pending.then_some(servers::form_creating()));
                 let back = (!from_link).then(|| Button::new(common::back()).ghost());
                 let pressed = modal::buttons(ui, main, back);

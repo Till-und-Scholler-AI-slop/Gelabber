@@ -18,9 +18,9 @@
 //! `before` runs say.mjs words ahead of the page, posts and `after` are
 //! undone with say.mjs once the screenshot is taken. A scene with `page` shows the Tauri app's
 //! setup page (kept in desktop/parity/reference/setup) instead of a route:
-//! the Launcher here. A scene with `update` shows the update notice over the
-//! page: the Tauri app's BANNER (reference/update-banner.js) there,
-//! `platform::update::Notice` here. A scene with `locale: "en"` shows the
+//! the Launcher here. A scene with `update` has an update waiting: the Tauri
+//! app's BANNER (reference/update-banner.js) there, the row over the
+//! account here. A scene with `locale: "en"` shows the
 //! English interface: a signed-in scene sets the account's language
 //! (`PUT /api/me/locale`) before the page loads and puts German back
 //! afterwards, also when the scene fails; a signed-out one starts the app in
@@ -39,7 +39,7 @@ mod ssim;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gelabber_ui::platform::update::{Click, Notice, Offer, Phase};
+use gelabber_ui::platform::update::{Notice, Offer, Phase};
 use serde::Deserialize;
 
 const THRESHOLD: f64 = 0.90;
@@ -149,41 +149,27 @@ struct SetupState {
 #[derive(Deserialize)]
 struct UpdateState {
     available: String,
-    /// Where a click on "Update installieren" gets to: "downloading" with
-    /// `downloaded` of `total` bytes, or "installing".
-    #[serde(default)]
-    phase: String,
-    #[serde(default)]
-    downloaded: u64,
-    total: Option<u64>,
 }
 
-/// The Launcher with the update notice over it, as main.rs paints them.
+/// The Launcher with what the Updater publishes, as main.rs has them.
 struct Shell {
     launcher: gelabber_ui::Launcher,
-    notice: Option<(Notice, Phase)>,
-    /// What the Updater would publish for the setup screen.
     setup: Option<gelabber_ui::platform::update::SetupView>,
 }
 
 impl Shell {
+    /// `update` is loaded and waits for the restart.
     fn new(launcher: gelabber_ui::Launcher, update: Option<&UpdateState>) -> Self {
-        // The Tauri app's notice is the Windows setup's.
-        let notice = update.map(|u| {
-            let after = match u.phase.as_str() {
-                "installing" => Phase::Installing,
-                _ => Phase::Downloading {
-                    downloaded: u.downloaded,
-                    total: u.total,
-                },
-            };
-            (Notice::new(&u.available, Offer::Restart), after)
+        let setup = update.map(|u| gelabber_ui::platform::update::SetupView {
+            available: Some(u.available.clone()),
+            installs: true,
+            notice: Some(Notice {
+                phase: Phase::Ready,
+                ..Notice::new(&u.available, Offer::Restart)
+            }),
+            ..Default::default()
         });
-        Self {
-            launcher,
-            notice,
-            setup: None,
-        }
+        Self { launcher, setup }
     }
 }
 
@@ -191,13 +177,6 @@ impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         gelabber_ui::platform::update::show_setup(ui.ctx(), self.setup.clone());
         eframe::App::ui(&mut self.launcher, ui, frame);
-        if let Some((notice, after)) = &mut self.notice {
-            match notice.paint(ui.ctx()) {
-                Some(Click::Restart) => notice.phase = after.clone(),
-                Some(Click::Later) => self.notice = None,
-                _ => {}
-            }
-        }
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -544,32 +523,30 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                         }
                     };
                     let mut shell = Shell::new(launcher, scene.update.as_ref());
-                    shell.setup =
-                        scene
-                            .updates
-                            .as_ref()
-                            .map(|u| gelabber_ui::platform::update::SetupView {
-                                current: u.current.clone(),
-                                auto_check: u.auto_check,
-                                checking: false,
-                                available: u.available.clone(),
-                                checked: u.last_check.is_some(),
-                                error: None,
-                                detail: None,
-                                // The Windows setup's, as the Tauri app's.
-                                installs: true,
-                                notice: u.available.as_deref().map(|v| Notice {
-                                    phase: match u.phase.as_str() {
-                                        "downloading" => Phase::Downloading {
-                                            downloaded: u.downloaded,
-                                            total: u.total,
-                                        },
-                                        "installing" => Phase::Installing,
-                                        _ => Phase::Offer,
+                    if let Some(u) = &scene.updates {
+                        shell.setup = Some(gelabber_ui::platform::update::SetupView {
+                            current: u.current.clone(),
+                            auto_check: u.auto_check,
+                            checking: false,
+                            available: u.available.clone(),
+                            checked: u.last_check.is_some(),
+                            error: None,
+                            detail: None,
+                            // The Windows setup's, as the Tauri app's.
+                            installs: true,
+                            notice: u.available.as_deref().map(|v| Notice {
+                                phase: match u.phase.as_str() {
+                                    "downloading" => Phase::Downloading {
+                                        downloaded: u.downloaded,
+                                        total: u.total,
                                     },
-                                    ..Notice::new(v, Offer::Restart)
-                                }),
-                            });
+                                    "installing" => Phase::Installing,
+                                    _ => Phase::Offer,
+                                },
+                                ..Notice::new(v, Offer::Restart)
+                            }),
+                        });
+                    }
                     shell
                 });
             // The system theme as Chromium was told it (prefers-color-scheme).

@@ -4,7 +4,9 @@
 import { create } from "zustand";
 
 export type InboxView =
-  null | { tab: "mentions" } | { tab: "unread"; serverId: string | null };
+  | null
+  | { tab: "mentions" | "saved" | "scheduled" }
+  | { tab: "unread"; serverId: string | null };
 
 /** `opened` counts the times it opened: each time is a fresh look, also
  * while the dialog still shows its last content on the way out. */

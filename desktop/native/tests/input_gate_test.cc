@@ -10,6 +10,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o gate_test tests/input_gate_test.cc && ./gate_test
 #include "input_gate.h"
+#include "expect.h"
 
 #include <cmath>
 #include <cstdint>
@@ -27,16 +28,6 @@ namespace
 	constexpr float kFull     = 32768.0f;
 	constexpr double kPi      = 3.14159265358979323846;
 	constexpr float kNoSpeech = -1.0f;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	// libwebrtc's FloatS16 samples of a tone at `db` dBFS RMS.
 	std::vector<float> Tone(float db, int ms, double hz = 220.0)

@@ -24,7 +24,7 @@ import { shownPerson } from "../people/displayName.ts";
 import { nicknamesOf } from "../people/nicknames.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { noticeCue, showNoticeNotification } from "./accountNotices.ts";
@@ -136,9 +136,11 @@ function announce<N extends MessageNotice>(
 ): void {
   const { client, stamp } = context;
   const settings = useMediaSettings.getState();
+  const of =
+    kind.name === "reminder" ? null : notice.server === null ? "dm" : "server";
   const decision = kind.decide(notice, {
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify,
+    desktop: announces(of),
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -147,7 +149,7 @@ function announce<N extends MessageNotice>(
     now: serverNow(),
     announcedElsewhere: announcedElsewhere(notice.channel) !== null,
   });
-  if (decision.sound) noticeCue(stamp.userId);
+  if (decision.sound) noticeCue(stamp.userId, of);
   if (!decision.toast && !decision.desktop) return;
   const dm = notice.server === null;
   // A direct message's topic is its channel (`isDmTopic`).
@@ -197,6 +199,7 @@ function announce<N extends MessageNotice>(
       icon: picture,
     },
     () => context.open(voiceChat),
+    of,
   );
 }
 

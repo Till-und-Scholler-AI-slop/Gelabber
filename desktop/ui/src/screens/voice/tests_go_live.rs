@@ -1,22 +1,22 @@
 //! GEL-234: the ways to go live, to end it and to watch. The call bar drawn
 //! against a hand-made call, and the channel list, its menu, the profile
-//! and the header's pill in the running app against the stand-in API.
+//! and the line under the header in the running app against the stand-in API.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::accesskit::Role;
-use egui::{Key, Modifiers, vec2};
+use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use gelabber_call::{Call, CallState, CallStatus, LiveSeat, MicStatus, Participant};
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
-use super::drawn::{H, bar, focused, harness, in_sofa, offline, push_to_talk_key};
+use super::drawn::{H, bar, harness, in_sofa, offline, push_to_talk_key};
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, focused_label, launcher, lena,
-    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, add_members, click, click_role, focused_label, launcher,
+    servers_of, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::shell::overlays;
@@ -25,8 +25,6 @@ use crate::setup::Launcher;
 pub(super) const GO_LIVE: &str = "Live gehen";
 const END: &str = "Live beenden";
 const REJOIN: &str = "Neu beitreten";
-/// A line only the open Live menu has.
-const IN_MENU: &str = "Text scharf halten";
 
 /// Strg+Umschalt+L (⌘⇧L on a Mac) goes down, or comes up.
 fn live_keys(h: &H, pressed: bool) {
@@ -55,28 +53,22 @@ fn bar_in(state: CallState) -> (H, Call) {
 }
 
 #[test]
-fn the_shortcut_opens_the_live_menu_and_ends_the_live() {
+fn the_shortcut_goes_live_and_ends_the_live() {
     let (mut h, call) = bar_in(in_sofa(MicStatus::Live));
     live_keys(&h, true);
     h.run_steps(4);
-    h.get_by_label(IN_MENU);
-    assert_eq!(focused(&h).as_deref(), Some(GO_LIVE));
-    assert_eq!(call.live_starts(), 0, "no picker before the menu's entry");
+    live_keys(&h, true);
+    h.run_steps(4);
+    assert_eq!(call.live_starts(), 1, "a held key counts once");
+    live_keys(&h, false);
+    h.run_steps(2);
 
     let mut live = in_sofa(MicStatus::Live);
     live.live = true;
     call.set_state(live);
     h.run_steps(4);
-    live_keys(&h, true);
-    h.run_steps(4);
-    assert_eq!(call.live_stops(), 0, "a held key counts once");
-    live_keys(&h, false);
-    h.run_steps(2);
     press_live_keys(&mut h);
-    assert_eq!(call.live_stops(), 1);
-    call.set_state(in_sofa(MicStatus::Live));
-    h.run_steps(4);
-    assert!(h.query_by_label(IN_MENU).is_none());
+    assert_eq!((call.live_starts(), call.live_stops()), (1, 1));
 }
 
 #[test]
@@ -85,7 +77,7 @@ fn outside_a_call_the_live_shortcut_does_nothing() {
     press_live_keys(&mut h);
     call.set_state(in_sofa(MicStatus::Live));
     h.run_steps(4);
-    assert!(h.query_by_label(IN_MENU).is_none());
+    assert_eq!(call.live_starts(), 0);
 }
 
 #[test]
@@ -102,7 +94,7 @@ fn the_call_shortcuts_work_from_a_text_field() {
     });
     h.run_steps(4);
     press_live_keys(&mut h);
-    h.get_by_label(IN_MENU);
+    assert_eq!(call.live_starts(), 1);
 }
 
 /// A push-to-talk key on L talks, whatever else is held.
@@ -115,35 +107,30 @@ fn a_push_to_talk_key_on_l_keeps_the_key() {
     live_keys(&h, true);
     h.run_steps(4);
     assert!(call.push_to_talk_held());
-    assert!(h.query_by_label(IN_MENU).is_none());
+    assert_eq!(call.live_starts(), 0);
 }
 
-/// The stop button beside the own Live ends it with one press; a narrow bar
-/// draws its icon alone and keeps its name.
+/// A press on "Live" opens the picker, and the same place ends the Live.
 #[test]
-fn one_press_ends_the_own_live() {
+fn one_press_goes_live_and_one_ends_it() {
     let mut state = in_sofa(MicStatus::Live);
-    assert!(
-        bar_in(state.clone()).0.query_by_label(END).is_none(),
-        "only while live"
-    );
+    let (mut h, call) = bar_in(state.clone());
+    let start = h.get_by_label(GO_LIVE).rect();
+    h.get_by_label(GO_LIVE).click();
+    h.run_steps(4);
+    assert_eq!(call.live_starts(), 1);
     state.live = true;
-    let (mut h, call) = bar_in(state);
-    let (live, end) = (h.get_by_label(GO_LIVE).rect(), h.get_by_label(END).rect());
-    assert_eq!(end.left() - live.right(), 2.0, "beside the Live button");
-    let wide = end.width();
+    call.set_state(state);
+    h.run_steps(4);
+    assert!(h.query_by_label(GO_LIVE).is_none());
+    assert_eq!(h.get_by_label(END).rect().left(), start.left());
     h.get_by_label(END).click();
     h.run_steps(4);
     assert_eq!(call.live_stops(), 1);
-    assert_eq!(focused(&h).as_deref(), Some(GO_LIVE));
-
-    h.set_size(vec2(1000.0, 800.0));
-    h.run_steps(4);
-    assert!(h.get_by_label(END).rect().width() < wide);
 }
 
-/// The right to go live came after the seat: the menu says so before any
-/// picker and offers the new seat, and nothing is renewed before its press.
+/// The right to go live came after the seat: a press says so instead of
+/// opening a picker, and nothing is renewed before its own press.
 #[test]
 fn a_seat_older_than_the_right_is_renewed_from_the_menu() {
     let mut state = in_sofa(MicStatus::Live);
@@ -151,39 +138,18 @@ fn a_seat_older_than_the_right_is_renewed_from_the_menu() {
     let (mut h, call) = bar_in(state);
     press_live_keys(&mut h);
     assert_eq!(call.with_state(|s| s.live_seat), LiveSeat::Outdated);
-    assert_eq!(
-        hint(&h).as_deref(),
-        Some("Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.")
-    );
-    entry(&h, GO_LIVE).click();
-    h.run_steps(4);
-    assert_eq!(call.live_starts(), 0);
-
-    entry(&h, REJOIN).click();
+    h.get_by_label("Tritt neu bei, um live zu gehen.");
+    h.get_by_label(REJOIN).click();
     h.run_steps(4);
     assert_eq!(call.with_state(|s| s.live_seat), LiveSeat::Renewing);
-    assert_eq!(hint(&h).as_deref(), Some("Du trittst gerade neu bei …"));
-    assert_eq!(focused(&h).as_deref(), Some(GO_LIVE));
+    h.get_by_label("Du trittst gerade neu bei …");
     assert!(h.query_by_label(REJOIN).is_none(), "not twice");
-    entry(&h, GO_LIVE).click();
-    h.run_steps(4);
     assert_eq!(call.live_starts(), 0);
 
     call.set_state(in_sofa(MicStatus::Live));
     h.run_steps(4);
-    entry(&h, GO_LIVE).click();
-    h.run_steps(4);
+    press_live_keys(&mut h);
     assert_eq!(call.live_starts(), 1);
-    assert!(h.query_by_label(IN_MENU).is_none());
-}
-
-fn entry<'h>(h: &'h H, label: &'h str) -> egui_kittest::Node<'h> {
-    h.get_by_role_and_label(Role::MenuItem, label)
-}
-
-/// What the menu says under "Live gehen".
-fn hint(h: &H) -> Option<String> {
-    entry(h, GO_LIVE).accesskit_node().description()
 }
 
 /// The voice channel "Wohnzimmer" of the stand-in's server.
@@ -215,32 +181,17 @@ pub(super) fn home_with(
         if let Some(reply) = first(method, path) {
             return Some(reply);
         }
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         let mut reply = workspace(method, path)?;
         let mut permissions = vec!["view_channels"];
         permissions.extend(may_join.then_some("join_voice"));
         permissions.extend(may_go_live.load(Ordering::SeqCst).then_some("go_live"));
-        let servers = match &mut reply.body {
-            Value::Array(list) => list.iter_mut().collect(),
-            one => vec![one],
-        };
-        for server in servers {
+        for server in servers_of(&mut reply) {
             if server.get("permissions").is_some() {
                 server["role"] = json!("member");
                 server["permissions"] = json!(permissions);
             }
-            if let Some(members) = server.get_mut("members").and_then(Value::as_array_mut) {
-                let mut jonas = members[0].clone();
-                jonas["user_id"] = json!(JONAS);
-                jonas["name"] = json!("Jonas");
-                jonas["username"] = json!("jonas");
-                jonas["role"] = json!("member");
-                members.push(jonas);
+            if server.get("members").is_some() {
+                add_members(server, [(JONAS, "Jonas")]);
             }
         }
         Some(reply)
@@ -285,7 +236,7 @@ pub(super) fn hover_person(h: &mut Harness<'_, Launcher>) {
 }
 
 fn watch_buttons(h: &Harness<'_, Launcher>) -> usize {
-    // The header's pill has one of its own, outside the list.
+    // The line under the header has one of its own.
     let row = person_row(h).expect("the row");
     h.query_all_by_role_and_label(Role::Button, "Zuschauen")
         .filter(|n| row.contains_rect(n.rect()))
@@ -423,9 +374,9 @@ fn the_profile_of_who_is_live_offers_to_watch() {
     });
 }
 
-/// The own Live's pill leads back to the call from another page.
+/// The line of the own Live leads back to the call from another page.
 #[test]
-fn the_pill_of_the_own_live_opens_the_call() {
+fn the_line_of_the_own_live_opens_the_call() {
     let _config = TempConfig::new("go-live-pill");
     let api = home(true, Arc::new(AtomicBool::new(true)));
     let (mut h, call) = open(&api, LENA, true);
@@ -436,27 +387,6 @@ fn the_pill_of_the_own_live_opens_the_call() {
         h.query_by_label("Zum Live").is_none()
     });
     assert_eq!(call.join_attempts(), 0);
-}
-
-/// The button that ends the Live takes no room from the others: in a narrow
-/// window the connection's words give way, not the microphone.
-#[test]
-fn the_bar_while_live_fits_a_narrow_window() {
-    let _config = TempConfig::new("go-live-narrow");
-    let api = home(true, Arc::new(AtomicBool::new(true)));
-    let (mut h, call) = open(&api, LENA, true);
-    call.set_state(in_lounge(true));
-    for width in [1280.0, 1024.0, 820.0] {
-        h.set_size(vec2(width, 700.0));
-        h.run_steps(4);
-        let people = h.get_by_label_contains("Im Anruf").rect();
-        let controls = ["Stummschalten", "Taubschalten", GO_LIVE, END, "Verlassen"]
-            .map(|label| h.get_by_label(label).rect());
-        assert!(people.right() <= controls[0].left(), "{width}: {people:?}");
-        for pair in controls.windows(2) {
-            assert!(pair[0].right() <= pair[1].left(), "{width}: {pair:?}");
-        }
-    }
 }
 
 pub(super) fn in_lounge(live: bool) -> CallState {
@@ -484,27 +414,17 @@ fn the_right_to_go_live_given_back_needs_a_new_seat() {
     let (mut h, call) = open(&api, JONAS, true);
     let client = call.client().clone();
     call.set_state(in_lounge(false));
-    click(&mut h, GO_LIVE);
-    let says = |h: &mut Harness<'_, Launcher>, why: &str| {
-        wait_for(h, why, |h| {
-            h.query_by_role_and_label(Role::MenuItem, GO_LIVE)
-                .is_some_and(|n| n.accesskit_node().description().as_deref() == Some(why))
-        });
-    };
-    says(&mut h, "Sehen alle im Sprachkanal");
-    assert!(h.query_by_label(REJOIN).is_none());
+    click(&mut h, "Live-Einstellungen");
+    wait_for_label(&mut h, "Ton mitsenden");
 
     may.store(false, Ordering::SeqCst);
     client.refresh_server(id(HOME));
-    says(&mut h, "In diesem Server darfst du nicht live gehen.");
+    wait_for_label(&mut h, "Auf diesem Server darfst du nicht live gehen.");
     assert!(h.query_by_label(REJOIN).is_none(), "nothing to gain by it");
 
     may.store(true, Ordering::SeqCst);
     client.refresh_server(id(HOME));
-    says(
-        &mut h,
-        "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
-    );
-    h.get_by_role_and_label(Role::MenuItem, REJOIN);
+    wait_for_label(&mut h, "Tritt neu bei, um live zu gehen.");
+    h.get_by_label(REJOIN);
     assert_eq!(call.with_state(|s| s.live_seat), LiveSeat::Outdated);
 }

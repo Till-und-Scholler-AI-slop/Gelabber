@@ -270,7 +270,7 @@ mod tests {
             ctx.set_embed_viewports(false);
             show(ctx, &call);
         });
-        toggle(&harness.ctx, key, "Jonas — Live");
+        toggle(&harness.ctx, key, "Live von Jonas");
         harness.step();
         let viewports = &harness.output().viewport_output;
         let output = viewports
@@ -278,23 +278,20 @@ mod tests {
             .expect("a viewport for the window");
         assert_eq!(
             output.builder.title.as_deref(),
-            Some("Jonas — Live – Gelabber")
+            Some("Live von Jonas – Gelabber")
         );
         assert!(is_open(&harness.ctx, key));
         // The tile's label in another language retitles the open window.
-        retitle(&harness.ctx, key, "Jonas — Live (English)");
+        retitle(&harness.ctx, key, "Jonas’s Live");
         harness.step();
         let title_now = harness
             .output()
             .viewport_output
             .get(&viewport_id(key))
             .and_then(|o| o.builder.title.clone());
-        assert_eq!(
-            title_now.as_deref(),
-            Some("Jonas — Live (English) – Gelabber")
-        );
+        assert_eq!(title_now.as_deref(), Some("Jonas’s Live – Gelabber"));
         // "Fenster schließen" takes it away again.
-        toggle(&harness.ctx, key, "Jonas — Live");
+        toggle(&harness.ctx, key, "Live von Jonas");
         harness.step();
         assert!(
             !harness
@@ -449,7 +446,7 @@ mod tests {
         assert!(!is_open(&harness.ctx, key));
         assert_eq!(
             gelabber_i18n::voice::window_failed(),
-            "Das Videofenster konnte nicht geöffnet werden."
+            "Videofenster nicht geöffnet."
         );
     }
 

@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::controls;
 use crate::app::{AppCtx, Nav};
 use crate::icons::Icon;
+use crate::screens::layout;
 use crate::widgets::IconButton;
 
 /// `.settings-close`: 36px, 12px from the page's right edge, centred in the
@@ -26,12 +27,14 @@ pub(crate) fn button(ui: &mut Ui, page: Rect) -> bool {
 }
 
 /// Whether an Esc press of this frame is the settings page's, and consumes
-/// it: a question, a dialog, a popover, "Taste festlegen" and a theme tried
-/// on have it first.
+/// it: a question, a dialog, a popover, "Taste festlegen", a theme tried on
+/// and a whole profile beside the page have it first.
 /// To close settings, ask at the end of the page's frame: an area that used
 /// the key keeps it.
 pub(crate) fn escape(ctx: &egui::Context) -> bool {
+    let person = matches!(layout::asked(ctx), Some(layout::Right::Person { .. }));
     esc_is_free(ctx)
+        && !person
         && !super::themes::escape_preview(ctx)
         // `consume_key` would take Shift+Esc too.
         && ctx.input_mut(|i| {
@@ -80,7 +83,7 @@ mod tests {
 
     use super::*;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, click_role, launcher, open_account, press_at,
+        ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, click_last, click_role, launcher, open_account,
         wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
@@ -107,7 +110,7 @@ mod tests {
     fn open_settings(harness: &mut Harness) {
         click_role(harness, Role::Button, "Einstellungen");
         wait_for_path(harness, "/settings/appearance");
-        wait_for_label(harness, "Einstellungen schließen");
+        wait_until_idle(harness);
     }
 
     #[test]
@@ -119,9 +122,9 @@ mod tests {
         wait_for_path(&mut harness, &channel);
 
         open_settings(&mut harness);
-        click_role(&mut harness, Role::Link, "Audio");
-        wait_for_path(&mut harness, "/settings/audio");
-        click_role(&mut harness, Role::Button, "Einstellungen schließen");
+        click_role(&mut harness, Role::Link, "Ton & Video");
+        wait_for_path(&mut harness, "/settings/media");
+        click_last(&mut harness, Role::Button, "Einstellungen schließen");
         wait_for_path(&mut harness, &channel);
     }
 
@@ -200,13 +203,14 @@ mod tests {
         let _config = TempConfig::new("settings-close-preview");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let (mut harness, channel) = opened_from_allgemein(&api);
-        click_role(&mut harness, Role::Link, "Themes");
+        click_role(&mut harness, Role::Link, "Alle Themes");
         wait_for_path(&mut harness, "/settings/themes");
-        // The gallery's cards have no name in the tree: by their id.
-        wait_until_idle(&mut harness);
-        let card = egui::Id::unique(("gelabber-theme-card", "light"));
-        let card = harness.ctx.read_response(card).expect("the light theme");
-        press_at(&mut harness, card.rect.center());
+        // A theme is chosen in the gallery at once, and tried on only from
+        // the editor's menu.
+        click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
+        click_role(&mut harness, Role::RadioButton, "Hell");
+        click_role(&mut harness, Role::Button, "Weitere Aktionen");
+        click_role(&mut harness, Role::MenuItem, "Vorschau");
         wait_until(&mut harness, "the preview", |h| {
             !crate::theme::Theme::of(&h.ctx).is_dark()
         });
@@ -221,6 +225,15 @@ mod tests {
         harness.key_press(Key::Escape);
         wait_until(&mut harness, "the preview to end", |h| {
             crate::theme::Theme::of(&h.ctx).is_dark()
+        });
+        assert_eq!(path(&mut harness), "/settings/themes");
+        // Then the editor, which asks about what it would lose, then the
+        // settings.
+        harness.key_press(Key::Escape);
+        wait_for_label(&mut harness, "Ungespeicherten Theme-Entwurf verwerfen?");
+        controls::answer_for_test(&harness.ctx.clone(), "theme-discard", true);
+        wait_until(&mut harness, "the gallery", |h| {
+            h.query_by_label("Eigenes Theme erstellen").is_some()
         });
         assert_eq!(path(&mut harness), "/settings/themes");
         harness.key_press(Key::Escape);

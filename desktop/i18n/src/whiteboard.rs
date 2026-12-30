@@ -5,16 +5,16 @@ use crate::{Locale, get};
 
 crate::strings! {
     title = "Whiteboard" | "Whiteboard";
-    load_failed = "Whiteboard konnte nicht geladen werden" | "Couldn’t load the whiteboard";
+    load_failed = "Whiteboard nicht geladen" | "Whiteboard not loaded";
     clear = "Leeren" | "Clear";
     clear_title = "Whiteboard leeren?" | "Clear the whiteboard?";
-    clear_message = "Alles auf dem Whiteboard wird für alle gelöscht. Das kannst du nicht rückgängig machen."
-        | "Everything on the whiteboard will be deleted for everyone. You can’t undo this.";
+    clear_message = "Löscht alles für alle. Lässt sich nicht rückgängig machen."
+        | "Deletes everything for everyone. This can’t be undone.";
     not_cleared = "Whiteboard nicht geleert." | "Whiteboard not cleared.";
     close = "Whiteboard schließen" | "Close whiteboard";
     full = "Das Whiteboard ist voll. Lösche etwas, um weiterzuzeichnen."
         | "The whiteboard is full. Delete something to go on drawing.";
-    read_only = "Du kannst auf diesem Whiteboard nicht zeichnen." | "You can’t draw on this whiteboard.";
+    read_only = "Du kannst hier nicht zeichnen." | "You can’t draw here.";
     not_saved = "Nicht gespeichert." | "Not saved.";
     element_gone = "Das ist nicht mehr auf dem Whiteboard." | "This is no longer on the whiteboard.";
     tools = "Werkzeuge" | "Tools";
@@ -37,6 +37,8 @@ crate::strings! {
     size_m = "Mittel" | "Medium";
     size_l = "Dick" | "Thick";
     undo = "Rückgängig" | "Undo";
+    redo = "Wiederholen" | "Redo";
+    more = "Mehr" | "More";
     zoom = "Zoom" | "Zoom";
     zoom_out = "Verkleinern" | "Zoom out";
     zoom_in = "Vergrößern" | "Zoom in";

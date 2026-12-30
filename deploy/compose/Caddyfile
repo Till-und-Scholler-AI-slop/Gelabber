@@ -36,20 +36,8 @@
 	# API JSON and whatever the web container did not compress itself.
 	encode zstd gzip
 
-	handle /health {
-		reverse_proxy api:8080 {
-			header_up Host {hostport}
-			header_up X-Forwarded-For {client_ip}
-			transport http {
-				dial_timeout 2s
-				response_header_timeout 5s
-				read_timeout 10s
-				write_timeout 10s
-			}
-		}
-	}
-
-	handle /ready {
+	@probes path /health /ready
+	handle @probes {
 		reverse_proxy api:8080 {
 			header_up Host {hostport}
 			header_up X-Forwarded-For {client_ip}

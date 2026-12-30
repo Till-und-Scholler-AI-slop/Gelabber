@@ -74,6 +74,23 @@ pub enum Fit {
     Avatar,
     /// Inside the chat: up to what covers [`INLINE`] at the screen's scale.
     Inline,
+    /// What stands in a spoiler's place: its colours, and nothing one could
+    /// read or recognise.
+    Blurred,
+}
+
+/// A blurred picture's size in pixels, and how far each of them spreads.
+const BLURRED: [f32; 2] = [32.0, 32.0];
+const SPREAD: f32 = 4.0;
+
+/// `image` out of focus.
+fn blurred(image: &ColorImage) -> ColorImage {
+    let [w, h] = image.resolution();
+    let sharp = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+        image::Rgba(image[(x as usize, y as usize)].to_array())
+    });
+    let soft = image::imageops::blur(&sharp, SPREAD);
+    ColorImage::from_rgba_premultiplied([w, h], soft.as_raw())
 }
 
 /// The largest box the chat shows a picture in: a link preview's image is
@@ -301,6 +318,7 @@ impl Images {
             Fit::Full => ctx.input(|i| i.viewport().monitor_size).map(|m| m * scale),
             Fit::Avatar => Some(Vec2::from(AVATAR)),
             Fit::Inline => Some(Vec2::from(INLINE) * scale),
+            Fit::Blurred => Some(Vec2::from(BLURRED)),
         };
         let limit = Limit {
             // What the GPU device takes, as eframe reports it.
@@ -330,11 +348,16 @@ impl Images {
                     Ok(Decoded { frames, capped }) => (frames, capped, None),
                     Err(never) => (Vec::new(), false, never),
                 };
+                let frames = match (fit, frames.first()) {
+                    (Fit::Blurred, Some((first, _))) => vec![(blurred(first), 0.0)],
+                    _ => frames,
+                };
                 let bytes: usize = frames.iter().map(|(i, _)| i.pixels().len() * 4).sum();
                 let name = match fit {
                     Fit::Full => url.clone(),
                     Fit::Avatar => format!("{url}@avatar"),
                     Fit::Inline => format!("{url}@inline"),
+                    Fit::Blurred => format!("{url}@blurred"),
                 };
                 let kind = match frames.len() {
                     0 => Kind::Failed {
@@ -471,7 +494,7 @@ impl Images {
     /// Asks for a picture that failed again ("Erneut laden").
     pub fn retry(&self, url: &str) {
         let mut cache = self.cache.lock();
-        for fit in [Fit::Full, Fit::Avatar, Fit::Inline] {
+        for fit in [Fit::Full, Fit::Avatar, Fit::Inline, Fit::Blurred] {
             let key = (url.to_owned(), fit);
             if matches!(
                 cache.entries.get(&key),
@@ -1327,6 +1350,22 @@ pub(crate) mod tests {
         settled.expect("drawn")
     }
 
+    /// A spoiler's stand-in keeps the colours and none of the shapes.
+    #[test]
+    fn a_blurred_picture_shows_no_shapes() {
+        let mut stripes = ColorImage::filled([32, 32], egui::Color32::BLACK);
+        for y in 0..32 {
+            for x in (0..32).filter(|x| x / 3 % 2 == 0) {
+                stripes[(x, y)] = egui::Color32::WHITE;
+            }
+        }
+        let soft = blurred(&stripes);
+        let row: Vec<u8> = (4..28).map(|x| soft[(x, 16)].r()).collect();
+        let (low, high) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(high - low < 40, "{row:?}");
+        assert!((60..200).contains(low), "{row:?}");
+    }
+
     #[test]
     fn a_picture_wider_than_the_device_takes_is_scaled_down() {
         let origin = serve(vec![("/wide.png", png(9000, 10))]);
@@ -1597,5 +1636,42 @@ pub(crate) mod tests {
             decode_text(&[0x47, 0x72, 0xf6, 0xdf, 0x65, 0x20, 0x80]),
             "Größe €"
         );
+    }
+
+    /// Where the last frame shows the picture of `url` (or any texture of
+    /// that name), if it does.
+    pub(crate) fn pictured<S>(h: &egui_kittest::Harness<'_, S>, url: &str) -> Option<egui::Rect> {
+        let textures = h.ctx.tex_manager();
+        let textures = textures.read();
+        h.output().shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => {
+                let name = &textures.meta(r.brush.as_ref()?.fill_texture_id)?.name;
+                name.starts_with(url).then_some(r.rect)
+            }
+            _ => None,
+        })
+    }
+
+    /// Where `draw` shows the picture that the server has at `url`.
+    pub(crate) fn drawn_picture(
+        url: &'static str,
+        mut draw: impl FnMut(&mut egui::Ui, &Images),
+    ) -> egui::Rect {
+        let origin = serve(vec![(url, png(60, 20))]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 500.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                draw(ui, &images);
+            });
+        let mut at = None;
+        crate::app::testkit::eventually(url, || {
+            h.step();
+            at = pictured(&h, url);
+            at.is_some()
+        });
+        at.expect("the picture")
     }
 }

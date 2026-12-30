@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -7,7 +8,6 @@ import {
   onNoiseFilterRetry,
   useAudioProcessing,
 } from "../voice/audioProcessing.ts";
-import { strongInfo } from "../voice/deepFilterNet.ts";
 import { openCallSettings } from "../voice/callBar.ts";
 import { MicrophoneSettings } from "../voice/QuickCallSettings.tsx";
 import { useInstallation } from "../pwa/install.ts";
@@ -20,7 +20,7 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Permission, ServerDetail } from "../servers/types.ts";
-import { CallAnnouncement, SilentMicNotice } from "./VoiceSessionControls.tsx";
+import { CallAnnouncement, SilentMicBubble } from "./VoiceSessionControls.tsx";
 
 const input = () => page.getByRole("dialog", { name: "Eingabeeinstellungen" });
 const output = () => page.getByRole("dialog", { name: "Ausgabeeinstellungen" });
@@ -30,10 +30,11 @@ const notice = () => page.getByRole("status");
 /** The call bar's controls and its notice, as the dock holds them. */
 function Bar() {
   const silent = useSilentMic((s) => s.silent && !s.dismissed);
+  const bar = useRef<HTMLElement>(null);
   return (
-    <section className="voice-session-dock">
+    <section ref={bar} className="voice-session-dock">
       <VoiceControls />
-      {silent ? <SilentMicNotice /> : null}
+      {silent ? <SilentMicBubble bar={bar} /> : null}
     </section>
   );
 }
@@ -74,26 +75,11 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(input().getByRole("combobox", { name: "Mikrofon" }))
       .not.toHaveFocus();
-    // The level the others hear, under its own caption.
+    // The level the others hear.
     await expect
       .element(
         input().getByRole("meter", { name: "Pegel, den die anderen hören" }),
       )
-      .toBeVisible();
-    await expect
-      .element(input().getByText("Pegel, den die anderen hören"))
-      .toBeVisible();
-    // The gain, changed in place.
-    const gain = input().getByRole("slider", { name: "Mikrofonverstärkung" });
-    await expect.element(gain).toHaveValue("100");
-    await userEvent.fill(gain, "150");
-    expect(useMediaSettings.getState().inputGain).toBe(1.5);
-    // How the microphone opens, by its visible name.
-    await expect
-      .element(input().getByRole("radiogroup", { name: "Sprachübertragung" }))
-      .toBeVisible();
-    await expect
-      .element(input().getByText("Sprachübertragung", { exact: true }))
       .toBeVisible();
     // No volumes and no camera here: they are the headset's and the page's.
     for (const name of ["Anrufe", "Live-Ton"])
@@ -102,17 +88,14 @@ describe("the call settings from the call bar", () => {
       input().getByRole("combobox", { name: "Kamera" }).query(),
     ).toBeNull();
 
-    // The noise filter with the modes of the settings, changed in place;
-    // one name for it, the options say only which (GEL-515, F15).
-    const filter = input().getByRole("combobox", { name: "Rauschfilter" });
-    await expect.element(filter).toHaveValue("enhanced");
-    expect(
-      [...(filter.element() as HTMLSelectElement).options].map(
-        (option) => option.text,
-      ),
-    ).toEqual(["Standard", "Stark", "Browserfilter", "Aus (Original / Musik)"]);
-    await userEvent.selectOptions(filter, "Aus (Original / Musik)");
+    // Off and on again, the filter is the one chosen in the settings.
+    useMediaSettings.getState().patch({ processingMode: "strong" });
+    const filter = input().getByRole("switch", { name: "Rauschfilter" });
+    await expect.element(filter).toBeChecked();
+    await userEvent.click(filter);
     expect(useMediaSettings.getState().processingMode).toBe("original");
+    await userEvent.click(filter);
+    expect(useMediaSettings.getState().processingMode).toBe("strong");
 
     // The same arrow closes them again.
     await userEvent.click(arrow("Eingabeeinstellungen"));
@@ -121,75 +104,13 @@ describe("the call settings from the call bar", () => {
       .toHaveAttribute("aria-expanded", "false");
   });
 
-  it("test the microphone from its settings", async () => {
-    await render(<Bar />);
-    await userEvent.click(arrow("Eingabeeinstellungen"));
-    await userEvent.click(
-      input().getByRole("button", { name: "Mikrofon testen" }),
-    );
-    await expect
-      .element(page.getByRole("dialog", { name: "Mikrofon testen" }))
-      .toBeVisible();
-    expect(input().query()).toBeNull();
-  });
-
-  it("say under the noise filter what runs", async () => {
-    const fellBack =
-      "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.";
-    useMediaSettings.getState().patch({ processingMode: "strong" });
-    useAudioProcessing.setState({
-      requested: "strong",
-      actual: "strong",
-      message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
-    });
-    await render(<Bar />);
-    await userEvent.click(arrow("Eingabeeinstellungen"));
-    const filter = input().getByRole("combobox", { name: "Rauschfilter" });
-    // The line the select is described by, a status of its own.
-    const status = () => {
-      const id = filter.element().getAttribute("aria-describedby");
-      const line = id ? document.getElementById(id) : null;
-      return line?.getAttribute("role") === "status" ? line.textContent : null;
-    };
-    await expect.element(filter).toHaveValue("strong");
-    // The chosen filter runs: what it costs.
-    await expect
-      .poll(status)
-      .toBe(
-        "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
-      );
-
-    // Strong fell back: the select still says Strong, the line why not.
-    useAudioProcessing.setState({
-      actual: "enhanced",
-      strong: strongInfo("slow"),
-    });
-    await expect.poll(status).toBe(fellBack);
-    await expect.element(filter).toHaveValue("strong");
-
-    // Another choice: the capture is made again, which takes a moment.
-    await userEvent.selectOptions(filter, "Browserfilter");
-    await expect.poll(status).toBe("Wird geladen…");
-    useAudioProcessing.setState({
-      requested: "browser",
-      actual: "browser",
-      message: "Browserfilter aktiv",
-    });
-    await expect.poll(status).toBe("Der Rauschfilter deines Browsers.");
-
-    // Without a capture there is nothing to say.
-    noteAudioProcessing(null);
-    await expect.poll(status).toBeNull();
-    await expect.element(filter).toBeVisible();
-  });
-
   // GEL-233: a filter that runs other than chosen is seen in the call.
   it("mark the microphone while the noise filter falls back, with another try", async () => {
     const mic = () => page.getByRole("button", { name: "Stummschalten" });
     useAudioProcessing.setState({
       requested: "enhanced",
       actual: "enhanced",
-      message: "Lokale Rauschunterdrückung aktiv",
+      message: "Standard",
     });
     await render(<Bar />);
     // The chosen filter runs: no mark, no line beyond its hint.
@@ -206,7 +127,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         input().getByText(
-          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen. Versuche es erneut.",
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen.",
         ),
       )
       .toBeVisible();
@@ -223,7 +144,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         input().getByText(
-          "Statt „Standard“ laufen die Rauschfilter des Browsers. Dieser Browser kann ihn nicht ausführen. Nimm einen aktuellen Browser oder die Desktop-App.",
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Dieser Browser kann ihn nicht.",
         ),
       )
       .toBeVisible();
@@ -250,20 +171,15 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(output().getByRole("combobox", { name: "Lautsprecher" }))
       .not.toHaveFocus();
-    for (const name of ["Anrufe", "Live-Ton"])
-      await expect
-        .element(output().getByRole("slider", { name }))
-        .toBeEnabled();
+    const volume = output().getByRole("slider", { name: "Alle: Lautstärke" });
+    await expect.element(volume).toBeEnabled();
     expect(
       output().getByRole("combobox", { name: "Mikrofon" }).query(),
     ).toBeNull();
     // Design review F20: the same volumes as the bar's other popovers,
     // which deafening switches off.
     useVoice.setState({ deafened: true, muted: true });
-    for (const name of ["Anrufe", "Live-Ton"])
-      await expect
-        .element(output().getByRole("slider", { name }))
-        .toBeDisabled();
+    await expect.element(volume).toBeDisabled();
     await expect.element(output().getByText("Taubgeschaltet.")).toBeVisible();
   });
 
@@ -271,13 +187,7 @@ describe("the call settings from the call bar", () => {
     await render(<Bar />);
     expect(notice().query()).toBeNull();
     useSilentMic.setState({ silent: true });
-    await expect
-      .element(
-        notice().getByText(
-          "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
-        ),
-      )
-      .toBeVisible();
+    await expect.element(notice().getByText("Niemand hört dich")).toBeVisible();
     // Design review F3: the microphone carries the mark as well.
     await expect
       .element(page.getByRole("button", { name: "Stummschalten" }))
@@ -318,9 +228,7 @@ describe("the call settings from the call bar", () => {
     useSilentMic.setState({ silent: true });
     await expect
       .element(region)
-      .toHaveTextContent(
-        "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
-      );
+      .toHaveTextContent("Dein Mikrofon ist still. Wähle ein anderes.");
   });
 
   // GEL-515 (F4): the microphone sending again is said as well.
@@ -338,9 +246,7 @@ describe("the call settings from the call bar", () => {
     useSilentMic.setState({ silent: true });
     await expect
       .element(region)
-      .toHaveTextContent(
-        "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
-      );
+      .toHaveTextContent("Dein Mikrofon ist still. Wähle ein anderes.");
     useSilentMic.setState({ silent: false, back: true });
     await expect.element(region).toHaveTextContent("Mikrofon sendet wieder");
   });
@@ -450,25 +356,11 @@ describe("the call settings from the call bar", () => {
     }
   });
 
-  // GEL-515 (F10): the notice's words wrap without a lone last word.
-  it("wrap the notice's words evenly", async () => {
-    useSilentMic.setState({ silent: true });
-    await render(<Bar />);
-    const words = notice()
-      .getByText(/^Niemand hört dich/)
-      .element();
-    expect(getComputedStyle(words).textWrap).toContain("pretty");
-  });
-
   // GEL-515 review: a panel opened again before it went (still mounted)
   // hands the first focus over cleanly, the old mark does not linger.
   it("pass the first focus between the panel and its field when opened again", async () => {
     const panel = (focusField: boolean) => (
-      <MicrophoneSettings
-        focusField={focusField}
-        onMore={() => {}}
-        onTest={() => {}}
-      />
+      <MicrophoneSettings focusField={focusField} onMore={() => {}} />
     );
     const screen = await render(panel(false));
     const root = () => document.querySelector(".voice-quick")!;
@@ -524,7 +416,9 @@ describe("the call bar in a server that allows less", () => {
     queryClient.clear();
     setQueryScope(null, 0);
     useVoice.setState({ ...IDLE_VOICE });
-    useMediaSettings.getState().patch({ voiceInput: "activity" });
+    useMediaSettings
+      .getState()
+      .patch({ voiceInput: "activity", shortcuts: {} });
   });
 
   it("locks the microphone muted without speak, and says why", async () => {
@@ -535,7 +429,7 @@ describe("the call bar in a server that allows less", () => {
     await expect
       .element(mute())
       .toHaveAccessibleDescription(
-        "Du darfst in diesem Server nicht sprechen.",
+        "Du darfst auf diesem Server nicht sprechen.",
       );
 
     // The role gives speaking back: the microphone is the user's again.
@@ -597,22 +491,19 @@ describe("the call bar in a server that allows less", () => {
     allow("join_voice", "speak", "camera");
     await render(<Bar />);
     await userEvent.click(arrow("Eingabeeinstellungen"));
-    const mode = input().getByRole("radiogroup", { name: "Sprachübertragung" });
+    // Nothing to choose from, only the key it needs.
     await expect
-      .element(mode.getByRole("radio", { name: "Push-to-Talk" }))
-      .toBeChecked();
-    await expect
-      .element(mode.getByRole("radio", { name: "Sprachaktivierung" }))
-      .toBeDisabled();
-    await expect
-      .element(
-        input().getByText(
-          "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
-        ),
-      )
+      .element(input().getByText("Ohne Taste bleibst du stumm."))
       .toBeVisible();
-    // Pressing push-to-talk does not make it the user's choice.
-    await userEvent.click(mode.getByRole("radio", { name: "Push-to-Talk" }));
+    useMediaSettings
+      .getState()
+      .patch({ shortcuts: { pushToTalk: { key: "F9", label: "F9" } } });
+    await expect
+      .element(input().getByText("Push-to-Talk", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(input().getByText("Dieser Server erlaubt nur Push-to-Talk."))
+      .toBeVisible();
     expect(useMediaSettings.getState().voiceInput).toBe("activity");
   });
 });
@@ -651,11 +542,7 @@ describe("Live gehen where the browser shares no screen", () => {
     live().element().focus();
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(
-        sheet().getByText(
-          "Live gehen geht nur am Computer: in der Desktop-App oder in einem Browser dort.",
-        ),
-      )
+      .element(sheet().getByText("Live gehen kannst du nur am Computer."))
       .toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => sheet().query()).toBeNull();

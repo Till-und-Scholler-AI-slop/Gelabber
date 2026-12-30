@@ -7,6 +7,8 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
+use super::page_tests::{copied, record_copies};
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, press_at, wait_for,
     wait_for_label, wait_for_path, wait_until_idle, workspace,
@@ -68,18 +70,6 @@ fn api_with(
     });
     *origin.lock() = api.origin.clone();
     api
-}
-
-/// Keeps what was copied instead of the system clipboard.
-fn record_copies(ctx: &egui::Context) {
-    super::clipboard::set_copier(ctx, |ctx, text| {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
-        true
-    });
-}
-
-fn copied(ctx: &egui::Context) -> Option<String> {
-    ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
 }
 
 /// A link to a message of this instance opens that message in its
@@ -230,7 +220,7 @@ fn a_message_link_to_a_channel_out_of_reach_says_no_access() {
     let api = FakeApi::start(true, |method, path, _| workspace(method, path));
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{HIDDEN}?m={HIT}"));
     wait_for_label(&mut harness, "Kein Zugriff");
-    harness.get_by_label("Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung.");
+    harness.get_by_label("Du hast hier keinen Zugriff.");
     wait_until_idle(&mut harness);
     harness.get_by_label("Kein Zugriff");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{HIDDEN}"));
@@ -251,8 +241,8 @@ fn the_message_menu_copies_the_messages_link() {
     wait_until_idle(&mut harness);
     record_copies(&harness.ctx);
     harness.get_by_label("Kommt ihr heute?").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
-    click(&mut harness, "Link kopieren");
+    open_group(&mut harness, "Kopieren", "Link");
+    click(&mut harness, "Link");
     wait_for_label(&mut harness, "Link kopiert.");
     assert_eq!(
         copied(&harness.ctx),

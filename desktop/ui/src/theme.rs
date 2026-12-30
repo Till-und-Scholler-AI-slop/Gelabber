@@ -11,6 +11,10 @@ use egui::{Color32, CornerRadius, Shadow};
 
 use crate::gradient::{Angle, Area, Gradient, Gradients, stops};
 
+mod blend;
+
+pub use blend::{Blend, fade_to, step};
+
 /// `mode` of a theme definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -367,9 +371,12 @@ impl Definition {
 /// Every colour a screen may use, resolved for one palette.
 ///
 /// Four surfaces lie on one another, each a step nearer: `rail`, `panel`
-/// (the sidebars), `bg` (the content) and `elevated` (what floats). What
-/// floats is drawn in a palette of its own ([`on_page`]), whose `surface`,
-/// `hover` and `selected` stand out from `elevated`.
+/// (the sidebars), `bg` (the content) and `elevated` (a bar over it).
+///
+/// What floats is drawn in a palette of its own ([`on_page`]), like a window:
+/// `elevated` and the fields are as dark as the sidebars, the edge is `rim`,
+/// the lines are `border`, and `hover` and `selected` are one band of
+/// `surface`.
 ///
 /// `accent` is for what waits for someone, where someone is, and the one
 /// main action of a page; a choice is `selected`. `online` is green, `live`
@@ -386,6 +393,9 @@ pub struct Colors {
     pub subtle: Color32,
     pub border: Color32,
     pub border_strong: Color32,
+    /// Round what floats, and round the fields and buttons in it: clearly
+    /// brighter than the lines inside it, which are `border`.
+    pub rim: Color32,
     /// The line between two of the surfaces, transparent where they set
     /// themselves apart ([`crate::widgets::edge_h`]).
     pub edge: Color32,
@@ -499,6 +509,8 @@ pub struct Theme {
     pub sidebars: Option<Arc<Theme>>,
     /// What floats over the page ([`on_page`]); none in that palette itself.
     pub raised: Option<Arc<Theme>>,
+    /// Whether this is the palette of what floats.
+    pub floats: bool,
     pub c: Colors,
     /// Those of this palette; [`crate::gradient`] draws them.
     pub gradients: Gradients,
@@ -574,10 +586,22 @@ impl Theme {
         } else {
             mix(c.background, Color32::WHITE, 0.6)
         };
-        // Rows lie on the sidebars and on the page.
+        // What floats is as dark as the sidebars, or as light as the page can be.
+        let elevated = match layer {
+            Layer::Raised if dark => c.panel,
+            _ => elevated,
+        };
+        // Rows lie on the sidebars and on the page; a band in what floats
+        // shows also where the theme's own surface lies close.
         let (surface, rows) = match layer {
             Layer::Page => (c.surface, mix(c.panel, c.background, 0.5)),
-            Layer::Raised => (mix(elevated, c.text, 0.05), elevated),
+            Layer::Raised => {
+                let band = std::iter::once(c.surface)
+                    .chain((4..=20).map(|p| mix(elevated, c.text, f64::from(p) / 100.0)))
+                    .find(|band| contrast(*band, elevated) >= 1.12)
+                    .unwrap_or(c.surface);
+                (band, elevated)
+            }
         };
         // Stronger where the sidebars and the page lie further apart.
         let lift = (8..=20)
@@ -588,8 +612,10 @@ impl Theme {
                 layer == Layer::Raised || under.iter().all(|on| contrast(row, *on) >= 1.05)
             })
             .unwrap_or(0.2);
-        let hover = mix(rows, c.text, lift);
-        let selected = mix(rows, c.text, lift + 0.05);
+        let (hover, selected) = match layer {
+            Layer::Page => (mix(rows, c.text, lift), mix(rows, c.text, lift + 0.05)),
+            Layer::Raised => (surface, surface),
+        };
         // The page, the sidebars and `surface`; the sidebars and `surface`.
         let areas = [&page[..], &panel, &[surface]].concat();
         let lists = [&panel[..], &[surface]].concat();
@@ -635,6 +661,15 @@ impl Theme {
             &[&areas[..], &[elevated]].concat(),
             floor.edge,
         );
+        let rim = if floor == HIGH {
+            border_strong
+        } else {
+            let least = if dark { 2.1 } else { 1.7 };
+            (14..=60)
+                .map(|percent| mix(c.border, c.text, f64::from(percent) / 100.0))
+                .find(|rim| contrast(*rim, elevated) >= least)
+                .unwrap_or(border_strong)
+        };
         let tiles = TILE_HUES.map(|hue| {
             let tile = saturation.fade(if dark {
                 hsl(hue, 0.3, 0.3)
@@ -666,6 +701,7 @@ impl Theme {
             subtle,
             border: c.border,
             border_strong,
+            rim,
             edge,
             accent: c.accent,
             accent_ink: readable_ink(&definition.accent_stops()),
@@ -700,21 +736,20 @@ impl Theme {
             live,
             on_live: readable_ink(&[live]),
             live_text: ensure_contrast(live, &areas, floor.text),
-            backdrop: if dark {
-                veil(0x090c0d, 184)
-            } else {
-                veil(0x252829, 115)
-            },
+            backdrop: veil(0x0b0d0e, 140),
             speaking: online,
             tiles,
             roles,
             role_names,
             code: CodeColors::on(c.panel, definition.mode, saturation, floor.text),
         };
-        let [xs, sm, lg, xl] = match definition.style {
-            Style::Clear => [4.0, 6.0, 10.0, 14.0],
-            Style::Soft => [6.0, 10.0, 16.0, 20.0],
-            Style::Terminal => [1.0, 2.0, 2.0, 3.0],
+        let [xs, sm, lg, xl] = match (layer, definition.style) {
+            (Layer::Page, Style::Clear) => [4.0, 6.0, 10.0, 14.0],
+            (Layer::Page, Style::Soft) => [6.0, 10.0, 16.0, 20.0],
+            (Layer::Page, Style::Terminal) => [1.0, 2.0, 2.0, 3.0],
+            (Layer::Raised, Style::Clear) => [4.0, 4.0, 6.0, 6.0],
+            (Layer::Raised, Style::Soft) => [6.0, 8.0, 10.0, 10.0],
+            (Layer::Raised, Style::Terminal) => [0.0; 4],
         };
         let shadow = |y: i8, blur: u8, color: Color32| Shadow {
             offset: [0, y],
@@ -722,7 +757,12 @@ impl Theme {
             spread: 0,
             color,
         };
-        let (shadow_1, shadow_2) = if dark {
+        let (shadow_1, shadow_2) = if layer == Layer::Raised {
+            // On a light page the same black would look like dirt.
+            let black = if dark { 102 } else { 46 };
+            let one = shadow(8, 24, Color32::from_black_alpha(black));
+            (one, one)
+        } else if dark {
             (
                 shadow(8, 24, Color32::from_black_alpha(82)),
                 shadow(18, 48, Color32::from_black_alpha(128)),
@@ -736,12 +776,18 @@ impl Theme {
         Self {
             c: colors,
             gradients: definition.gradients_shown(),
-            field: FieldTokens {
-                bg: colors.panel,
-                border: colors.border_strong,
-                // Brighter while someone writes; the accent is the keyboard's.
-                border_focus: mix(colors.border_strong, colors.text, 0.5),
-                radius: sm,
+            field: {
+                let (bg, border) = match layer {
+                    Layer::Page => (colors.panel, colors.border_strong),
+                    Layer::Raised => (colors.elevated, colors.rim),
+                };
+                FieldTokens {
+                    bg,
+                    border,
+                    // Brighter while someone writes; the accent is the keyboard's.
+                    border_focus: mix(colors.border_strong, colors.text, 0.5),
+                    radius: sm,
+                }
             },
             radius: Radii {
                 xs,
@@ -757,6 +803,7 @@ impl Theme {
             definition,
             sidebars: None,
             raised: None,
+            floats: layer == Layer::Raised,
         }
     }
 
@@ -895,6 +942,11 @@ pub fn ensure(ctx: &egui::Context) {
 
 /// Installs `theme` as the active one and restyles egui with it.
 pub fn set(ctx: &egui::Context, theme: Theme) {
+    blend::stop(ctx);
+    install(ctx, Arc::new(theme));
+}
+
+fn install(ctx: &egui::Context, theme: Arc<Theme>) {
     // `--lr-font` follows the style: monospace for terminal themes.
     crate::fonts::set_family(
         ctx,
@@ -904,7 +956,6 @@ pub fn set(ctx: &egui::Context, theme: Theme) {
             crate::fonts::Family::Inter
         },
     );
-    let theme = Arc::new(theme);
     crate::style::apply(ctx, &theme);
     ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, theme));
 }
@@ -1415,6 +1466,10 @@ pub mod space {
 /// `--lr-control-*` heights (desktop: fine pointer).
 pub mod control {
     pub const XS: f32 = 28.0;
+    /// Every button on what floats.
+    pub const FLOAT: f32 = 30.0;
+    /// Every field on what floats.
+    pub const FLOAT_FIELD: f32 = 32.0;
     pub const SM: f32 = 32.0;
     pub const MD: f32 = 36.0;
     /// Large buttons (`.ui-button--lg`).
@@ -1426,7 +1481,7 @@ pub mod layout {
     pub const DOCK_HEIGHT: f32 = 56.0;
 
     /// Row heights and gaps of the server rail, the channel list and the
-    /// member list in one step of "Dichte" (GEL-236; `html[data-density]`).
+    /// member list in one step of "Abstände" (GEL-236; `html[data-density]`).
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct ListSizes {
         /// `--lr-rail-gap`: between two tiles of the rail.
@@ -1488,12 +1543,19 @@ pub mod motion {
     /// The stage, a jump to a message.
     pub const STAGE: f32 = 0.240;
     pub const STAGE_EXIT: f32 = 0.170;
+    /// A menu and a dialog: from their origin, and gone.
+    pub const OPEN: f32 = 0.120;
+    pub const CLOSE: f32 = 0.080;
     /// What a shortcut opens to type into: never in the way of the keys.
     pub const KEYBOARD: f32 = 0.080;
     /// The speaking ring: on, waits through a pause, off.
     pub const VOICE: f32 = 0.080;
     pub const HOLD: f32 = 0.200;
     pub const VOICE_EXIT: f32 = 0.250;
+    /// Another theme fades in over the app, and on the piece of chat that
+    /// shows it before it is chosen.
+    pub const THEME: f32 = 0.200;
+    pub const LOOK: f32 = 0.120;
     pub const PRESS_SCALE: f32 = 0.97;
 
     /// How long an animation of `seconds` takes: no time under reduced
@@ -2161,15 +2223,21 @@ mod tests {
             for (what, on, under) in [
                 ("hover on the sidebar", c.hover, c.panel),
                 ("hover on the page", c.hover, c.bg),
-                ("hover in a menu", raised.c.hover, c.elevated),
+                ("hover in a menu", raised.c.hover, raised.c.elevated),
                 ("a choice on the sidebar", c.selected, c.panel),
-                ("a choice in a menu", raised.c.selected, c.elevated),
+                ("a choice in a menu", raised.c.selected, raised.c.elevated),
                 ("a choice beside hover", c.selected, c.hover),
             ] {
                 let ratio = contrast(on, under);
                 assert!(ratio >= 1.05, "{id}: {what} {ratio:.3}");
             }
+            let edge = contrast(raised.c.rim, raised.c.elevated);
+            let line = contrast(raised.c.border, raised.c.elevated);
+            assert!(edge >= 1.7 && edge > line, "{id}: {edge:.2} {line:.2}");
             for (ink, on) in [
+                (raised.c.muted, raised.c.elevated),
+                (raised.c.danger, raised.c.elevated),
+                (raised.c.danger, raised.c.selected),
                 (c.text, c.selected),
                 (c.muted, c.selected),
                 (raised.c.text, raised.c.selected),

@@ -48,7 +48,7 @@ pub fn dm_gone(s: &State, dm: Uuid) -> bool {
 }
 
 /// `LoadError`: a 3px danger bar on the left, the message, then "Erneut
-/// versuchen" ("Wird geladen…" while it runs). `width` is the box's, from
+/// versuchen" ("Wird geladen …" while it runs). `width` is the box's, from
 /// `at`; true when the retry was pressed.
 pub fn load_error(ui: &mut Ui, at: egui::Pos2, width: f32, message: &str, pending: bool) -> bool {
     let theme = Theme::of(ui.ctx());
@@ -141,7 +141,7 @@ pub fn no_access(ui: &mut Ui) {
 pub fn inline_notice(ui: &mut Ui, rect: Rect, message: &str, action: &str) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = crate::text::META;
+    let style = text::META;
     ui.painter()
         .rect_filled(rect, corner(theme.radius.sm), c.panel);
     let block = Block::single(ui, message, style, c.muted);
@@ -182,21 +182,11 @@ mod tests {
     use gelabber_client::ApiError;
 
     fn api(status: u16, code: &str) -> ApiError {
-        ApiError::Api {
-            status,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        }
+        ApiError::api(status, code, String::new(), serde_json::Value::Null)
     }
 
     /// The server's detail failed: the channel page shows the load error,
-    /// its retry asks again and reads "Wird geladen…" until the answer.
+    /// its retry asks again and reads "Wird geladen …" until the answer.
     #[test]
     fn a_failed_load_shows_the_error_and_its_retry() {
         let server = Uuid::from_u128(5);
@@ -215,18 +205,12 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
                 let pending = c.with_state(|s| channel_error(s, server)).unwrap_or(false);
-                if load_error(
-                    ui,
-                    pos2(24.0, 24.0),
-                    700.0,
-                    "Dieser Kanal konnte nicht geladen werden.",
-                    pending,
-                ) {
+                if load_error(ui, pos2(24.0, 24.0), 700.0, "Kanal nicht geladen.", pending) {
                     pressed.set(true);
                 }
             });
         harness.run_steps(2);
-        harness.get_by_label("Dieser Kanal konnte nicht geladen werden.");
+        harness.get_by_label("Kanal nicht geladen.");
         harness.get_by_label("Erneut versuchen").click();
         harness.run_steps(2);
         assert!(pressed.get());

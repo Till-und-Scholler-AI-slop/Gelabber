@@ -4,14 +4,23 @@
   flex-direction: column;
   gap: 28px;
 }
-.server-stats h3 {
+.server-stats-said {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 16px;
   font: var(--lr-type-title-sm);
+}
+.ui-popover.server-stats-info {
+  width: 280px;
+  padding: 12px;
+  font: var(--lr-type-meta);
 }
 .server-stats-weeks {
   display: grid;
   /* A young server's few weeks are as wide as they will be. */
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  margin-top: 12px;
+  margin-top: 20px;
 }
 .server-stats-week {
   min-width: 0;
@@ -25,13 +34,13 @@
   justify-content: flex-end;
   align-items: center;
   gap: 4px;
-  /* The bar's 72px and the number above it. */
-  height: 94px;
+  /* The bar's 96px and the number above it. */
+  height: 118px;
   border-bottom: 1px solid var(--lr-border-strong);
 }
 .server-stats-week__plot .server-stats-bar {
   width: min(28px, 70%);
-  height: calc(72px * var(--share));
+  height: calc(96px * var(--share));
   min-height: 2px;
   border-radius: 4px 4px 0 0;
 }
@@ -46,7 +55,10 @@
 }
 .server-stats-bar {
   display: block;
-  background: var(--lr-accent);
+  background: color-mix(in srgb, var(--lr-text) 32%, transparent);
+}
+.server-stats-week:hover .server-stats-bar:not([data-few]) {
+  background: color-mix(in srgb, var(--lr-text) 64%, transparent);
 }
 /* 1 or 2, which is not told: an outline instead of a height to read. */
 .server-stats-bar[data-few] {
@@ -56,37 +68,6 @@
 .server-stats-week__plot .server-stats-bar[data-few] {
   min-height: 8px;
   border-bottom: 0;
-}
-.server-stats-table summary {
-  width: fit-content;
-  cursor: pointer;
-  font: var(--lr-type-ui);
-}
-.server-stats-table__scroll {
-  margin-top: 8px;
-  overflow-x: auto;
-}
-.server-stats-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font: var(--lr-type-body);
-  font-variant-numeric: tabular-nums;
-}
-.server-stats-table th,
-.server-stats-table td {
-  padding: 6px 12px 6px 0;
-  border-bottom: 1px solid var(--lr-border);
-  text-align: right;
-}
-.server-stats-table th:first-child {
-  text-align: left;
-  white-space: nowrap;
-}
-.server-stats-table th {
-  font-weight: 500;
-}
-.server-stats-table thead th {
-  color: var(--lr-muted);
 }
 .server-stats-busy li {
   display: grid;

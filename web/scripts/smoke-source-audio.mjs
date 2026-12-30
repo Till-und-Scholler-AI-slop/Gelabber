@@ -7,6 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium, firefox } from "playwright";
 import { api } from "./e2e/harness.mjs";
+import { endLive, openLiveMenu, register } from "./page-flows.mjs";
 
 const target = new URL(
   process.env.GELABBER_SOURCE_AUDIO_URL ?? "http://127.0.0.1:5173",
@@ -401,21 +402,12 @@ const micPlayback = (sample) =>
 // The call bar at the bottom of the window.
 const dock = (actor) =>
   actor.page.getByRole("region", { name: "Aktive Medien", exact: true });
-// "Live gehen" in the call bar opens the Live menu where a Live can carry
-// sound: "Live gehen", then the "Ton mitsenden" switch. While live it lists
-// who watches, with the button "Live beenden".
 const liveControl = (actor) =>
   dock(actor).getByRole("button", { name: "Live gehen", exact: true });
 async function share(actor, name) {
-  await liveControl(actor).click();
-  if (name === "Live beenden") {
-    await actor.page
-      .locator(".voice-watchers")
-      .getByRole("button", { name, exact: true })
-      .click();
-    return;
-  }
-  await actor.page.getByRole("menuitem", { name, exact: true }).click();
+  await (name === "Live beenden"
+    ? endLive(actor.page)
+    : liveControl(actor).click());
 }
 // A Live on the stage: its caption has the LIVE badge.
 const tile = (actor) =>
@@ -503,25 +495,19 @@ async function participant(name) {
   actors.push(actor);
   actor.page.setDefaultTimeout(15_000);
   await actor.page.goto(`${base}/register`);
-  await actor.page.getByLabel("Name", { exact: true }).fill(name);
-  await actor.page
-    .getByLabel("Benutzername")
-    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
-  await actor.page
-    .getByLabel("E-Mail-Adresse")
-    .fill(`source-audio-${suffix}-${actors.length}@example.test`);
-  await actor.page.getByLabel("Passwort", { exact: true }).fill(password);
-  await actor.page
-    .getByRole("button", { name: "Registrieren", exact: true })
-    .click();
-  await actor.page.waitForURL((url) => !url.pathname.includes("register"));
+  await register(actor.page, {
+    name,
+    username: `user.${crypto.randomUUID().slice(0, 8)}`,
+    email: `source-audio-${suffix}-${actors.length}@example.test`,
+    password,
+  });
   actor.id = (await api(actor, "/auth/session")).body?.user?.id;
   assert.ok(actor.id, "Registration must create an authenticated account");
   return actor;
 }
 
-// The headset's arrow in the call bar opens both volumes and the stream's
-// mute (GEL-515: the volumes live only there).
+// The headset's arrow in the call bar opens the mixer: "Alle", then each
+// person and Live with a volume and a mute of its own.
 async function soundPanel(actor) {
   const panel = actor.page.getByRole("dialog", {
     name: "Ausgabeeinstellungen",
@@ -538,7 +524,6 @@ async function soundPanel(actor) {
 async function setVolume(actor, label, percent) {
   const slider = (await soundPanel(actor)).getByRole("slider", {
     name: label,
-    exact: true,
   });
   await slider.press("Home");
   for (let value = 0; value < percent; value++)
@@ -627,17 +612,18 @@ async function watch(receiver) {
 
 async function playbackControls(receiver, publisher, kind) {
   const audioKind = `${kind}a`;
-  await setVolume(receiver, "Anrufe", 25);
-  await setVolume(receiver, "Live-Ton", 65);
+  // "Alle" takes the Live along, whose own volume counts on top.
+  await setVolume(receiver, "Alle: Lautstärke", 50);
+  await setVolume(receiver, /^Live .+: Lautstärke$/, 60);
+  const plays = (el, volume) => Math.abs(el.volume - volume) < 0.001;
   const expected = (state, muted = false, deafened = false) =>
     sourcePlayback(state, kind).length === 1 &&
     sourcePlayback(state, kind).every(
-      (el) =>
-        el.volume === (deafened ? 0 : 0.65) && el.muted === (deafened || muted),
+      (el) => plays(el, deafened ? 0 : 0.3) && el.muted === (deafened || muted),
     ) &&
     micPlayback(state).length > 0 &&
     micPlayback(state).every(
-      (el) => el.volume === (deafened ? 0 : 0.25) && el.muted === deafened,
+      (el) => plays(el, deafened ? 0 : 0.5) && el.muted === deafened,
     );
   await until(
     () => snapshot(receiver),
@@ -647,7 +633,7 @@ async function playbackControls(receiver, publisher, kind) {
   await (
     await soundPanel(receiver)
   )
-    .getByRole("button", { name: "Live-Ton stummschalten", exact: true })
+    .getByRole("button", { name: /^Live .+ für dich stummschalten$/ })
     .click();
   await until(
     () => snapshot(receiver),
@@ -658,7 +644,7 @@ async function playbackControls(receiver, publisher, kind) {
   await (
     await soundPanel(receiver)
   )
-    .getByRole("button", { name: "Live-Ton stummschalten", exact: true })
+    .getByRole("button", { name: /^Live .+ für dich stummschalten$/ })
     .click();
   await until(() => snapshot(receiver), expected, "Source unmute");
   await receiver.page.keyboard.press("Escape");
@@ -808,7 +794,10 @@ async function sourceScenario(receiver, kind) {
   await playbackControls(receiver, owner, kind);
   stage = `${kind}: Stop Watch`;
   await tile(receiver)
-    .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
+    .getByRole("button", { name: /^Weitere Aktionen/ })
+    .click();
+  await receiver.page
+    .getByRole("menuitem", { name: "Nicht mehr zuschauen", exact: true })
     .click();
   await stopForwarding(receiver, [kind, audioKind], owner.id);
   stage = `${kind}: re-Watch and parent stop`;
@@ -875,9 +864,9 @@ try {
   }
   await progress(owner, ["a"], receiver.id);
   await progress(receiver, ["a"], owner.id);
-  // The sound switch sits in the Live menu, in sight before the picker.
-  await liveControl(owner).click();
-  const sound = owner.page.getByRole("menuitemcheckbox", {
+  // The sound switch sits in the Live menu, before a Live starts.
+  const menu = await openLiveMenu(owner.page);
+  const sound = menu.getByRole("menuitemcheckbox", {
     name: "Ton mitsenden",
     exact: true,
   });
@@ -935,7 +924,7 @@ try {
     "four concurrent sources: a/v/s/sa actual RTP and two rendered videos",
   );
   stage = "device and DSP changes with four sources";
-  // The call's settings are Settings → Audio (#570), where the gear leads
+  // The call's settings are Settings → Ton & Video (#570), where the gear leads
   // in a call. The call goes on meanwhile.
   await owner.page
     .locator(".user-panel")
@@ -1003,11 +992,12 @@ try {
   };
   await changeMic(() => input.selectOption(device));
   await changeMic(
-    () => owner.page.getByRole("radio", { name: /Original \/ Musik/ }).check(),
+    () => owner.page.getByRole("radio", { name: "Aus", exact: true }).check(),
     true,
   );
   await changeMic(
-    () => owner.page.getByRole("radio", { name: /^Standard/ }).check(),
+    () =>
+      owner.page.getByRole("radio", { name: "Standard", exact: true }).check(),
     true,
   );
   // Back to the voice room.
@@ -1035,9 +1025,10 @@ try {
   await owner.page
     .getByRole("status")
     .filter({
-      hasText:
-        "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter.",
+      hasText: "Ohne Ton: Der Browser hat keinen freigegeben.",
     })
+    // The call bar's notice, and the mark on the own Live.
+    .first()
     .waitFor();
   const silentCapture = (await snapshot(owner)).capture;
   assert.ok(

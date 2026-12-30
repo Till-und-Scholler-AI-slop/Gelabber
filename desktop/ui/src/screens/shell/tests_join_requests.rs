@@ -1,5 +1,5 @@
 //! Requests to join a server, for those who answer them (GEL-146): the
-//! number on the server's tile, in its menu and on its overview, and the
+//! number in its menu and on its overview, and the
 //! queue in the server settings.
 
 use std::sync::Arc;
@@ -94,11 +94,10 @@ fn api(sent: &Sent) -> FakeApi {
 }
 
 /// What a screen reader hears after the server's tile.
-fn tile(h: &Harness<'_>) -> String {
-    h.query_all_by_role_and_label(Role::Link, "Wohnzimmer")
-        .find(|n| n.rect().left() < 64.0)
-        .and_then(|n| n.accesskit_node().description())
-        .unwrap_or_default()
+/// The server menu's line about the requests.
+fn in_menu<'a>(h: &'a Harness<'_>) -> Option<egui_kittest::Node<'a>> {
+    use egui_kittest::kittest::By;
+    h.query(By::new().role(Role::MenuItem).label_contains("beitreten"))
 }
 
 fn shown(h: &Harness<'_>, label: &str) -> bool {
@@ -106,8 +105,8 @@ fn shown(h: &Harness<'_>, label: &str) -> bool {
 }
 
 /// The number comes with the connection, without the settings opened; the
-/// tile, the overview and the menu say it, and lead to the queue. Once
-/// nothing waits they are gone.
+/// overview and the menu say it, and lead to the queue. Once nothing waits
+/// they are gone.
 #[test]
 fn whoever_answers_requests_sees_how_many_wait() {
     let _config = TempConfig::new("join-requests-count");
@@ -115,22 +114,19 @@ fn whoever_answers_requests_sees_how_many_wait() {
     api.gateway.push(count(2));
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     wait_for_label(&mut h, "2 Personen möchten beitreten");
-    assert!(tile(&h).contains("2 offene Beitrittsanfragen"));
     assert!(!api.saw(&format!("GET /servers/{HOME}/join-requests")));
     click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-    wait_for_label(&mut h, "Beitrittsanfragen (2)");
+    wait_for(&mut h, "the menu's line", |h| in_menu(h).is_some());
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
 
     api.gateway.push(count(0));
-    // The rail reads the number before the page does: one that changes in
-    // between leaves the card a frame before it leaves the tile (GEL-724).
-    wait_for(&mut h, "the card and the tile's number to go", |h| {
-        h.query_by_label("Beitrittsanfragen").is_none() && !tile(h).contains("Beitrittsanfrage")
+    wait_for(&mut h, "the line to go", |h| {
+        h.query_by_label_contains("beitreten").is_none()
     });
     click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
     wait_for_label(&mut h, "Servereinstellungen");
-    assert!(h.query_by_label_contains("Beitrittsanfragen").is_none());
+    assert!(in_menu(&h).is_none());
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
 
@@ -150,8 +146,7 @@ fn a_member_sees_no_requests() {
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     wait_for_label(&mut h, "allgemein");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label("Beitrittsanfragen").is_none());
-    assert!(!tile(&h).contains("Beitrittsanfrage"));
+    assert!(h.query_by_label_contains("beitreten").is_none());
 }
 
 /// With requests waiting the settings open on them, and the list of pages
@@ -195,6 +190,8 @@ fn a_request_leads_to_the_person() {
     let api = api(&sent);
     let mut h = launcher(&api, &settings());
     click_role(&mut h, Role::Button, "Kai Darf ich mitmachen?");
+    // How old the account is helps to decide.
+    crate::screens::shell::overlays::person_card::testing::whole(&mut h);
     wait_for_label(&mut h, "Konto erstellt");
     h.key_press(egui::Key::Escape);
     wait_for(&mut h, "the profile to close", |h| {
@@ -230,13 +227,13 @@ fn decline_all_answers_the_requests_on_screen() {
     );
 }
 
-/// "Verlauf" says who decided, and reads older entries on request.
+/// "Frühere Anfragen" says who decided, and reads older entries on request.
 #[test]
 fn the_history_names_who_decided() {
     let _config = TempConfig::new("join-requests-history");
     let api = api(&Sent::default());
     let mut h = launcher(&api, &settings());
-    click_role(&mut h, Role::RadioButton, "Verlauf");
+    click_role(&mut h, Role::RadioButton, "Frühere Anfragen");
     wait_for(&mut h, "Kai's entry", |h| {
         h.query_by_label_contains("Kai: Abgelehnt von Lena, ")
             .is_some()

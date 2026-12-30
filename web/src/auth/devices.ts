@@ -188,16 +188,16 @@ export function lastActiveLabel(
   return translate(account, "devices.lastActive", { when });
 }
 
-/** The line under a device: "Angemeldet am 3. Mai 2026 · Zuletzt aktiv:
- * gestern". Two sessions of one browser differ in the first date. */
+/** The line under a device: "Zuletzt aktiv: gestern, angemeldet am
+ * 3. Mai 2026". Two sessions of one browser differ in the last date. */
 export function sessionLine(
   session: Pick<DeviceSession, "created_at" | "last_used_at" | "current">,
   now: Date = new Date(),
 ): string {
-  const signedIn = translate(account, "devices.signedIn", {
+  return translate(account, "devices.line", {
+    active: lastActiveLabel(session, now),
     date: formatDate(session.created_at),
   });
-  return `${signedIn} · ${lastActiveLabel(session, now)}`;
 }
 
 function dayWords(time: Date, now: Date): string {

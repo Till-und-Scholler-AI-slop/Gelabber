@@ -11,8 +11,6 @@ import {
   DIAGNOSTIC_LIMITS,
   applyStatsReport,
   callQuality,
-  callQualitySummary,
-  callQualityDetail,
   attachDiagnostics,
   buildDiagnosticExport,
   detachDiagnostics,
@@ -1203,39 +1201,9 @@ describe("call quality", () => {
     expect(callQuality(sample)?.level).toBe(2);
   });
 
-  it("says it in words for the tooltip and the diagnostics", () => {
-    const good = callQuality(snapshot(38, [0]))!;
-    expect(callQualitySummary(good)).toBe(
-      "Verbindung: gut · 38 ms · 0 % Verlust",
-    );
-    expect(callQualityDetail(good)).toBe("Direkt verbunden, kaum Verlust.");
-    const lossy = callQuality(snapshot(120, [0.03], "turn"))!;
-    expect(lossy.label).toBe("ordentlich");
-    expect(callQualityDetail(lossy)).toBe(
-      "Über einen Relay-Server verbunden, etwas Verlust (3 %).",
-    );
-    const slow = callQuality(snapshot(612, [0.12], null))!;
-    expect(slow.label).toBe("schlecht");
-    expect(callQualityDetail(slow)).toBe(
-      "Hoher Verlust (12 %), hohe Verzögerung (612 ms).",
-    );
-    expect(callQualitySummary(callQuality(snapshot(90, [null]))!)).toBe(
-      "Verbindung: gut · 90 ms",
-    );
-  });
-
-  it("says it in English, with English numbers", () => {
+  it("writes its numbers the English way in English", () => {
     useLocale.setState({ locale: "en" });
     try {
-      const good = callQuality(snapshot(38, [0]))!;
-      expect(callQualitySummary(good)).toBe(
-        "Connection: good · 38 ms · 0% loss",
-      );
-      const lossy = callQuality(snapshot(120, [0.03], "turn"))!;
-      expect(lossy.label).toBe("fair");
-      expect(callQualityDetail(lossy)).toBe(
-        "Connected through a relay server, some loss (3%).",
-      );
       expect(formatRatio(0.0125)).toBe("1.3%");
       expect(formatBps(1_500_000)).toBe("1.5 Mbit/s");
       expect(formatBps(null)).toBe("unknown");

@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  connectionVerdict,
   directionTotal,
   flowGroups,
   lossTone,
-  pingHistory,
-  pingTone,
 } from "./connectionSummary.ts";
 import type {
+  CallQuality,
   ConnectionSnapshot,
-  DiagnosticSample,
   FlowStats,
 } from "./diagnostics.ts";
 import { fakeFlow } from "./diagnostics.testing.ts";
@@ -31,36 +30,29 @@ function snapshot(
   };
 }
 
-function sample(rttMs: number | null): DiagnosticSample {
-  return {
-    at: "2026-10-28T12:00:00.000Z",
-    phase: "voice-only",
-    caps: { audioMaxBitrate: null, videoSendBudget: null, videoMaxFps: 60 },
-    voice: snapshot([fakeFlow({ packetLoss: 0 })], rttMs),
-    watch: null,
-  };
-}
+describe("the verdict on the connection", () => {
+  const quality = (
+    level: CallQuality["level"],
+    loss: number | null,
+    rttMs: number | null = 40,
+  ): CallQuality => ({ level, loss, rttMs, path: "direct" });
 
-describe("ping history", () => {
-  it("keeps the newest samples on the right and pads the start", () => {
-    expect(pingHistory([sample(10), sample(12)], 4)).toEqual([
-      null,
-      null,
-      10,
-      12,
-    ]);
-    const many = [5, 6, 7, 8, 9].map(sample);
-    expect(pingHistory(many, 3)).toEqual([7, 8, 9]);
-    // A sample without a figure leaves a gap.
-    const blank = { ...sample(null), voice: null };
-    expect(pingHistory([sample(10), blank], 2)).toEqual([10, null]);
+  it("is good down to three bars", () => {
+    expect(connectionVerdict(quality(4, 0))).toBe("good");
+    expect(connectionVerdict(quality(3, 0.03))).toBe("good");
   });
 
-  it("colours a ping where the call bar drops to two and one bar", () => {
-    expect(pingTone(14)).toBe("good");
-    expect(pingTone(299)).toBe("good");
-    expect(pingTone(300)).toBe("weak");
-    expect(pingTone(500)).toBe("bad");
+  it("names the loss before the delay", () => {
+    expect(connectionVerdict(quality(2, 0.06, 400))).toBe("loss");
+    expect(connectionVerdict(quality(1, 0, 612))).toBe("delay");
+    expect(connectionVerdict(quality(1, null, 612))).toBe("delay");
+  });
+
+  it("claims nothing before the first figures", () => {
+    expect(connectionVerdict(null)).toBe("measuring");
+  });
+
+  it("colours a loss where the call bar drops to two and one bar", () => {
     expect(lossTone(0.03)).toBe("good");
     expect(lossTone(0.05)).toBe("weak");
     expect(lossTone(0.1)).toBe("bad");

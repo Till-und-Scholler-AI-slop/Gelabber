@@ -213,6 +213,8 @@ pub struct Avatar<'a> {
     name: &'a str,
     url: Option<&'a str>,
     images: Option<&'a Images>,
+    /// In place of what is behind the address.
+    picture: Option<&'a TextureHandle>,
     size: AvatarSize,
     presence: Option<Presence>,
     /// The colour behind the presence dot's 2px ring (`--lr-bg` by default).
@@ -228,6 +230,7 @@ impl<'a> Avatar<'a> {
             name,
             url: None,
             images: None,
+            picture: None,
             size: AvatarSize::Sm,
             presence: None,
             ring: None,
@@ -239,6 +242,12 @@ impl<'a> Avatar<'a> {
     pub fn image(mut self, url: Option<&'a str>, images: &'a Images) -> Self {
         self.url = url.filter(|u| !u.is_empty());
         self.images = Some(images);
+        self
+    }
+
+    /// A picture chosen but not uploaded yet, which has no address.
+    pub fn picture(mut self, picture: Option<&'a TextureHandle>) -> Self {
+        self.picture = picture;
         self
     }
 
@@ -268,20 +277,14 @@ impl<'a> Avatar<'a> {
         let theme = Theme::of(ui.ctx());
         let painter = ui.painter();
         let texture = match (self.url, self.images) {
+            _ if self.picture.is_some() => self.picture.cloned(),
             (Some(url), Some(images)) => texture(ui, images, rect, url, self.open),
             _ => None,
         };
         let radius = rect.width() / 2.0;
         if let Some(texture) = texture {
-            let size = texture.resolution_vec2();
-            let uv = crate::images::cover_uv(size, rect.size());
-            let shape = egui::epaint::RectShape::filled(
-                rect,
-                egui::CornerRadius::same(radius.round() as u8),
-                Color32::WHITE,
-            )
-            .with_texture(texture.id(), uv);
-            painter.add(shape);
+            let round = egui::CornerRadius::same(radius.round() as u8);
+            crate::images::paint_cover(painter, rect, round, &texture);
         } else {
             let tint = theme.tile(person_tone(self.id, self.name));
             painter.circle_filled(rect.center(), radius, tint);
@@ -408,6 +411,18 @@ mod tests {
         let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Lena");
         let rect = button.rect();
         pos2(rect.left() + 20.0, rect.center().y)
+    }
+
+    #[test]
+    fn a_picture_shows_in_place_of_the_initials() {
+        let rect = Rect::from_min_size(pos2(20.0, 30.0), Vec2::splat(40.0));
+        let url = "/api/avatars/x/1.png";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            Avatar::new(None, "Lena")
+                .image(Some(url), images)
+                .paint(ui, rect);
+        });
+        assert_eq!(at, rect);
     }
 
     /// GEL-330: the user panel shows the still and asks for nothing more;

@@ -26,6 +26,11 @@ import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 import { silentGateway } from "./gateway.testing.ts";
 
+vi.mock(
+  "@tanstack/react-router",
+  () => import("../components/settingsLink.testing.tsx"),
+);
+
 const SLOW = "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.";
 const ROOM = [200, 60, 20] as const;
 
@@ -271,10 +276,11 @@ describe("the setting", () => {
   });
 
   it("is off at first, shows the effect in the preview and says when the device is too slow", async () => {
-    await render(<MediaSettingsForm section="video" />);
+    await render(<MediaSettingsForm />);
     await expect.element(setting()).toHaveValue("off");
+    await userEvent.click(page.getByRole("button", { name: "Kamera testen" }));
     await expect.poll(() => cameras.length).toBe(1);
-    await userEvent.selectOptions(setting(), "Weichzeichnen");
+    choose("blur");
     const effect = await worker(1);
     expect(ended(cameras[0]!)).toBe(true);
     effect.says({ type: "running" });
@@ -300,9 +306,9 @@ describe("the setting", () => {
   it("is hidden in a browser that cannot run an effect, unless one is chosen", async () => {
     setBackgroundWorkerForTests();
     vi.stubGlobal("OffscreenCanvas", undefined);
-    await render(<MediaSettingsForm section="video" />);
+    await render(<MediaSettingsForm />);
     await expect
-      .element(page.getByRole("combobox", { name: "Gerät" }))
+      .element(page.getByRole("combobox", { name: "Kamera", exact: true }))
       .toBeVisible();
     await expect.element(setting()).not.toBeInTheDocument();
     choose("sea");

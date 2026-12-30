@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -5,15 +6,24 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { afterEach, describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+vi.mock("./WorkspaceLayout.tsx", () => ({
+  WorkspaceLayout: ({ main }: { main: ReactNode }) => (
+    <div data-testid="workspace">{main}</div>
+  ),
+}));
+
+import { signIn } from "../auth/session.testing.ts";
+import { useSession } from "../auth/store.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { NotFoundPage } from "./NotFoundPage.tsx";
 
-/** The app at `entries`' last address, which it does not know. */
-async function open(entries: string[], title = "Seite nicht gefunden") {
+/** The app at an address it does not know. */
+async function open(title = "Seite nicht gefunden") {
   const root = createRootRoute();
   const router = createRouter({
     routeTree: root.addChildren([
@@ -22,67 +32,48 @@ async function open(entries: string[], title = "Seite nicht gefunden") {
         path: "/",
         component: () => <h1>Start</h1>,
       }),
-      createRoute({
-        getParentRoute: () => root,
-        path: "/chat",
-        component: () => <h1>Kanal</h1>,
-      }),
     ]),
     defaultNotFoundComponent: NotFoundPage,
-    history: createMemoryHistory({
-      initialEntries: entries,
-      initialIndex: entries.length - 1,
-    }),
+    history: createMemoryHistory({ initialEntries: ["/c/alt"] }),
   });
-  await render(<RouterProvider router={router as never} />);
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router as never} />
+    </QueryClientProvider>,
+  );
   await expect
     .element(page.getByRole("heading", { name: title }))
     .toBeVisible();
   return () => router.state.location.pathname;
 }
 
-afterEach(() => setLocale("de", { persist: false }));
+afterEach(() => {
+  setLocale("de", { persist: false });
+  useSession.setState({ status: "unknown", user: null });
+});
 
 describe("an address Gelabber does not know (GEL-246)", () => {
-  it("says the link may be old or mistyped", async () => {
-    await open(["/c/alt"]);
-    await expect
-      .element(
-        page.getByText("Vielleicht ist der Link alt oder vertippt.", {
-          exact: false,
-        }),
-      )
-      .toBeVisible();
-  });
-
-  it("goes back to where the visitor came from", async () => {
-    const path = await open(["/chat", "/c/alt"]);
-    await page.getByRole("button", { name: "Zurück" }).click();
-    await expect.poll(path).toBe("/chat");
-    await expect
-      .element(page.getByRole("heading", { name: "Kanal" }))
-      .toBeVisible();
-  });
-
-  it("offers no way back to a tab opened on the link, only the start page", async () => {
-    const path = await open(["/c/alt"]);
-    await expect
-      .element(page.getByRole("button", { name: "Zurück" }))
-      .not.toBeInTheDocument();
+  it("leads to the start page, on the sign-in's card without an account", async () => {
+    const path = await open();
+    expect(page.getByTestId("workspace").query()).toBeNull();
     await page.getByRole("link", { name: "Zur Startseite" }).click();
     await expect.poll(path).toBe("/");
   });
 
-  it("speaks English too", async () => {
-    setLocale("en", { persist: false });
-    await open(["/chat", "/c/alt"], "Page not found");
-    await expect
-      .element(page.getByRole("button", { name: "Go back" }))
-      .toBeVisible();
+  it("keeps the servers beside it for someone signed in", async () => {
+    signIn("u1", "Mira");
+    await open();
     await expect
       .element(
-        page.getByText("The link may be old or mistyped.", { exact: false }),
+        page
+          .getByTestId("workspace")
+          .getByRole("link", { name: "Zur Startseite" }),
       )
       .toBeVisible();
+  });
+
+  it("speaks English too", async () => {
+    setLocale("en", { persist: false });
+    await open("Page not found");
   });
 });

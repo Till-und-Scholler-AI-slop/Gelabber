@@ -55,7 +55,7 @@ pub fn frame(ui: &mut Ui, app: &mut AppCtx, id: &str, card: impl FnOnce(&mut Ui,
     }
     if let Some(locale) = response.language {
         if signed_in {
-            crate::screens::settings::appearance::choose_language(ui.ctx(), app.client, locale);
+            crate::screens::settings::locale::choose_language(ui.ctx(), app.client, locale);
         } else {
             prefs::show_locale(ui.ctx(), locale);
         }
@@ -552,7 +552,7 @@ fn lead_block(ui: &mut Ui, lead: &str) -> egui::Response {
     response
 }
 
-/// A lead sentence ending in a link ("Noch kein Konto? Registrieren");
+/// A lead sentence ending in a link ("Noch kein Konto? Konto anlegen");
 /// true when the link was clicked.
 pub fn lead_with_link(ui: &mut Ui, sentence: &str, link_label: &str) -> bool {
     let theme = Theme::of(ui.ctx());
@@ -661,7 +661,7 @@ pub fn links_line(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
     clicked
 }
 
-/// `AppPlaceholder`: icon, wordmark and "Verbinde…" while the session is
+/// `AppPlaceholder`: icon, wordmark and "Verbinde …" while the session is
 /// being checked.
 pub fn placeholder(ui: &mut Ui) {
     let ctx = ui.ctx().clone();

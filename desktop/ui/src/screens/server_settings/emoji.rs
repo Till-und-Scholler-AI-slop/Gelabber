@@ -19,7 +19,8 @@ use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
-    Button, FormError, InlineStatus, Modal, TextField, eased, focus_ring_inset, keyboard_focus,
+    Button, FormError, InlineStatus, Modal, TextField, eased, filled, focus_ring_inset,
+    keyboard_focus,
 };
 
 /// The longest name, in characters.
@@ -161,7 +162,9 @@ fn tile(
         (texts::emoji_rename(), Pick::Rename),
         (common::delete(), Pick::Delete),
     ];
-    match rows::menu_of(ui, menu, &response, rect, &items) {
+    match rows::menu_of(ui, menu, &response, rect, &items, |pick| {
+        matches!(pick, Pick::Delete)
+    }) {
         Some(Pick::Rename) => {
             s.dialog = Some(Dialog::new(
                 Naming::Rename(emoji.clone()),
@@ -373,6 +376,7 @@ impl Dialog {
                 }
                 let submit = Button::new(submit)
                     .primary()
+                    .needs(filled(&[&self.name]))
                     .pending(pending.then_some(waiting));
                 let pressed = crate::widgets::modal::buttons(ui, submit, None);
                 (

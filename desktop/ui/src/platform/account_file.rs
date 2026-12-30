@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
+use egui::Id;
 use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -17,6 +19,14 @@ pub struct AccountFile {
     /// of one account never drops another's, and an account read again
     /// before that write landed still finds its value.
     written: Mutex<Option<(PathBuf, Accounts)>>,
+}
+
+/// One account's value in the memory of the interface; loaded again whenever
+/// another account asks.
+#[derive(Clone, Default)]
+struct Kept<T> {
+    account: Option<Uuid>,
+    value: T,
 }
 
 impl AccountFile {
@@ -38,6 +48,24 @@ impl AccountFile {
             _ => paths::read_or_set_aside::<Accounts>(&path).remove(&key),
         };
         value.unwrap_or_default()
+    }
+
+    /// Runs `f` on `account`'s value, its default without a readable one.
+    pub fn with<T, R>(&self, ctx: &egui::Context, account: Uuid, f: impl FnOnce(&mut T) -> R) -> R
+    where
+        T: Clone + Default + DeserializeOwned + Send + Sync + 'static,
+    {
+        ctx.data_mut(|d| {
+            let kept =
+                d.get_temp_mut_or_default::<Kept<T>>(Id::unique(("account-file", self.name)));
+            if kept.account != Some(account) {
+                *kept = Kept {
+                    account: Some(account),
+                    value: serde_json::from_value(self.load(account)).unwrap_or_default(),
+                };
+            }
+            f(&mut kept.value)
+        })
     }
 
     /// Queues the write of `account`'s value (`None` takes it out), off the

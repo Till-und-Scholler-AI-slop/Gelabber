@@ -4,12 +4,14 @@
 //! ([`take`], [`keys_of`]), or its test does, so a key that changes or
 //! appears in the code without its row fails a test.
 
-use egui::{Key, Modifiers, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Key, Modifiers, Pos2, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::{Locale, shell};
 
-use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Modal, hairline_h};
+use crate::screens::shell::common;
+use crate::shortcuts::{CallAction, System};
+use crate::text::{self, Block};
+use crate::theme::{Theme, control, space};
+use crate::widgets::{self, Modal, ModalWidth, TextField, scroll};
 
 /// A row of the table, but for the call's actions, whose keys the user
 /// picks (`crate::shortcuts`).
@@ -37,7 +39,7 @@ pub enum Row {
     TextNormal,
     Help,
     CallChannel,
-    Cinema,
+    Fullscreen,
     VoiceChat,
     FullscreenMute,
     Send,
@@ -221,7 +223,12 @@ const VOICE: &[Line] = &[
         &[Key::V],
         shell::shortcuts_call_channel,
     ),
-    line(Row::Cinema, PLAIN, &[Key::K], shell::shortcuts_cinema),
+    line(
+        Row::Fullscreen,
+        PLAIN,
+        &[Key::F],
+        shell::shortcuts_fullscreen,
+    ),
     line(
         Row::VoiceChat,
         PLAIN,
@@ -448,70 +455,71 @@ pub fn press<S>(harness: &mut egui_kittest::Harness<'_, S>, row: Row, n: usize) 
 
 /// The keys of `row`: what is held, and each key that does it with that.
 pub fn keys_of(row: Row) -> Keys {
+    line_of(row).keys
+}
+
+fn line_of(row: Row) -> &'static Line {
     SHEET
         .iter()
         .flat_map(|group| group.lines)
         .find(|line| line.row == row)
         .expect("every row stands in the sheet")
-        .keys
-}
-
-/// A key as the keyboard prints it.
-fn printed(key: Key) -> &'static str {
-    match key {
-        Key::ArrowUp => "↑",
-        Key::ArrowDown => "↓",
-        Key::ArrowLeft => "←",
-        Key::ArrowRight => "→",
-        Key::Escape => "Esc",
-        Key::Plus => "+",
-        Key::Minus => "-",
-        Key::Slash => "/",
-        Key::Comma => ",",
-        Key::Enter => shell::keys_enter(),
-        Key::Home => shell::keys_home(),
-        Key::End => shell::keys_end(),
-        Key::PageUp => shell::keys_page_up(),
-        Key::PageDown => shell::keys_page_down(),
-        Key::Delete => shell::keys_delete(),
-        Key::Backspace => shell::keys_backspace(),
-        Key::Space => shell::keys_space(),
-        Key::Menu => shell::keys_menu(),
-        other => other.name(),
-    }
 }
 
 impl Line {
-    /// The keys as a non-Mac keyboard prints them. Which one follows the
-    /// interface language: the layout is not known.
-    fn shown(&self) -> Vec<String> {
+    /// The keys as `system` writes them. Which ones a German keyboard has
+    /// follows the interface language: the layout is not known.
+    fn shown(&self, system: System) -> String {
         let german = self.german.filter(|_| gelabber_i18n::get() == Locale::De);
         let (held, on) = german.unwrap_or(self.keys);
-        let on: Vec<&str> = on.iter().map(|key| printed(*key)).collect();
-        [
-            (held.command, shell::keys_ctrl()),
-            (held.alt, shell::keys_alt()),
-            (held.shift, shell::keys_shift()),
-        ]
-        .into_iter()
-        .filter(|(held, _)| *held)
-        .map(|(_, name)| name.to_owned())
-        .chain([on.join(" / ")])
-        .collect()
+        let on: Vec<&str> = on.iter().map(|key| system.printed(*key)).collect();
+        system.written(system.mods(held), &on.join(" / "))
     }
 }
 
+/// The keys of `row` as this system writes them: "Strg+K", "⌘K".
+pub fn shown(row: Row) -> String {
+    line_of(row).shown(System::current())
+}
+
+/// A tooltip that names the keys: "Posteingang (Strg+I)".
+pub fn tip(label: &str, row: Row) -> String {
+    format!("{label} ({})", shown(row))
+}
+
 /// One shortcut: its keys and what they do.
-pub type Shortcut = (Vec<String>, &'static str);
+pub type Shortcut = (String, &'static str);
+
+/// What does it, to find a shortcut again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Does {
+    Row(Row),
+    Call(CallAction),
+}
+
+/// What people use every day: it leads the sheet and is not repeated in its
+/// own group.
+const FIRST: [Does; 10] = [
+    Does::Row(Row::Switcher),
+    Does::Row(Row::Search),
+    Does::Row(Row::Inbox),
+    Does::Row(Row::UnreadChannel),
+    Does::Row(Row::EditLast),
+    Does::Row(Row::Emoji),
+    Does::Call(CallAction::Mute),
+    Does::Call(CallAction::Deafen),
+    Does::Call(CallAction::Live),
+    Does::Row(Row::Settings),
+];
 
 /// What the sheet shows (`shortcutGroups`). The call's actions show the
 /// keys they have (GEL-256), none where there are none; push-to-talk's
-/// only while `ptt_on`.
+/// only while `ptt_on`. No Mac keyboard has a menu key.
 pub fn shortcut_groups(
+    system: System,
     keys_of: &crate::shortcuts::Shortcuts,
     ptt_on: bool,
 ) -> Vec<(&'static str, Vec<Shortcut>)> {
-    use crate::shortcuts::CallAction;
     let chosen = || {
         CallAction::ALL
             .into_iter()
@@ -526,103 +534,176 @@ pub fn shortcut_groups(
                     CallAction::Leave => shell::shortcuts_leave(),
                     CallAction::VoiceInput => shell::shortcuts_voice_input(),
                 };
-                Some((keys_of.effective(a)?.parts(), what))
+                Some((Does::Call(a), (keys_of.effective(a)?.text_on(system), what)))
             })
     };
-    SHEET
+    let mut groups: Vec<(&'static str, Vec<(Does, Shortcut)>)> = SHEET
         .iter()
         .map(|group| {
             let call = group.call.then(chosen).into_iter().flatten();
-            let fixed = group.lines.iter().map(|l| (l.shown(), (l.label)()));
+            let fixed = group.lines.iter();
+            let fixed = fixed.filter(|l| system != System::Mac || l.row != Row::EntryMenuKey);
+            let fixed = fixed.map(|l| (Does::Row(l.row), (l.shown(system), (l.label)())));
             ((group.title)(), call.chain(fixed).collect())
         })
-        .collect()
+        .collect();
+    let first = FIRST.into_iter().filter_map(|wanted| {
+        groups.iter_mut().find_map(|(_, rows)| {
+            let at = rows.iter().position(|(does, _)| *does == wanted)?;
+            Some(rows.remove(at).1)
+        })
+    });
+    let first = (shell::shortcuts_first(), first.collect());
+    let rest = groups.into_iter().map(|(title, rows)| {
+        let rows = rows.into_iter().map(|(_, shortcut)| shortcut);
+        (title, rows.collect())
+    });
+    std::iter::once(first).chain(rest).collect()
 }
 
-const KBD: TextStyle = TextStyle::new(12.0, 600.0, 1.4);
+/// The groups with what matches every word of `query`, by what a shortcut
+/// does and by its keys.
+fn matching(
+    groups: Vec<(&'static str, Vec<Shortcut>)>,
+    query: &str,
+) -> Vec<(&'static str, Vec<Shortcut>)> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let mut groups = groups;
+    for (_, rows) in &mut groups {
+        rows.retain(|(keys, what)| {
+            let text = format!("{what} {keys}").to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        });
+    }
+    groups.retain(|(_, rows)| !rows.is_empty());
+    groups
+}
 
-/// "Tastenkürzel": each group under its caps heading (`.shortcut-group-title`,
-/// gap 20 between groups), description left, keys right, a hairline
-/// between rows.
+/// From this window width on the groups stand in two columns.
+const TWO_COLUMNS: f32 = 900.0;
+const ROW: f32 = control::SM;
+const HEADING: f32 = 28.0;
+
+/// "Tastenkürzel": a field to search them over the groups, which scroll.
 pub fn show(ui: &mut Ui) -> bool {
     let ctx = ui.ctx().clone();
     let p = crate::screens::settings::prefs::get(&ctx);
-    let groups = shortcut_groups(&p.shortcuts, p.voice_input == "ptt");
-    let output = Modal::new("shortcuts", shell::shortcuts_title()).show(
-        &ctx,
-        |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
-            let width = ui.available_width();
-            for (g, (title, shortcuts)) in groups.iter().enumerate() {
-                if g > 0 {
-                    ui.add_space(20.0);
-                }
-                let heading = Block::single(ui, &title.to_uppercase(), text::CAPS, c.muted);
-                let (head, response) = ui.allocate_exact_size(
-                    Vec2::new(width, heading.height() + 2.0),
-                    egui::Sense::hover(),
-                );
-                heading.paint(ui.painter(), head.min);
-                response
-                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, *title));
-                for (i, (keys, label)) in shortcuts.iter().enumerate() {
-                    // The keys first: the description gets what is left.
-                    let blocks: Vec<Block> = keys
-                        .iter()
-                        .map(|k| Block::single(ui, k, KBD, c.text))
-                        .collect();
-                    let kbd_w: Vec<f32> = blocks
-                        .iter()
-                        .map(|b| (b.width() + 16.0).max(26.0))
-                        .collect();
-                    let keys_w = kbd_w.iter().sum::<f32>() + 4.0 * (blocks.len() - 1) as f32;
-                    let desc = Block::wrapped(ui, label, text::UI, c.text, width - keys_w - 16.0);
-                    let kbd_h = KBD.line_px() + 4.0 + 3.0;
-                    let h = 20.0 + desc.height().max(kbd_h);
-                    let last = i + 1 == shortcuts.len();
-                    let (row, _) = ui.allocate_exact_size(
-                        Vec2::new(width, h + if last { 0.0 } else { 1.0 }),
-                        egui::Sense::hover(),
-                    );
-                    let mid = row.top() + h / 2.0;
-                    let painter = ui.painter();
-                    desc.paint(painter, pos2(row.left(), mid - desc.height() / 2.0));
-                    let mut x = row.right() - keys_w;
-                    for (b, w) in blocks.iter().zip(&kbd_w) {
-                        let r =
-                            Rect::from_min_size(pos2(x, mid - kbd_h / 2.0), Vec2::new(*w, kbd_h));
-                        let r = crate::widgets::snap(ui.ctx(), r);
-                        painter.rect(
-                            r,
-                            corner(theme.radius.xs),
-                            c.border_strong,
-                            Stroke::NONE,
-                            StrokeKind::Inside,
-                        );
-                        // 1px sides and top, a 2px bottom edge.
-                        let face = Rect::from_min_max(
-                            r.min + Vec2::splat(1.0),
-                            r.max - Vec2::new(1.0, 2.0),
-                        );
-                        painter.rect_filled(face, corner(theme.radius.xs - 1.0), c.surface);
-                        b.paint(painter, pos2(r.center().x - b.width() / 2.0, r.top() + 3.0));
-                        x += w + 4.0;
+    let query_id = egui::Id::unique("shortcut-query");
+    if widgets::field::mounted(&ctx, query_id.with("mount")) {
+        ctx.data_mut(|d| d.remove::<String>(query_id));
+    }
+    let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
+    let output = Modal::new("shortcuts", shell::shortcuts_title())
+        .width(ModalWidth::Sheet)
+        .search()
+        .show(
+            &ctx,
+            |ui| {
+                // The field has the focus: these keys move the list.
+                let step = ui.input(|i| {
+                    let page = i.content_rect().height() * 0.5;
+                    let pressed = |key| f32::from(i.key_pressed(key));
+                    (pressed(Key::ArrowUp) - pressed(Key::ArrowDown)) * 2.0 * ROW
+                        + (pressed(Key::PageUp) - pressed(Key::PageDown)) * page
+                });
+                TextField::new("shortcut-query", &mut query)
+                    .placeholder(shell::switcher_placeholder())
+                    .search()
+                    .autofocus(true)
+                    .show(ui);
+                ui.add_space(space::S2);
+                let all = shortcut_groups(System::current(), &p.shortcuts, p.voice_input == "ptt");
+                let groups = matching(all, &query);
+                let color = Theme::of(ui.ctx()).c.elevated;
+                let area = egui::ScrollArea::vertical()
+                    .id_salt(("shortcuts", &query))
+                    .auto_shrink([false, false]);
+                scroll::soft(ui, area, color, space::S3, |ui| {
+                    if step != 0.0 {
+                        ui.scroll_with_delta(Vec2::new(0.0, step));
                     }
-                    if !last {
-                        hairline_h(
-                            painter,
-                            &theme,
-                            row.left()..=row.right(),
-                            row.bottom() - 1.0,
-                        );
+                    if groups.is_empty() {
+                        let none = shell::switcher_empty(query.trim());
+                        let color = Theme::of(ui.ctx()).c.muted;
+                        ui.add_space(space::S4);
+                        let said = text::label(ui, &none, text::UI, color);
+                        widgets::announce(&said, egui::Role::Status, &none);
+                        return;
                     }
-                }
-            }
-        },
-        None,
-    );
+                    let two = ctx.content_rect().width() >= TWO_COLUMNS && groups.len() > 1;
+                    columns(ui, &groups, two);
+                });
+            },
+            None,
+        );
+    ctx.data_mut(|d| d.insert_temp(query_id, query));
     !output.close_requested
+}
+
+/// The groups in one column, or in two of about the same height.
+fn columns(ui: &mut Ui, groups: &[(&'static str, Vec<Shortcut>)], two: bool) {
+    let height = |(_, rows): &(&str, Vec<Shortcut>)| HEADING + ROW * rows.len() as f32 + space::S4;
+    let half = groups.iter().map(height).sum::<f32>() / 2.0;
+    let mut taken = 0.0;
+    let split = groups
+        .iter()
+        .position(|group| {
+            let before = taken;
+            taken += height(group);
+            two && before > 0.0 && before + height(group) / 2.0 > half
+        })
+        .unwrap_or(groups.len());
+    let place = ui.available_rect_before_wrap();
+    let gap = space::S10;
+    let width = if two {
+        (place.width() - gap) / 2.0
+    } else {
+        place.width()
+    };
+    let mut bottom = place.top();
+    for (column, groups) in [&groups[..split], &groups[split..]].into_iter().enumerate() {
+        let mut at = pos2(place.left() + column as f32 * (width + gap), place.top());
+        for (title, shortcuts) in groups {
+            at.y = self::group_at(ui, at, width, title, shortcuts) + space::S4;
+        }
+        bottom = bottom.max(at.y);
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_max(place.min, pos2(place.right(), bottom)));
+}
+
+/// What it does left, its keys right. Returns where the group ends.
+fn group_at(ui: &Ui, at: Pos2, width: f32, title: &str, shortcuts: &[Shortcut]) -> f32 {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let painter = ui.painter();
+    let heading = Block::single(ui, title, text::GROUP, c.muted);
+    let head = Rect::from_min_size(at, Vec2::new(width, HEADING));
+    heading.paint(
+        painter,
+        pos2(at.x, head.center().y - heading.height() / 2.0),
+    );
+    let said = ui.interact(head, ui.scope_id().with(title), Sense::hover());
+    widgets::announce(&said, egui::Role::Heading, title);
+    let mut y = head.bottom();
+    for (n, (keys, what)) in shortcuts.iter().enumerate() {
+        // The keys first: the description gets what is left.
+        let room = common::kbd_width(ui, keys) + space::S4;
+        let words = Block::wrapped(ui, what, text::UI, c.text, width - room);
+        let row = Rect::from_min_size(
+            pos2(at.x, y),
+            Vec2::new(width, (words.height() + space::S3).max(ROW)),
+        );
+        words.paint(
+            painter,
+            pos2(row.left(), row.center().y - words.height() / 2.0),
+        );
+        common::kbd(ui, painter, keys, row.right(), row.center().y, &theme);
+        let said = ui.interact(row, ui.scope_id().with((title, n)), Sense::hover());
+        widgets::announce(&said, egui::Role::ListItem, &format!("{what}, {keys}"));
+        y = row.bottom();
+    }
+    y
 }
 
 #[cfg(test)]
@@ -636,11 +717,12 @@ mod tests {
         use crate::shortcuts::{Binding, CallAction, Shortcuts, default_shortcut};
         type Keys = crate::shortcuts::Shortcut;
         let defaults = Shortcuts::default();
-        let groups = shortcut_groups(&defaults, false);
+        let groups = shortcut_groups(System::Linux, &defaults, false);
         let titles: Vec<&str> = groups.iter().map(|(t, _)| *t).collect();
         assert_eq!(
             titles,
             [
+                "Die wichtigsten",
                 "Allgemein",
                 "Im Sprachkanal",
                 "Beim Schreiben",
@@ -649,53 +731,41 @@ mod tests {
                 "In der Bildansicht",
             ]
         );
-        let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
+        let first: Vec<String> = groups[0].1.iter().map(|(k, _)| k.clone()).collect();
         // Strg+Umschalt+M, D and L (⌘ for Strg on a Mac).
-        let default = |a| default_shortcut(a).unwrap().text();
+        let default = |a| default_shortcut(a).unwrap().text_on(System::Linux);
         assert_eq!(
-            voice,
+            first,
             [
+                "Strg+K".into(),
+                "Strg+F".into(),
+                "Strg+I".into(),
+                "Alt+Umschalt+↑ / ↓".into(),
+                "↑".into(),
+                "Strg+Alt+O".into(),
                 default(CallAction::Mute),
                 default(CallAction::Deafen),
                 default(CallAction::Live),
-                "Strg+Alt+V".into(),
-                "K".into(),
-                "C".into(),
-                "M / Leertaste".into()
+                "Strg+,".into(),
             ]
         );
-        if !cfg!(target_os = "macos") {
-            assert_eq!(voice[0], "Strg+Umschalt+M");
-        }
-        assert!(
-            groups[0]
-                .1
-                .iter()
-                .any(|(k, _)| k.join("+") == "Strg+Umschalt+S")
-        );
-        // GEL-221: the inbox right after the switcher.
-        let first: Vec<String> = groups[0]
-            .1
-            .iter()
-            .take(2)
-            .map(|(k, _)| k.join("+"))
-            .collect();
-        assert_eq!(first, ["Strg+K", "Strg+I"]);
-        assert_eq!(groups[0].1[1].1, "Posteingang öffnen");
-        // GEL-213: the mention step right after the unread one.
-        let general: Vec<(String, &str)> =
-            groups[0].1.iter().map(|(k, l)| (k.join("+"), *l)).collect();
-        let unread = general
-            .iter()
-            .position(|(k, _)| k == "Alt+Umschalt+↑ / ↓")
-            .expect("the unread step");
+        let voice: Vec<String> = groups[2].1.iter().map(|(k, _)| k.clone()).collect();
         assert_eq!(
-            general[unread + 1],
-            (
-                "Strg+Alt+Umschalt+↑ / ↓".to_owned(),
-                "Vorheriger oder nächster Kanal mit Erwähnung"
-            )
+            voice,
+            ["Strg+Alt+V", "F", "C", "M / Leertaste"],
+            "the rest of the call's"
         );
+        if !cfg!(target_os = "macos") {
+            assert_eq!(first[6], "Strg+Umschalt+M");
+        }
+        let general: Vec<(String, &str)> =
+            groups[1].1.iter().map(|(k, l)| (k.clone(), *l)).collect();
+        for row in [
+            ("Strg+Umschalt+S", "Adresse wechseln"),
+            ("Strg+Alt+Umschalt+↑ / ↓", "Zur nächsten Erwähnung"),
+        ] {
+            assert!(general.contains(&(row.0.to_owned(), row.1)), "{row:?}");
+        }
         // GEL-259: the text size's keys, the desktop app's own.
         let at = general
             .iter()
@@ -717,44 +787,62 @@ mod tests {
             Keys::new(Binding::parse("Alt+F13").unwrap(), "F13"),
         );
         keys.clear(CallAction::Deafen);
-        let rows = |groups: &[(&str, Vec<super::Shortcut>)]| -> Vec<(String, &'static str)> {
-            groups[1]
-                .1
-                .iter()
-                .take(4)
-                .map(|(k, l)| (k.join("+"), *l))
+        let own_camera = keys
+            .effective(CallAction::Camera)
+            .unwrap()
+            .text_on(System::Linux);
+        type Groups = Vec<(&'static str, Vec<super::Shortcut>)>;
+        let has = |groups: &Groups, keys: &str, what: &str| {
+            let mut rows = groups.iter().flat_map(|(_, rows)| rows);
+            rows.any(|(k, l)| k == keys && *l == what)
+        };
+        let groups = shortcut_groups(System::Linux, &keys, true);
+        let hold = "Zum Sprechen gedrückt halten";
+        assert!(has(&groups, "F", hold));
+        assert!(has(&groups, &own_camera, "Kamera ein oder aus"));
+        let mute = default(CallAction::Mute);
+        assert!(has(&groups, &mute, "Stummschaltung ein oder aus"));
+        let mut all = groups.iter().flat_map(|(_, rows)| rows);
+        assert!(all.all(|(_, l)| *l != "Taubschaltung ein oder aus"));
+        // Push-to-talk's key only while it is the voice input.
+        assert!(!has(
+            &shortcut_groups(System::Linux, &keys, false),
+            "F",
+            hold
+        ));
+    }
+
+    /// GEL-909: found by what they do and by their keys, in any order of
+    /// the words; a group without a hit goes.
+    #[test]
+    fn shortcuts_are_searched_by_words_and_keys() {
+        let found = |query: &str| -> Vec<String> {
+            let all = shortcut_groups(System::Linux, &Default::default(), false);
+            let groups = matching(all, query).into_iter();
+            groups
+                .flat_map(|(title, rows)| {
+                    let rows = rows.into_iter();
+                    rows.map(move |(_, what)| format!("{title}: {what}"))
+                })
                 .collect()
         };
+        assert_eq!(found("gif"), ["Beim Schreiben: GIF suchen"]);
+        assert_eq!(found("strg k")[0], "Die wichtigsten: Schnell wechseln");
         assert_eq!(
-            rows(&shortcut_groups(&keys, true)),
-            [
-                ("F".into(), "Zum Sprechen gedrückt halten"),
-                (default(CallAction::Mute), "Stummschaltung ein oder aus"),
-                ("Alt+F13".into(), "Kamera ein oder aus"),
-                (default(CallAction::Live), "Live gehen oder Live beenden"),
-            ]
+            found("wechseln SCHNELL"),
+            ["Die wichtigsten: Schnell wechseln"]
         );
-        // Push-to-talk's key only while it is the voice input.
-        assert_eq!(
-            rows(&shortcut_groups(&keys, false))[0],
-            (default(CallAction::Mute), "Stummschaltung ein oder aus")
-        );
+        assert!(found("gibt es nicht").is_empty());
+        assert_eq!(found("").len(), found(" ").len());
     }
 
     /// The message list's keys have their group, with the web's
     /// words in both languages (`shortcutGroups`, GEL-438).
     #[test]
     fn the_sheet_lists_the_message_list_keys() {
-        let group = |groups: Vec<(&'static str, Vec<Shortcut>)>| {
-            let (title, shortcuts) = groups[3].clone();
-            let rows: Vec<(String, &str)> = shortcuts
-                .into_iter()
-                .map(|(keys, label)| (keys.join("+"), label))
-                .collect();
-            (title, rows)
-        };
+        let group = |groups: Vec<(&'static str, Vec<Shortcut>)>| groups[4].clone();
         assert_eq!(
-            group(shortcut_groups(&Default::default(), false)),
+            group(shortcut_groups(System::Linux, &Default::default(), false)),
             (
                 "In der Nachrichtenliste",
                 vec![
@@ -788,7 +876,7 @@ mod tests {
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
-            group(shortcut_groups(&Default::default(), false)),
+            group(shortcut_groups(System::Linux, &Default::default(), false)),
             (
                 "In the message list",
                 vec![
@@ -824,12 +912,12 @@ mod tests {
     #[test]
     fn the_sheet_names_its_own_key_per_language() {
         let help = || {
-            let (keys, label) = shortcut_groups(&Default::default(), false)[0]
+            let (keys, label) = shortcut_groups(System::Linux, &Default::default(), false)[1]
                 .1
                 .last()
                 .cloned()
                 .unwrap();
-            (keys.join("+"), label)
+            (keys, label)
         };
         assert_eq!(help(), ("Strg+Umschalt+7".into(), "Diese Übersicht"));
         let _english = gelabber_i18n::on_this_thread(Locale::En);
@@ -840,43 +928,37 @@ mod tests {
     /// image viewer's, with the web's words, and the app's own Alt+←/→.
     #[test]
     fn the_sheet_lists_the_field_the_lists_and_the_viewer() {
-        let groups = shortcut_groups(&Default::default(), false);
+        let groups = shortcut_groups(System::Linux, &Default::default(), false);
         let rows = |at: usize| -> Vec<String> {
             let rows = groups[at].1.iter();
-            rows.map(|(k, l)| format!("{}: {l}", k.join("+"))).collect()
+            rows.map(|(k, l)| format!("{k}: {l}")).collect()
         };
-        assert!(rows(0).contains(&"Alt+← / →: Zurück oder vorwärts".to_owned()));
+        assert!(rows(1).contains(&"Alt+← / →: Zurück oder vorwärts".to_owned()));
         // GEL-210.
-        for row in [
-            "Strg+Alt+Y: Mitgliederliste oder Profil ein- oder ausblenden",
-            "Strg+,: Einstellungen öffnen",
-        ] {
-            assert!(rows(0).contains(&row.to_owned()), "{row}");
-        }
+        assert!(rows(1).contains(&"Strg+Alt+Y: Mitgliederliste ein oder aus".to_owned()));
+        assert!(rows(0).contains(&"Strg+,: Einstellungen öffnen".to_owned()));
         assert_eq!(
-            rows(2)[..7],
+            rows(3)[..5],
             [
-                "Eingabe: Nachricht senden oder Bearbeitung speichern",
+                "Eingabe: Senden oder speichern",
                 "Umschalt+Eingabe: Neue Zeile",
                 "Esc: Antwort oder Bearbeitung abbrechen",
-                "↑: Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten",
-                "Strg+Alt+O: Emoji einfügen",
                 "Strg+Alt+G: GIF suchen",
                 "Strg+Alt+A: Datei anhängen",
             ]
         );
         assert_eq!(
-            rows(4),
+            rows(5),
             [
                 "Umschalt+F10: Menü des Eintrags oder der Nachricht öffnen",
                 "Menütaste: Menü des Eintrags oder der Nachricht öffnen",
                 "↑ / ↓: Vorheriger oder nächster Eintrag",
-                "Pos1 / Ende: Im Menü: erster oder letzter Eintrag",
-                "← / →: Im Menü: Untermenü schließen oder öffnen, in Listen: zwischen Eintrag und Aktionen wechseln",
+                "Pos1 / Ende: Erster oder letzter Eintrag",
+                "← / →: Untermenü öffnen oder schließen",
             ]
         );
         assert_eq!(
-            rows(5),
+            rows(6),
             [
                 "← / →: Vorheriges oder nächstes Bild",
                 "+ / -: Vergrößern oder verkleinern",
@@ -993,6 +1075,43 @@ mod tests {
                 let (on, held) = key(row, n);
                 assert_eq!(shell_key(on, held), Some(ShellKey::Step(step, by)));
             }
+        }
+    }
+
+    /// GEL-918: every system reads its own keys, in one notation: a Mac's
+    /// symbols without a joint, ⌘ for Strg, and no menu key, which no Mac
+    /// keyboard has.
+    #[test]
+    fn a_mac_reads_its_own_keys() {
+        let keys = |system: System| -> Vec<String> {
+            let groups = shortcut_groups(system, &Default::default(), false);
+            let rows = groups.into_iter().flat_map(|(_, rows)| rows);
+            rows.map(|(keys, _)| keys).collect()
+        };
+        let mac = keys(System::Mac);
+        for shown in [
+            "⌘K",
+            "⌥⇧↑ / ↓",
+            "⌥⌘O",
+            "⌘,",
+            "⌥⇧⌘↑ / ↓",
+            "⇧↩",
+            "⇧⌦ / ⌫",
+            "⇧⌘7",
+            "↖ / ↘",
+            "⇞ / ⇟",
+        ] {
+            assert!(mac.contains(&shown.to_owned()), "{shown} in {mac:?}");
+        }
+        for foreign in ["Strg", "Umschalt", "Alt", "Eingabe", "Entf", "Pos1", "Menü"] {
+            let found = mac.iter().find(|keys| keys.contains(foreign));
+            assert_eq!(found, None, "{foreign} is on no Mac keyboard");
+        }
+        let windows = keys(System::Windows);
+        assert!(windows.contains(&"Strg+K".to_owned()));
+        assert!(windows.contains(&"Menütaste".to_owned()));
+        for symbol in ["⌘", "⌥", "⇧", "⌃"] {
+            assert!(!windows.iter().any(|keys| keys.contains(symbol)));
         }
     }
 }

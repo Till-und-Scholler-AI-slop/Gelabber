@@ -494,7 +494,7 @@ mod linux {
 
         use super::*;
         use crate::platform::inhibit::Inhibitor;
-        use crate::platform::testing::private_bus;
+        use gelabber_testing::private_bus;
 
         const REQUEST_PATH: &str = "/org/freedesktop/portal/desktop/request/1_7/gelabber";
 

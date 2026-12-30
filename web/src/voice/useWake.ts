@@ -1,5 +1,5 @@
 // Overlaid controls that show while the pointer or keyboard is busy and
-// hide after a few idle seconds: fullscreen, the large view, Kino.
+// hide after a few idle seconds: fullscreen and the large view.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 

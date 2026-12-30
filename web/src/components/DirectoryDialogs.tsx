@@ -43,7 +43,8 @@ function ListingRequest({
       asks={listing}
       request={request}
       lead={<p>{t("request.lead", { name: listing.name })}</p>}
-      onClose={onClose}
+      onCancel={onClose}
+      onSent={onClose}
     />
   );
 }

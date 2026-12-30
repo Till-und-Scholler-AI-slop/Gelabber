@@ -216,12 +216,6 @@ fn the_safety_page_marks_and_saves() {
     let seen = log.clone();
     let inner = with_jonas(Arc::default(), Arc::default());
     let api = FakeApi::start(true, move |method, path, body| {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         if path == format!("/servers/{HOME}/safety") {
             seen.lock().push((method.into(), path.into(), body.into()));
             return Some(Reply::json(serde_json::json!({
@@ -706,7 +700,7 @@ fn the_waits_are_saved_as_picked() {
         serde_json::from_str(&logged(&log, "PUT", &path)[n]).unwrap()
     };
     click(&mut harness, "Konto muss älter sein als");
-    click_role(&mut harness, A11y::ListBoxOption, "7 Tage");
+    click_role(&mut harness, A11y::ListBoxOption, "1 Woche");
     wait_for(&mut harness, "the age", |_| {
         logged(&log, "PUT", &path).len() == 1
     });

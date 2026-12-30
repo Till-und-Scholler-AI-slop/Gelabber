@@ -1,21 +1,21 @@
 // Notification level and mute of a server, a category (GEL-171), a channel or
-// a DM (issue #242),
-// and a server's voice push and Live notices, opened by the bell in its
-// header or from its row menu (RowMenu.tsx), which has the quick choices.
-// A server's also ignores `@everyone` and `@here` on request and lists its
-// categories and channels with a setting of their own (GEL-207). Every choice is saved at
-// once.
+// a DM (issue #242), opened by "Mehr" in the bell's menu or a row's
+// (RowMenu.tsx), which have the quick choices. A server's also has its calls
+// and Live notices, ignores `@everyone` and `@here` on request and lists its
+// categories and channels with a setting of their own (GEL-207). Every choice
+// is saved at once.
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
-import { BellIcon, BellOffIcon } from "./Icons.tsx";
+import { BellOffIcon, ChevronIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
-import { Button, GhostButton } from "./ui/Button.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { Button } from "./ui/Button.tsx";
+import { ChoiceRow, Choices } from "./ui/ChoiceRow.tsx";
+import { Select } from "./ui/Select.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import "./notificationSettings.css";
 import {
@@ -28,16 +28,14 @@ import { useRawServer } from "../servers/queries.ts";
 import { channelTag } from "../servers/overview.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import {
-  LEVELS,
   MUTES,
-  inheritLabel,
+  levelChoices,
   levelHint,
   mutedLine,
   useNotificationActions,
   type Inherited,
 } from "./notificationActions.ts";
 import {
-  openNotificationSettings,
   useNotificationTarget,
   type NotificationTarget,
 } from "./notificationTarget.ts";
@@ -50,9 +48,8 @@ export function NotificationSettingsHost() {
     <Modal
       open={Boolean(target)}
       onClose={close}
-      title={
-        target ? t("dialog.titleFor", { name: target.name }) : t("dialog.title")
-      }
+      title={t("dialog.title")}
+      about={target?.name}
     >
       {target ? (
         <NotificationSettingsForm
@@ -75,8 +72,8 @@ export function NotificationSettingsForm({
 }) {
   const t = useT(notifications);
   const tc = useT(common);
+  const muteId = useId();
   const actions = useNotificationActions(target);
-  const inherit = inheritLabel(target, actions.inherited);
   // A server of its own, not the rail's tile of all direct messages.
   const ownServer = target.scope === "server" && !target.allDms;
   const [saving, setSaving] = useState(false);
@@ -97,102 +94,72 @@ export function NotificationSettingsForm({
       setSaving(false);
     }
   };
+  const { muted, own } = actions;
 
   return (
-    <div className="notify-settings flex flex-col gap-5">
-      <section aria-labelledby="notify-mute" className="flex flex-col gap-2">
-        <h3 id="notify-mute" className="text-sm font-semibold">
-          {t("dialog.mute")}
-        </h3>
-        {actions.muted ? (
-          <div className="notify-muted">
-            <span className="inline-flex items-center gap-2">
-              <BellOffIcon size={16} />
-              {mutedLine(actions.own.muted_until)}
-            </span>
-            <Button
-              size="sm"
-              disabled={saving}
-              onClick={() => void save(actions.unmute())}
-            >
-              {t("dialog.unmute")}
-            </Button>
-          </div>
-        ) : (
-          // One row of chips: how long, in short; named in full.
-          <div
-            role="group"
-            aria-labelledby="notify-mute"
-            className="notify-mute-row"
-          >
-            {MUTES.map((mute) => (
-              <button
-                key={mute.label}
-                type="button"
-                disabled={saving}
-                title={mute.label}
-                aria-label={mute.label}
-                className="ui-chip"
-                onClick={() => void save(actions.mute(mute.minutes))}
-              >
-                {mute.short}
-              </button>
-            ))}
-          </div>
-        )}
-        <p className="ui-hint">
-          {t(
-            target.dm
-              ? "dialog.muteHint.dm"
-              : target.scope === "category"
-                ? "dialog.muteHint.category"
-                : "dialog.muteHint.channel",
-          )}
-          {actions.mutedAbove
-            ? ` ${t(
-                actions.mutedAbove.scope === "server"
-                  ? "dialog.serverMuted"
-                  : "dialog.categoryMuted",
-              )}`
-            : ""}
-        </p>
-      </section>
+    <div className="notify-settings">
       {target.dm ? null : (
-        <fieldset className="flex flex-col gap-2" disabled={saving}>
-          <legend className="mb-1 text-sm font-semibold">
-            {t("dialog.levelLegend")}
-          </legend>
-          {inherit ? (
-            <LevelOption
-              name={target.id}
-              checked={actions.isLevel(null)}
-              label={inherit}
-              onChange={() => void save(actions.setLevel(null))}
-            />
-          ) : null}
-          {LEVELS.map((row) => (
-            <LevelOption
-              key={row.level}
-              name={target.id}
-              checked={actions.isLevel(row.level)}
-              label={row.label}
-              hint={row.hint}
-              onChange={() => void save(actions.setLevel(row.level))}
-            />
-          ))}
-        </fieldset>
+        <Choices legend={t("dialog.levelLegend")}>
+          {levelChoices(target, own.level, actions.inherited).map(
+            ({ level, label, checked }) => (
+              <ChoiceRow
+                key={label}
+                name={`notify-level-${target.id}`}
+                checked={checked}
+                disabled={saving}
+                label={label}
+                onChange={() => void save(actions.setLevel(level))}
+              />
+            ),
+          )}
+        </Choices>
       )}
-      {ownServer ? (
-        <section
-          aria-labelledby="notify-mentions"
-          className="flex flex-col gap-2"
+      <div className="notify-mute">
+        <label htmlFor={muteId} className="ui-label">
+          {t("dialog.mute")}
+        </label>
+        <Select
+          id={muteId}
+          value={muted ? "now" : "off"}
+          disabled={saving}
+          onChange={(event) => {
+            const picked = event.currentTarget.value;
+            const length = MUTES.find(({ duration }) => duration === picked);
+            if (length) void save(actions.mute(length.minutes));
+            else if (picked === "off") void save(actions.unmute());
+          }}
         >
-          <h3 id="notify-mentions" className="text-sm font-semibold">
-            {t("dialog.mentionsLegend")}
-          </h3>
+          <option value="off">{t("mute.off")}</option>
+          {muted ? (
+            <option value="now">{mutedLine(own.muted_until)}</option>
+          ) : null}
+          {MUTES.filter(
+            // Muted until lifted, it cannot be so again.
+            ({ minutes }) => !muted || own.muted_until !== null || minutes,
+          ).map(({ duration, label }) => (
+            <option key={duration} value={duration}>
+              {label}
+            </option>
+          ))}
+        </Select>
+        {actions.mutedAbove ? (
+          <p className="ui-hint">
+            {t(
+              actions.mutedAbove.scope === "server"
+                ? "dialog.serverMuted"
+                : "dialog.categoryMuted",
+            )}
+          </p>
+        ) : null}
+      </div>
+      {ownServer ? (
+        <details className="ui-more">
+          <summary>
+            {tc("more")}
+            <ChevronIcon size={16} />
+          </summary>
           <Switch
             label={t("mentions.suppressEveryone")}
-            description={t("mentions.suppressEveryone.hint")}
             checked={actions.suppressEveryone}
             disabled={saving}
             onChange={(event) =>
@@ -201,16 +168,8 @@ export function NotificationSettingsForm({
               )
             }
           />
-        </section>
-      ) : null}
-      {ownServer ? (
-        <section aria-labelledby="notify-voice" className="flex flex-col gap-2">
-          <h3 id="notify-voice" className="text-sm font-semibold">
-            {t("dialog.voiceLegend")}
-          </h3>
           <Switch
             label={t("voice.call")}
-            description={t("voice.call.hint")}
             checked={actions.voice}
             disabled={saving}
             onChange={(event) =>
@@ -223,25 +182,18 @@ export function NotificationSettingsForm({
           <Switch
             id="notify-live"
             label={t("live.notices")}
-            description={t("live.server.hint")}
             checked={actions.live}
             disabled={saving}
             onChange={(event) =>
               void save(actions.setLive(event.currentTarget.checked))
             }
           />
-        </section>
-      ) : null}
-      {ownServer ? (
-        <OwnSettings
-          serverId={target.id}
-          serverLevel={actions.own.level ?? actions.inherited.level}
-          saving={saving}
-          save={save}
-        />
-      ) : null}
-      {ownServer ? (
-        <p className="ui-hint">
+          <OwnSettings
+            serverId={target.id}
+            serverLevel={own.level ?? actions.inherited.level}
+            saving={saving}
+            save={save}
+          />
           <Link
             to="/settings/$area"
             params={{ area: "notifications" }}
@@ -250,19 +202,14 @@ export function NotificationSettingsForm({
           >
             {t("dialog.allSettings")}
           </Link>
-        </p>
+        </details>
       ) : null}
       {error ? (
         <p role="alert" className="ui-field-error">
           {error}
         </p>
       ) : null}
-      <div className="notify-footer">
-        <MarkRead target={target} onDone={onDone} />
-        <GhostButton onClick={onDone} initialFocus>
-          {tc("done")}
-        </GhostButton>
-      </div>
+      <MarkRead target={target} onDone={onDone} />
     </div>
   );
 }
@@ -313,50 +260,47 @@ function OwnSettings({
       : { level: serverLevel, from: "server" };
     return [{ name: place.name, setting, inherited }];
   });
+  if (rows.length === 0) return null;
   return (
-    <section aria-labelledby="notify-channels" className="flex flex-col gap-2">
-      <h3 id="notify-channels" className="text-sm font-semibold">
+    <section aria-labelledby="notify-channels">
+      <h3 id="notify-channels" className="ui-section">
         {t("dialog.channelsLegend")}
       </h3>
-      {rows.length === 0 ? (
-        <p className="ui-hint">{t("channels.none")}</p>
-      ) : (
-        <ul className="notify-channels">
-          {rows.map(({ name, setting, inherited }) => {
-            const { scope, id } = setting;
-            return (
-              <li key={id} className="notify-channel">
-                <div className="flex min-w-0 flex-col">
-                  <span className="notify-channel-name">{name}</span>
-                  <span className="ui-hint">
-                    {levelHint(
-                      { scope, id, name, serverId },
-                      setting.level,
-                      inherited,
-                    )}
+      <ul className="notify-channels">
+        {rows.map(({ name, setting, inherited }) => {
+          const { scope, id } = setting;
+          return (
+            <li key={id} className="notify-channel">
+              <div className="flex min-w-0 flex-col">
+                <span className="notify-channel-name">{name}</span>
+                <span className="ui-hint">
+                  {levelHint(
+                    { scope, id, name, serverId },
+                    setting.level,
+                    inherited,
+                  )}
+                </span>
+                {isMuted(setting, now) ? (
+                  <span className="ui-hint inline-flex items-center gap-1">
+                    <BellOffIcon size={14} />
+                    {mutedLine(setting.muted_until)}
                   </span>
-                  {isMuted(setting, now) ? (
-                    <span className="ui-hint inline-flex items-center gap-1">
-                      <BellOffIcon size={14} />
-                      {mutedLine(setting.muted_until)}
-                    </span>
-                  ) : null}
-                </div>
-                <Button
-                  size="sm"
-                  disabled={saving}
-                  aria-label={t("channels.resetLabel", { name })}
-                  onClick={() =>
-                    void save(change(scope, id, { level: null, muted: false }))
-                  }
-                >
-                  {t("channels.reset")}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                ) : null}
+              </div>
+              <Button
+                size="sm"
+                disabled={saving}
+                aria-label={t("channels.resetLabel", { name })}
+                onClick={() =>
+                  void save(change(scope, id, { level: null, muted: false }))
+                }
+              >
+                {t("channels.reset")}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
@@ -375,12 +319,13 @@ function MarkRead({
   const { markRead, unread } = useNotificationActions(target);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  if (!unread) return null;
   return (
     <div className="flex flex-col gap-1">
       <Button
         size="sm"
         className="self-start"
-        disabled={busy || !unread}
+        disabled={busy}
         onClick={() => {
           setBusy(true);
           setFailed(false);
@@ -398,53 +343,5 @@ function MarkRead({
         </p>
       ) : null}
     </div>
-  );
-}
-
-function LevelOption({
-  name,
-  checked,
-  label,
-  hint,
-  onChange,
-}: {
-  name: string;
-  checked: boolean;
-  label: string;
-  hint?: string;
-  onChange: () => void;
-}) {
-  return (
-    <RadioCard
-      name={`notify-level-${name}`}
-      checked={checked}
-      onChange={onChange}
-      label={label}
-      description={hint}
-    />
-  );
-}
-
-/** The bell in a header: shows a mute, opens the dialog. */
-export function NotificationBell({
-  target,
-  muted,
-}: {
-  target: NotificationTarget;
-  muted: boolean;
-}) {
-  const t = useT(notifications);
-  return (
-    <button
-      type="button"
-      className="lr-header-icon notify-bell"
-      aria-label={t(muted ? "bell.labelMuted" : "bell.label", {
-        name: target.name,
-      })}
-      title={muted ? t("bell.titleMuted") : t("bell.title")}
-      onClick={() => openNotificationSettings(target)}
-    >
-      {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-    </button>
   );
 }

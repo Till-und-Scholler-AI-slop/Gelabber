@@ -44,10 +44,10 @@ pub mod request_id;
 pub mod servers;
 pub mod state;
 pub mod storage;
-pub mod telemetry;
 pub mod themes;
 pub mod token;
 pub mod typing_style;
+mod upstream;
 pub mod webhooks;
 
 use axum::Router;
@@ -82,6 +82,7 @@ pub fn app(state: AppState) -> Router {
     push::last_call::start(state.clone());
     feedback::public::start(state.clone());
     servers::audit::start(state.clone());
+    servers::ban_deletion::start(state.clone());
     servers::stats::start(state.clone());
     servers::afk::start(state.clone());
     dms::calls::start(state.clone());

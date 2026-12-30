@@ -171,16 +171,8 @@ impl Gateway {
         };
         let published = tokio::time::timeout(
             Duration::from_millis(500),
-            self.connections.with_conn(|mut conn| {
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(format!("{CHANGE_PREFIX}{s}"))
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            }),
+            self.connections
+                .publish(&format!("{CHANGE_PREFIX}{s}"), &raw),
         )
         .await;
         match published {

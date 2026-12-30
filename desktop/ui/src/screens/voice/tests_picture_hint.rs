@@ -10,7 +10,7 @@ use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
 use crate::screens::voice::session::{self, Picture};
 use crate::screens::voice::stage::Kind;
-use crate::screens::voice::tile::{self, Place};
+use crate::screens::voice::tile::Place;
 
 const CLOSE: &str = "Hinweis schließen";
 const AT: egui::Pos2 = pos2(40.0, 300.0);
@@ -34,18 +34,7 @@ fn drawn(pic: Picture, width: f32, place: Place) -> (H, Call) {
     let mut h = harness(client, call.clone(), move |ui, app| {
         let rect = Rect::from_min_size(AT, vec2(width, width * 9.0 / 16.0));
         let person = person.as_ref();
-        tile::picture(
-            ui,
-            app,
-            rect,
-            &pic,
-            person,
-            place,
-            false,
-            true,
-            1.0,
-            Some(0),
-        );
+        super::show_picture(ui, app, rect, &pic, person, place, Some(0));
     });
     h.run_steps(4);
     (h, call)
@@ -77,7 +66,7 @@ fn press(h: &mut H, label: &str) {
 
 #[test]
 fn a_hint_comes_with_its_cause_and_can_be_closed() {
-    let (mut h, call) = own(640.0, Place::Grid);
+    let (mut h, call) = own(640.0, Place::Stage);
     assert_eq!(said(&h), None);
     show(&call, LENA, &[LiveHint::Cpu, LiveHint::Upload]);
     h.run_steps(2);
@@ -91,7 +80,7 @@ fn a_hint_comes_with_its_cause_and_can_be_closed() {
 #[test]
 fn a_slow_own_live_offers_less_quality_and_smooth() {
     let _config = TempConfig::new("picture-hint-own");
-    let (mut h, call) = own(640.0, Place::Grid);
+    let (mut h, call) = own(640.0, Place::Stage);
     prefs::update(&h.ctx, |p| p.screen_mode = "sharp".into());
     show(&call, LENA, &[LiveHint::Upload]);
     h.run_steps(2);
@@ -112,24 +101,21 @@ fn a_slow_own_live_offers_less_quality_and_smooth() {
 #[test]
 fn a_failed_encoder_offers_to_stay_in_software() {
     let _config = TempConfig::new("picture-hint-encoder");
-    let (mut h, call) = own(640.0, Place::Grid);
+    let (mut h, call) = own(640.0, Place::Stage);
     show(&call, LENA, &[LiveHint::Encoder]);
     h.run_steps(2);
     assert!(!prefs::get(&h.ctx).video.software);
-    press(&mut h, "Video nur in Software kodieren");
+    press(&mut h, "Video ohne Grafikkarte kodieren");
     assert!(prefs::get(&h.ctx).video.software);
     assert_eq!(said(&h), None);
 }
 
 #[test]
 fn a_viewer_learns_whose_side_it_is_on() {
-    let (mut h, call) = drawn(watched(), 640.0, Place::Focus);
+    let (mut h, call) = drawn(watched(), 640.0, Place::Wall);
     for (hint, words) in [
-        (
-            LiveHint::OwnerUpload,
-            "Die Leitung von Jonas bremst das Live",
-        ),
-        (LiveHint::OwnerCpu, "Das Gerät von Jonas kommt nicht mit"),
+        (LiveHint::OwnerUpload, "Leitung von Jonas bremst das Live"),
+        (LiveHint::OwnerCpu, "Gerät von Jonas kommt nicht mit"),
     ] {
         show(&call, JONAS, &[hint]);
         h.run_steps(2);
@@ -146,7 +132,7 @@ fn a_viewer_learns_whose_side_it_is_on() {
         view_mode: Some(false),
         ..watched()
     };
-    let (mut h, call) = drawn(smooth, 640.0, Place::Focus);
+    let (mut h, call) = drawn(smooth, 640.0, Place::Wall);
     show(&call, JONAS, &[LiveHint::Download]);
     h.run_steps(2);
     assert_eq!(said(&h).as_deref(), Some(words));
@@ -157,7 +143,7 @@ fn a_viewer_learns_whose_side_it_is_on() {
 fn a_live_not_watched_has_no_hint() {
     let mut live = watched();
     live.watching = false;
-    let (mut h, call) = drawn(live, 640.0, Place::Grid);
+    let (mut h, call) = drawn(live, 640.0, Place::Stage);
     show(&call, JONAS, &[LiveHint::OwnerUpload]);
     h.run_steps(2);
     assert_eq!(said(&h), None);
@@ -167,11 +153,11 @@ fn a_live_not_watched_has_no_hint() {
 fn a_hint_stays_inside_its_picture() {
     let _config = TempConfig::new("picture-hint-place");
     for (width, place, actions) in [
-        (944.0, Place::KinoFocus, true),
-        (640.0, Place::Grid, true),
-        (320.0, Place::Focus, true),
+        (944.0, Place::Wall, true),
+        (640.0, Place::Stage, true),
+        (320.0, Place::Wall, true),
         (240.0, Place::Float, false),
-        (160.0, Place::Strip, false),
+        (160.0, Place::Stage, false),
     ] {
         let (mut h, call) = own(width, place);
         prefs::update(&h.ctx, |p| p.screen_mode = "sharp".into());

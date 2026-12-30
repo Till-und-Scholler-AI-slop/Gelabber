@@ -91,6 +91,27 @@ impl LimitScope {
 }
 
 impl ApiError {
+    /// The envelope `{error, message, fields}` without any of the extras
+    /// some refusals carry.
+    pub fn api(
+        status: u16,
+        code: &str,
+        message: impl Into<String>,
+        fields: serde_json::Value,
+    ) -> Self {
+        Self::Api {
+            status,
+            code: code.into(),
+            message: message.into(),
+            fields,
+            retry_after: None,
+            request_id: None,
+            scope: None,
+            limit: None,
+            measure: None,
+        }
+    }
+
     pub fn status(&self) -> Option<u16> {
         match self {
             Self::Api { status, .. } => Some(*status),
@@ -580,11 +601,6 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
-        // A v0.32 server leaves forums out without it (remove in v0.34).
-        headers.insert(
-            "x-gelabber-knows",
-            header::HeaderValue::from_static("forums"),
-        );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
             .cookie_provider(Arc::new(Cookies {
@@ -1014,17 +1030,12 @@ impl Http {
         if res.status().is_success() {
             Ok(())
         } else {
-            Err(ApiError::Api {
-                status: res.status().as_u16(),
-                code: "upload_failed".into(),
-                message: texts::error_upload_failed().into(),
-                fields: serde_json::Value::Null,
-                retry_after: None,
-                request_id: None,
-                scope: None,
-                limit: None,
-                measure: None,
-            })
+            Err(ApiError::api(
+                res.status().as_u16(),
+                "upload_failed",
+                texts::error_upload_failed(),
+                serde_json::Value::Null,
+            ))
         }
     }
 
@@ -1625,7 +1636,7 @@ pub fn query(pairs: &[(&str, Option<String>)]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// GEL-614: an attachment of the largest size a server allows still
@@ -1656,16 +1667,13 @@ mod tests {
 
     #[test]
     fn error_codes_map_like_the_web() {
-        let api = |code: &str| ApiError::Api {
-            status: 400,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::json!({"email": "invalid"}),
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
+        let api = |code: &str| {
+            ApiError::api(
+                400,
+                code,
+                String::new(),
+                serde_json::json!({"email": "invalid"}),
+            )
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -1875,7 +1883,7 @@ mod tests {
 
     /// Serves each connection with `answer(request head)`; what came in is
     /// kept in the returned list.
-    fn serve(
+    pub(crate) fn serve(
         answer: impl Fn(&str) -> Vec<u8> + Send + Sync + 'static,
     ) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
@@ -1889,7 +1897,7 @@ mod tests {
                 let Ok(mut stream) = stream else { return };
                 let (log, answer) = (log.clone(), answer.clone());
                 std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
+                    let mut buf = [0u8; 8192];
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let head = String::from_utf8_lossy(&buf[..n]).into_owned();
                     log.lock().push(head.clone());
@@ -1900,20 +1908,40 @@ mod tests {
         (format!("http://{addr}"), seen)
     }
 
+    /// The bytes of an answer with `status` and the JSON `body`.
+    pub(crate) fn reply(status: &str, body: &str) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    /// The request lines a stand-in server got.
+    pub(crate) type Lines = Arc<parking_lot::Mutex<Vec<String>>>;
+
+    /// A stand-in server: `answer` gives status and body by request line, and
+    /// every line is kept.
+    pub(crate) fn recorded(
+        answer: impl Fn(&str) -> (&'static str, String) + Send + Sync + 'static,
+    ) -> (String, Lines) {
+        let seen = Lines::default();
+        let log = seen.clone();
+        let (url, _) = serve(move |head| {
+            let line = head.lines().next().unwrap_or("").to_owned();
+            log.lock().push(line.clone());
+            let (status, body) = answer(&line);
+            reply(status, &body)
+        });
+        (url, seen)
+    }
+
     /// The session answer names the server's version (GEL-283); a server
     /// from before v0.15 names none, and none is made up.
     #[test]
     fn the_session_answer_names_the_server_version() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let answer = |body: &'static str| {
-            move |_: &str| {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .into_bytes()
-            }
-        };
+        let answer = |body: &'static str| move |_: &str| reply("200 OK", body);
         let (old, _) = serve(answer(r#"{"user":null,"csrf_token":"c","operator":false}"#));
         let http = Http::new(&old).unwrap();
         runtime.block_on(http.session()).unwrap();
@@ -1948,11 +1976,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, _) = serve(|_| {
             let body = r#"{"error":"update_required","message":"Diese Version der Gelabber-App ist zu alt für diesen Server."}"#;
-            format!(
-                "HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .into_bytes()
+            reply("426 Upgrade Required", body)
         });
         let http = Http::new(&base).unwrap();
         let refusals = Arc::new(AtomicUsize::new(0));
@@ -1967,10 +1991,7 @@ mod tests {
             .block_on(http.get::<serde_json::Value>("/users/me"))
             .unwrap_err();
         assert_eq!(error.code(), "update_required");
-        assert_eq!(
-            error.text(),
-            "Diese Version ist zu alt. Lade die neue herunter."
-        );
+        assert_eq!(error.text(), "Gelabber ist zu alt. Lade die neue Version.");
         assert_eq!(refusals.load(Ordering::SeqCst), 2);
         // Other refusals leave it alone.
         let (other, _) = serve(|_| {
@@ -2194,21 +2215,14 @@ mod tests {
         let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let once = refused.clone();
         let (base, seen) = serve(move |head| {
-            let json = |status: &str, body: &str| {
-                format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .into_bytes()
-            };
             if head.starts_with("GET ") {
-                json("200 OK", r#"{"user":null,"csrf_token":"c"}"#)
+                reply("200 OK", r#"{"user":null,"csrf_token":"c"}"#)
             } else if !once.swap(true, Ordering::SeqCst) {
                 // B signs in while A's sign-out is on its way.
                 if let Some(http) = next.lock().as_ref() {
                     http.restore_session_cookie("b");
                 }
-                json("403 Forbidden", r#"{"error":"csrf_invalid","message":"x"}"#)
+                reply("403 Forbidden", r#"{"error":"csrf_invalid","message":"x"}"#)
             } else {
                 // As the server answers a sign-out: the session cookie
                 // cleared, a new CSRF cookie.
@@ -2243,17 +2257,7 @@ mod tests {
 
     #[test]
     fn sign_in_codes_are_known_with_their_copy() {
-        let api = |code: &str| ApiError::Api {
-            status: 409,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let api = |code: &str| ApiError::api(409, code, String::new(), serde_json::Value::Null);
         for code in [
             "oidc_unavailable",
             "oidc_email_unverified",
@@ -2282,22 +2286,12 @@ mod tests {
 
     #[test]
     fn operator_codes_are_known_with_their_copy() {
-        let api = |code: &str| ApiError::Api {
-            status: 403,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let api = |code: &str| ApiError::api(403, code, String::new(), serde_json::Value::Null);
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
             (
                 "invitation_required",
-                "Zum Registrieren brauchst du eine Einladung.",
+                "Ohne Einladung kannst du kein Konto anlegen.",
             ),
             (
                 "invitation_invalid",
@@ -2325,11 +2319,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = serve(|_| {
             let body = r#"{"mode":"invitation","min_age":16}"#;
-            format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .into_bytes()
+            reply("200 OK", body)
         });
         let http = Http::new(&base).unwrap();
         let status = runtime.block_on(http.registration_status()).unwrap();
@@ -2379,30 +2369,6 @@ mod tests {
         }
     }
 
-    /// Without it a v0.32 server answers as if there were no forums (remove
-    /// in v0.34).
-    #[test]
-    fn every_request_says_that_the_app_knows_forums() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (base, seen) = serve(|_| {
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".into()
-        });
-        let http = Http::new(&base).unwrap();
-        runtime.block_on(http.unread()).unwrap();
-        runtime
-            .block_on(http.first_bytes("/api/attachments/clip", 100))
-            .unwrap();
-        let headers = std::collections::BTreeMap::new();
-        let upload = http.put_upload("/api/uploads/x", &headers, Arc::default(), |_| {});
-        runtime.block_on(upload).unwrap();
-        let heads = seen.lock();
-        assert_eq!(heads.len(), 3);
-        for head in heads.iter() {
-            let head = head.to_lowercase();
-            assert!(head.contains("\r\nx-gelabber-knows: forums\r\n"), "{head}");
-        }
-    }
-
     /// The export goes to disk as it comes, past the caps of what is held
     /// in memory; an error answer keeps its code and leaves no file behind.
     #[test]
@@ -2415,11 +2381,7 @@ mod tests {
                 ok_body(size)
             } else {
                 let body = r#"{"error":"not_found","message":"Not found"}"#;
-                format!(
-                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .into_bytes()
+                reply("404 Not Found", body)
             }
         });
         let dir = std::env::temp_dir().join(format!("gelabber-download-{}", uuid::Uuid::new_v4()));
@@ -2555,17 +2517,7 @@ mod tests {
 
     #[test]
     fn account_codes_are_known_with_their_copy() {
-        let api = |code: &str| ApiError::Api {
-            status: 409,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let api = |code: &str| ApiError::api(409, code, String::new(), serde_json::Value::Null);
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");
         assert_eq!(
@@ -2584,17 +2536,12 @@ mod tests {
             assert_eq!(api(code).text(), "Dieses Konto ist deaktiviert.");
         }
         // GEL-311: a refused person is named in the server's own words.
-        let refused = ApiError::Api {
-            status: 403,
-            code: "group_member_refused".into(),
-            message: "Anna kann nicht hinzugefügt werden.".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let refused = ApiError::api(
+            403,
+            "group_member_refused",
+            "Anna kann nicht hinzugefügt werden.",
+            serde_json::Value::Null,
+        );
         assert_eq!(refused.said(), "Anna kann nicht hinzugefügt werden.");
         assert_eq!(
             api("group_full").said(),
@@ -2640,35 +2587,17 @@ mod tests {
     /// feedback image takes `UPLOAD_TIMEOUT` instead of the client's 10 s).
     #[test]
     fn a_byte_upload_keeps_its_own_timeout() {
-        use std::io::{Read, Write};
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let (delay, body) = if head.starts_with("GET /api/auth/session ") {
-                        (0, r#"{"user":null,"csrf_token":"t"}"#)
-                    } else {
-                        (1500, r#"{"image":"00000000-0000-0000-0000-000000000005"}"#)
-                    };
-                    std::thread::sleep(Duration::from_millis(delay));
-                    let _ = stream.write_all(
-                        format!(
-                            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        )
-                        .as_bytes(),
-                    );
-                });
-            }
+        let (base, _) = serve(|head| {
+            let (delay, body) = if head.starts_with("GET /api/auth/session ") {
+                (0, r#"{"user":null,"csrf_token":"t"}"#)
+            } else {
+                (1500, r#"{"image":"00000000-0000-0000-0000-000000000005"}"#)
+            };
+            std::thread::sleep(Duration::from_millis(delay));
+            reply("201 Created", body)
         });
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let http = Http::new(&base).unwrap();
         let upload = |timeout| {
             runtime.block_on(http.send_bytes_within::<serde_json::Value>(
                 Method::POST,

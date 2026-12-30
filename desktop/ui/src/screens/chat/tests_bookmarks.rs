@@ -4,14 +4,16 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
-use egui::accesskit::Role;
+use egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::small_row::testing;
+use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, wait_for, wait_for_label,
-    wait_for_text, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, click_role, launcher, wait_for,
+    wait_for_label, wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -165,7 +167,7 @@ impl Server {
 
 fn open_menu(harness: &mut Harness) {
     harness.get_by_label(RULES).click_secondary();
-    wait_for_label(harness, "Text kopieren");
+    wait_for_label(harness, "Später");
 }
 
 fn marks(harness: &egui_kittest::Harness<'_, Launcher>) -> usize {
@@ -174,9 +176,20 @@ fn marks(harness: &egui_kittest::Harness<'_, Launcher>) -> usize {
         .count()
 }
 
-fn open_list(harness: &mut Harness, button: &str) {
-    click_last(harness, Role::Button, button);
+/// The list is a tab of the inbox.
+fn open_list(harness: &mut Harness) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
+    wait_for_label(harness, "Erwähnungen");
+    click_role(harness, Role::Tab, TITLE);
     wait_until_idle(harness);
+}
+
+/// A reminder that is due shows at the account.
+fn wait_for_due(harness: &mut Harness) {
+    wait_for(harness, "the reminder at the account", |h| {
+        let account = h.query_by_label("Lena, Gespeichert, 1 Erinnerung fällig");
+        account.is_some()
+    });
 }
 
 #[test]
@@ -185,13 +198,14 @@ fn a_message_is_saved_marked_and_taken_out_again() {
     let (server, _api, mut harness) = Server::new(Vec::new()).open();
     assert_eq!(marks(&harness), 0);
     open_menu(&mut harness);
-    click(&mut harness, "Für später speichern");
+    click(&mut harness, "Später");
     wait_for(&mut harness, "the mark", |h| marks(h) == 1);
     assert_eq!(server.kept.lock().len(), 1);
 
     open_menu(&mut harness);
-    assert!(harness.query_by_label("Für später speichern").is_none());
-    click(&mut harness, "Aus „Gespeichert“ entfernen");
+    let later = harness.get_by_label("Später");
+    assert_eq!(later.accesskit_node().toggled(), Some(Toggled::True));
+    click(&mut harness, "Später");
     wait_for(&mut harness, "the mark to go", |h| marks(h) == 0);
     assert!(server.kept.lock().is_empty());
 }
@@ -201,18 +215,20 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     let _config = TempConfig::new("bookmarks-remind");
     let (server, _api, mut harness) = Server::new(Vec::new()).open();
     open_menu(&mut harness);
-    click(&mut harness, "Erinnern…");
-    for preset in ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"] {
+    open_group(&mut harness, "Mehr", "Erinnern …");
+    click(&mut harness, "Erinnern …");
+    for preset in ["In 30 Min.", "In 1 Std.", "Morgen um 09:00"] {
         wait_for_label(&mut harness, preset);
     }
-    click(&mut harness, "In 3 Stunden");
+    click(&mut harness, "In 3 Std.");
     wait_for_text(&mut harness, "Erinnerung: ");
     let ahead = server.reminder().expect("a reminder") - Utc::now();
     assert!((170..=180).contains(&ahead.num_minutes()), "{ahead}");
     assert_eq!(marks(&harness), 1);
 
     open_menu(&mut harness);
-    click(&mut harness, "Erinnerung ändern…");
+    open_group(&mut harness, "Mehr", "Erinnerung ändern …");
+    click(&mut harness, "Erinnerung ändern …");
     click(&mut harness, "Morgen um 09:00");
     wait_for(&mut harness, "tomorrow at nine", |_| {
         let at = server.reminder().expect("a reminder");
@@ -220,11 +236,11 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     });
 }
 
-/// The 501st is refused: the menu says it in a toast, the reminder's
-/// dialog itself, which stays open.
+/// The 501st is refused: a toast says it for the bookmark, the reminder's
+/// calendar itself, which stays open.
 #[test]
 fn a_full_list_says_to_remove_some_first() {
-    const FULL: &str = "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
+    const FULL: &str = "Höchstens 500 gespeichert. Entferne zuerst eine.";
     let _config = TempConfig::new("bookmarks-full");
     let full = Server {
         full: true,
@@ -232,43 +248,45 @@ fn a_full_list_says_to_remove_some_first() {
     };
     let (_server, _api, mut harness) = full.open();
     open_menu(&mut harness);
-    click(&mut harness, "Erinnern…");
-    click(&mut harness, "In 1 Stunde");
+    open_group(&mut harness, "Mehr", "Erinnern …");
+    click(&mut harness, "Erinnern …");
+    click(&mut harness, "In 1 Std.");
     wait_for(&mut harness, "the reason in the dialog", |h| {
         let time = h.query_by_role_and_label(Role::TextInput, "Uhrzeit");
         time.is_some_and(|f| f.accesskit_node().description().as_deref() == Some(FULL))
     });
     click_last(&mut harness, Role::Button, "Abbrechen");
     open_menu(&mut harness);
-    click(&mut harness, "Für später speichern");
+    click(&mut harness, "Später");
     wait_for_text(&mut harness, FULL);
     assert_eq!(marks(&harness), 0);
 }
 
-/// The panel's button names the reminder that is due; "Erledigt" ends it
+/// The account names the reminder that is due; "Erledigt" ends it
 /// and keeps the bookmark, "Entfernen" takes it out.
 #[test]
 fn the_list_ends_a_due_reminder_and_removes_a_bookmark() {
     let _config = TempConfig::new("bookmarks-list");
     let (server, _api, mut harness) = Server::new(vec![due(1), kept(2)]).open();
-    open_list(&mut harness, "Gespeichert, 1 Erinnerung fällig");
+    wait_for_due(&mut harness);
+    open_list(&mut harness);
     wait_for_text(&mut harness, "Fällig seit: ");
     assert_eq!(
-        harness.query_all_by_label("#allgemein · Zuhause").count(),
-        2
+        testing::rows(&harness),
+        [
+            "Zur Nachricht von Mia in #allgemein, Zuhause: Lest die Regeln zuerst",
+            "Zur Nachricht von Mia in #allgemein, Zuhause: Wer kommt mit?"
+        ]
     );
-    assert_eq!(harness.query_all_by_label("Erledigt").count(), 1);
-    click(&mut harness, "Erledigt");
+    testing::point(&mut harness, "Wer kommt mit?");
+    assert!(harness.query_by_label("Erledigt").is_none());
+    testing::act(&mut harness, "Zuhause: Lest", "Erledigt");
     wait_for(&mut harness, "the reminder to end", |h| {
         server.reminder().is_none() && h.query_by_label_contains("Fällig seit").is_none()
     });
     assert_eq!(server.kept.lock().len(), 2);
-    // The newest first: the rules go, the question stays.
-    let first = harness.query_all_by_label("Entfernen").next();
-    first.expect("a row").click();
-    wait_for(&mut harness, "one row", |h| {
-        h.query_all_by_label("Entfernen").count() == 1
-    });
+    testing::act(&mut harness, "Zuhause: Lest", "Entfernen");
+    wait_for(&mut harness, "one row", |h| testing::rows(h).len() == 1);
     assert_eq!(server.kept.lock()[0].message, 2);
 }
 
@@ -276,10 +294,10 @@ fn the_list_ends_a_due_reminder_and_removes_a_bookmark() {
 fn the_list_jumps_to_the_message() {
     let _config = TempConfig::new("bookmarks-jump");
     let (_server, _api, mut harness) = Server::new(vec![kept(1)]).open();
-    open_list(&mut harness, TITLE);
-    click(&mut harness, "Springen");
+    open_list(&mut harness);
+    testing::press(&mut harness, "Zuhause: Lest");
     wait_for(&mut harness, "the list to close", |h| {
-        h.query_by_label("Springen").is_none()
+        testing::rows(h).is_empty()
     });
     let chat = super::chat_state(&harness.ctx);
     wait_for(&mut harness, "the message", |_| {
@@ -299,12 +317,15 @@ fn a_message_out_of_reach_can_only_be_removed() {
         ..due(9)
     };
     let (_server, _api, mut harness) = Server::new(vec![gone]).open();
-    open_list(&mut harness, "Gespeichert, 1 Erinnerung fällig");
-    wait_for_label(&mut harness, "Nachricht nicht mehr verfügbar");
-    for action in ["Springen", "Erledigt", "Erinnerung ändern…"] {
+    wait_for_due(&mut harness);
+    open_list(&mut harness);
+    let gone = "Nachricht nicht mehr verfügbar";
+    testing::point(&mut harness, gone);
+    assert!(testing::rows(&harness).is_empty(), "it leads nowhere");
+    for action in ["Erledigt", "Erinnerung ändern …"] {
         assert!(harness.query_by_label(action).is_none(), "{action}");
     }
-    click(&mut harness, "Entfernen");
+    testing::act(&mut harness, gone, "Entfernen");
     wait_for_label(&mut harness, "Keine gespeicherten Nachrichten.");
 }
 
@@ -316,7 +337,7 @@ fn a_bookmark_of_another_device_shows_here() {
     *server.kept.lock() = vec![due(1)];
     api.gateway.push(json!({"op": "bm"}));
     wait_for(&mut harness, "the mark", |h| marks(h) == 1);
-    wait_for_label(&mut harness, "Gespeichert, 1 Erinnerung fällig");
+    wait_for_due(&mut harness);
 }
 
 #[test]
@@ -326,6 +347,6 @@ fn nothing_of_it_shows_where_it_does_not_go() {
     // A line the server wrote: the row, then its text.
     let line = harness.query_all_by_label_contains("Mia hat etwas getan");
     line.last().expect("the line").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
-    assert!(harness.query_by_label("Für später speichern").is_none());
+    wait_for_label(&mut harness, "Kopieren");
+    assert!(harness.query_by_label("Später").is_none());
 }

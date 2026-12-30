@@ -7,7 +7,7 @@ import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/store.ts";
 import { ChannelTopicDetails, ChannelTopicLine } from "./ChannelTopic.tsx";
-import { DetailsTitle } from "./DetailsTitle.tsx";
+import { ConversationName } from "./ConversationName.tsx";
 import { MessagePane } from "./MessagePane.tsx";
 import "../index.css";
 import "./chat.css";
@@ -64,7 +64,7 @@ function show(width: number, pane = width) {
             title={
               <>
                 <h1>
-                  <DetailsTitle name="allgemein" />
+                  <ConversationName name="allgemein" />
                 </h1>
                 <ChannelTopicLine topic={TOPIC} />
               </>
@@ -84,13 +84,13 @@ function show(width: number, pane = width) {
 }
 
 const line = () => page.getByTitle("Ganzes Thema anzeigen");
-const card = () => page.getByRole("dialog", { name: "Thema" });
+const card = () => page.getByRole("dialog", { name: "Kanalthema" });
 const link = { name: "Plan" };
 
 describe("a channel's topic", () => {
   it("shows its first line, cut before the name is", async () => {
     await page.viewport(1000, 700);
-    await show(900);
+    await show(900, 560);
     await expect
       .element(line())
       .toHaveTextContent(
@@ -108,7 +108,7 @@ describe("a channel's topic", () => {
 
   it("leaves out a line with no room for a word", async () => {
     await page.viewport(1000, 700);
-    await show(900, 420);
+    await show(900, 170);
     await expect
       .element(page.getByRole("heading", { name: "allgemein" }).first())
       .toBeVisible();
@@ -133,13 +133,13 @@ describe("a channel's topic", () => {
     await expect.element(line()).toHaveFocus();
   });
 
-  it("is in what the name opens on a phone, not in the header", async () => {
+  it("is in the look-up on a phone, not in the header", async () => {
     await page.viewport(390, 700);
     await show(390);
-    await page.getByRole("button", { name: "allgemein" }).click();
+    await page.getByRole("button", { name: "Suche", exact: true }).click();
     const topic = page
-      .getByRole("region", { name: "Details" })
-      .getByRole("region", { name: "Thema" });
+      .getByRole("complementary", { name: "Suche" })
+      .getByRole("region", { name: "Kanalthema" });
     await expect.element(topic.getByRole("link", link)).toBeVisible();
     await expect.element(line()).not.toBeVisible();
   });

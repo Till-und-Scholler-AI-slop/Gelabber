@@ -192,8 +192,8 @@ fn a_message_link_asks_for_its_message_once() {
 fn settings_return_to_the_place_they_were_opened_from() {
     let channel = format!("/s/{PLACE}/c/{ROOM}");
     let mut nav = Nav::new(&channel);
-    nav.navigate("/settings/audio");
-    nav.navigate("/settings/video");
+    nav.navigate("/settings/media");
+    nav.navigate("/settings/security");
     nav.replace("/settings/appearance");
     assert_eq!(nav.settings_origin(), Some(channel));
     let dm = format!("/d/{ROOM}");
@@ -208,7 +208,7 @@ fn settings_return_to_the_place_they_were_opened_from() {
 
 #[test]
 fn a_settings_page_opened_first_has_no_origin() {
-    assert_eq!(Nav::new("/settings/audio").settings_origin(), None);
+    assert_eq!(Nav::new("/settings/media").settings_origin(), None);
 }
 
 /// After a sign-in, the place before it may be another account's.
@@ -233,11 +233,11 @@ fn a_sign_in_in_place_of_settings_leaves_no_origin() {
     // What was opened since counts again.
     let dm = format!("/d/{ROOM}");
     nav.navigate(&dm);
-    nav.navigate("/settings/audio");
+    nav.navigate("/settings/media");
     assert_eq!(nav.settings_origin(), Some(dm));
     // So does the old place once the way back led there.
     assert!(nav.back() && nav.back() && nav.back());
-    nav.navigate("/settings/audio");
+    nav.navigate("/settings/media");
     assert_eq!(nav.settings_origin(), Some(channel));
 }
 
@@ -265,17 +265,7 @@ fn a_toast_leaves_the_call_bar_free() {
     });
     app.client().fail_op(
         "server_update:1",
-        gelabber_client::ApiError::Api {
-            status: 403,
-            code: "forbidden".into(),
-            message: "x".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        },
+        gelabber_client::ApiError::api(403, "forbidden", "x", serde_json::Value::Null),
     );
     let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
         h.query_all_by_role(egui::accesskit::Role::Label)
@@ -310,8 +300,8 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
         ALLGEMEIN, FakeApi, HOME, LENA, click, launcher, wait_for, wait_for_path, wait_until,
         workspace,
     };
-    // "Live von … in der schwebenden Ansicht".
-    let view = || By::new().label_contains("in der schwebenden Ansicht");
+    // "Schwebendes Live von …".
+    let view = || By::new().label_contains("Schwebendes Live von");
     // The voice channel Wohnzimmer of the fixture.
     const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -369,18 +359,18 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     });
     let view = harness.get(view()).rect();
     let live = harness
-        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.ends_with(" — Live"))))
+        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.starts_with("Live von "))))
         .map(|n| n.rect())
         .find(|r| view.contains_rect(*r));
     assert!(live.is_some(), "the watched Live in {view:?}");
 
     click(&mut harness, "Zurück zu Wohnzimmer");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{SOFA}"));
-    // The stage's view switcher shows that the call's page drew its
+    // The menu over the stage shows that the call's page drew its
     // pictures; the view is gone there.
     wait_for(&mut harness, "the stage on the call's page", |h| {
-        h.query_by_label("Kino").is_some()
-            && h.query(By::new().label_contains("in der schwebenden Ansicht"))
+        h.query_by_label("Ansicht").is_some()
+            && h.query(By::new().label_contains("Schwebendes Live von"))
                 .is_none()
     });
 }
@@ -419,14 +409,10 @@ fn a_narrow_channel_page_keeps_the_toasts_under_its_live_strip() {
     });
     harness.run_steps(2);
     let watch = harness.get_by_label("Zuschauen").rect();
-    let under = crate::screens::shell::top_notices::bottom_over(
-        &harness.ctx,
-        egui::Rangef::new(0.0, 480.0),
-    )
-    .expect("the strip says where it is");
+    let top = crate::notices::top(&harness.ctx);
     assert!(
-        under >= watch.bottom() && under < watch.bottom() + 16.0,
-        "the strip ends at {under}, its button at {watch:?}"
+        top >= watch.bottom() && top < watch.bottom() + 24.0,
+        "the notices start at {top}, the strip's button is at {watch:?}"
     );
 }
 
@@ -600,7 +586,10 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     let app = harness.state_mut().app().expect("app");
     // Any request now answers 401.
     app.client.load_gif_status();
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
     // The banner goes with the next page, as the query does.
@@ -611,7 +600,7 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     harness.run_steps(4);
     assert!(
         harness
-            .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
+            .query_by_label("Sitzung abgelaufen. Melde dich noch einmal an.")
             .is_none()
     );
 }
@@ -665,7 +654,10 @@ fn a_session_that_ends_between_two_frames_says_so_on_the_login_page() {
             && !client.busy()
             && client.with_state(|s| s.session_ended == Some(gelabber_client::SessionEnd::Expired))
     });
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
 
@@ -739,7 +731,7 @@ fn an_app_too_old_for_its_server_says_so() {
     testkit::wait_for_label(&mut harness, "Update herunterladen");
     assert!(
         harness
-            .query_by_label_contains("Diese App ist zu alt")
+            .query_by_label_contains("Gelabber ist zu alt")
             .is_some()
     );
     let recording = crate::platform::open_testing::Recording::start();
@@ -911,7 +903,7 @@ fn a_server_that_refuses_this_version_asks_for_an_update() {
     let _failing = crate::platform::open_testing::Recording::failing();
     harness.get_by_label("Update herunterladen").click();
     wait_for(&mut harness, "the toast", |h| {
-        h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+        h.query_by_label_contains("Browser nicht geöffnet.")
             .is_some()
     });
 }

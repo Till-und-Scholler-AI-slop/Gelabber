@@ -1,9 +1,9 @@
-// One person in a voice room: a card with their avatar, or their camera in
-// its place; on the channel's stage a camera tile or a chip in the row of
-// people without one, and in a call without pictures a tile of its own.
-// "…", a long press or a right click opens their volume, whether their
-// camera shows here (GEL-180) and their profile, and for a moderator who
-// outranks them what a moderator does (GEL-145).
+// One person on the stage of a room, in one place: a circle with their name
+// under it, or in its stead their camera. A closed microphone or headset is
+// a mark at the circle's edge, who speaks has a green ring. "…", a long
+// press or a right click opens their menu: how loud they are here, their
+// profile, whether their camera shows here (GEL-180), and for a moderator
+// who outranks them what a moderator does (GEL-145).
 
 import {
   useEffect,
@@ -18,19 +18,22 @@ import { voice } from "../i18n/catalogs/voice.ts";
 import type { Member } from "../servers/types.ts";
 import type { NameStyle } from "../people/nameStyle.ts";
 import { StyledName } from "../components/StyledName.tsx";
-import { VoiceStateIcons } from "../components/VoiceStateIcons.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { AvatarFrame } from "../components/AvatarFrame.tsx";
-import { EyeIcon, LiveIcon, MoreIcon } from "../components/Icons.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import {
+  CameraIcon,
+  CameraOffIcon,
+  HeadsetOffIcon,
+  MicOffIcon,
+  MoreIcon,
+  SpeakerOffIcon,
+} from "../components/Icons.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
-import { POPOVER_SHEET_QUERY } from "../components/ui/popoverPosition.ts";
-import { useMediaQuery } from "../components/useMediaQuery.ts";
-import {
-  LocallyMutedIcon,
-  UserVolumeControl,
-} from "../components/UserVolumeControl.tsx";
+import { UserVolumeControl } from "../components/UserVolumeControl.tsx";
+import { CallMenu, CallMenuItem } from "./callMenu.tsx";
+import { PopoutItem } from "./PictureMenu.tsx";
+import type { CallPicture } from "./popout.ts";
 import { userVolumeOf, useUserVolumes } from "./userVolume.ts";
 import {
   ParticipantModeration,
@@ -39,12 +42,9 @@ import {
 import { createLongPress } from "./stage.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 import { useShownPerson } from "../people/shownPerson.ts";
-import {
-  usePersonEntries,
-  type MenuPerson,
-} from "../people/usePersonEntries.ts";
-import "./room.css";
+import { usePersonEntries } from "../people/usePersonEntries.ts";
 import { memberPicture } from "../people/displayName.ts";
+import "./stage.css";
 
 /** A camera as the room shows it. */
 export type CameraTile = {
@@ -55,41 +55,7 @@ export type CameraTile = {
   speaking?: boolean;
 };
 
-/** One person in the room, once: their camera in place of the avatar while
- * it is on. "…", a long press or a right click opens their volume.
- *
- * As a `tile` on the channel's stage the camera fills the item, the name
- * and marks on it in one label; `className` and `style` place it there. */
-export function Participant({
-  id,
-  member,
-  nameStyle,
-  self,
-  fallbackName,
-  fallbackAvatar,
-  muted,
-  deafened,
-  modMuted,
-  modDeafened,
-  moderation,
-  speaking,
-  media,
-  cameraHidden = false,
-  conversation = false,
-  camera,
-  pinned,
-  onTogglePin,
-  channelName,
-  onProfile,
-  tile = false,
-  spotlight = false,
-  pinnable = true,
-  onSelect,
-  className,
-  style,
-  fill,
-  strip,
-}: {
+export type PersonOnStage = {
   id: string;
   member: Member | undefined;
   /** How their name is drawn here (GEL-82). */
@@ -105,31 +71,50 @@ export function Participant({
   /** Set where the viewer may moderate them: their menu offers it. */
   moderation?: VoiceModeration;
   speaking: boolean;
-  media: string | null;
-  /** Their camera is on and hidden here: the avatar says so. */
-  cameraHidden?: boolean;
+  live: boolean;
+  /** Their camera sends and does not show here: `hidden` for someone
+   * else's, `own` for the viewer's. */
+  cameraAway: "hidden" | "own" | null;
   /** In the call of a direct message or a group (GEL-322). */
   conversation?: boolean;
   camera: CameraTile | null;
-  pinned: string | null;
-  onTogglePin: (id: string) => void;
-  channelName: string;
   onProfile: (memberId: string) => void;
-  tile?: boolean;
-  /** The camera fills the stage in Fokus. */
-  spotlight?: boolean;
-  /** False where the camera is in front for good, as in Kino. */
-  pinnable?: boolean;
-  /** A press on the camera brings it to the front. */
+};
+
+export function Participant({
+  id,
+  member,
+  nameStyle,
+  self,
+  fallbackName,
+  fallbackAvatar,
+  muted,
+  deafened,
+  modMuted,
+  modDeafened,
+  moderation,
+  speaking,
+  live,
+  cameraAway,
+  conversation = false,
+  camera,
+  onProfile,
+  front = false,
+  pinned = false,
+  onPin,
+  onSelect,
+  className = "",
+  style,
+}: PersonOnStage & {
+  /** Their camera is the picture in front. */
+  front?: boolean;
+  pinned?: boolean;
+  /** Brings their camera to the front, or lets it go again. */
+  onPin?: () => void;
+  /** A press on their camera, while it is not in front. */
   onSelect?: () => void;
   className?: string;
   style?: CSSProperties;
-  /** A tile of the people stage, in a call without pictures: the avatar
-   * this many pixels across, and `small` drops the status line. */
-  fill?: { avatar: number; small: boolean };
-  /** In Fokus's row: one status line under the name, that they are live,
-   * else that they watch the Live in front, else their state. */
-  strip?: { live: boolean; watching: boolean };
 }) {
   const t = useT(voice);
   const [menu, setMenu] = useState(false);
@@ -160,51 +145,48 @@ export function Participant({
                   ? "participant.presentInCall"
                   : "participant.present",
               );
-  const stripState = strip?.live ? "live" : strip?.watching ? "watching" : null;
   const about = [
     status,
-    media,
-    cameraHidden ? t("room.cameraHidden") : null,
+    live ? t("live.badge") : null,
+    cameraAway === "hidden"
+      ? t("room.cameraHidden")
+      : cameraAway === "own"
+        ? t("room.ownCameraOnHint")
+        : camera
+          ? t("room.cameraOn")
+          : null,
   ].filter(Boolean);
   const profile = () => {
     if (press.consumeClick()) return;
     if (member) onProfile(id);
   };
   const marks = (
-    <span className="voice-room-participant-marks">
-      {self ? null : <VolumeChip userId={id} />}
-      {self ? null : <LocallyMutedIcon userId={id} />}
-      <VoiceStateIcons
-        inVoice
-        muted={muted}
-        deafened={deafened}
-        modMuted={modMuted}
-        modDeafened={modDeafened}
-        channelName={channelName}
-      />
-    </span>
+    <Marks
+      userId={id}
+      self={self}
+      muted={muted}
+      deafened={deafened}
+      byModerator={modMuted || modDeafened}
+      modDeafened={modDeafened}
+      cameraAway={cameraAway}
+    />
   );
+  const more = hasMenu ? (
+    <IconButton
+      ref={menuAnchor}
+      size={camera ? "sm" : "xs"}
+      label={t("participant.optionsLabel", { name })}
+      aria-haspopup="menu"
+      aria-expanded={menu}
+      icon={<MoreIcon size={16} />}
+      onClick={() => setMenu((open) => !open)}
+      className={camera ? "voice-video-action" : "voice-person-more"}
+    />
+  ) : null;
   return (
     <li
-      className={[
-        "voice-room-participant",
-        speaking ? "is-speaking" : "",
-        camera ? "has-video" : "",
-        cameraHidden ? "has-hidden-camera" : "",
-        fill ? "is-fill" : "",
-        fill?.small ? "is-small" : "",
-        className,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      style={
-        fill
-          ? ({
-              ...style,
-              "--person-avatar": `${fill.avatar}px`,
-            } as CSSProperties)
-          : style
-      }
+      className={`voice-person ${speaking ? "is-speaking" : ""} ${camera ? "has-video" : ""} ${className}`}
+      style={style}
       onPointerDown={hasMenu ? (event) => press.down(event) : undefined}
       onPointerMove={hasMenu ? (event) => press.move(event) : undefined}
       onPointerUp={hasMenu ? press.up : undefined}
@@ -219,7 +201,7 @@ export function Participant({
           : undefined
       }
       onContextMenu={(event) => {
-        // A right click, or Android's long press: the volume menu.
+        // A right click, or Android's long press.
         if (!hasMenu) return;
         event.preventDefault();
         setMenu(true);
@@ -234,15 +216,16 @@ export function Participant({
           mirror={camera.mirror ?? false}
           speaking={camera.speaking ?? false}
           caption={false}
-          spotlight={spotlight}
-          pinned={pinned === camera.id}
-          onTogglePin={pinnable ? () => onTogglePin(camera.id) : undefined}
+          spotlight={front}
+          pinned={pinned}
+          onTogglePin={onPin}
           onSelect={onSelect}
+          menu={more}
         />
       ) : (
         <button
           type="button"
-          className="voice-room-avatar"
+          className="voice-person-circle"
           aria-label={t("participant.profileLabel", { name })}
           disabled={!member}
           onClick={profile}
@@ -258,92 +241,124 @@ export function Participant({
               name={member?.name ?? name}
               url={member ? memberPicture(member) : fallbackAvatar}
               size="lg"
-              className={speaking ? "is-speaking" : ""}
             />
           </AvatarFrame>
-          <span className="voice-room-connection" aria-hidden="true" />
+          {marks}
         </button>
       )}
-      <span className="voice-room-participant-text">
-        {tile ? marks : null}
-        <strong>
-          <button
-            type="button"
-            className="voice-room-profile-name"
-            disabled={!member}
-            onClick={profile}
-          >
-            <StyledName style={nameStyle}>{name}</StyledName>
-            {self ? (
-              <span className="voice-room-self"> {t("participant.self")}</span>
-            ) : null}
-          </button>
-        </strong>
-        {/* The state, then a camera or a Live. A tile and a chip say it to
-            a screen reader only; Fokus's row shows its one line. */}
-        {strip ? (
-          <span
-            className={`voice-room-participant-status${stripState ? ` is-${stripState}` : ""}`}
-          >
-            {stripState === "live" ? <LiveIcon size={12} /> : null}
-            {stripState === "watching" ? <EyeIcon size={12} /> : null}
-            {stripState === "live"
-              ? self
-                ? t("live.youAreLive")
-                : t("strip.isLive")
-              : stripState === "watching"
-                ? t("strip.watching")
-                : cameraHidden
-                  ? t("room.cameraHidden")
-                  : status}
-          </span>
-        ) : (
-          <span className="voice-room-participant-status">
-            {about.join(" · ")}
-          </span>
-        )}
+      <span className="voice-person-name">
+        <button
+          type="button"
+          className="voice-person-profile"
+          disabled={!member}
+          onClick={profile}
+        >
+          <StyledName style={nameStyle}>{name}</StyledName>
+          {self ? <span> {t("participant.self")}</span> : null}
+        </button>
+        {camera ? marks : null}
+        <span className="sr-only">{about.join(" · ")}</span>
       </span>
-      {tile ? null : marks}
+      {camera ? null : more}
       {hasMenu ? (
-        <>
-          <IconButton
-            ref={menuAnchor}
-            size="xs"
-            label={t("participant.optionsLabel", { name })}
-            aria-haspopup="dialog"
-            aria-expanded={menu}
-            icon={<MoreIcon size={16} />}
-            onClick={() => setMenu((open) => !open)}
-            className="voice-room-participant-more"
-          />
-          <ParticipantMenu
-            open={menu}
-            onClose={() => setMenu(false)}
-            anchor={menuAnchor}
-            userId={id}
-            name={name}
-            accountName={member?.name ?? name}
-            onProfile={() => {
-              setMenu(false);
-              onProfile(id);
-            }}
-            moderation={moderation}
-            modMuted={modMuted}
-            modDeafened={modDeafened}
-          />
-        </>
+        <PersonMenu
+          open={menu}
+          onClose={() => setMenu(false)}
+          anchor={menuAnchor}
+          userId={id}
+          name={name}
+          accountName={member?.name ?? name}
+          sendsCamera={camera !== null || cameraAway === "hidden"}
+          picture={camera?.stream ? { userId: id, kind: "v" } : undefined}
+          pinned={pinned}
+          onPin={camera ? onPin : undefined}
+          onProfile={() => onProfile(id)}
+          moderation={moderation}
+          modMuted={modMuted}
+          modDeafened={modDeafened}
+        />
       ) : null}
     </li>
   );
 }
 
-function ParticipantMenu({
+/** What is off about someone, at most as two small signs; the words are in
+ * their status for a screen reader and in the tooltip. */
+function Marks({
+  userId,
+  self,
+  muted,
+  deafened,
+  byModerator,
+  modDeafened,
+  cameraAway,
+}: {
+  userId: string;
+  self: boolean;
+  muted: boolean;
+  deafened: boolean;
+  byModerator: boolean;
+  modDeafened: boolean;
+  cameraAway: PersonOnStage["cameraAway"];
+}) {
+  const t = useT(voice);
+  const mutedHere = useUserVolumes(
+    (s) => !self && userVolumeOf(userId, s.users).muted,
+  );
+  const closed = deafened || modDeafened;
+  if (!muted && !closed && !byModerator && !mutedHere && !cameraAway)
+    return null;
+  return (
+    <span className="voice-person-marks" aria-hidden="true">
+      {cameraAway ? (
+        <span
+          title={t(
+            cameraAway === "own" ? "room.ownCameraOnHint" : "room.cameraHidden",
+          )}
+        >
+          {cameraAway === "own" ? (
+            <CameraIcon size={14} />
+          ) : (
+            <CameraOffIcon size={14} />
+          )}
+        </span>
+      ) : null}
+      {mutedHere ? (
+        <span title={t("userVolume.locallyMuted")}>
+          <SpeakerOffIcon size={14} />
+        </span>
+      ) : null}
+      {closed || muted || byModerator ? (
+        <span
+          className={byModerator ? "is-moderated" : undefined}
+          title={t(
+            modDeafened
+              ? "moderation.deafened"
+              : byModerator
+                ? "moderation.muted"
+                : closed
+                  ? "participant.deafened"
+                  : "participant.muted",
+          )}
+        >
+          {closed ? <HeadsetOffIcon size={14} /> : <MicOffIcon size={14} />}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function PersonMenu({
   open,
   onClose,
   anchor,
   userId,
   name,
   accountName,
+  sendsCamera,
+  picture,
+  pinned,
+  onPin,
   onProfile,
   moderation,
   modMuted,
@@ -353,72 +368,113 @@ function ParticipantMenu({
   onClose: () => void;
   anchor: RefObject<HTMLButtonElement | null>;
   userId: string;
-  /** As the viewer sees it; `accountName` as mentions and reports carry
-   * it. */
+  /** As the viewer sees it; `accountName` as mentions carry it. */
   name: string;
   accountName: string;
+  sendsCamera: boolean;
+  /** Their camera, where it can have a window of its own. */
+  picture: CallPicture | undefined;
+  pinned: boolean;
+  onPin?: () => void;
   onProfile: () => void;
   moderation?: VoiceModeration;
   modMuted: boolean;
   modDeafened: boolean;
 }) {
   const t = useT(voice);
-  const cameraHidden = useUserVolumes(
-    (s) => userVolumeOf(userId, s.users).cameraHidden === true,
-  );
-  // A bottom sheet shows the name as its title already.
-  const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
+  const [moderating, setModerating] = useState(false);
+  // Each opening starts at the first level.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setModerating(false);
+  }
   return (
     <Popover
       open={open}
       onClose={onClose}
       anchor={anchor}
       label={name}
+      role="menu"
       placement="bottom-end"
-      className="voice-participant-menu"
+      className="voice-call-popover"
     >
-      {sheet ? null : (
-        <strong className="voice-participant-name">{name}</strong>
-      )}
-      <UserVolumeControl userId={userId} name={name} />
-      <Button
-        size="sm"
-        variant="ghost"
-        className="voice-participant-profile"
-        onClick={() => {
-          useUserVolumes.getState().setCameraHidden(userId, !cameraHidden);
-          onClose();
-        }}
-      >
-        {t(cameraHidden ? "participant.showCamera" : "participant.hideCamera")}
-      </Button>
-      {moderation ? (
-        <ParticipantModeration
-          moderation={moderation}
-          userId={userId}
-          modMuted={modMuted}
-          modDeafened={modDeafened}
-          onDone={onClose}
-        />
-      ) : null}
-      {open ? (
-        <PersonEntries
-          person={{ id: userId, name: accountName }}
-          onProfile={onProfile}
-          onDone={onClose}
-        />
-      ) : null}
+      <CallMenu>
+        {moderating && moderation ? (
+          <ParticipantModeration
+            moderation={moderation}
+            userId={userId}
+            modMuted={modMuted}
+            modDeafened={modDeafened}
+            onBack={() => setModerating(false)}
+            onDone={onClose}
+          />
+        ) : (
+          <>
+            <UserVolumeControl userId={userId} name={name} />
+            <hr className="shell-menu-separator" />
+            <PersonEntries
+              person={{ id: userId, name: accountName }}
+              onProfile={onProfile}
+              onDone={onClose}
+            />
+            {onPin ? (
+              <CallMenuItem
+                label={t(pinned ? "tile.unpin" : "tile.pin")}
+                onSelect={() => {
+                  onClose();
+                  onPin();
+                }}
+              />
+            ) : null}
+            {picture ? <PopoutItem picture={picture} onDone={onClose} /> : null}
+            {sendsCamera ? (
+              <CameraShown userId={userId} onDone={onClose} />
+            ) : null}
+            {moderation ? (
+              <CallMenuItem
+                label={t("moderation.title")}
+                onward
+                onSelect={() => setModerating(true)}
+              />
+            ) : null}
+          </>
+        )}
+      </CallMenu>
     </Popover>
   );
 }
 
-/** Below the voice entries, the person menu's (GEL-313), "Profil" first. */
+function CameraShown({
+  userId,
+  onDone,
+}: {
+  userId: string;
+  onDone: () => void;
+}) {
+  const t = useT(voice);
+  const hidden = useUserVolumes(
+    (s) => userVolumeOf(userId, s.users).cameraHidden === true,
+  );
+  return (
+    <CallMenuItem
+      label={t(hidden ? "participant.showCamera" : "participant.hideCamera")}
+      onSelect={() => {
+        useUserVolumes.getState().setCameraHidden(userId, !hidden);
+        onDone();
+      }}
+    />
+  );
+}
+
+/** "Profil" and "Nachricht" of the person menu (GEL-313); the rest of it is
+ * on their card. */
 function PersonEntries({
   person,
   onProfile,
   onDone,
 }: {
-  person: MenuPerson;
+  person: { id: string; name: string };
   onProfile: () => void;
   onDone: () => void;
 }) {
@@ -426,43 +482,17 @@ function PersonEntries({
     surface: "voice",
     openProfile: onProfile,
   });
-  return (
-    <>
-      <hr className="shell-menu-separator" />
-      {entries.map((entry, index) =>
-        entry.kind === "item" ? (
-          <Button
-            key={`${index}-${entry.label}`}
-            size="sm"
-            variant="ghost"
-            className={`voice-participant-profile${entry.danger ? " is-danger" : ""}`}
-            onClick={() => {
-              onDone();
-              entry.onSelect();
-            }}
-          >
-            {entry.label}
-          </Button>
-        ) : entry.kind === "separator" ? (
-          <hr key={`separator-${index}`} className="shell-menu-separator" />
-        ) : null,
-      )}
-    </>
-  );
-}
-
-/** A volume other than 100 % stays in sight on the card. */
-function VolumeChip({ userId }: { userId: string }) {
-  const t = useT(voice);
-  const level = useUserVolumes((s) => userVolumeOf(userId, s.users));
-  if (level.muted || level.volume === 1) return null;
-  return (
-    <span
-      className="voice-room-volume-chip"
-      title={t("participant.localVolume")}
-    >
-      <span className="sr-only">{t("userVolume.volume")} </span>
-      {t("percent", { percent: Math.round(level.volume * 100) })}
-    </span>
+  return entries.map((entry) =>
+    entry.kind === "item" &&
+    (entry.act === "profile" || entry.act === "message") ? (
+      <CallMenuItem
+        key={entry.act}
+        label={entry.label}
+        onSelect={() => {
+          onDone();
+          entry.onSelect();
+        }}
+      />
+    ) : null,
   );
 }

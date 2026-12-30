@@ -514,6 +514,12 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    /// A path of this test's own for the socket or the instance file.
+    fn temp_path(extension: &str) -> std::path::PathBuf {
+        let id = uuid::Uuid::new_v4().simple();
+        std::env::temp_dir().join(format!("gelabber-test-{id}.{extension}"))
+    }
+
     /// The wake-ups of `instance`, as the UI gets them.
     fn wake_ups(instance: &Instance) -> mpsc::Receiver<bool> {
         let (woke, wake_ups) = mpsc::channel();
@@ -551,10 +557,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_second_start_shows_the_first_over_the_socket() {
-        let path = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.sock",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let path = temp_path("sock");
         let Claim::First(first) = claim_at(&path, &Ask::Show) else {
             panic!("nothing runs yet");
         };
@@ -571,10 +574,7 @@ mod tests {
 
     #[test]
     fn a_second_start_shows_the_first_over_loopback_with_the_secret() {
-        let file = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.instance",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let file = temp_path("instance");
         let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
             panic!("nothing runs yet");
         };
@@ -599,10 +599,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_second_start_hands_its_link_over_the_socket() {
-        let path = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.sock",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let path = temp_path("sock");
         let Claim::First(first) = claim_at(&path, &Ask::Show) else {
             panic!("nothing runs yet");
         };
@@ -618,10 +615,7 @@ mod tests {
     /// Over loopback the link needs the secret like "show".
     #[test]
     fn a_second_start_hands_its_link_over_loopback_with_the_secret() {
-        let file = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.instance",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let file = temp_path("instance");
         let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
             panic!("nothing runs yet");
         };
@@ -681,10 +675,7 @@ mod tests {
     /// it anything; with none running it is the app.
     #[test]
     fn a_start_by_the_system_leaves_the_running_app_alone() {
-        let file = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.instance",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let file = temp_path("instance");
         assert!(matches!(claim_tcp(&file, &Ask::Nothing), Claim::First(_)));
         let _ = std::fs::remove_file(&file);
         let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
@@ -711,10 +702,7 @@ mod tests {
     /// part of a line and then nothing must not keep a second start out.
     #[test]
     fn a_client_that_never_ends_its_line_keeps_nobody_out() {
-        let file = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.instance",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let file = temp_path("instance");
         let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
             panic!("nothing runs yet");
         };
@@ -826,10 +814,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_socket_that_does_not_answer_is_not_taken_over() {
-        let path = std::env::temp_dir().join(format!(
-            "gelabber-test-{}.sock",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let path = temp_path("sock");
         let busy = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let Claim::First(second) = claim_at(&path, &Ask::Show) else {
             panic!("nobody answered");

@@ -96,22 +96,21 @@ beforeEach(() => {
 });
 afterEach(() => {
   useVoice.setState({ ...IDLE_VOICE }, true);
-  document.documentElement.removeAttribute("data-kino");
 });
 
 describe("the shell's keys", () => {
-  it("Strg+, opens Appearance first, then the last area, in a call Audio", async () => {
+  it("Strg+, opens Appearance first, then the last area, in a call sound and video", async () => {
     const { path } = await workspace();
     await userEvent.keyboard(typed("settings"));
     await expect.poll(path).toBe("/settings/appearance");
     rememberSettingsArea(USER, "security");
     // Another account's last area is its own.
-    rememberSettingsArea("u2", "chat");
+    rememberSettingsArea("u2", "privacy");
     await userEvent.keyboard(typed("settings"));
     await expect.poll(path).toBe("/settings/security");
     useVoice.setState(joined);
     await userEvent.keyboard(typed("settings"));
-    await expect.poll(path).toBe("/settings/audio");
+    await expect.poll(path).toBe("/settings/media");
   });
 
   it("Strg+Alt+V opens the call's voice channel, and nothing without a call", async () => {
@@ -136,10 +135,6 @@ describe("the shell's keys", () => {
     await expect
       .element(page.getByRole("button", { name: "Umschalten" }))
       .toHaveFocus();
-    await userEvent.keyboard(typed("memberList"));
-    await expect.element(member).toBeVisible();
-    // Kino covers the panel.
-    document.documentElement.setAttribute("data-kino", "");
     await userEvent.keyboard(typed("memberList"));
     await expect.element(member).toBeVisible();
   });

@@ -118,7 +118,7 @@ export function rolesNote(terms: InviteTerms): string | null {
     : translate(servers, "terms.roles", { count: terms.roles.length });
 }
 
-/** "gültig 7 Tage · unbegrenzt nutzbar · vergibt 2 Rollen" */
+/** "gültig 1 Woche, unbegrenzt nutzbar, vergibt 2 Rollen" */
 export function termsSummary(terms: InviteTerms): string {
   const expiry =
     terms.expiry === "never"
@@ -130,5 +130,5 @@ export function termsSummary(terms: InviteTerms): string {
     terms.uses === "unlimited"
       ? translate(servers, "terms.usesUnlimited")
       : translate(servers, "terms.usesLimited", { count: Number(terms.uses) });
-  return [expiry, uses, rolesNote(terms)].filter(Boolean).join(" · ");
+  return [expiry, uses, rolesNote(terms)].filter(Boolean).join(", ");
 }

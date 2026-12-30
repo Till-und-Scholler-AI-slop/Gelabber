@@ -1,30 +1,27 @@
 /* Workspace menus, the quick switcher and the shortcut sheet (ChannelSidebar,
    Picker, QuickSwitcher). Imported by the components themselves. */
 
-.shell-menu {
+/* A menu: entries from edge to edge, groups by a line. Every entry has an
+   icon or none has. */
+.shell-menu,
+.shell-submenu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--lr-space-2);
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-lg);
-  background: var(--lr-elevated);
-  color: var(--lr-text);
-  box-shadow: var(--lr-shadow-1);
+  min-width: 200px;
+  padding: var(--lr-space-1) 0;
 }
 .shell-row-menu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 .shell-menu-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: var(--lr-control-md);
-  padding: 0 10px;
-  border-radius: var(--lr-radius-sm);
+  min-height: 28px;
+  padding: 0 var(--lr-space-3);
   color: var(--lr-text);
   font: var(--lr-type-ui);
   text-align: left;
@@ -33,21 +30,35 @@
   flex-shrink: 0;
   color: var(--lr-muted);
 }
-.shell-menu-item:hover {
+.shell-menu-item:is(:hover, [aria-current="page"], [aria-expanded="true"]) {
   background: var(--lr-hover);
 }
-.shell-menu-item[aria-current="page"] {
-  background: var(--lr-selected);
+.shell-menu-item:hover > svg,
+.shell-menu-item[aria-checked="true"] > svg {
+  color: var(--lr-text);
 }
-/* The open flags beside the settings entry (GEL-136). */
-.shell-menu-count {
-  margin-left: auto;
+/* The band is the mark; the ring lies inside it, from edge to edge. */
+.shell-menu-item:focus-visible {
+  outline: 1px solid var(--lr-focus);
+  outline-offset: -1px;
+  background: var(--lr-hover);
+  box-shadow: none;
 }
 /* "Entfernen" beside a name (GEL-149). */
 .shell-menu-action {
   margin-left: auto;
   flex-shrink: 0;
   color: var(--lr-danger);
+}
+.shell-menu-presence {
+  position: relative;
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  margin-inline: 3px;
+  border-radius: 50%;
+  /* The cut-outs take the menu's surface. */
+  --lr-bg: var(--lr-elevated);
 }
 .shell-menu-detail {
   flex-shrink: 0;
@@ -56,11 +67,14 @@
   font: var(--lr-type-meta);
 }
 .shell-menu-item.is-danger,
-.shell-menu-item.is-danger > svg {
+.shell-menu-item.is-danger > svg,
+.shell-menu-item.is-danger:hover > svg {
   color: var(--lr-danger);
 }
 .shell-menu-separator {
-  margin: 4px 6px;
+  flex-shrink: 0;
+  width: 100%;
+  margin: var(--lr-space-1) 0;
   border: 0;
   border-top: 1px solid var(--lr-border);
 }
@@ -71,8 +85,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 0 0 4px;
-  padding: 4px 10px 8px;
+  margin: 0 0 var(--lr-space-1);
+  padding: 6px var(--lr-space-3) 10px;
   border-bottom: 1px solid var(--lr-border);
   color: var(--lr-muted);
   font: var(--lr-type-meta);
@@ -80,40 +94,60 @@
 .shell-row-menu-intro span {
   overflow-wrap: anywhere;
 }
-/* RowMenu: entries with a second line, radios and submenus. */
+/* RowMenu: entries with a word at their end, radios and submenus. */
 .shell-row-menu-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 .shell-menu-label {
   display: flex;
   flex: 1;
-  flex-direction: column;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--lr-space-4);
   min-width: 0;
-  padding-block: 6px;
   white-space: nowrap;
 }
 .shell-menu-label > small {
+  overflow: hidden;
+  max-width: 240px;
+  text-overflow: ellipsis;
   color: var(--lr-muted);
   font: var(--lr-type-meta);
-}
-.shell-menu-icon-space {
-  flex-shrink: 0;
-  width: 18px;
-}
-.server-sidebar-menu .shell-menu-icon-space {
-  width: 16px;
-}
-.shell-menu-item[aria-checked="true"] > svg {
-  color: var(--lr-accent-text);
 }
 .shell-menu-item > .shell-menu-chevron {
   margin-right: -4px;
   rotate: -90deg;
 }
-.shell-menu-item[aria-expanded="true"] {
+.shell-menu-item.is-fold > .shell-menu-chevron {
+  rotate: 0deg;
+  transition: rotate var(--lr-dur-float) var(--lr-ease);
+}
+.shell-menu-item.is-fold[aria-expanded="true"] {
+  background: none;
+}
+.shell-menu-item.is-fold:is(:hover, :focus-visible) {
   background: var(--lr-hover);
+}
+.shell-menu-item.is-fold[aria-expanded="true"] > .shell-menu-chevron {
+  rotate: 180deg;
+}
+/* What an entry unfolds lines up with its name. */
+.shell-menu-fold {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  overflow: hidden;
+  interpolate-size: allow-keywords;
+  transition: height var(--lr-dur-float) var(--lr-ease-enter);
+}
+@starting-style {
+  .shell-menu-fold {
+    height: 0;
+  }
+}
+.shell-menu-fold > .shell-menu-item {
+  padding-left: 38px;
 }
 /* Nothing to do now (nothing unread): dimmed, no hover. */
 .shell-menu-item[aria-disabled="true"],
@@ -124,28 +158,19 @@
 .shell-menu-item[aria-disabled="true"]:hover {
   background: none;
 }
-/* A scaled popover would hold its fixed submenu and clip it: while one is
-   open the menu stands at full size at once (its grow transition ends). */
+/* Fixed to the window: a menu that still moves would hold it and clip it,
+   so while one is open the menu stands in its place at once. */
 .shell-row-menu:has(.shell-submenu:not(.is-inline)) {
-  scale: none;
+  translate: none;
   transition-property: opacity;
 }
 .shell-submenu {
   position: fixed;
   z-index: 61;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 180px;
   max-height: calc(var(--lr-100dvh) - 16px);
   overflow-y: auto;
-  padding: var(--lr-space-2);
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-lg);
-  background: var(--lr-elevated);
-  color: var(--lr-text);
-  box-shadow: var(--lr-shadow-1);
-  transition: opacity var(--lr-dur-fast) var(--lr-ease-enter);
+  scrollbar-width: thin;
+  transition: opacity var(--lr-dur-float) var(--lr-ease-enter);
 }
 @starting-style {
   .shell-submenu {
@@ -158,10 +183,26 @@
   min-width: 0;
   max-height: none;
   overflow: visible;
-  padding: 0 0 0 28px;
-  border: 0;
-  background: none;
-  box-shadow: none;
+  padding: 0;
+}
+.shell-submenu.is-inline > .shell-menu-item {
+  padding-left: 44px;
+}
+/* In a sheet the entries, too, run from edge to edge. */
+.ui-sheet :is([role="menu"], .shell-menu) {
+  margin-inline: calc(-1 * var(--lr-side));
+}
+.ui-sheet [role="menu"] [role="menu"] {
+  margin-inline: 0;
+}
+.ui-sheet .shell-menu-item {
+  padding-inline: var(--lr-side);
+}
+.ui-sheet .shell-menu-fold > .shell-menu-item {
+  padding-left: 42px;
+}
+.ui-sheet [role="menu"] [role="menu"] .shell-menu-fold > .shell-menu-item {
+  padding-left: 70px;
 }
 .ui-sheet .shell-menu-item > .shell-menu-chevron {
   rotate: none;
@@ -176,26 +217,63 @@
   }
 }
 
+/* A search over a list (Picker): its field is a row of its own, without a
+   box, and the hits run from edge to edge. */
 .shell-picker {
   display: flex;
   flex-direction: column;
-  gap: var(--lr-space-2);
+  min-height: 0;
+  margin-inline: calc(-1 * var(--lr-side, 0px));
+}
+.shell-picker:first-child {
+  margin-top: calc(-1 * var(--lr-picker-top, 0px));
+}
+.shell-picker-field {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 var(--lr-space-4);
+  border-bottom: 1px solid var(--lr-border);
+}
+.shell-picker-field > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+.shell-picker-field > .ui-field {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  font: 400 15px / 1.4 var(--lr-font);
+}
+/* `#`, `!`, `*` and `@`: what the search is kept to. */
+.shell-picker-field > button {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.shell-picker-field > button:is(:hover, [aria-pressed="true"]) {
+  background: var(--lr-hover);
+  color: var(--lr-text);
 }
 /* The dialog's close button is the one ✕; Firefox draws none here either. */
 .shell-picker input[type="search"]::-webkit-search-cancel-button {
   appearance: none;
   display: none;
 }
-/* 6px under the field, as a form field's hint. */
-.shell-picker-field-hint {
-  margin-top: -2px;
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
 .shell-picker-list {
-  max-height: min(360px, calc(var(--lr-100dvh) * 0.55));
-  margin: 0 calc(-1 * var(--lr-space-2));
-  padding: 0;
+  max-height: min(374px, calc(var(--lr-100dvh) * 0.55));
+  margin: 0;
+  padding: var(--lr-space-1) 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   list-style: none;
@@ -205,44 +283,69 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  padding: 4px var(--lr-space-2);
-  border-radius: var(--lr-radius-sm);
+  min-height: 34px;
+  padding: 0 var(--lr-space-4);
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  .shell-picker-option {
+    min-height: 48px;
+  }
+  .shell-picker-field > button {
+    width: 36px;
+    height: 44px;
+  }
 }
 .shell-picker-option.is-active {
   background: var(--lr-selected);
+}
+/* In the switcher there is no title and no ✕: Esc or a click beside it. */
+.gel-modal--search > .gel-modal__close {
+  display: none;
 }
 .shell-picker-icon {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   color: var(--lr-muted);
 }
 .shell-picker-icon .gel-avatar {
-  --avatar-size: 28px;
-  font-size: 11px;
+  --avatar-size: 20px;
+  font-size: 9px;
 }
 .shell-picker-tile {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--lr-radius-sm);
   background: var(--server-tile, var(--lr-surface));
   color: var(--lr-text);
-  font: 600 12px / 1 var(--lr-font);
+  font: 600 9px / 1 var(--lr-font);
 }
 .shell-picker-text {
   display: flex;
   flex: 1;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--lr-space-3);
   min-width: 0;
 }
-.shell-picker-label,
+.shell-picker-label {
+  flex: 1 1 0;
+}
 .shell-picker-detail {
+  max-width: 62%;
+}
+.shell-picker-note {
+  flex-basis: 100%;
+  padding-bottom: 6px;
+}
+.shell-picker-label,
+.shell-picker-detail,
+.shell-picker-note {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -251,7 +354,8 @@
   font: var(--lr-type-ui);
   font-weight: 500;
 }
-.shell-picker-detail {
+.shell-picker-detail,
+.shell-picker-note {
   color: var(--lr-muted);
   font: var(--lr-type-meta);
 }
@@ -264,10 +368,10 @@
 }
 .shell-picker-check {
   flex-shrink: 0;
-  color: var(--lr-accent);
+  color: var(--lr-text);
 }
 .shell-picker-empty {
-  padding: var(--lr-space-4) 0;
+  padding: var(--lr-space-6) var(--lr-space-4);
   color: var(--lr-muted);
   font: var(--lr-type-ui);
   text-align: center;
@@ -279,24 +383,11 @@
   justify-content: center;
   gap: var(--lr-space-2);
 }
-.shell-picker-hint {
-  margin-top: var(--lr-space-3);
-  color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
-@media (pointer: coarse) {
-  .shell-picker-hint {
-    display: none;
-  }
-}
-
 /* Each group under its name, as the sidebar heads its sections. */
 .shortcut-group-title {
   margin: 0 0 2px;
-  font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
+  font: 500 12px / 1.4 var(--lr-font);
   color: var(--lr-muted);
-  text-transform: uppercase;
 }
 .shortcut-list {
   display: flex;
@@ -340,8 +431,4 @@
    out like a chosen row. */
 .account-switch[aria-checked="true"] {
   background: var(--lr-selected);
-}
-.account-switch .shell-menu-label > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

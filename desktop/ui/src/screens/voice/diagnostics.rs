@@ -1,93 +1,31 @@
-//! The connection views (voice/ConnectionStatus.tsx, connectionSummary.ts,
-//! VoiceDiagnostics.tsx, connection.css): the status block of the call
-//! bar's popover and of the "Diagnose" tab, and the tab itself with what
-//! is sent and received, the microphone, the raw figures under "Für die
-//! Fehlersuche" and the JSON export.
+//! The "Diagnose" page: how microphone, connection and speaker do in the
+//! running call, the figures behind it and their JSON export; and what the
+//! call bar says about the connection and the noise filter.
 
-use egui::{Color32, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_call::diagnostics::{self as diag, Diagnostics, FlowGroup};
 use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
 use gelabber_call::{CallState, CallStatus, Connection, MicStatus, NoiseFilterLevels, logic};
 use gelabber_i18n::{diagnostics as texts, settings};
 
 use crate::app::AppCtx;
+use crate::icons::{self, Icon};
+use crate::screens::settings::prefs::Prefs;
+use crate::screens::shell::common;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, control, corner, mix, space};
 use crate::widgets::Button;
 
 /// `CALL_QUALITY_LIMITS`.
 const RTT_LIMITS: [f64; 3] = [150.0, 300.0, 500.0];
 const LOSS_LIMITS: [f64; 3] = [0.02, 0.05, 0.1];
-/// The figures' numbers (`600 22px / 1.25`, 20px in the popover).
-const FIGURE: TextStyle = TextStyle::new(22.0, 600.0, 1.25);
-const FIGURE_COMPACT: TextStyle = TextStyle::new(20.0, 600.0, 1.25);
-
-/// `QUALITY_LABEL`.
-pub fn quality_label(level: u8) -> &'static str {
-    match level {
-        4 => texts::quality_good(),
-        3 => texts::quality_fair(),
-        2 => texts::quality_weak(),
-        _ => texts::quality_poor(),
-    }
-}
-
 /// `callQuality`'s level of a measurement; 0 before anything was measured.
 pub fn level(connection: &Connection) -> u8 {
     logic::quality_level(connection.rtt_ms, connection.loss)
 }
 
-/// `callQualitySummary`: "Verbindung: gut · 38 ms · 0 % Verlust".
-pub fn summary(connection: &Connection) -> Option<String> {
-    let level = level(connection);
-    if level == 0 {
-        return None;
-    }
-    let mut parts = vec![texts::quality_summary(quality_label(level))];
-    if let Some(rtt) = connection.rtt_ms {
-        parts.push(format!("{} ms", rtt.round() as i64));
-    }
-    if let Some(loss) = connection.loss {
-        parts.push(texts::quality_loss_summary(&percent(loss)));
-    }
-    Some(parts.join(" · "))
-}
-
-/// `callQualityDetail`: "Direkt verbunden, kaum Verlust."
-pub fn detail(connection: &Connection) -> Option<String> {
-    let mut parts: Vec<String> = Vec::new();
-    match connection.relay {
-        Some(false) => parts.push(texts::quality_direct().into()),
-        Some(true) => parts.push(texts::quality_relay().into()),
-        None => {}
-    }
-    if let Some(loss) = connection.loss {
-        let pct = percent(loss);
-        parts.push(if loss < LOSS_LIMITS[0] {
-            texts::quality_low_loss().into()
-        } else if loss < LOSS_LIMITS[1] {
-            texts::quality_some_loss(&pct)
-        } else {
-            texts::quality_high_loss(&pct)
-        });
-    }
-    if let Some(rtt) = connection.rtt_ms
-        && rtt >= RTT_LIMITS[1]
-    {
-        parts.push(texts::quality_high_delay(&(rtt.round() as i64).to_string()));
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    let mut out = parts.join(", ");
-    if let Some(first) = out.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    Some(out + ".")
-}
-
 /// A loss ratio as whole percent: "6 %" / "6%".
-fn percent(ratio: f64) -> String {
+pub fn percent(ratio: f64) -> String {
     texts::percent(&diag::number((ratio * 100.0).round(), 0, false))
 }
 
@@ -321,301 +259,6 @@ pub fn measuring(state: &CallState) -> bool {
     state.channel.is_some() && state.status == CallStatus::Connected
 }
 
-/// A figure: its label, the value with its unit, the value's tone.
-type Figure<'a> = (&'a str, Option<(String, &'a str)>, Option<Tone>);
-
-/// `SignalBars` at `rect.min`: four bars of `width`, `gap` apart, the
-/// heights from the bottom.
-fn signal(ui: &Ui, origin: egui::Pos2, level: u8, heights: [f32; 4], width: f32, gap: f32) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let color = match level {
-        0 => c.muted,
-        1 => c.danger,
-        2 => c.warning,
-        _ => c.online,
-    };
-    let bottom = origin.y + heights[3];
-    for (i, h) in heights.iter().enumerate() {
-        let x = origin.x + i as f32 * (width + gap);
-        let lit = (i as u8) < level;
-        ui.painter().rect_filled(
-            Rect::from_min_max(pos2(x, bottom - h), pos2(x + width, bottom)),
-            corner(1.0),
-            if lit {
-                color
-            } else {
-                color.gamma_multiply(0.28)
-            },
-        );
-    }
-}
-
-/// `ConnectionStatus`: drawn from `ui.cursor()` over `width`; the full
-/// block for the tab, `compact` for the popover. Allocates its height.
-pub fn status(
-    ui: &mut Ui,
-    connection: Option<&Connection>,
-    measuring: bool,
-    pings: &[Option<f64>],
-    compact: bool,
-    width: f32,
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let quality = connection
-        .filter(|_| measuring)
-        .filter(|conn| level(conn) > 0);
-    let lvl = quality.map_or(0, level);
-    let top = ui.cursor().min;
-    let painter = ui.painter().clone();
-    let (pad_t, pad_x, pad_b, gap) = if compact {
-        (0.0, 0.0, 0.0, 12.0)
-    } else {
-        (18.0, 20.0, 16.0, 16.0)
-    };
-    let inner_left = top.x + 1.0 * f32::from(!compact) + pad_x;
-    let inner_w = width - 2.0 * (pad_x + f32::from(!compact));
-    let mut y = top.y + f32::from(!compact) + pad_t;
-
-    // Head: bars, verdict, meta.
-    let heading = match quality {
-        Some(q) => texts::status_verdict(quality_label(level(q))),
-        None if measuring => texts::status_measuring().into(),
-        None => texts::status_not_measuring().into(),
-    };
-    let (bars_w, bars_h) = if compact {
-        (4.0 * 4.0 + 3.0 * 2.0, 20.0)
-    } else {
-        (4.0 * 5.0 + 3.0 * 3.0, 28.0)
-    };
-    let title_style = if compact {
-        text::UI.weight(600.0)
-    } else {
-        text::TITLE_SM
-    };
-    let meta = if compact {
-        quality.and_then(|q| q.relay).map(|relay| {
-            if relay {
-                texts::status_relay()
-            } else {
-                texts::status_direct()
-            }
-            .to_owned()
-        })
-    } else {
-        measuring.then(|| texts::status_interval(&(diag::INTERVAL_MS / 1000).to_string()))
-    };
-    let meta_block = meta.map(|m| Block::single(ui, &m, text::META, c.subtle));
-    let meta_w = meta_block
-        .as_ref()
-        .map_or(0.0, |b| b.width() + if compact { 0.0 } else { 13.0 });
-    let text_x = inner_left + bars_w + if compact { 12.0 } else { 14.0 };
-    let text_w = (inner_left + inner_w - text_x - meta_w - 14.0).max(20.0);
-    let title = Block::wrapped(ui, &heading, title_style, c.text, text_w);
-    let verdict = (!compact)
-        .then(|| quality.and_then(detail))
-        .flatten()
-        .map(|d| Block::wrapped(ui, &d, text::BODY, c.muted, text_w));
-    let text_h = title.height() + verdict.as_ref().map_or(0.0, |v| 2.0 + v.height());
-    let head_h = text_h.max(bars_h);
-    if compact {
-        let cy = y + head_h / 2.0;
-        signal(
-            ui,
-            pos2(inner_left, cy - 10.0),
-            lvl,
-            [6.0, 10.0, 15.0, 20.0],
-            4.0,
-            2.0,
-        );
-        title.paint(&painter, pos2(text_x, cy - title.height() / 2.0));
-        if let Some(m) = &meta_block {
-            m.paint(
-                &painter,
-                pos2(inner_left + inner_w - m.width(), cy - m.height() / 2.0),
-            );
-        }
-    } else {
-        signal(
-            ui,
-            pos2(inner_left, y + 1.0),
-            lvl,
-            [8.0, 14.0, 20.0, 27.0],
-            5.0,
-            3.0,
-        );
-        title.paint(&painter, pos2(text_x, y));
-        if let Some(v) = &verdict {
-            v.paint(&painter, pos2(text_x, y + title.height() + 2.0));
-        }
-        if let Some(m) = &meta_block {
-            let mx = inner_left + inner_w - m.width();
-            m.paint(&painter, pos2(mx, y + 3.0));
-            painter.circle_filled(
-                pos2(mx - 7.0 - 3.0, y + 3.0 + m.height() / 2.0),
-                3.0,
-                c.online,
-            );
-        }
-    }
-    y += head_h + gap;
-
-    // Figures.
-    if !compact {
-        crate::widgets::rule_h(&painter, c.border, inner_left..=inner_left + inner_w, y);
-        y += 1.0 + 14.0;
-    }
-    let cols = if compact { 2 } else { 3 };
-    let col_w = (inner_w - 12.0 * (cols as f32 - 1.0)) / cols as f32;
-    let number = if compact { FIGURE_COMPACT } else { FIGURE };
-    let rtt = quality.and_then(|q| q.rtt_ms);
-    let loss = quality.and_then(|q| q.loss);
-    let mut figures: Vec<Figure> = vec![
-        (
-            texts::status_ping(),
-            rtt.map(|ms| (format!("{}", ms.round() as i64), " ms")),
-            rtt.map(ping_tone),
-        ),
-        (
-            texts::status_packet_loss(),
-            loss.map(|l| {
-                (
-                    diag::number(l * 100.0, 1, true),
-                    texts::status_percent_unit(),
-                )
-            }),
-            loss.map(loss_tone),
-        ),
-    ];
-    if !compact {
-        let path = quality.and_then(|q| q.relay).map(|r| {
-            let path = if r {
-                texts::status_path_relay()
-            } else {
-                texts::status_path_direct()
-            };
-            (path.to_owned(), "")
-        });
-        figures.push((texts::status_connected(), path, None));
-    }
-    let mut fig_h: f32 = 0.0;
-    for (i, (label, value, tone)) in figures.iter().enumerate() {
-        let x = inner_left + i as f32 * (col_w + 12.0);
-        let dt = Block::single(ui, label, text::META, c.subtle);
-        dt.paint(&painter, pos2(x, y));
-        let vy = y + dt.height() + 2.0;
-        let color = tone_color(&theme, *tone);
-        let dd = match value {
-            Some((v, unit)) if !unit.is_empty() => text::Rich::new(number)
-                .push(v, number, color)
-                .push(unit, text::UI, c.subtle)
-                .layout(ui),
-            Some((v, _)) => Block::single(ui, v, number, color),
-            None => Block::single(ui, "–", number, c.text),
-        };
-        dd.paint(&painter, pos2(x, vy));
-        fig_h = fig_h.max(dt.height() + 2.0 + number.line_px());
-    }
-    y += fig_h + gap;
-
-    // Ping trace.
-    let seconds = pings.len() as u64 * diag::INTERVAL_MS / 1000;
-    let known: Vec<f64> = pings.iter().flatten().copied().collect();
-    let range_ms = (!known.is_empty()).then(|| {
-        let low = known.iter().copied().fold(f64::INFINITY, f64::min).round() as i64;
-        let high = known.iter().copied().fold(0.0, f64::max).round() as i64;
-        (low, high)
-    });
-    if !compact {
-        let caption = Block::single(
-            ui,
-            &texts::trace_caption(&seconds.to_string()),
-            text::META,
-            c.subtle,
-        );
-        caption.paint(&painter, pos2(inner_left, y));
-        if let Some((low, high)) = range_ms {
-            let range = if low == high {
-                format!("{low} ms")
-            } else {
-                format!("{low}–{high} ms")
-            };
-            let r = Block::single(ui, &range, text::META, c.subtle);
-            r.paint(&painter, pos2(inner_left + inner_w - r.width(), y));
-        }
-        y += caption.height() + 8.0;
-    }
-    // `height` holds the bottom border (border-box): the bars stand on it.
-    let (bars_box, bar_gap) = if compact { (32.0, 2.0) } else { (46.0, 3.0) };
-    let bars_area = bars_box - 1.0;
-    let topmost = known.iter().copied().fold(100.0, f64::max);
-    let n = pings.len().max(1) as f32;
-    let bar_w = (inner_w - bar_gap * (n - 1.0)) / n;
-    for (i, ms) in pings.iter().enumerate() {
-        let Some(ms) = ms else { continue };
-        let h = (bars_area * (ms / topmost).max(0.08) as f32).min(bars_area);
-        let x = inner_left + i as f32 * (bar_w + bar_gap);
-        let (color, alpha) = match ping_tone(*ms) {
-            Tone::Good => (c.online, 0.7),
-            Tone::Weak => (c.warning, 0.9),
-            Tone::Bad => (c.danger, 1.0),
-        };
-        painter.rect_filled(
-            Rect::from_min_max(pos2(x, y + bars_area - h), pos2(x + bar_w, y + bars_area)),
-            egui::CornerRadius {
-                nw: 1,
-                ne: 1,
-                sw: 0,
-                se: 0,
-            },
-            color.gamma_multiply(alpha),
-        );
-    }
-    // `role="img"` with the range in words: the bars alone say nothing to
-    // a screen reader.
-    let trace_label = match range_ms {
-        Some((low, high)) => {
-            texts::trace_label(&seconds.to_string(), &low.to_string(), &high.to_string())
-        }
-        None => texts::trace_label_empty(&seconds.to_string()),
-    };
-    let trace = ui.interact(
-        Rect::from_min_size(pos2(inner_left, y), vec2(inner_w, bars_area)),
-        ui.scope_id().with("ping-trace"),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&trace, egui::Role::Image, &trace_label);
-    y += bars_area;
-    crate::widgets::rule_h(&painter, c.border, inner_left..=inner_left + inner_w, y);
-    y += 1.0 + 5.0;
-    let from = Block::single(
-        ui,
-        &texts::trace_ago(&seconds.to_string()),
-        text::META,
-        c.subtle,
-    );
-    let now = Block::single(ui, texts::trace_now(), text::META, c.subtle);
-    from.paint(&painter, pos2(inner_left, y));
-    now.paint(&painter, pos2(inner_left + inner_w - now.width(), y));
-    y += from.height();
-    let bottom = y + pad_b + f32::from(!compact);
-    if !compact {
-        let rect = Rect::from_min_max(top, pos2(top.x + width, bottom));
-        painter.rect(
-            rect,
-            corner(theme.radius.sm),
-            Color32::TRANSPARENT,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        );
-    }
-    ui.allocate_rect(
-        Rect::from_min_max(top, pos2(top.x + width, bottom)),
-        Sense::hover(),
-    );
-}
-
 /// A section head (`.connection-block-head`): the title, an optional note.
 fn block_head(ui: &mut Ui, title: &str, note: Option<&str>, width: f32) {
     let theme = Theme::of(ui.ctx());
@@ -635,6 +278,9 @@ fn block_head(ui: &mut Ui, title: &str, note: Option<&str>, width: f32) {
         Sense::hover(),
     );
 }
+
+/// From this width on the facts stand in two columns.
+const TWO_COLUMNS: f32 = 480.0;
 
 /// `.connection-facts`: label left, value right, two to a row (`wide`
 /// rows across), a hairline under each. `style` is the rows' font.
@@ -664,6 +310,7 @@ fn facts(ui: &mut Ui, rows: &[(&str, String, bool)], width: f32, style: TextStyl
         *y += row_h;
     };
     for (dt, dd, wide) in rows {
+        let wide = &(*wide || width < TWO_COLUMNS);
         if *wide && col == 1 {
             flush(ui, &mut y, &mut cells, row_h);
             col = 0;
@@ -746,29 +393,12 @@ fn known(text: String) -> String {
     }
 }
 
-/// A dashed rounded box (`.connection-empty`).
-fn dashed_box(ui: &Ui, rect: Rect, color: Color32) {
-    let pts = [
-        rect.left_top(),
-        rect.right_top(),
-        rect.right_bottom(),
-        rect.left_bottom(),
-        rect.left_top(),
-    ];
-    ui.painter()
-        .extend(Shape::dashed_line(&pts, Stroke::new(1.0, color), 3.0, 3.0));
-}
-
 fn disclosure_id() -> egui::Id {
     egui::Id::unique("gelabber-voice-diagnostics-debug")
 }
 
 /// What "Diagnose herunterladen" saves, and what goes along with feedback.
-pub fn export(
-    app: &AppCtx,
-    p: &crate::screens::settings::prefs::Prefs,
-    at: &str,
-) -> serde_json::Value {
+pub fn export(app: &AppCtx, p: &Prefs, at: &str) -> serde_json::Value {
     let state = app.call.state();
     let in_call = state.channel.is_some() && state.mic == MicStatus::Live;
     let mode = p.processing_mode.as_str();
@@ -795,186 +425,304 @@ pub fn export(
     )
 }
 
-/// The "Diagnose" tab (`VoiceDiagnostics`) over `width`.
+/// The "Diagnose" page over `width`: how microphone, connection and speaker
+/// do in this call, and the figures behind "Technische Angaben". Without a
+/// call there is nothing to measure.
 pub fn tab(ui: &mut Ui, app: &mut AppCtx, width: f32) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
+    let c = Theme::of(ui.ctx()).c;
     let state = app.call.state();
-    let data = app.call.diagnostics();
-    let measuring = measuring(&state);
-    let p = crate::screens::settings::prefs::get(ui.ctx());
     ui.spacing_mut().item_spacing.y = 0.0;
-
-    // The status block on its panel.
-    let top = ui.cursor().min;
-    let bg = ui.painter().add(Shape::Noop);
-    status(
-        ui,
-        state.connection.as_ref(),
-        measuring,
-        &data.pings(45),
-        false,
-        width,
-    );
-    let block = Rect::from_min_max(top, pos2(top.x + width, ui.cursor().min.y));
-    ui.painter().set(
-        bg,
-        Shape::rect_filled(block, corner(theme.radius.sm), c.panel),
-    );
+    if state.channel.is_none() {
+        read_line(ui, texts::flows_idle(), width, c.muted);
+        ui.add_space(space::S3);
+        save_button(ui, app);
+        return;
+    }
+    let data = app.call.diagnostics();
+    let p = crate::screens::settings::prefs::get(ui.ctx());
+    for (i, (icon, label, said, good)) in results(&state, &p).into_iter().enumerate() {
+        if i > 0 {
+            let top = ui.cursor().min;
+            crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
+        }
+        result_row(ui, icon, label, &said, good, width);
+    }
     upload_tip(ui, &state, &data, width, p.economy_mode);
-    ui.add_space(28.0);
+    ui.add_space(space::S3);
+    technical(ui, app, &state, &data, &p, width);
+}
 
-    // Übertragung.
+type Outcome = (Icon, &'static str, String, bool);
+
+/// Microphone, connection and speaker: what is wrong with each, or that
+/// nothing is.
+fn results(state: &CallState, p: &Prefs) -> [Outcome; 3] {
+    use super::connection::Verdict;
+    use gelabber_i18n::voice;
+    let microphone = match state.mic {
+        MicStatus::Denied => (voice::mic_blocked_system(), false),
+        MicStatus::Unavailable => (voice::mic_not_found(), false),
+        _ if state.muted || state.deafened => (voice::controls_muted(), true),
+        _ if state.mic_silent => (voice::controls_mic_silent(), false),
+        _ => (texts::result_works(), true),
+    };
+    let verdict = Verdict::of(state);
+    let connection = match verdict {
+        Verdict::Good => texts::result_good(),
+        _ => verdict.text(),
+    };
+    let outputs = &state.devices.outputs;
+    let speaker = super::quick::device_options(outputs)
+        .into_iter()
+        .find(|(id, _)| *id == p.audio_output_id);
+    let speaker = if state.deafened {
+        (voice::controls_deafened().to_owned(), true)
+    } else if let Some((_, name)) = speaker.filter(|_| !outputs.is_empty()) {
+        (name, true)
+    } else {
+        (texts::result_no_speaker().to_owned(), false)
+    };
+    [
+        (
+            Icon::Mic,
+            texts::mic_title(),
+            microphone.0.to_owned(),
+            microphone.1,
+        ),
+        (
+            Icon::Signal,
+            texts::result_connection(),
+            connection.to_owned(),
+            !verdict.bad(),
+        ),
+        (
+            Icon::Speaker,
+            gelabber_i18n::voice_settings::output_speaker(),
+            speaker.0,
+            speaker.1,
+        ),
+    ]
+}
+
+/// What it is about, and how that does: amber with its mark where
+/// something is wrong.
+fn result_row(ui: &mut Ui, icon: Icon, label: &str, said: &str, good: bool, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let name = Block::single(ui, label, text::UI.weight(600.0), c.text);
+    let start = icons::MD + space::S3;
+    let ink = if good { c.muted } else { c.text };
+    let mark = if good { 0.0 } else { icons::SM + space::S2 };
+    let beside = width - start - name.width() - space::S4 - mark;
+    // Under the name where the words have no room beside it.
+    let one = Block::single(ui, said, text::UI, ink);
+    let stacked = one.width() > beside;
+    let words = if stacked {
+        Block::wrapped(ui, said, text::UI, ink, width - start - mark)
+    } else {
+        one
+    };
+    let under = if stacked {
+        words.height() + space::S1
+    } else {
+        0.0
+    };
+    let height = (name.height() + under + 2.0 * space::S3).max(control::LG);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let said = format!("{label}: {said}");
+    crate::widgets::announce(&response, egui::Role::Label, &said);
+    let top = rect.center().y - (name.height() + under) / 2.0;
+    let mid = top + name.height() / 2.0;
+    let painter = ui.painter();
+    let at = pos2(rect.left(), mid - icons::MD / 2.0);
+    icons::paint(painter, icon, at, icons::MD, c.muted);
+    name.paint(painter, pos2(rect.left() + start, top));
+    let at = if stacked {
+        let y = top + name.height() + space::S1;
+        pos2(rect.left() + start + mark, y)
+    } else {
+        let x = rect.right() - words.width();
+        pos2(x, mid - words.height() / 2.0)
+    };
+    if !good {
+        let line = text::UI.line_px();
+        let mark = pos2(at.x - mark, at.y + (line - icons::SM) / 2.0);
+        icons::paint(painter, Icon::Warning, mark, icons::SM, c.warning);
+    }
+    words.paint(painter, at);
+}
+
+/// "Technische Angaben": closed one row; open what is sent and received,
+/// the microphone and the raw figures, to copy or to save.
+fn technical(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    state: &CallState,
+    data: &Diagnostics,
+    p: &Prefs,
+    width: f32,
+) {
+    let ctx = ui.ctx().clone();
+    let theme = Theme::of(&ctx);
+    let c = theme.c;
+    let id = disclosure_id();
+    let mut open: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
+    let label = gelabber_i18n::voice::stats_label();
+    let (row, _) = ui.allocate_exact_size(vec2(width, control::MD), Sense::hover());
+    let response = common::click(ui, row, id.with("summary"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    ctx.accesskit_node_builder(response.id, |node| node.set_expanded(open));
+    if response.clicked() {
+        open = !open;
+        ctx.data_mut(|d| d.insert_temp(id, open));
+    }
+    let ink = if response.hovered() { c.text } else { c.muted };
+    let at = pos2(row.left(), row.center().y - icons::MD / 2.0);
+    let turns = if open { 0 } else { 3 };
+    icons::paint_turned(ui.painter(), Icon::Chevron, at, icons::MD, ink, turns);
+    let title = Block::single(ui, label, text::UI.weight(600.0), ink);
+    common_paint_mid(
+        ui.painter(),
+        &title,
+        row.left() + icons::MD + space::S3,
+        row.center().y,
+    );
+    common::focus_visible(ui, &response, row, theme.radius.sm);
+    if !open {
+        return;
+    }
+    ui.add_space(space::S2);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S2;
+        let copy = Button::new(gelabber_i18n::common::copy()).small();
+        if ui.add(copy).clicked() {
+            let figures = export(app, p, &diag::now_iso());
+            let figures = serde_json::to_string_pretty(&figures).unwrap_or_default();
+            ui.ctx().copy_text(figures);
+            app.toasts.notify(gelabber_i18n::common::copied());
+        }
+        save_button(ui, app);
+    });
+    ui.add_space(space::S5);
+
+    let measuring = measuring(state);
     let groups = data
         .latest()
         .map(|s| diag::flow_groups(&s.flows))
         .unwrap_or_default();
-    block_head(
-        ui,
-        texts::flows_title(),
-        (!groups.is_empty() && !measuring).then_some(texts::flows_last_measurement()),
-        width,
-    );
+    let old = (!groups.is_empty() && !measuring).then_some(texts::flows_last_measurement());
+    block_head(ui, texts::flows_title(), old, width);
     if groups.is_empty() {
-        let text_s = if measuring {
-            texts::flows_waiting()
-        } else {
-            texts::flows_idle()
-        };
-        let b = Block::wrapped(ui, text_s, text::BODY, c.muted, width - 30.0);
-        let top = ui.cursor().min;
-        let rect = Rect::from_min_size(top, vec2(width, b.height() + 30.0));
-        dashed_box(ui, rect.shrink(0.5), c.border);
-        b.paint(ui.painter(), pos2(top.x + 15.0, top.y + 15.0));
-        ui.allocate_rect(rect, Sense::hover());
+        read_line(ui, texts::flows_waiting(), width, c.muted);
     } else {
         flows_table(ui, &groups, width);
     }
-    ui.add_space(10.0);
-    let limits: Vec<String> = [
-        p.economy_mode
-            .then(|| texts::flows_limit_voice(&diag::format_bps(Some(64_000.0)))),
-        (p.video_upload_limit > 0.0 || p.economy_mode).then(|| {
-            let budget = if p.video_upload_limit > 0.0 {
-                p.video_upload_limit
-            } else {
-                logic::VIDEO_SEND_BUDGET as f64
-            };
-            texts::flows_limit_video(&diag::format_bps(Some(budget)))
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    ui.add_space(space::S2);
+    read_line(ui, &limits(p), width, c.subtle);
+    ui.add_space(space::S5);
+
+    block_head(ui, texts::mic_title(), None, width);
+    facts(ui, &microphone_facts(state, p), width, text::BODY, 9.0);
+    ui.add_space(space::S5);
+    debug_body(ui, state, data, width);
+}
+
+/// Words that a screen reader reads too.
+fn read_line(ui: &mut Ui, words: &str, width: f32, ink: Color32) {
+    let block = Block::wrapped(ui, words, text::UI, ink, width);
+    let size = vec2(width, block.height());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, words);
+    block.paint(ui.painter(), rect.min);
+}
+
+/// "Diagnose herunterladen".
+fn save_button(ui: &mut Ui, app: &AppCtx) {
+    let button = Button::new(texts::ui_download()).ghost().small();
+    if ui
+        .add(button)
+        .on_hover_text(texts::ui_download_title())
+        .clicked()
+    {
+        let at = diag::now_iso();
+        let p = crate::screens::settings::prefs::get(ui.ctx());
+        let bytes = serde_json::to_vec_pretty(&export(app, &p, &at)).unwrap_or_default();
+        let name = diag::export_name(&at);
+        crate::platform::files::save(ui.ctx(), texts::ui_save_title(), &name, bytes);
+    }
+}
+
+/// The limits this device sets to what it sends.
+fn limits(p: &Prefs) -> String {
+    let voice = p
+        .economy_mode
+        .then(|| texts::flows_limit_voice(&diag::format_bps(Some(64_000.0))));
+    let video = (p.video_upload_limit > 0.0 || p.economy_mode).then(|| {
+        let budget = if p.video_upload_limit > 0.0 {
+            p.video_upload_limit
+        } else {
+            logic::VIDEO_SEND_BUDGET as f64
+        };
+        texts::flows_limit_video(&diag::format_bps(Some(budget)))
+    });
+    let limits: Vec<String> = [voice, video].into_iter().flatten().collect();
     let note = if limits.is_empty() {
         texts::flows_no_limit().to_owned()
     } else {
         texts::flows_limits(limits.len() as u64, &limits.join(", "))
     };
-    let note = format!(
-        "{note} {}",
-        texts::flows_max_fps(&logic::VIDEO_MAX_FPS.to_string())
-    );
-    let b = Block::wrapped(ui, &note, text::META, c.subtle, width);
-    let (r, _) = ui.allocate_exact_size(vec2(width, b.height()), Sense::hover());
-    b.paint(ui.painter(), r.min);
-    ui.add_space(28.0);
+    let fps = texts::flows_max_fps(&logic::VIDEO_MAX_FPS.to_string());
+    format!("{note} {fps}")
+}
 
-    // Mikrofon.
-    block_head(ui, texts::mic_title(), None, width);
-    let in_call = state.channel.is_some() && state.mic == MicStatus::Live;
+fn microphone_facts(state: &CallState, p: &Prefs) -> Vec<(&'static str, String, bool)> {
+    let live = state.mic == MicStatus::Live;
     let mode = p.processing_mode.as_str();
-    let format = if in_call {
-        format!(
-            "{}, {}",
-            texts::mic_kilo_hertz("48"),
-            if mode == "original" {
-                texts::mic_stereo()
-            } else {
-                texts::mic_mono()
-            }
-        )
+    let format = if live {
+        let channels = if mode == "original" {
+            texts::mic_stereo()
+        } else {
+            texts::mic_mono()
+        };
+        format!("{}, {channels}", texts::mic_kilo_hertz("48"))
     } else {
         "–".into()
     };
-    let mut rows: Vec<(&str, String, bool)> = vec![
-        (
-            texts::mic_processing(),
-            processing_message(&state, mode, &p.audio_input_id),
-            true,
-        ),
+    let buffer = if live {
+        format!("{} ms", filter_buffer_ms(mode, state.noise_filter))
+    } else {
+        "–".into()
+    };
+    let ptt = state.rights.push_to_talk(p.voice_input == "ptt");
+    let gain = (p.input_gain * 100.0).round() as i64;
+    let filter = processing_message(state, mode, &p.audio_input_id);
+    let set = |on: bool| on_off(live.then_some(on));
+    let mut rows = vec![
+        (texts::mic_processing(), filter, true),
         (texts::mic_format(), format, false),
-        (
-            texts::mic_echo(),
-            on_off(in_call.then_some(p.echo_cancellation)),
-            false,
-        ),
+        (texts::mic_echo(), set(p.echo_cancellation), false),
         (
             texts::mic_noise_webrtc(),
-            on_off(in_call.then_some(mode == "browser" && p.noise_suppression)),
+            set(mode == "browser" && p.noise_suppression),
             false,
         ),
         (
             texts::mic_auto_gain_webrtc(),
-            on_off(in_call.then_some(mode != "original" && p.auto_gain_control)),
+            set(mode != "original" && p.auto_gain_control),
             false,
         ),
-        (
-            texts::mic_gain(),
-            texts::percent(&((p.input_gain * 100.0).round() as i64).to_string()),
-            false,
-        ),
-        (
-            texts::mic_buffer(),
-            if in_call {
-                format!("{} ms", filter_buffer_ms(mode, state.noise_filter))
-            } else {
-                "–".into()
-            },
-            false,
-        ),
+        (texts::mic_gain(), texts::percent(&gain.to_string()), false),
+        (texts::mic_buffer(), buffer, false),
         (
             texts::mic_gate(),
-            gate_text(
-                in_call,
-                &p,
-                state.rights.push_to_talk(p.voice_input == "ptt"),
-                state.input_gate,
-            ),
+            gate_text(live, p, ptt, state.input_gate),
             false,
         ),
     ];
     // DeepFilterNet3's time on this machine, or why it is off.
-    if let Some(f) = state.noise_filter.filter(|_| in_call && mode == "strong") {
-        // Across, like the web's `is-wide` row: its text is long.
+    if let Some(f) = state.noise_filter.filter(|_| live && mode == "strong") {
         rows.push((texts::mic_strong(), strong_text(f), true));
     }
-    facts(ui, &rows, width, text::BODY, 9.0);
-    ui.add_space(28.0);
-
-    debug(ui, &state, &data, width);
-    ui.add_space(28.0);
-
-    // The export, right.
-    let label = texts::ui_download();
-    let bw = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0;
-    let top = ui.cursor().min;
-    let rect = Rect::from_min_size(pos2(top.x + width - bw, top.y), vec2(bw, 32.0));
-    let response = ui
-        .put(rect, Button::new(label).ghost().small())
-        .on_hover_text(texts::ui_download_title());
-    if response.clicked() {
-        let at = diag::now_iso();
-        let payload = export(app, &p, &at);
-        let bytes = serde_json::to_vec_pretty(&payload).unwrap_or_default();
-        crate::platform::files::save(
-            ui.ctx(),
-            texts::ui_save_title(),
-            &diag::export_name(&at),
-            bytes,
-        );
-    }
-    ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+    rows
 }
 
 /// `UploadTip`: loss on the way out of a weak call points to the economy
@@ -1033,19 +781,23 @@ fn upload_tip(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32, ec
     ui.allocate_rect(rect, Sense::hover());
 }
 
+/// From this width the table has a column for each figure; under it the count,
+/// the codec and the jitter stand in the line under the name.
+const ALL_FLOW_COLUMNS: f32 = 480.0;
+
 /// The table of what is sent and received (`.connection-flows`).
 fn flows_table(ui: &mut Ui, groups: &[FlowGroup], width: f32) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let top = ui.cursor().min;
     let painter = ui.painter().clone();
-    let cols = [
-        width * 0.40,
-        width * 0.15,
-        width * 0.17,
-        width * 0.14,
-        width * 0.14,
-    ];
+    let all = width >= ALL_FLOW_COLUMNS;
+    let shares = if all {
+        [0.40, 0.15, 0.17, 0.14, 0.14]
+    } else {
+        [0.50, 0.0, 0.28, 0.22, 0.0]
+    };
+    let cols = shares.map(|share| width * share);
     let heads = [
         texts::flows_track(),
         texts::flows_codec(),
@@ -1066,6 +818,9 @@ fn flows_table(ui: &mut Ui, groups: &[FlowGroup], width: f32) {
     );
     let mut x = top.x;
     for (i, h) in heads.iter().enumerate() {
+        if cols[i] == 0.0 {
+            continue;
+        }
         let b = Block::single(ui, h, text::META, c.subtle);
         let bx = if i >= 2 {
             x + cols[i] - 14.0 - b.width()
@@ -1091,11 +846,15 @@ fn flows_table(ui: &mut Ui, groups: &[FlowGroup], width: f32) {
         let mut name = text::Rich::new(text::BODY)
             .push(if g.send { "↑ " } else { "↓ " }, text::BODY, c.accent_text)
             .push(g.name, text::BODY.weight(600.0), c.text);
-        if let Some(cnt) = &count {
+        if all && let Some(cnt) = &count {
             name = name.push(&format!(" {cnt}"), text::META, c.subtle);
         }
         let name = name.layout(ui);
         let mut sub: Vec<String> = Vec::new();
+        if !all {
+            sub.extend(count);
+            sub.extend(g.codec.clone());
+        }
         if !g.audio {
             if let (Some(w), Some(h)) = (g.width, g.height) {
                 sub.push(format!("{w}×{h}"));
@@ -1107,8 +866,12 @@ fn flows_table(ui: &mut Ui, groups: &[FlowGroup], width: f32) {
         if let Some(l) = &g.limited_by {
             sub.push(texts::flows_limited_by(limit_label(l)));
         }
-        let sub =
-            (!sub.is_empty()).then(|| Block::single(ui, &sub.join(" · "), text::META, c.muted));
+        if !all && let Some(jitter) = g.jitter_ms {
+            sub.push(texts::line_jitter(&diag::format_ms(Some(jitter))));
+        }
+        let room = width - 14.0 - 16.0 - 14.0;
+        let sub = (!sub.is_empty())
+            .then(|| Block::wrapped(ui, &sub.join(", "), text::META, c.muted, room));
         let row_h = 10.0 + name.height() + sub.as_ref().map_or(0.0, |s| 3.0 + s.height()) + 10.0;
         name.paint(&painter, pos2(top.x + 14.0, y + 10.0));
         if let Some(s) = &sub {
@@ -1125,6 +888,9 @@ fn flows_table(ui: &mut Ui, groups: &[FlowGroup], width: f32) {
         ];
         let mut x = top.x + cols[0];
         for (i, cell) in cells.iter().enumerate() {
+            if cols[i + 1] == 0.0 {
+                continue;
+            }
             let color = if i == 2 {
                 tone_color(&theme, g.loss.map(loss_tone))
             } else {
@@ -1161,74 +927,6 @@ fn limit_label(reason: &str) -> &'static str {
         "none" => texts::limit_none(),
         _ => texts::value_unknown(),
     }
-}
-
-/// "Für die Fehlersuche" (`media-disclosure`): closed, a summary row; open,
-/// the video facts, the connection, every flow, the history and events.
-fn debug(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let ctx = ui.ctx().clone();
-    let open: bool = ctx.data(|d| d.get_temp(disclosure_id())).unwrap_or(false);
-    let top = ui.cursor().min;
-    let summary_rect = Rect::from_min_size(top, vec2(width, 44.0));
-    let response = ui.interact(
-        summary_rect,
-        disclosure_id().with("summary"),
-        Sense::click(),
-    );
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::debug_title()));
-    if response.hovered() {
-        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.clicked() {
-        ctx.data_mut(|d| d.insert_temp(disclosure_id(), !open));
-    }
-    let painter = ui.painter().clone();
-    let cy = summary_rect.center().y;
-    // The chevron: two 2px strokes of a 6px box, turned.
-    let cx = top.x + 1.0 + 14.0 + 4.0;
-    let (a, b, d) = if open {
-        (
-            pos2(cx - 4.0, cy - 2.0),
-            pos2(cx, cy + 2.0),
-            pos2(cx + 4.0, cy - 2.0),
-        )
-    } else {
-        (
-            pos2(cx - 2.0, cy - 4.0),
-            pos2(cx + 2.0, cy),
-            pos2(cx - 2.0, cy + 4.0),
-        )
-    };
-    painter.line(vec![a, b, d], Stroke::new(2.0, c.text));
-    let title = Block::single(ui, texts::debug_title(), text::UI.weight(600.0), c.text);
-    let tx = top.x + 1.0 + 14.0 + 8.0 + 12.0;
-    common_paint_mid(&painter, &title, tx, cy);
-    let small = Block::single(ui, texts::debug_subtitle(), text::META, c.muted);
-    common_paint_mid(&painter, &small, tx + title.width() + 12.0, cy);
-    ui.allocate_rect(summary_rect, Sense::hover());
-    if open {
-        ui.add_space(16.0);
-        let inner_w = width - 28.0;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-            ui.cursor().min + vec2(14.0, 0.0),
-            vec2(inner_w, f32::INFINITY),
-        )));
-        child.spacing_mut().item_spacing.y = 0.0;
-        debug_body(&mut child, state, data, inner_w);
-        let h = child.min_rect().height();
-        ui.allocate_exact_size(vec2(width, h + 6.0), Sense::hover());
-    }
-    let rect = Rect::from_min_max(top, pos2(top.x + width, ui.cursor().min.y));
-    painter.rect(
-        rect,
-        corner(theme.radius.sm),
-        Color32::TRANSPARENT,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
 }
 
 fn common_paint_mid(painter: &egui::Painter, block: &Block, x: f32, cy: f32) {
@@ -1430,8 +1128,6 @@ fn debug_body(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
             .collect();
         lines(ui, &items, width);
     }
-    ui.add_space(6.0);
-    paragraph(ui, texts::debug_hint(), width, c.muted);
     ui.add_space(20.0);
 
     h4(ui, texts::debug_history(), width);
@@ -1488,7 +1184,7 @@ fn debug_body(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
 /// (web `gateText`).
 fn gate_text(
     in_call: bool,
-    p: &crate::screens::settings::prefs::Prefs,
+    p: &Prefs,
     push_to_talk: bool,
     report: Option<gelabber_call::GateLevels>,
 ) -> String {
@@ -1572,39 +1268,8 @@ mod tests {
         );
     }
 
-    /// The ping history is an image with its range in words, as the web
-    /// client's `role="img"` (GEL-93), also before anything was measured.
     #[test]
-    fn the_ping_history_has_a_label() {
-        use egui_kittest::kittest::{NodeT, Queryable};
-        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let draw = |pings: Vec<Option<f64>>, compact: bool| {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(800.0, 400.0))
-                .build_ui(move |ui| {
-                    crate::fonts::install(ui.ctx());
-                    crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
-                    status(ui, None, true, &pings, compact, 560.0);
-                });
-            harness.run_steps(2);
-            harness
-        };
-        let mut pings = vec![None; 45];
-        pings[40] = Some(38.2);
-        pings[44] = Some(51.6);
-        let h = draw(pings.clone(), false);
-        let trace = h.get_by_label("Ping over the last 90 seconds: 38 to 52 milliseconds");
-        assert_eq!(trace.accesskit_node().role(), egui::Role::Image);
-        let h = draw(pings[15..].to_vec(), true);
-        let trace = h.get_by_label("Ping over the last 60 seconds: 38 to 52 milliseconds");
-        assert_eq!(trace.accesskit_node().role(), egui::Role::Image);
-        let h = draw(vec![None; 45], false);
-        let trace = h.get_by_label("Ping over the last 90 seconds: nothing measured yet");
-        assert_eq!(trace.accesskit_node().role(), egui::Role::Image);
-    }
-
-    #[test]
-    fn quality_words() {
+    fn a_connection_has_a_level() {
         let good = Connection {
             rtt_ms: Some(38.0),
             loss: Some(0.0),
@@ -1612,26 +1277,6 @@ mod tests {
             ..Connection::default()
         };
         assert_eq!(level(&good), 4);
-        assert_eq!(
-            summary(&good).as_deref(),
-            Some("Verbindung: gut · 38 ms · 0 % Verlust")
-        );
-        assert_eq!(
-            detail(&good).as_deref(),
-            Some("Direkt verbunden, kaum Verlust.")
-        );
-        let weak = Connection {
-            rtt_ms: Some(14.0),
-            loss: Some(0.06),
-            relay: Some(false),
-            ..Connection::default()
-        };
-        assert_eq!(quality_label(level(&weak)), "schwach");
-        assert_eq!(
-            detail(&weak).as_deref(),
-            Some("Direkt verbunden, hoher Verlust (6 %).")
-        );
-        assert_eq!(summary(&Connection::default()), None);
         assert_eq!(ping_tone(320.0), Tone::Weak);
         assert_eq!(loss_tone(0.12), Tone::Bad);
     }
@@ -1663,24 +1308,18 @@ mod tests {
         );
         state.channel = Some(uuid::Uuid::nil());
         state.mic_input = Some("usb".into());
-        assert_eq!(
-            processing_message(&state, "enhanced", "usb"),
-            "Desktop-App: RNNoise im nativen Kern"
-        );
+        assert_eq!(processing_message(&state, "enhanced", "usb"), "Standard");
         // The chosen microphone did not open: the call runs on the system's.
         state.mic_input = Some(String::new());
         assert_eq!(
             processing_message(&state, "browser", "usb"),
-            "Desktop-App: WebRTC-Rauschfilter im nativen Kern; Standardmikrofon"
+            "WebRTC-Filter, Standardmikrofon"
         );
-        assert_eq!(
-            processing_message(&state, "enhanced", ""),
-            "Desktop-App: RNNoise im nativen Kern"
-        );
+        assert_eq!(processing_message(&state, "enhanced", ""), "Standard");
         state.mic = MicStatus::Unavailable;
         assert_eq!(
             processing_message(&state, "enhanced", "usb"),
-            "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu"
+            "Mikrofon geht nicht, du hörst nur zu."
         );
     }
 
@@ -1706,29 +1345,26 @@ mod tests {
         };
         assert_eq!(
             said(NoiseFilterUsed::Strong, StrongFilterState::Active),
-            "Desktop-App: DeepFilterNet3 im nativen Kern"
+            "Stark"
         );
         assert_eq!(
             said(NoiseFilterUsed::Standard, StrongFilterState::Loading),
-            "Desktop-App: DeepFilterNet3 lädt, bis dahin RNNoise"
+            "Stark lädt, bis dahin Standard"
         );
         assert_eq!(
             said(NoiseFilterUsed::Standard, StrongFilterState::Failed),
-            "Desktop-App: DeepFilterNet3 nicht verfügbar, RNNoise als Ersatz"
+            "Stark nicht verfügbar, Standard läuft"
         );
         assert_eq!(
             said(NoiseFilterUsed::Standard, StrongFilterState::Unavailable),
-            "Desktop-App: DeepFilterNet3 nicht verfügbar, RNNoise als Ersatz"
+            "Stark nicht verfügbar, Standard läuft"
         );
         assert_eq!(
             said(NoiseFilterUsed::Standard, StrongFilterState::Slow),
-            "Desktop-App: DeepFilterNet3 zu langsam für dieses Gerät, RNNoise als Ersatz"
+            "Stark zu langsam, Standard läuft"
         );
         // Not measured yet (muted): what was chosen.
-        assert_eq!(
-            processing_text("strong", None, Some(""), ""),
-            "Desktop-App: DeepFilterNet3 im nativen Kern"
-        );
+        assert_eq!(processing_text("strong", None, Some(""), ""), "Stark");
         let standard = Some(NoiseFilterLevels {
             used: NoiseFilterUsed::Standard,
             strong: StrongFilterState::Slow,
@@ -1759,7 +1395,7 @@ mod tests {
                 max_ms: 0.0,
             })
         };
-        let words = "Desktop-App: kein Rauschfilter, das Mikrofon läuft nicht mit 48 kHz";
+        let words = "Aus, Mikrofon ohne 48 kHz";
         assert_eq!(
             processing_text("strong", none(StrongFilterState::Active), Some(""), ""),
             words
@@ -1795,7 +1431,7 @@ mod tests {
         );
         assert_eq!(
             processing_text("browser", none(StrongFilterState::Off), Some(""), ""),
-            "Desktop-App: WebRTC-Rauschfilter im nativen Kern"
+            "WebRTC-Filter"
         );
     }
 
@@ -1871,28 +1507,28 @@ mod tests {
         // The words: what runs, then why and what to do.
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Slow).text("strong"),
-            "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut."
+            "Statt „Stark“ läuft „Standard“. Dein Gerät ist gerade zu langsam dafür."
         );
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
-            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut."
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es noch einmal."
         );
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Unavailable).text("strong"),
-            "Statt „Stark“ läuft „Standard“. Diese Version der App enthält ihn nicht. Installiere die aktuelle Version."
+            "Statt „Stark“ läuft „Standard“. Dafür brauchst du die neueste Version."
         );
         assert_eq!(
             FilterMismatch::NoFilter.text("enhanced"),
-            "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz."
+            "„Standard“ läuft nicht. Der Rauschfilter ist aus. Dieses Mikrofon passt nicht dazu. Wähle ein anderes."
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
-            "“Standard” is running instead of “Strong”. The filter stopped working. Try again."
+            "“Standard” is running instead of “Strong”. The filter failed. Try again."
         );
         assert_eq!(
             FilterMismatch::NoFilter.text("strong"),
-            "“Strong” isn’t running: no noise filter is on. The microphone doesn’t run at 48 kHz. Choose another microphone or set it to 48 kHz in your system’s sound settings."
+            "“Strong” isn’t running. The noise filter is off. This microphone doesn’t fit it. Choose another one."
         );
     }
 
@@ -1916,7 +1552,7 @@ mod tests {
         );
         assert_eq!(
             row(NoiseFilterUsed::Strong, StrongFilterState::Active, 0.0),
-            "läuft; erste Messung nach einer Sekunde"
+            "läuft, erste Messung nach einer Sekunde"
         );
         assert_eq!(
             row(NoiseFilterUsed::Standard, StrongFilterState::Loading, 0.0),

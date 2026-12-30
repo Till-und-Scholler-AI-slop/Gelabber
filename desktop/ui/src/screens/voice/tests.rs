@@ -119,10 +119,6 @@ fn outside_the_room() {
     let names: Vec<&str> = room.occupants.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Jonas", "Mira"]);
     assert_eq!(room.occupants[1].status(), "Stumm");
-    assert_eq!(
-        super::summary::room_summary(&room.others, room.here, &room.others_live, false),
-        "Jonas und Mira sind da."
-    );
     assert!(!room.staged());
     let empty = session::build(&state(), &CallState::default(), SERVER, KINO).expect("room");
     assert!(empty.occupants.is_empty());
@@ -152,10 +148,6 @@ fn inside_the_room() {
     assert_eq!(room.occupants[0].status(), "Spricht");
     // Muted people never speak, whatever the detector says.
     assert!(!room.occupants[2].speaking);
-    assert_eq!(
-        super::summary::room_summary(&room.others, room.here, &room.others_live, false),
-        "Du bist hier mit Jonas und Mira."
-    );
     // The sidebar lists Lena among them too; the call's other room sees
     // the switch.
     let s = state();
@@ -177,26 +169,18 @@ fn pictures_of_the_call() {
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
     assert!(room.staged());
     assert_eq!(room.shares.len(), 1);
-    assert_eq!(room.shares[0].label, "Mira — Live");
+    assert_eq!(room.shares[0].label, "Live von Mira");
     assert_eq!(room.shares[0].id.kind, Kind::Live);
     let cams: Vec<&str> = room.cameras.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(cams, ["Lena (du)", "Jonas"]);
     assert!(room.cameras[0].mirror && !room.cameras[1].mirror);
     assert_eq!(room.cameras[1].key, Some(VideoKey(7)));
-    assert_eq!(room.others_live, ["Mira"]);
-    assert_eq!(
-        super::summary::stage_facts(
-            room.occupants.len(),
-            room.running_cameras(),
-            room.occupants.iter().filter(|p| p.live).count(),
-            false,
-        ),
-        "3 im Kanal · 1 Live"
-    );
-    // Outside the call no pictures run: a Live is watched in the room.
+    assert!(room.outside.is_empty());
+    // Outside the call no pictures run: a Live hangs there to be joined.
     let outside = session::build(&s, &CallState::default(), SERVER, SOFA).expect("room");
     assert!(!outside.staged());
-    assert_eq!(outside.others_live, ["Mira"]);
+    let lives: Vec<_> = outside.outside.iter().map(|p| (p.id.user, p.key)).collect();
+    assert_eq!(lives, [(MIRA, None)]);
 }
 
 #[test]
@@ -214,12 +198,12 @@ fn who_watches_each_live() {
     );
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
     assert_eq!(room.watchers.len(), 2, "one entry per Live");
-    assert_eq!(room.watchers[&LENA], (vec![JONAS], vec![MIRA]));
-    assert_eq!(room.watchers[&MIRA], (vec![JONAS], vec![LENA]));
+    assert_eq!(room.watchers[&LENA], vec![JONAS]);
+    assert_eq!(room.watchers[&MIRA], vec![JONAS]);
     // The own watch comes from the call, before the gateway's echo.
     call.participants[2].watching = true;
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
-    assert_eq!(room.watchers[&MIRA], (vec![JONAS, LENA], vec![]));
+    assert_eq!(room.watchers[&MIRA], vec![JONAS, LENA]);
     // And only from the call: a set naming Lena does not count.
     call.participants[2].watching = false;
     s.watches
@@ -229,11 +213,11 @@ fn who_watches_each_live() {
         .unwrap()
         .insert(LENA, vec![MIRA]);
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
-    assert_eq!(room.watchers[&MIRA], (vec![JONAS], vec![LENA]));
+    assert_eq!(room.watchers[&MIRA], vec![JONAS]);
     // Outside the call: the roster's Live, without Lena.
     let outside = session::build(&s, &CallState::default(), SERVER, SOFA).expect("room");
     assert_eq!(outside.watchers.len(), 1);
-    assert_eq!(outside.watchers[&MIRA], (vec![JONAS], vec![]));
+    assert_eq!(outside.watchers[&MIRA], vec![JONAS]);
 }
 
 /// GEL-145: the owner with `moderate_members` may moderate the others in
@@ -276,6 +260,25 @@ fn who_may_be_moderated_and_how_it_reads() {
     assert_eq!(lena.status(), "Von einem Moderator taub geschaltet");
 }
 
+/// A picture at `rect`, not on its way anywhere.
+fn show_picture(
+    ui: &mut egui::Ui,
+    app: &mut crate::app::AppCtx,
+    rect: egui::Rect,
+    pic: &session::Picture,
+    person: Option<&session::Person>,
+    place: super::tile::Place,
+    watchers: Option<usize>,
+) -> super::tile::PictureOut {
+    let shown = super::tile::Shown {
+        place,
+        rect,
+        target: rect,
+        radius: 8.0,
+    };
+    super::tile::picture(ui, app, pic, person, shown, watchers)
+}
+
 // The interface in egui_kittest: the call bar, tiles and the overview.
 #[path = "tests_drawn.rs"]
 mod drawn;
@@ -289,7 +292,7 @@ mod rights;
 #[path = "tests_stage_options.rs"]
 mod stage_options;
 
-// "Hierher holen" before a join (GEL-304).
+// "Hierher wechseln" before a join (GEL-304).
 #[path = "tests_move.rs"]
 mod moving;
 
@@ -305,7 +308,7 @@ mod moderation;
 #[path = "tests_picture_hint.rs"]
 mod picture_hint;
 
-// "Leute holen" and a ring's card (GEL-202).
+// "Mitglieder anrufen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]
 mod ring;
 
@@ -352,6 +355,8 @@ mod no_audio;
 
 // Before others hear and see one: the microphone test and the camera's
 // preview (GEL-170).
+#[path = "tests_bar.rs"]
+mod bar;
 #[path = "tests_before_air.rs"]
 mod before_air;
 

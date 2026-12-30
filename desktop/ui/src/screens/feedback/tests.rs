@@ -9,9 +9,11 @@ use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::app::testkit::{
+    Dropped, click_node, click_now, click_role, click_role_now, id_of, pressable,
+};
+use crate::app::testkit::{
     FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, wait_until_idle, workspace,
 };
-use crate::app::testkit::{click_node, click_now, click_role, click_role_now, id_of};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::type_into;
 
@@ -67,6 +69,7 @@ fn feedback_item(
 
 fn open_dialog(harness: &mut App) {
     crate::app::testkit::open_account(harness, "Lena");
+    crate::app::testkit::choose(harness, &["Hilfe"]);
     // The item shows once /feedback/status answered; the popover may still
     // be drawn one row off in that frame (GEL-41), which the click waits out.
     click_node(harness, "Feedback geben", feedback_item);
@@ -88,6 +91,15 @@ fn open_dialog_while_sending(harness: &mut App) {
     still(harness, "the avatar", avatar);
     click_now(harness, "the avatar", |h| {
         crate::app::testkit::account_button(h, "Lena").map(id_of)
+    });
+    let help: Pick = |h| {
+        let item = h.query_by_role_and_label(Role::MenuItem, "Hilfe");
+        item.map(|n| n.rect())
+    };
+    still(harness, "Hilfe", help);
+    click_now(harness, "Hilfe", |h| {
+        h.query_by_role_and_label(Role::MenuItem, "Hilfe")
+            .map(id_of)
     });
     let item: Pick = |h| {
         feedback_item(h).and_then(|id| {
@@ -115,18 +127,6 @@ fn type_text(harness: &mut App, text: &str) {
     harness.run_steps(2);
 }
 
-#[derive(Debug)]
-struct Dropped(std::path::PathBuf);
-
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("read on the UI thread")
-    }
-}
-
 fn drop_file(harness: &mut App, path: std::path::PathBuf) {
     harness
         .input_mut()
@@ -148,7 +148,7 @@ fn submit_label(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<
     harness
         .query_all_by_role(Role::Button)
         .filter_map(|n| n.accesskit_node().label())
-        .find(|l| l == "Senden" || l == "Wird gesendet…")
+        .find(|l| l == "Senden" || l == "Wird gesendet …")
 }
 
 /// What goes along is shown as it is sent: the app, this build's system,
@@ -159,7 +159,7 @@ fn the_dialog_lists_what_goes_along() {
     let api = api(0, Arc::default());
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
     open_dialog(&mut harness);
-    let system = crate::screens::settings::security::os_name(gelabber_client::DeviceOs::THIS_BUILD)
+    let system = crate::screens::settings::devices::os_name(gelabber_client::DeviceOs::THIS_BUILD)
         .expect("a known system");
     let along = [
         "Desktop-App",
@@ -200,15 +200,7 @@ fn an_unread_reply_shows_in_the_menu_and_the_dialog() {
         Role::Button,
         "Lena, neue Antwort auf dein Feedback",
     );
-    wait_for_label(
-        &mut harness,
-        "Feedback geben, neue Antwort auf dein Feedback",
-    );
-    click_role(
-        &mut harness,
-        Role::MenuItem,
-        "Feedback geben, neue Antwort auf dein Feedback",
-    );
+    crate::app::testkit::choose(&mut harness, &["Neue Antwort auf dein Feedback"]);
     wait_for_label(&mut harness, "Neue Antwort");
     click_role(&mut harness, Role::Link, "Neue Antwort");
     wait_for(&mut harness, "the settings", |h| {
@@ -233,13 +225,11 @@ fn sending_uploads_the_image_first_then_creates_the_entry() {
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
     open_dialog(&mut harness);
 
-    click_role(&mut harness, Role::Button, "Senden");
-    wait_for_label(&mut harness, "Schreib ein paar Worte.");
-    assert!(posts.lock().is_empty());
+    assert!(!pressable(&harness, "Senden"), "nothing is written");
 
     click_role(&mut harness, Role::RadioButton, "Problem");
     type_text(&mut harness, "Das Vorschaubild bleibt schwarz.");
-    assert!(harness.query_by_label("Schreib ein paar Worte.").is_none());
+    assert!(pressable(&harness, "Senden"));
 
     let gif = config.dir.join("bild.gif");
     std::fs::write(&gif, b"GIF89a\x01\0\x01\0\0\0\0;").expect("gif");
@@ -345,8 +335,10 @@ fn without_feedback_the_menu_has_no_item() {
     });
     harness.run_steps(5);
     crate::app::testkit::open_account(&mut harness, "Lena");
-    assert!(harness.query_by_label_contains("Feedback geben").is_none());
     assert!(harness.query_by_label_contains("neue Antwort").is_none());
+    crate::app::testkit::choose(&mut harness, &["Hilfe"]);
+    wait_for_label(&mut harness, "Tastenkürzel");
+    assert!(harness.query_by_label_contains("Feedback geben").is_none());
 }
 
 #[test]
@@ -441,9 +433,9 @@ fn a_send_finishes_after_the_dialog_closed() {
     type_text(&mut harness, "Bitte dunkler.");
     click_role(&mut harness, Role::Button, "Senden");
     wait_for(&mut harness, "the send", |_| api.saw("POST /feedback"));
-    // "Wird gesendet…" is wider: "Abbrechen" moves once it shows.
+    // "Wird gesendet …" is wider: "Abbrechen" moves once it shows.
     wait_for(&mut harness, "pending", |h| {
-        submit_label(h).as_deref() == Some("Wird gesendet…")
+        submit_label(h).as_deref() == Some("Wird gesendet …")
     });
     // The send stays on its way (held by the stand-in) from here on.
     click_role_now(&mut harness, Role::Button, "Abbrechen");
@@ -451,11 +443,11 @@ fn a_send_finishes_after_the_dialog_closed() {
         h.query_by_label(ALONG).is_none()
     });
 
-    // Opened again while it sends: "Wird gesendet…", and a press sends
+    // Opened again while it sends: "Wird gesendet …", and a press sends
     // nothing more.
     open_dialog_while_sending(&mut harness);
-    assert_eq!(submit_label(&harness).as_deref(), Some("Wird gesendet…"));
-    click_role_now(&mut harness, Role::Button, "Wird gesendet…");
+    assert_eq!(submit_label(&harness).as_deref(), Some("Wird gesendet …"));
+    click_role_now(&mut harness, Role::Button, "Wird gesendet …");
     harness.run_steps(5);
     click_role_now(&mut harness, Role::Button, "Abbrechen");
     wait_for(&mut harness, "closed again", |h| {

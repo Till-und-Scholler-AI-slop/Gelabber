@@ -12,6 +12,7 @@ use super::Load;
 use super::dates::medium_date;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::chat::calendar::date_fields;
 use crate::screens::settings::controls;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
@@ -55,7 +56,7 @@ pub(super) fn poll_loads(app: &AppCtx, s: &mut Stats, server: Uuid, shows: bool)
 pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Stats, detail: &ServerDetail) {
     let stats = match &s.loaded {
         None => {
-            super::hint(ui, texts::stats_loading());
+            controls::hint(ui, texts::stats_loading());
             return;
         }
         Some(Err(_)) => {
@@ -81,7 +82,7 @@ pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Stats, detail: &ServerD
     }
     let names: Vec<&str> = charts.iter().map(|(name, _)| *name).collect();
     let shown = s.shown.min(charts.len() - 1);
-    let picked = controls::chips_wrapped(ui, "server-stats", &names, shown, control::SM);
+    let picked = controls::chips(ui, "server-stats", &names, shown, control::SM);
     if let Some(i) = picked {
         s.shown = i;
         ui.ctx().request_repaint();
@@ -154,12 +155,6 @@ fn heading(ui: &mut Ui, title: &str) {
     let color = Theme::of(ui.ctx()).c.text;
     let shown = text::label(ui, title, text::UI.weight(600.0), color);
     announce(&shown, egui::Role::Heading, title);
-}
-
-fn read_hint(ui: &mut Ui, id: &str, hint: &str) {
-    let rect = controls::hint(ui, hint);
-    let read = ui.interact(rect, Id::unique(("server-stats-hint", id)), Sense::hover());
-    announce(&read, egui::Role::Label, hint);
 }
 
 /// Where a count that is not told stands among the others: 1 or 2.
@@ -244,7 +239,7 @@ fn chart(ui: &mut Ui, title: &str, weeks: &[(chrono::NaiveDate, Option<u64>)]) {
         }
         let shown = count.map_or("<3".to_owned(), intl::count);
         centered(&shown, bar_rect.top() - space::S1 - label_h);
-        let day = date(*week);
+        let day = date_fields(*week);
         if over || (weeks.len() - 1 - i).is_multiple_of(every) {
             let label = intl::format_date(&day, intl::DateStyle::DayMonth);
             centered(&label, area.top() + PLOT_H + space::S1);
@@ -255,16 +250,6 @@ fn chart(ui: &mut Ui, title: &str, weeks: &[(chrono::NaiveDate, Option<u64>)]) {
             &count.map_or(texts::stats_fewer().to_owned(), intl::count),
         );
         announce(&read, egui::Role::Label, &said);
-    }
-}
-
-fn date(day: chrono::NaiveDate) -> intl::DateTime {
-    use chrono::Datelike;
-    intl::DateTime {
-        year: day.year(),
-        month: day.month(),
-        day: day.day(),
-        ..Default::default()
     }
 }
 
@@ -289,7 +274,7 @@ fn busy(
         })
         .collect();
     if rows.is_empty() {
-        read_hint(ui, title, empty);
+        controls::hint(ui, empty);
         return;
     }
     let c = Theme::of(ui.ctx()).c;
@@ -376,7 +361,7 @@ mod tests {
                 "Aktive Mitglieder, Woche ab 21.12.2026: 3",
                 "allgemein: 1.284 Nachrichten",
                 "spiele: weniger als 3 Nachrichten",
-                "Noch keine Gespräche.",
+                "Noch keine Anrufe.",
             ] {
                 wait_for_label(&mut h, said);
             }
@@ -412,9 +397,9 @@ mod tests {
         use gelabber_i18n::server_settings::{stats_active_last, stats_active_now};
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let said = stats_active_last(Some(43), Some(Some(41)));
-        assert!(said.contains("43") && said.ends_with("2 mehr als in der Woche davor"));
+        assert!(said.contains("43") && said.ends_with("2 mehr als in der Vorwoche"));
         let said = stats_active_last(Some(41), Some(Some(43)));
-        assert!(said.ends_with("2 weniger als in der Woche davor"), "{said}");
+        assert!(said.ends_with("2 weniger als in der Vorwoche"), "{said}");
         for before in [None, Some(None)] {
             let said = stats_active_last(Some(43), before);
             assert!(said.ends_with("letzte Woche aktiv"), "{said}");

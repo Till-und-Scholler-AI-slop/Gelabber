@@ -249,7 +249,7 @@ describe("sharing to the app", () => {
   });
 
   it.each([
-    [{ failed: true }, "Das Geteilte konnte nicht übernommen werden."],
+    [{ failed: true }, "Nicht übernommen."],
     [{}, "Es liegt nichts Geteiltes mehr bereit."],
   ])("leads to the start page and says why (%o)", async (at, reason) => {
     await openShare(null, at);

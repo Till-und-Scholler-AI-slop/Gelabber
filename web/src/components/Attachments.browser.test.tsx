@@ -263,7 +263,7 @@ describe("a text file (GEL-128)", () => {
     const theme = page.getByRole("group", { name: "Theme „Nord“" });
     await expect.element(theme).toBeVisible();
     expect(theme.element().getBoundingClientRect().height).toBe(reserved);
-    await button("Anprobieren").click();
+    await button("Vorschau").click();
     expect(useThemePreview.getState().preview).toMatchObject({
       kind: "file",
       theme: { name: "Nord" },

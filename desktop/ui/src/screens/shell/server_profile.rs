@@ -6,7 +6,7 @@
 //! texts wait for "Speichern". Every member may set it; in a timeout the
 //! server refuses, and the dialog says so.
 
-use egui::{Color32, Sense, Ui, vec2};
+use egui::{Sense, Ui, vec2};
 use gelabber_client::{
     OpState, SERVER_NICKNAME_MAX, ServerPicture, ServerProfile, ServerProfilePatch, User,
     profile_op,
@@ -27,7 +27,6 @@ use crate::screens::settings::settled;
 use crate::text;
 use crate::theme::{Theme, control, corner, space};
 use crate::widgets::crop::CropTarget;
-use crate::widgets::field::layout_unit;
 use crate::widgets::{
     Avatar, AvatarSize, Button, InlineStatus, Modal, StatusTone, TextField, load_error,
 };
@@ -173,6 +172,7 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
         ("server-profile-dialog", server),
         texts::server_profile_title(),
     )
+    .width(crate::widgets::ModalWidth::Wide)
     .show(
         &ctx,
         |ui| {
@@ -372,8 +372,8 @@ fn picture_field(
             profile.banner_url.as_deref(),
         ),
     };
-    controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
-    ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
+    crate::widgets::field::label(ui, label);
+    ui.add_space(6.0);
     if picture == ServerPicture::Banner
         && let Some(url) = own.or(me.banner_url.as_deref())
     {
@@ -436,10 +436,7 @@ fn banner(ui: &mut Ui, images: &Images, url: &str) {
             return;
         }
     };
-    let uv = crate::images::cover_uv(texture.resolution_vec2(), rect.size());
-    ui.painter().add(
-        egui::epaint::RectShape::filled(rect, round, Color32::WHITE).with_texture(texture.id(), uv),
-    );
+    crate::images::paint_cover(ui.painter(), rect, round, &texture);
 }
 
 #[cfg(test)]
@@ -726,5 +723,15 @@ mod tests {
         h.run_steps(2);
         assert!(field(&h, "Spitzname").is_some());
         assert!(writes.lock().is_empty());
+    }
+
+    #[test]
+    fn the_banner_covers_the_width_at_three_to_one() {
+        let url = "/api/banners/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            ui.set_max_width(300.0);
+            super::banner(ui, images, url);
+        });
+        assert_eq!(at.size(), egui::vec2(300.0, 100.0));
     }
 }

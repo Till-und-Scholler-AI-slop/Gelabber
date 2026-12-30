@@ -1,14 +1,14 @@
 //! `.ui-button` and `.ui-icon-button` (components/ui/Button.tsx,
 //! IconButton.tsx, ui.css).
 
-use egui::{Color32, Rect, Response, Sense, Ui, Vec2, Widget};
+use egui::{Color32, Id, Rect, Response, Sense, Ui, Vec2, Widget};
 
 use super::motion::settle;
 use super::{eased_fill, focus_ring, keyboard_focus, snap};
 use crate::gradient::Fill;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, brightness, control, corner, motion};
+use crate::theme::{Colors, Theme, brightness, control, corner, mix, motion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -31,16 +31,19 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    fn height(self) -> f32 {
+    /// All alike on what floats ([`crate::theme::on_page`]).
+    fn height(self, theme: &Theme) -> f32 {
         match self {
+            _ if theme.floats => control::FLOAT,
             Self::Sm => control::SM,
             Self::Md => control::MD,
             Self::Lg => control::LG,
         }
     }
 
-    fn padding(self) -> f32 {
+    fn padding(self, theme: &Theme) -> f32 {
         match self {
+            _ if theme.floats => 12.0,
             Self::Sm => 12.0,
             Self::Md => 16.0,
             Self::Lg => 20.0,
@@ -51,6 +54,11 @@ impl ButtonSize {
 /// The chevron of [`Button::dropdown`], and with the gap before it.
 const CHEVRON: f32 = 14.0;
 const CHEVRON_ROOM: f32 = 20.0;
+
+/// Whether every one of the required fields has something in it.
+pub fn filled(fields: &[&str]) -> bool {
+    fields.iter().all(|text| !text.trim().is_empty())
+}
 
 /// A button as `<Button variant size>`: `ui.add(Button::new("…").primary())`.
 #[must_use]
@@ -64,6 +72,8 @@ pub struct Button<'a> {
     max_width: f32,
     height: Option<f32>,
     disabled: bool,
+    /// Something the action cannot do without is still missing.
+    incomplete: bool,
     /// Disabled, yet in the focus order (`aria-disabled`).
     focusable: bool,
     pending: Option<&'a str>,
@@ -89,6 +99,7 @@ impl<'a> Button<'a> {
             max_width: f32::INFINITY,
             height: None,
             disabled: false,
+            incomplete: false,
             focusable: false,
             pending: None,
             text_color: None,
@@ -180,6 +191,14 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// Not to be pressed before `there`: the one way a dialog's main button
+    /// waits for its required fields ([`filled`]) or choices. Enter in an
+    /// empty field still names what is missing.
+    pub fn needs(mut self, there: bool) -> Self {
+        self.incomplete |= !there;
+        self
+    }
+
     /// Unavailable but focusable (`aria-disabled="true"`): it looks and
     /// acts disabled, yet keyboard focus reaches it, so a tooltip can say
     /// why on focus too.
@@ -207,7 +226,8 @@ impl<'a> Button<'a> {
     pub fn natural_width(&self, ui: &Ui) -> f32 {
         let label = self.pending.unwrap_or(self.label);
         let block = Block::single(ui, label, self.style(), Color32::WHITE);
-        block.width() + self.adornments_width() + 2.0 * self.size.padding() + 2.0
+        let padding = self.size.padding(&Theme::of(ui.ctx()));
+        block.width() + self.adornments_width() + 2.0 * padding + 2.0
     }
 
     /// The leading icon and the trailing mark, with their gaps.
@@ -242,9 +262,38 @@ struct Look {
     text: Color32,
 }
 
+/// The fill of a plain button, at rest and under the pointer. It stands out
+/// from the page by itself: only fields have a border.
+pub(crate) fn raised(c: &Colors) -> (Color32, Color32) {
+    (mix(c.surface, c.text, 0.07), mix(c.surface, c.text, 0.14))
+}
+
+/// The border of a filled button: only high contrast needs one.
+fn outline(theme: &Theme) -> Color32 {
+    if theme.definition.is_high_contrast() {
+        theme.c.border_strong
+    } else {
+        Color32::TRANSPARENT
+    }
+}
+
 fn look(theme: &Theme, variant: ButtonVariant) -> Look {
     let c = &theme.c;
     match variant {
+        // On what floats a button has an edge and no fill, and the one that
+        // calls off has neither.
+        ButtonVariant::Secondary | ButtonVariant::Outline if theme.floats => Look {
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.hover.into(),
+            border: c.rim,
+            text: c.text,
+        },
+        ButtonVariant::Ghost if theme.floats => Look {
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.hover.into(),
+            border: Color32::TRANSPARENT,
+            text: c.muted,
+        },
         ButtonVariant::Primary => Look {
             fill: theme.accent_fill(),
             hover_fill: theme.accent_fill().map(|c| brightness(c, 1.07)),
@@ -252,9 +301,9 @@ fn look(theme: &Theme, variant: ButtonVariant) -> Look {
             text: c.accent_ink,
         },
         ButtonVariant::Secondary => Look {
-            fill: c.surface.into(),
-            hover_fill: c.hover.into(),
-            border: c.border_strong,
+            fill: raised(c).0.into(),
+            hover_fill: raised(c).1.into(),
+            border: outline(theme),
             text: c.text,
         },
         ButtonVariant::Ghost => Look {
@@ -289,7 +338,8 @@ impl Widget for Button<'_> {
         let theme = Theme::of(ui.ctx());
         let style = self.style();
         let label = self.pending.unwrap_or(self.label);
-        let around = self.adornments_width() + 2.0 * self.size.padding() + 2.0;
+        let padding = self.size.padding(&theme);
+        let around = self.adornments_width() + 2.0 * padding + 2.0;
         let mut block = Block::single(ui, label, style, Color32::WHITE);
         if block.width() + around > self.max_width {
             block = text::line(ui, label, style, Color32::WHITE, self.max_width - around);
@@ -299,8 +349,7 @@ impl Widget for Button<'_> {
         let mut width = if self.fill_width {
             ui.available_width()
         } else {
-            self.width
-                .unwrap_or(content_w + 2.0 * self.size.padding() + 2.0)
+            self.width.unwrap_or(content_w + 2.0 * padding + 2.0)
         };
         let mut leaving = None;
         // The main button of a dialog says what came of the press: its word
@@ -310,9 +359,10 @@ impl Widget for Button<'_> {
             width = settle(ui.ctx(), id.with("width"), width, motion::FEEDBACK);
             leaving = last_word(ui.ctx(), id.with("word"), label);
         }
-        let height = self.height.unwrap_or_else(|| self.size.height());
+        let height = self.height.unwrap_or_else(|| self.size.height(&theme));
         let busy = self.pending.is_some();
-        let enabled = !self.disabled && !busy;
+        let off = self.disabled || self.incomplete;
+        let enabled = !off && !busy;
         let sense = if enabled {
             Sense::click()
         } else if self.focusable && !busy {
@@ -331,12 +381,16 @@ impl Widget for Button<'_> {
             return response;
         }
         let mut look = look(&theme, self.variant);
-        let unavailable = self.disabled && !busy;
+        let unavailable = off && !busy;
         if unavailable {
             look = Look {
                 fill: theme.c.surface.into(),
                 hover_fill: theme.c.surface.into(),
-                border: theme.c.border,
+                border: if theme.floats {
+                    Color32::TRANSPARENT
+                } else {
+                    outline(&theme)
+                },
                 text: theme.c.subtle,
             };
         }
@@ -459,6 +513,9 @@ pub struct IconButton<'a> {
     title: Option<&'a str>,
     /// The icon turned clockwise by quarters (`rotate`).
     turn: u8,
+    /// Its left and right change places.
+    mirrored: bool,
+    id: Option<Id>,
 }
 
 impl<'a> IconButton<'a> {
@@ -476,6 +533,8 @@ impl<'a> IconButton<'a> {
             plain: false,
             title: None,
             turn: 0,
+            mirrored: false,
+            id: None,
         }
     }
 
@@ -485,9 +544,21 @@ impl<'a> IconButton<'a> {
         self
     }
 
+    /// A name of its own, with [`Self::at`]: for who asks for its focus.
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
+        self
+    }
+
     /// The icon turned clockwise by `quarters` × 90°.
     pub fn turned(mut self, quarters: u8) -> Self {
         self.turn = quarters;
+        self
+    }
+
+    /// The icon as in a mirror: what goes back goes on.
+    pub fn mirrored(mut self) -> Self {
+        self.mirrored = true;
         self
     }
 
@@ -541,11 +612,21 @@ impl Widget for IconButton<'_> {
         };
         let (rect, response) = match self.rect {
             Some(rect) => {
-                let id = ui.next_auto_id();
-                ui.skip_ahead_auto_ids(1);
+                let id = self.id.unwrap_or_else(|| {
+                    let id = ui.next_auto_id();
+                    ui.skip_ahead_auto_ids(1);
+                    id
+                });
                 (rect, ui.interact(rect, id, sense))
             }
-            None => ui.allocate_exact_size(Vec2::splat(self.size), sense),
+            None => {
+                // Smaller on what floats, unless a place asks for its own.
+                let size = match self.size {
+                    control::MD if theme.floats => control::XS,
+                    size => size,
+                };
+                ui.allocate_exact_size(Vec2::splat(size), sense)
+            }
         };
         let response = response.on_hover_text(self.title.unwrap_or(self.label));
         super::popover::focus_first(&response);
@@ -557,14 +638,19 @@ impl Widget for IconButton<'_> {
         }
         let hovered = !self.disabled && response.hovered();
         let (rest_fill, rest_fg, border) = if self.secondary {
-            (Fill::from(c.surface), c.text, c.border_strong)
+            match theme.floats {
+                true => (Color32::TRANSPARENT.into(), c.text, c.rim),
+                false => (Fill::from(raised(c).0), c.text, outline(&theme)),
+            }
         } else {
             (Color32::TRANSPARENT.into(), c.muted, Color32::TRANSPARENT)
         };
         let (mut fill, mut fg) = (rest_fill, rest_fg);
         if hovered {
             fg = c.text;
-            if !self.plain {
+            if self.secondary {
+                fill = raised(c).1.into();
+            } else if !self.plain {
                 fill = c.hover.into();
             }
         }
@@ -616,7 +702,9 @@ impl Widget for IconButton<'_> {
             super::focus_ring_edge(painter, shown, theme.radius.sm, &theme);
         }
         let size = self.icon_size * scale;
-        if self.turn == 0 {
+        if self.mirrored {
+            icons::paint_mirrored(painter, self.icon, rect.center(), size, fg);
+        } else if self.turn == 0 {
             icons::paint_centered(painter, self.icon, rect, size, fg);
         } else {
             let min = rect.center() - Vec2::splat(size / 2.0);

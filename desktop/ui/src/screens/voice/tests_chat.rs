@@ -5,7 +5,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
@@ -126,7 +126,7 @@ fn message_event(n: u64, content: &str, mentions: &[&str]) -> Value {
 }
 
 /// A message of Jonas in `channel` of the stand-in's server.
-fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
+pub(super) fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
     let message = json!({
         "id": format!("00000000-0000-4000-8000-0000000003{n:02}"),
         "channel_id": channel,
@@ -157,27 +157,28 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
-    // The window is 1280 wide with both sidebars at their defaults: a
-    // page of 744, the stage at its minimum and the chat beside it. The
-    // chat could grow by 4 only, so it has no edge to drag (GEL-512).
-    assert!(edge(&harness).is_none());
-    let page_left = 1280.0 - 248.0 - 744.0;
-    let split = page_left + STAGE_MIN;
+    // The window is 1280 wide with both sidebars at their defaults: the
+    // chat, never under 320, takes the member list's room, and the stage
+    // keeps more than its minimum.
+    let page_left = 1280.0 - 992.0;
+    let split = 1280.0 - layout::CHAT_DEFAULT;
+    assert_eq!(edge(&harness).expect("the edge").center().x, split);
+    assert!(split - page_left > STAGE_MIN);
     let members = harness
-        .query_by_label("Mitgliederliste ausblenden")
+        .query_by_label("Mitgliederliste einblenden")
         .expect("the stage's members button")
         .rect();
     let toggle = button(&harness).expect("the Chat button").rect();
     assert!(toggle.right() < members.left());
-    // The stage ends at its minimum: its header's last button sits 12 in.
+    // The header's last button sits 12 in from the stage's end.
     assert_eq!(members.right(), split - 12.0);
     let composer = harness
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
         .rect();
-    assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
+    assert!(composer.left() > split && composer.right() <= 1280.0);
     assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 120.0);
-    // The way into the call is on screen, before the room's cards (design
+    // The way into the call is on screen, at the stage's foot (design
     // review F21).
     let join = harness
         .query_by_role_and_label(Role::Button, "Beitreten")
@@ -365,10 +366,10 @@ fn the_open_chat_folds_the_member_list_where_only_its_room_is_missing() {
 }
 
 /// Design review F24 (GEL-512): seven people in the room, and the stage
-/// beside the chat keeps three of their cards in a row; at 1280 the member
-/// list makes way for it.
+/// beside the chat keeps room for three of their pictures in a row; at 1280
+/// the member list makes way for it.
 #[test]
-fn a_busy_stage_keeps_three_cards_beside_the_chat() {
+fn a_busy_stage_keeps_more_room_beside_the_chat() {
     let _config = TempConfig::new("voice-chat-busy");
     let api = api(&unread(json!([chat_row(0, 0)])));
     let mut harness = open(&api);
@@ -388,17 +389,18 @@ fn a_busy_stage_keeps_three_cards_beside_the_chat() {
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
-    // The list folds: a page of 992, the stage 680 and the chat 312.
+    // The list folds: a page of 992, the stage 652 and the chat 340.
     let members = harness
         .query_by_label("Mitgliederliste einblenden")
         .expect("the folded list's button")
         .rect();
-    assert_eq!(members.right(), 1280.0 - 992.0 + STAGE_MIN_BUSY - 12.0);
+    assert_eq!(members.right(), 1280.0 - layout::CHAT_DEFAULT - 12.0);
+    let stage = 992.0 - layout::CHAT_DEFAULT;
+    assert!(stage >= STAGE_MIN_BUSY, "{stage}");
 }
 
-/// Design review F24: outside the call a Live has no picture on the stage
-/// (page.rs), only its card, so the stage keeps its usual minimum and the
-/// member list its place.
+/// Design review F24: outside the call a Live only waits on the stage, so
+/// the stage keeps its usual minimum and a wide chat the rest.
 #[test]
 fn a_live_outside_the_call_keeps_the_stage_narrow() {
     let _config = TempConfig::new("voice-chat-live-outside");
@@ -416,14 +418,12 @@ fn a_live_outside_the_call_keeps_the_stage_narrow() {
         app.client()
             .with_state(|s| s.is_live(HOME.parse().unwrap(), LOUNGE.parse().unwrap(), ada))
     });
+    layout::set_chat_width(&harness.ctx, Some(layout::CHAT_MAX));
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
-    let members = harness
-        .query_by_label("Mitgliederliste ausblenden")
-        .expect("the member list beside the chat")
-        .rect();
-    assert_eq!(members.right(), 1280.0 - 248.0 - 744.0 + STAGE_MIN - 12.0);
+    let split = edge(&harness).expect("the edge").center().x;
+    assert_eq!(split, 1280.0 - 992.0 + STAGE_MIN);
 }
 
 /// Design review F2 and F7: where the chat takes the stage's place, it
@@ -437,32 +437,25 @@ fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() 
     let title = harness
         .get_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
         .rect();
-    // The search makes room for the title, as the web's icon-wide field
-    // at this width (`chat.css`, max-width 800). As a field, its input
-    // starts 35 into it (padding 11, the icon 16, gap 8).
-    let search = harness.get_by_label("Suchen");
-    let field_left = match search.accesskit_node().role() {
-        Role::Button => search.rect().left(),
-        _ => search.rect().left() - 35.0,
-    };
+    let search = harness.get_by_role_and_label(Role::Button, "Suche");
+    let search = search.rect();
     assert!(
-        title.right() <= field_left,
-        "the title {title:?} runs under the search from {field_left}"
+        title.right() <= search.left(),
+        "the title {title:?} runs under {search:?}"
     );
-    // Open, the field takes the name's room, as in the column.
-    click_role(&mut harness, Role::Button, "Suchen");
+    // The look-up takes the chat's place, and Esc gives it back.
+    click_role(&mut harness, Role::Button, "Suche");
     wait_for(&mut harness, "the search field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()
     });
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
-            .is_none()
-    );
+    wait_until_idle(&mut harness);
     harness.key_press(egui::Key::Escape);
-    wait_for(&mut harness, "the search's button", |h| {
-        h.query_by_role_and_label(Role::Button, "Suchen").is_some()
+    wait_for(&mut harness, "the chat again", |h| {
+        h.query_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
+            .is_some()
+            && h.query_by_role_and_label(Role::TextInput, "Suchen")
+                .is_none()
     });
     assert!(chat_open(&harness));
     let close = harness.get_by_label("Chat schließen").rect();
@@ -523,19 +516,23 @@ fn the_overview_counts_an_unread_voice_chat_and_opens_it() {
     let _config = TempConfig::new("voice-chat-overview");
     let api = api(&unread(json!([chat_row(2, 0)])));
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
-    // The card's name, right of the rail and the channel list, not the
-    // server's tile or the voice channel's row of the same name.
-    fn card(h: &Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId> {
-        h.query_all_by_role_and_label(Role::Link, "Wohnzimmer")
-            .find(|n| n.rect().left() > 1280.0 - 248.0 - 744.0)
-            .map(id_of)
+    // Its line says who wrote what.
+    fn line(h: &Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId> {
+        h.query_all(
+            By::new()
+                .role(Role::Link)
+                .label_contains("Wer kommt heute?"),
+        )
+        .find(|n| {
+            let label = n.accesskit_node().label().unwrap_or_default();
+            label.contains("Wohnzimmer") && label.contains("2 neu")
+        })
+        .map(id_of)
     }
-    wait_for(&mut harness, "the voice chat's card", |h| card(h).is_some());
-    wait_for_label(&mut harness, "Wer kommt heute?");
-    wait_for_label(&mut harness, "Antworten in Wohnzimmer");
-    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
+    wait_for(&mut harness, "the voice chat's line", |h| line(h).is_some());
     wait_until_idle(&mut harness);
-    click_node(&mut harness, "the voice chat's card", card);
+    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
+    click_node(&mut harness, "the voice chat's line", line);
     wait_for(&mut harness, "the chat", chat_open);
     assert!(layout::sidebars(&harness.ctx).chat_open);
 }
@@ -552,7 +549,7 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
             return Some(Reply::json(json!([{
                 "id": "00000000-0000-4000-8000-0000000003f1",
                 "filename": "plan.pdf", "content_type": "application/pdf", "size": 2048,
-                "message_id": "00000000-0000-4000-8000-0000000002e1",
+                "message_id": "00000000-0000-4000-8000-0000000002d1",
                 "channel_id": LOUNGE,
                 "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
                 "created_at": "2026-11-05T16:21:00Z",
@@ -565,45 +562,13 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "plan.pdf");
     wait_for(&mut harness, "the chat", chat_open);
-    // At the file's message: the chat asks for the messages around it.
+    // At the file's message, which is older than the newest ones: the chat
+    // asks for the messages around it.
     wait_for(&mut harness, "the message's context", |_| {
         api.saw(&format!(
-            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002e1/context"
+            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002d1/context"
         ))
     });
-}
-
-/// GEL-132: "Zur Nachricht springen" of a picture opened from a card of the
-/// overview goes to the message's channel.
-#[test]
-fn a_cards_picture_jumps_to_its_message() {
-    let _config = TempConfig::new("voice-chat-overview-jump");
-    let mut png = Vec::new();
-    image::RgbaImage::new(300, 200)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .expect("png");
-    let rows = unread(json!([chat_row(2, 0)]));
-    let chat = replies(&rows);
-    let api = FakeApi::with_gateway(true, move |method, path, body| {
-        if path.starts_with("/attachments/") {
-            return Some(Reply::file(png.clone()));
-        }
-        let mut reply = chat(method, path, body)?;
-        if path == format!("/channels/{LOUNGE}/messages") {
-            reply.body["messages"][0]["attachments"] = json!([{
-                "id": "00000000-0000-4000-8000-0000000003f1", "filename": "strand.png",
-                "content_type": "image/png", "size": 2048, "width": 300, "height": 200,
-            }]);
-        }
-        Some(reply)
-    });
-    let mut harness = launcher(&api, &format!("/s/{HOME}"));
-    wait_for_label(&mut harness, "strand.png vergrößern");
-    wait_until_idle(&mut harness);
-    click(&mut harness, "strand.png vergrößern");
-    click_role(&mut harness, Role::Button, "Zur Nachricht springen");
-    wait_for(&mut harness, "the chat", chat_open);
-    assert!(harness.query_by_label("Zur Nachricht springen").is_none());
 }
 
 /// Design review F8: C shows and hides the chat, but not while typing.
@@ -878,14 +843,13 @@ fn the_preview_keeps_under_the_toasts_and_turns_itself_off() {
     api.gateway
         .push(message_event_in(allgemein, 1, "Hallo zusammen", &[]));
     wait_for(&mut harness, "the toast", |h| {
-        crate::screens::shell::overlays::message_toasts::bottom(&h.ctx).is_some()
+        crate::notices::bottom(&h.ctx).is_some()
     });
     *rows.lock() = json!([chat_row(1, 0)]);
     api.gateway.push(message_event(2, "Kommt noch wer?", &[]));
     wait_for_label(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
     harness.run_steps(2);
-    let toasts =
-        crate::screens::shell::overlays::message_toasts::bottom(&harness.ctx).expect("the toast");
+    let toasts = crate::notices::bottom(&harness.ctx).expect("the toast");
     let card = harness
         .get_by_label("Chat öffnen: Jonas: Kommt noch wer?")
         .rect();
@@ -916,7 +880,7 @@ fn the_preview_counts_a_burst_and_stays_under_the_pointer() {
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     api.gateway.push(message_event(2, "Ich bin gleich da", &[]));
-    let label = "Chat öffnen: Jonas · 2 neu: Ich bin gleich da";
+    let label = "Chat öffnen: Jonas, 2 neu: Ich bin gleich da";
     wait_for_label(&mut harness, label);
     let at = harness.get_by_label(label).rect().center();
     harness.event(egui::Event::PointerMoved(at));
@@ -978,7 +942,7 @@ fn a_toast_of_the_voice_chat_opens_that_chat() {
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     // The chat, then its server (GEL-514): both are called Wohnzimmer here.
-    let toast = "Öffnen: Chat in Wohnzimmer · Wohnzimmer, Jonas: Kommt noch wer?";
+    let toast = "Öffnen: Chat in Wohnzimmer, Wohnzimmer, Jonas: Kommt noch wer?";
     wait_for(&mut harness, "the toast", |h| {
         h.query_by_label_contains("Chat in Wohnzimmer").is_some()
     });

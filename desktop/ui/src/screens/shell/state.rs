@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use gelabber_client::{
@@ -14,7 +15,7 @@ use gelabber_client::{
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::task::Pending;
+use crate::task::{Pending, poll};
 
 /// `Place` of lastPlace.ts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +71,7 @@ pub struct Terms {
 
 impl Default for Terms {
     fn default() -> Self {
-        // "7 Tage", "Unbegrenzt".
+        // "1 Woche", "Unbegrenzt".
         Self {
             expiry: 2,
             uses: 3,
@@ -105,8 +106,6 @@ pub struct InviteState {
     pub opened_at: f64,
     /// The friends the link goes to with one click.
     pub friends: super::invite_friends::InviteFriends,
-    /// "Rollen vergeben" (GEL-127).
-    pub roles: super::invite_roles::InviteRoles,
 }
 
 impl InviteState {
@@ -127,7 +126,6 @@ impl InviteState {
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
             friends: Default::default(),
-            roles: Default::default(),
         }
     }
 
@@ -270,24 +268,55 @@ pub struct TopicEdit {
     pub saved: String,
 }
 
-/// A channel's newest messages for the overview's "Verpasst" card.
-pub struct Missed {
-    /// The `latest_order` they were fetched for.
-    pub order: Option<i64>,
-    pub shown: Option<Vec<Message>>,
-    pub pending: Option<Pending<Option<Vec<Message>>>>,
+/// After a failed fetch of a [`Refetched`].
+const RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// What the overview fetched for one of its cards: `shown` stays while it
+/// is fetched again.
+pub struct Refetched<T> {
+    /// The `latest_order` it was fetched for.
+    key: Option<i64>,
+    shown: Option<T>,
+    pending: Option<Pending<Option<T>>>,
     /// After a failed fetch: when to ask again.
-    pub retry_at: Option<std::time::Instant>,
+    retry_at: Option<Instant>,
 }
 
-/// A server's newest shared files for the overview's "Geteilt".
-pub struct SharedFiles {
-    /// The newest `latest_order` of its channels when they were fetched.
-    pub key: Option<i64>,
-    pub shown: Vec<SharedFile>,
-    pub pending: Option<Pending<Option<Vec<SharedFile>>>>,
-    /// After a failed fetch: when to ask again.
-    pub retry_at: Option<std::time::Instant>,
+impl<T: Clone + Send + 'static> Refetched<T> {
+    pub fn new(key: Option<i64>, pending: Pending<Option<T>>) -> Self {
+        Self {
+            key,
+            shown: None,
+            pending: Some(pending),
+            retry_at: None,
+        }
+    }
+
+    /// What there is now; asks again once `key` is another one. A failed
+    /// fetch keeps what was there and asks again later.
+    pub fn follow(
+        &mut self,
+        ctx: &egui::Context,
+        key: Option<i64>,
+        fetch: impl FnOnce() -> Pending<Option<T>>,
+    ) -> Option<T> {
+        if let Some(fetched) = poll(&mut self.pending) {
+            if fetched.is_some() {
+                self.shown = fetched;
+                self.retry_at = None;
+            } else {
+                self.retry_at = Some(Instant::now() + RETRY_AFTER);
+                ctx.request_repaint_after(RETRY_AFTER);
+            }
+        }
+        let retry = self.retry_at.is_some_and(|at| Instant::now() >= at);
+        if (self.key != key || retry) && self.pending.is_none() {
+            self.key = key;
+            self.retry_at = None;
+            self.pending = Some(fetch());
+        }
+        self.shown.clone()
+    }
 }
 
 #[derive(Default)]
@@ -296,19 +325,12 @@ pub struct ShellState {
     pub account: Option<Uuid>,
     pub memory: HashMap<Uuid, Memory>,
     pub dialog: Option<Dialog>,
-    pub server_menu: bool,
     /// channel → the overview card's messages.
-    pub missed: HashMap<Uuid, Missed>,
+    pub missed: HashMap<Uuid, Refetched<Vec<Message>>>,
     /// server → the overview's shared files.
-    pub shared: HashMap<Uuid, SharedFiles>,
+    pub shared: HashMap<Uuid, Refetched<Vec<SharedFile>>>,
     /// server → how its welcome text shows.
     pub welcome: HashMap<Uuid, super::welcome::View>,
-    /// channel → the text in the overview's reply field.
-    pub replies: HashMap<Uuid, String>,
-    /// A picture of the overview's cards shown large.
-    pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
-    /// A text file of the overview's cards opened large.
-    pub text_view: Option<crate::screens::chat::text_file::TextView>,
     /// The channel asked for last (GEL-178), until the server has it.
     pub creating_channel: Option<super::new_channel::Creating>,
     /// The new voice channel whose row is still to be shown.

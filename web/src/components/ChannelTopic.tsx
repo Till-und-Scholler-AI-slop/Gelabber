@@ -14,7 +14,7 @@ import { useServerEmoji } from "./serverEmojiContext.ts";
 import { Popover } from "./ui/Popover.tsx";
 import "./channelTopic.css";
 
-function TopicText({ topic }: { topic: string }) {
+export function TopicText({ topic }: { topic: string }) {
   const { roles } = useMentions();
   // Every role it names is drawn as one, though nobody was notified.
   const mention_roles = useMemo(() => roles.map((role) => role.id), [roles]);

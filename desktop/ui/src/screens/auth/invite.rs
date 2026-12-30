@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::{Request, layout, result_lines, wide_button};
 use crate::app::{AppCtx, with_query};
 use crate::images::ImageState;
-use crate::initials::{initials, tile_tone};
+use crate::initials::{tile_initials, tile_tone};
 use crate::rules::{Failure, failure_message};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
@@ -151,13 +151,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
         .map(|url| app.images.get(ui.ctx(), url));
     match icon {
         Some(ImageState::Ready(texture)) => {
-            ui.painter().add(
-                egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
-                    ),
-            );
+            crate::images::paint_cover(ui.painter(), tile, corner(theme.radius.lg), &texture);
         }
         _ => {
             ui.painter().rect_filled(
@@ -166,7 +160,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
                 theme.tile(tile_tone(tone.unwrap_or_default())),
             );
             let style = text::glyph(20.0);
-            let letters = Block::single(ui, &initials(name), style, c.text);
+            let letters = Block::single(ui, &tile_initials(name), style, c.text);
             letters.paint(
                 ui.painter(),
                 Pos2::new(

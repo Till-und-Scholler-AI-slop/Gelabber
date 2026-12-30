@@ -14,15 +14,16 @@ use egui::{
 use parking_lot::Mutex;
 
 use super::animated_avatar::{Animated, AnimatedDialog, Answer};
-use super::section::{self, Section};
+use super::section;
 use crate::icons::{self, Icon};
 use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::crop::{CropDialog, CropRect, CropTarget, Outcome, PREVIEW_SIDE, Picture};
+use crate::widgets::field::field_height;
 use crate::widgets::{
-    Badge, Checkbox, InlineStatus, Popover, StatusTone, Switch, eased, focus_ring, keyboard_focus,
-    snap,
+    Badge, Checkbox, InlineStatus, Popover, StatusTone, Switch, eased, float, focus_ring,
+    keyboard_focus, snap,
 };
 
 /// The width of a settings area's rows and forms (`--settings-measure`).
@@ -79,11 +80,8 @@ pub fn link_line(ui: &mut Ui, id: &str, label: &str) -> bool {
         .clicked()
 }
 
-/// The `.lr-channel-header h1`: 650 15px, letter-spacing −0.1px.
-pub const HEADER: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
-
-/// `--lr-type-title` with the area title's −0.01em.
-const AREA_TITLE: TextStyle = text::PAGE;
+/// The page's name in its header.
+pub const HEADER: TextStyle = text::TITLE_SM;
 
 // ----------------------------------------------------------------- frame
 
@@ -91,14 +89,21 @@ const AREA_TITLE: TextStyle = text::PAGE;
 /// the channel list's button, `HEADER_LEAD`), and an
 /// optional muted context after it (" · Wohnzimmer").
 pub fn header(ui: &Ui, page: Rect, title: &str, context: Option<&str>) {
+    let lead = crate::screens::layout::HEADER_LEAD + 20.0;
+    header_from(ui, page, title, context, lead);
+}
+
+/// [`header`] with the title `lead` from the page's edge, after what else
+/// stands before it.
+pub fn header_from(ui: &Ui, page: Rect, title: &str, context: Option<&str>, lead: f32) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let painter = ui.painter();
     let bar = Rect::from_min_size(page.min, vec2(page.width(), 52.0));
     crate::gradient::paint_page(painter, bar);
     crate::widgets::rule_h(painter, c.border, page.x_range(), page.top() + 51.0);
-    let top = page.top() + 14.25;
-    let left = page.left() + crate::screens::layout::HEADER_LEAD + 20.0;
+    let top = page.top() + (51.0 - HEADER.line_px()) / 2.0;
+    let left = page.left() + lead;
     // Both end before the close button, cut short with "…" (a narrow
     // window at a large text size, GEL-259).
     let room = page.right() - 12.0 - 36.0 - 8.0 - left;
@@ -116,7 +121,7 @@ pub fn header(ui: &Ui, page: Rect, title: &str, context: Option<&str>) {
     let room = room - block.width();
     if let Some(context) = context.filter(|_| room > 0.0) {
         let style = HEADER.weight(500.0).tracking(0.0);
-        line(&format!(" · {context}"), style, c.muted, room)
+        line(&format!(", {context}"), style, c.muted, room)
             .paint(painter, pos2(left + block.width(), top));
     }
 }
@@ -192,33 +197,6 @@ pub fn column<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) ->
     out
 }
 
-// -------------------------------------------------------------- id scope
-
-fn id_scope_id() -> Id {
-    Id::unique("gelabber-controls-id-scope")
-}
-
-/// Salts the ids of the controls drawn until it is set back to `None`: a
-/// form drawn twice in one frame (a dialog over its own page) keeps its
-/// controls apart.
-pub fn set_id_scope(ctx: &egui::Context, scope: Option<&'static str>) {
-    ctx.data_mut(|d| d.insert_temp(id_scope_id(), scope));
-}
-
-/// The scope [`set_id_scope`] set, if any.
-pub fn id_scope(ctx: &egui::Context) -> Option<&'static str> {
-    ctx.data(|d| d.get_temp::<Option<&'static str>>(id_scope_id()))
-        .flatten()
-}
-
-/// `id` in the current [`id_scope`].
-pub fn scoped(ctx: &egui::Context, id: Id) -> Id {
-    match id_scope(ctx) {
-        Some(scope) => id.with(scope),
-        None => id,
-    }
-}
-
 /// A row of items `gap` apart, vertically centred, `height` tall.
 pub fn row<R>(ui: &mut Ui, gap: f32, height: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
     let width = ui.available_width();
@@ -234,234 +212,464 @@ pub fn row<R>(ui: &mut Ui, gap: f32, height: f32, content: impl FnOnce(&mut Ui) 
     out
 }
 
-// ---------------------------------------------------------------- scopes
+// -------------------------------------------------------------- headings
 
-/// Where a group of settings is kept (`settingsScope.ts`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scope {
-    Account,
-    Device,
+/// The heading over settings that belong together, which an address can
+/// name.
+pub fn group_legend(ui: &mut Ui, title: &str) {
+    let theme = Theme::of(ui.ctx());
+    let block = Block::single(ui, title, text::TITLE_SM, theme.c.text);
+    let top = ui.cursor().min;
+    section::heading(ui, Rect::from_min_size(top, block.size()), title);
+    block.paint(ui.painter(), top);
+    let height = block.height() + space::S1;
+    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
 }
 
-/// Says on the title at `rect` that what follows applies to this device only.
-fn scope_tip(ui: &Ui, rect: Rect, scope: Option<Scope>) {
-    if scope == Some(Scope::Device) {
-        let id = Id::unique((
-            "gelabber-scope",
-            rect.top().to_bits(),
-            rect.left().to_bits(),
-        ));
-        let title = ui.interact(rect, scoped(ui.ctx(), id), Sense::hover());
-        crate::widgets::Tooltip::new(gelabber_i18n::common::scope_device())
-            .on_hover(&title, crate::widgets::tooltip::Side::Below);
+/// What a list says while nothing is in it.
+pub fn empty(ui: &mut Ui, words: &str) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    ui.add_space(space::S1);
+    let rect = paragraph(ui, words, text::UI, c.muted, width);
+    let said = ui.interact(rect, ui.scope_id().with(("empty", words)), Sense::hover());
+    crate::widgets::announce(&said, egui::Role::Label, words);
+}
+
+/// Under the row whose change was not saved.
+pub fn failed(ui: &mut Ui, id: &'static str, words: &str) {
+    let danger = Theme::of(ui.ctx()).c.danger;
+    let width = ui.available_width();
+    let role = egui::Role::Alert;
+    read_paragraph(ui, id, role, words, text::META, danger, width);
+    ui.add_space(space::S1_5);
+}
+
+/// In a row's place while it loads: skeleton rows, or that it failed. True
+/// when it should be tried again.
+pub fn loading(ui: &mut Ui, message: &str, failed: bool, pending: bool, rows: usize) -> bool {
+    ui.add_space(ROW_PAD);
+    let retry = if failed {
+        crate::widgets::load_error(ui, message, pending) && !pending
+    } else {
+        crate::widgets::skeleton::rows(ui, rows);
+        false
+    };
+    ui.add_space(ROW_PAD);
+    retry
+}
+
+/// A line under a row on what it does right now, or on why it does not.
+pub fn note(ui: &mut Ui, line: &str, tone: StatusTone) {
+    ui.add(InlineStatus::new(Some(line), tone));
+    ui.add_space(space::S1_5);
+}
+
+/// The part of a page only few people need, folded away behind its name.
+/// It opens by itself for an address that leads to `key` or into it.
+pub fn fold<'a>(
+    ui: &mut Ui,
+    key: &'static str,
+    title: impl Into<Named<'a>>,
+    content: impl FnOnce(&mut Ui),
+) {
+    let id = Id::unique(("gelabber-settings-folded", key));
+    let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+    fold_open(ui, key, title, &mut open, content);
+    ui.data_mut(|d| d.insert_temp(id, open));
+}
+
+/// [`fold`] whose page keeps whether it is open.
+pub fn fold_open<'a>(
+    ui: &mut Ui,
+    key: &'static str,
+    title: impl Into<Named<'a>>,
+    open: &mut bool,
+    content: impl FnOnce(&mut Ui),
+) {
+    let named = title.into();
+    let id = Id::unique(("gelabber-settings-fold", key));
+    let c = Theme::of(ui.ctx()).c;
+    let size = Vec2::splat(16.0);
+    let RowPlace {
+        rect,
+        control,
+        response,
+    } = row_place(ui, named, size, Press::Whole(id));
+    *open |= section::wanted(ui.ctx(), key);
+    let reveal = id.with("reveal");
+    if response.clicked() {
+        *open = !*open;
+        ui.data_mut(|d| d.insert_temp(reveal, *open));
+    }
+    let open = *open;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, named.label));
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_expanded(open));
+    describe(ui, id, named.note());
+    if keyboard_focus(ui.ctx()) && response.has_focus() {
+        let theme = Theme::of(ui.ctx());
+        focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let turned = crate::widgets::motion::toggled(ui.ctx(), response.id.with("turned"), open);
+    // The chevron turns over from pointing down to pointing up.
+    let (at, tip) = (control.center(), 2.25 - 4.5 * turned);
+    let line = Stroke::new(1.5, c.muted);
+    let end = |x: f32| at + vec2(x, -tip);
+    ui.painter()
+        .line(vec![end(-4.5), at + vec2(0.0, tip), end(4.5)], line);
+    crate::widgets::unfold(ui, id.with("content"), open, content);
+    // Opened at the foot of the view, what it holds comes into it.
+    if ui.data(|d| d.get_temp(reveal)).unwrap_or(false) {
+        let room = (ui.clip_rect().height() - rect.height()).max(0.0);
+        let shown = (ui.cursor().top() - rect.top()).min(REVEAL.min(room));
+        ui.scroll_to_rect(rect.with_max_y(rect.top() + shown), None);
+        if crate::widgets::unfold::openness(ui.ctx(), id.with("content"), open) >= 1.0 {
+            ui.data_mut(|d| d.insert_temp(reveal, false));
+        }
     }
 }
 
-/// `.settings-area-heading`: title (+ tag) and description, then 24px.
-pub fn area_heading(ui: &mut Ui, title: &str, scope: Option<Scope>, description: &str) {
-    let theme = Theme::of(ui.ctx());
-    let top = ui.cursor().min;
-    let block = paint(ui, top, title, AREA_TITLE, theme.c.text);
-    scope_tip(ui, Rect::from_min_size(top, block.size()), scope);
-    ui.allocate_exact_size(vec2(ui.available_width(), 25.0 + 6.0), Sense::hover());
-    // `max-width: 60ch`, and no wider than the column.
-    let width = ui.available_width().min(529.9);
-    paragraph(ui, description, text::BODY, theme.c.muted, width);
-    ui.add_space(24.0);
+/// How much of a fold just opened is brought into view.
+const REVEAL: f32 = 280.0;
+
+/// Between two groups.
+pub fn group_gap(ui: &mut Ui) {
+    ui.add_space(space::S8);
 }
 
-/// `.settings-group-legend`: 600 16px title + tag, then 8px.
-pub fn group_legend(ui: &mut Ui, title: &str, scope: Option<Scope>) -> Rect {
-    let theme = Theme::of(ui.ctx());
-    let top = ui.cursor().min;
-    let block = paint(ui, top, title, text::TITLE_SM, theme.c.text);
-    scope_tip(ui, Rect::from_min_size(top, block.size()), scope);
-    ui.allocate_exact_size(vec2(ui.available_width(), 20.8 + 8.0), Sense::hover());
-    Rect::from_min_size(top, block.size())
-}
-
-/// [`group_legend`] of a section with an address of its own.
-pub fn section_legend(ui: &mut Ui, section: Section, title: &str, scope: Scope) {
-    let rect = group_legend(ui, title, Some(scope));
-    section::heading(ui, section, rect, title);
-}
-
-/// `.settings-hint` at the cursor.
-pub fn hint(ui: &mut Ui, s: &str) -> Rect {
+/// `.settings-hint` at the cursor, which screen readers read out.
+pub fn hint(ui: &mut Ui, s: &str) {
     let theme = Theme::of(ui.ctx());
     let w = ui.available_width();
-    paragraph(ui, s, HINT, theme.c.muted, w)
+    let rect = paragraph(ui, s, HINT, theme.c.muted, w);
+    let read = ui.interact(rect, ui.scope_id().with(("hint", s)), Sense::hover());
+    crate::widgets::announce(&read, egui::Role::Label, s);
 }
 
-// ------------------------------------------------------------- switches
+// ---------------------------------------------------------------- rows
 
-/// `Switch` with label and description as a `.settings-row`: 64px min,
-/// padding 12, bottom hairline; the whole row toggles it.
-pub fn switch_row(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    description: Option<&str>,
-    on: &mut bool,
-    disabled: bool,
-) -> bool {
-    switch_row_ruled(ui, id, label, description, on, disabled, Under::Rule)
-}
+/// The least height of a setting's row.
+const ROW: f32 = 44.0;
+/// Less room than this for the name, and the control goes under it.
+const NAME_ROOM: f32 = 200.0;
+/// Over and under what a row holds.
+const ROW_PAD: f32 = space::S2;
 
-/// A `.settings-row` switch without its hairline: one of several rows a
-/// `.settings-row-noted` group closes with [`group_end`].
-pub fn switch_row_open(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    description: Option<&str>,
-    on: &mut bool,
-    disabled: bool,
-) -> bool {
-    switch_row_ruled(ui, id, label, description, on, disabled, Under::Group)
-}
-
-/// The end of a `.settings-row-noted` group: padding-bottom 12, then the
-/// hairline.
-pub fn group_end(ui: &mut Ui) {
-    let theme = Theme::of(ui.ctx());
-    let width = ui.available_width();
-    let (gap, _) = ui.allocate_exact_size(vec2(width, 13.0), Sense::hover());
-    crate::widgets::rule_h(
-        ui.painter(),
-        theme.c.border,
-        gap.x_range(),
-        gap.bottom() - 1.0,
-    );
-}
-
-/// Content set in from the left (`margin-inline-start`), e.g. a switch that
-/// only counts while the one above it is on (GEL-514).
-pub fn indented<R>(ui: &mut Ui, indent: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
-    let space = ui.available_rect_before_wrap();
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(space.left() + indent, space.top()),
-                space.max,
-            ))
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    let out = content(&mut child);
-    let used = child.min_rect();
-    ui.advance_cursor_after_rect(Rect::from_min_max(
-        space.min,
-        pos2(space.right(), used.bottom()),
-    ));
-    out
-}
-
-/// `.settings-row-noted`: a switch row with a note boxed under it (what
-/// decides the switch), the hairline below both.
-pub fn switch_row_noted(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    on: &mut bool,
-    disabled: bool,
-    note: &str,
-) -> bool {
-    // The note describes the switch for screen readers too
-    // (`aria-describedby` on the web).
-    let changed = switch_row_ruled(ui, id, label, None, on, disabled, Under::Note(note));
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    // `.settings-row-note`: padding 10 12, radius md, surface, meta muted.
-    let width = ui.available_width();
-    let block = Block::wrapped(ui, note, HINT, c.muted, width - 24.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, block.height() + 20.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, corner(theme.radius.sm), c.surface);
-    block.paint(ui.painter(), rect.min + vec2(12.0, 10.0));
-    // Padding-bottom 12, then the row's hairline.
-    let (gap, _) = ui.allocate_exact_size(vec2(width, 13.0), Sense::hover());
-    crate::widgets::rule_h(ui.painter(), c.border, gap.x_range(), gap.bottom() - 1.0);
-    changed
-}
-
-/// What comes under a switch row: its hairline, or none because a note
-/// (which also describes the switch) or the rest of its group follows and
-/// the group draws it.
+/// What a setting is called, and what is worth knowing about it.
 #[derive(Clone, Copy)]
-enum Under<'a> {
-    Rule,
-    Group,
-    Note(&'a str),
+pub struct Named<'a> {
+    pub label: &'a str,
+    /// Under the name.
+    pub hint: Option<&'a str>,
+    /// On the name, for whoever wonders.
+    pub tip: Option<&'a str>,
 }
 
-fn switch_row_ruled(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    description: Option<&str>,
-    on: &mut bool,
-    disabled: bool,
-    under: Under<'_>,
-) -> bool {
-    let note = match under {
-        Under::Note(note) => Some(note),
-        Under::Rule | Under::Group => description,
-    };
+impl<'a> Named<'a> {
+    pub fn new(label: &'a str) -> Self {
+        Self {
+            label,
+            hint: None,
+            tip: None,
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<Option<&'a str>>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+
+    pub fn tip(mut self, tip: &'a str) -> Self {
+        self.tip = Some(tip);
+        self
+    }
+
+    /// What a screen reader says after the name.
+    fn note(&self) -> Option<&'a str> {
+        self.hint.or(self.tip)
+    }
+}
+
+impl<'a> From<&'a str> for Named<'a> {
+    fn from(label: &'a str) -> Self {
+        Self::new(label)
+    }
+}
+
+/// The name of a setting laid out in a row, with the place for its control:
+/// right of the name, or under it where the row is too narrow for both.
+struct RowPlace {
+    rect: Rect,
+    control: Rect,
+    response: Response,
+}
+
+/// What a click on a row presses.
+#[derive(Clone, Copy, PartialEq)]
+enum Press {
+    /// Only the control in it.
+    Control,
+    /// The row turns the control in it, which the keyboard reaches.
+    Row,
+    /// The row itself is the control, with this id.
+    Whole(Id),
+}
+
+/// Lays out, lights and names a row for a control of `size`.
+fn row_place(ui: &mut Ui, named: Named<'_>, size: Vec2, press: Press) -> RowPlace {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let text_w = width - 38.0 - 18.0;
-    let label_block = Block::wrapped(ui, label, text::UI, c.text, text_w);
-    let desc_block =
-        description.map(|d| Block::wrapped(ui, d, text::META.line_height(1.5), c.muted, text_w));
-    let content_h = label_block.height() + desc_block.as_ref().map_or(0.0, |d| 4.0 + d.height());
-    let height = (content_h + 24.0 + 1.0).max(64.0);
-    // The row only forwards clicks; Tab reaches the switch in it.
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(width, height),
-        if disabled {
-            Sense::hover()
-        } else {
-            Sense::CLICK
-        },
+    let beside = size.x <= 0.0 || width - size.x - space::S4 >= NAME_ROOM.min(width / 2.0);
+    let name_w = if beside {
+        width - size.x - space::S4
+    } else {
+        width
+    };
+    let label = Block::wrapped(ui, named.label, text::UI, c.text, name_w);
+    let hint = named
+        .hint
+        .filter(|hint| !hint.is_empty())
+        .map(|hint| Block::wrapped(ui, hint, HINT, c.muted, name_w));
+    let words = label.height() + hint.as_ref().map_or(0.0, Block::height);
+    let content = if beside {
+        words.max(size.y)
+    } else {
+        words + space::S1_5 + size.y
+    };
+    let height = (content + 2.0 * ROW_PAD).max(ROW).ceil();
+    let clicks = press != Press::Control;
+    let sense = if press == Press::Row {
+        Sense::CLICK
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), sense);
+    if let Press::Whole(id) = press {
+        response = ui.interact(rect, id, Sense::click());
+    }
+    let over = ui.rect_contains_pointer(rect);
+    row_light(ui, rect, response.id, over);
+    if let Press::Whole(_) = press {
+        section::button(ui, &response, named.label);
+    } else {
+        section::row(ui, rect, named.label);
+    }
+    let top = if beside {
+        rect.center().y - words / 2.0
+    } else {
+        rect.top() + (height - content) / 2.0
+    };
+    let painter = ui.painter();
+    label.paint(painter, pos2(rect.left(), top));
+    if size == Vec2::ZERO {
+        // Nothing in the row says its name.
+        let at = Rect::from_min_size(pos2(rect.left(), top), label.size());
+        let name = ui.interact(at, response.id.with("name"), Sense::hover());
+        crate::widgets::announce(&name, egui::Role::Label, named.label);
+    }
+    if let Some(hint) = &hint {
+        let at = pos2(rect.left(), top + label.height());
+        hint.paint(painter, at);
+        // A row that is the control itself has it as its description.
+        if !clicks && let Some(words) = named.hint {
+            let id = response.id.with("hint");
+            let line = ui.interact(Rect::from_min_size(at, hint.size()), id, Sense::hover());
+            crate::widgets::announce(&line, egui::Role::Label, words);
+        }
+    }
+    if let Some(tip) = named.tip {
+        let at = Rect::from_min_size(pos2(rect.left(), top), label.size());
+        let name = ui.interact(at, response.id.with("tip"), Sense::hover());
+        crate::widgets::Tooltip::new(tip).on_hover(&name, crate::widgets::tooltip::Side::Above);
+    }
+    let control = if beside {
+        Rect::from_min_size(
+            pos2(rect.right() - size.x, rect.center().y - size.y / 2.0),
+            size,
+        )
+    } else {
+        Rect::from_min_size(
+            pos2(rect.left(), top + words + space::S1_5),
+            vec2(size.x.min(width), size.y),
+        )
+    };
+    RowPlace {
+        rect,
+        control,
+        response,
+    }
+}
+
+/// The row under the pointer is lit a little, past its text on both sides.
+fn row_light(ui: &Ui, rect: Rect, id: Id, over: bool) {
+    let theme = Theme::of(ui.ctx());
+    let fill = eased(
+        ui.ctx(),
+        id.with("row-hover"),
+        over,
+        Color32::TRANSPARENT,
+        theme.c.hover,
     );
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-switch-row", id)));
-    // The row is the switch's label, as `<label>` around the web's input.
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, !disabled, *on, label));
-    describe(ui, response.id, note);
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(
+            rect.expand2(vec2(space::S3, 0.0)),
+            corner(theme.radius.sm),
+            fill,
+        );
+    }
+}
+
+/// A setting with its control at the right end, `size` large; under the
+/// name in a narrow page.
+pub fn setting_row<'a, R>(
+    ui: &mut Ui,
+    named: impl Into<Named<'a>>,
+    size: Vec2,
+    control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let place_at = row_place(ui, named.into(), size, Press::Control);
+    place(ui, UiBuilder::new().max_rect(place_at.control), control)
+}
+
+/// How wide the selects of the settings are.
+pub const SELECT: f32 = 220.0;
+
+/// A setting chosen from a list.
+pub fn select_row<'a>(
+    ui: &mut Ui,
+    id: &str,
+    named: impl Into<Named<'a>>,
+    options: &[(String, String)],
+    value: &mut String,
+) -> bool {
+    let named = named.into();
+    setting_row(ui, named, vec2(SELECT, 37.0), |ui| {
+        select_named(ui, id, Some(named.label), options, value)
+    })
+}
+
+/// How many values a [`choice_row`] shows side by side; more are a list.
+const SIDE_BY_SIDE: usize = 3;
+
+/// A setting that is one of a few values: up to three stand side by side in
+/// a [`segments`] switch where they fit, more are a list. Returns the newly
+/// chosen one.
+pub fn choice_row<'a>(
+    ui: &mut Ui,
+    id: &str,
+    named: impl Into<Named<'a>>,
+    options: &[&str],
+    selected: usize,
+) -> Option<usize> {
+    let named = named.into();
+    let width = segments_width(ui, options);
+    if options.len() <= SIDE_BY_SIDE && width <= ui.available_width() {
+        return setting_row(ui, named, vec2(width, SEGMENTS), |ui| {
+            segments(ui, id, named.label, options, Some(selected), false).filter(|i| *i != selected)
+        });
+    }
+    let options: Vec<(String, String)> = options
+        .iter()
+        .enumerate()
+        .map(|(i, label)| (i.to_string(), (*label).to_owned()))
+        .collect();
+    let mut key = selected.to_string();
+    select_row(ui, id, named, &options, &mut key)
+        .then(|| key.parse().ok())
+        .flatten()
+}
+
+/// How a [`slider_row`] goes: its value as written beside it, from where to
+/// where in which steps, and the value most people want.
+pub struct Slide<'a> {
+    pub shown: &'a str,
+    pub range: (f64, f64, f64),
+    pub mark: Option<f64>,
+    pub disabled: bool,
+}
+
+/// Between the track of a [`slider_row`] and its value.
+pub const VALUE: f32 = 56.0;
+
+/// A setting on a slider, with its value at the right end.
+pub fn slider_row<'a>(
+    ui: &mut Ui,
+    id: &str,
+    named: impl Into<Named<'a>>,
+    value: &mut f64,
+    slide: &Slide<'_>,
+) -> bool {
+    let named = named.into();
+    setting_row(ui, named, vec2(SELECT, 20.0), |ui| {
+        let at = ui.max_rect();
+        let color = Theme::of(ui.ctx()).c.muted;
+        let color = color.gamma_multiply(if slide.disabled { 0.45 } else { 1.0 });
+        let words = Block::single(ui, slide.shown, text::UI, color);
+        let beside = pos2(
+            at.right() - words.width(),
+            at.center().y - words.height() / 2.0,
+        );
+        words.paint(ui.painter(), beside);
+        let track = at.with_max_x(at.right() - VALUE);
+        let called = (named.label, slide.shown);
+        place(ui, UiBuilder::new().max_rect(track), |ui| {
+            match slide.mark {
+                Some(mark) => {
+                    slider_marked(ui, id, called, value, slide.range, mark, slide.disabled)
+                }
+                None => slider(ui, id, called, value, slide.range, slide.disabled),
+            }
+        })
+    })
+}
+
+/// The way to a page under this one: the whole row opens it. `dot` says
+/// that something waits there.
+pub fn page_row<'a>(ui: &mut Ui, named: impl Into<Named<'a>>, dot: Option<&str>) -> bool {
+    let named = named.into();
+    let c = Theme::of(ui.ctx()).c;
+    let size = Vec2::splat(16.0);
+    let RowPlace { rect, control, .. } = row_place(ui, named, size, Press::Control);
+    let id = Id::unique(("gelabber-page-row", named.label));
+    let response = crate::widgets::Link::interact(ui, rect, id, named.label);
+    describe(ui, id, dot.or(named.note()));
+    if dot.is_some() {
+        let at = control.center() - vec2(space::S4, 0.0);
+        ui.painter().circle_filled(at, 3.0, c.text);
+    }
+    icons::paint_turned(ui.painter(), Icon::Chevron, control.min, size.x, c.muted, 3);
+    response.clicked()
+}
+
+/// A setting that is on or off: the whole row turns its switch.
+pub fn switch_row<'a>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    named: impl Into<Named<'a>>,
+    on: &mut bool,
+    disabled: bool,
+) -> bool {
+    let named = named.into();
+    let label = named.label;
+    let press = if disabled { Press::Control } else { Press::Row };
+    let RowPlace {
+        control, response, ..
+    } = row_place(ui, named, vec2(38.0, 22.0), press);
+    let id = Id::unique(("gelabber-switch-row", id));
     let mut changed = false;
     if response.clicked() && !disabled {
         *on = !*on;
         changed = true;
     }
-    let painter = ui.painter();
-    let inner_top = rect.top() + (height - 1.0 - content_h) / 2.0;
-    label_block.paint(painter, pos2(rect.left(), inner_top));
-    if let Some(d) = &desc_block {
-        d.paint(
-            painter,
-            pos2(rect.left(), inner_top + label_block.height() + 4.0),
-        );
-    }
-    if matches!(under, Under::Rule) {
-        crate::widgets::rule_h(painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    }
-    let switch_rect = Rect::from_min_size(
-        pos2(
-            rect.right() - 38.0,
-            rect.top() + (height - 1.0 - 22.0) / 2.0,
-        ),
-        vec2(38.0, 22.0),
-    );
     let mut value = *on;
-    let sw = place(
-        ui,
-        UiBuilder::new().max_rect(switch_rect).id_salt(id),
-        |ui| ui.add(Switch::new(&mut value).disabled(disabled)),
-    );
-    // `<label>` of the switch input: the row's text names it.
+    let sw = place(ui, UiBuilder::new().max_rect(control).id_salt(id), |ui| {
+        ui.add(Switch::new(&mut value).disabled(disabled))
+    });
     sw.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, !disabled, *on, label));
-    describe(ui, sw.id, note);
+    describe(ui, sw.id, named.note());
     if sw.changed() && !changed {
         *on = value;
         changed = true;
@@ -480,6 +688,169 @@ fn describe(ui: &Ui, id: Id, note: Option<&str>) {
     }
 }
 
+/// Content set in from the left, e.g. a switch that only counts while the
+/// one above it is on (GEL-514).
+pub fn indented<R>(ui: &mut Ui, indent: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let space = ui.available_rect_before_wrap();
+    let inner = space.with_min_x(space.left() + indent);
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let out = content(&mut child);
+    let bottom = child.min_rect().bottom();
+    ui.advance_cursor_after_rect(Rect::from_min_max(space.min, pos2(space.right(), bottom)));
+    out
+}
+
+// -------------------------------------------------------------- segments
+
+/// How tall [`segments`] are.
+pub const SEGMENTS: f32 = crate::theme::control::SM;
+/// Between a segment's words and its edge, and between the thumb and the
+/// edge of the whole.
+const SEGMENT_PAD: f32 = 14.0;
+const THUMB_GAP: f32 = 2.0;
+
+/// How wide [`segments`] of these words are: each as wide as the widest.
+pub fn segments_width(ui: &Ui, options: &[&str]) -> f32 {
+    let words = |label: &&str| {
+        let style = text::UI.weight(600.0);
+        Block::single(ui, label, style, Color32::PLACEHOLDER).width()
+    };
+    let widest = options.iter().map(words).fold(0.0, f32::max);
+    ((widest + 2.0 * SEGMENT_PAD) * options.len() as f32 + 2.0 * THUMB_GAP).ceil()
+}
+
+/// Two or three values side by side with one of them chosen, `ui` wide: the
+/// chosen one lies on a thumb that glides to the next. One Tab stop, the
+/// arrows choose. Returns the newly chosen one.
+pub fn segments(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    options: &[&str],
+    selected: Option<usize>,
+    disabled: bool,
+) -> Option<usize> {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let id = Id::unique(("gelabber-segments", id));
+    let width = segments_width(ui, options).min(ui.available_width());
+    let (track, group) = ui.allocate_exact_size(vec2(width, SEGMENTS), Sense::hover());
+    // "An" and "Aus" are read out with what they switch.
+    crate::widgets::announce(&group, egui::Role::RadioGroup, name);
+    let inside = UiBuilder::new().max_rect(track);
+    let ui = &mut ui.new_child(inside.accessibility_parent(group.id));
+    let track = snap(ui.ctx(), track);
+    let painter = ui.painter().clone();
+    let alpha = if disabled { 0.45 } else { 1.0 };
+    let edge = if theme.definition.is_high_contrast() {
+        c.border_strong
+    } else {
+        Color32::TRANSPARENT
+    };
+    painter.rect(
+        track,
+        corner(theme.radius.sm),
+        c.surface.gamma_multiply(alpha),
+        crate::widgets::line(ui.ctx(), edge),
+        StrokeKind::Inside,
+    );
+    let inner = track.shrink(THUMB_GAP);
+    let each = inner.width() / options.len() as f32;
+    let place = |i: usize| {
+        let left = inner.left() + i as f32 * each;
+        Rect::from_min_size(pos2(left, inner.top()), vec2(each, inner.height()))
+    };
+    if let Some(at) = selected {
+        // Kept without the page's scrolling, which it must not glide after.
+        let still = place(at).translate(-track.min.to_vec2());
+        let thumb =
+            crate::widgets::motion::moved_rect(ui.ctx(), id, still, crate::theme::motion::SMALL);
+        painter.rect_filled(
+            thumb.translate(track.min.to_vec2()),
+            corner((theme.radius.sm - THUMB_GAP).max(0.0)),
+            raised(&theme).1.gamma_multiply(alpha),
+        );
+    }
+    let mut chosen = None;
+    let mut focused = None;
+    for (i, label) in options.iter().enumerate() {
+        let on = selected == Some(i);
+        let rect = place(i);
+        let wid = id.with(i);
+        let stop = on || selected.is_none() || ui.memory(|m| m.has_focus(wid));
+        let sense = match (disabled, stop) {
+            (true, _) => Sense::hover(),
+            (false, true) => Sense::click(),
+            (false, false) => Sense::CLICK,
+        };
+        let response = ui.interact(rect, wid, sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, on, *label)
+        });
+        if response.clicked() {
+            chosen = Some(i);
+        }
+        if response.has_focus() {
+            focused = Some(i);
+            if keyboard_focus(ui.ctx()) {
+                let radius = (theme.radius.sm - THUMB_GAP).max(0.0);
+                focus_ring(&painter, snap(ui.ctx(), rect), radius, &theme);
+            }
+        }
+        let hovered = response.hovered() && !disabled;
+        let color = eased(ui.ctx(), wid.with("ink"), on || hovered, c.muted, c.text);
+        let style = if on { text::UI.weight(600.0) } else { text::UI };
+        let room = each - 2.0 * space::S1;
+        let words = text::line(ui, label, style, color, room);
+        let at = rect.center() - words.size() / 2.0;
+        words.paint_tinted(&painter, at, Some(color.gamma_multiply(alpha)));
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        } else if disabled && ui.rect_contains_pointer(rect) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+        }
+    }
+    if let Some(next) = focused.and_then(|at| arrowed(ui, id.with(at), at, options.len())) {
+        ui.memory_mut(|m| m.request_focus(id.with(next)));
+        chosen = Some(next);
+    }
+    chosen
+}
+
+/// The one of `count` choices the arrow keys move to from `at`, which has
+/// the focus as `id`. The arrows are the group's then, not egui's spatial
+/// moves of the focus.
+pub fn arrowed(ui: &Ui, id: Id, at: usize, count: usize) -> Option<usize> {
+    let arrows = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
+    let (back, on) = ui.input(|i| {
+        let pressed = |a, b| i.key_pressed(a) || i.key_pressed(b);
+        (
+            pressed(egui::Key::ArrowLeft, egui::Key::ArrowUp),
+            pressed(egui::Key::ArrowRight, egui::Key::ArrowDown),
+        )
+    });
+    match (back, on) {
+        (true, _) => Some((at + count - 1) % count),
+        (_, true) => Some((at + 1) % count),
+        _ => None,
+    }
+}
+
+/// The fill of what can be pressed on the page, at rest and under the
+/// pointer: a button, the thumb of [`segments`], a key.
+pub fn raised(theme: &Theme) -> (Color32, Color32) {
+    crate::widgets::button::raised(&theme.c)
+}
+
 // ----------------------------------------------------------------- chips
 
 fn chip_block(ui: &Ui, label: &str, on: bool) -> Block {
@@ -494,8 +865,9 @@ pub fn chips_width(ui: &Ui, options: &[&str], selected: usize) -> f32 {
     options.iter().enumerate().map(chip).sum::<f32>() + gaps
 }
 
-/// `ChipGroup`: pills `gap 8`; returns the newly chosen index. Arrow keys
-/// move the choice while one has focus.
+/// `ChipGroup`: pills `gap 8` that go on in a new line where the width ends;
+/// returns the newly chosen index. Arrow keys move the choice while one has
+/// focus. On what floats they are one joined [`float::strip`].
 pub fn chips(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -503,34 +875,15 @@ pub fn chips(
     selected: usize,
     height: f32,
 ) -> Option<usize> {
-    chips_up_to(ui, id, options, selected, height, f32::INFINITY)
-}
-
-/// [`chips`] that go on in a new line where the width ends, as on the web
-/// (`flex-wrap`). For a place that can grow in height.
-pub fn chips_wrapped(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    options: &[&str],
-    selected: usize,
-    height: f32,
-) -> Option<usize> {
-    let right = ui.cursor().left() + ui.available_width();
-    chips_up_to(ui, id, options, selected, height, right)
-}
-
-fn chips_up_to(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    options: &[&str],
-    selected: usize,
-    height: f32,
-    right: f32,
-) -> Option<usize> {
+    let right = ui.cursor().left() + ui.available_width() + 0.5;
     const GAP: f32 = 8.0;
     let theme = Theme::of(ui.ctx());
+    if theme.floats {
+        let id = Id::unique(("gelabber-chips", id));
+        return float::strip(ui, id, options, Some(selected));
+    }
     let c = &theme.c;
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-chips", id)));
+    let id = Id::unique(("gelabber-chips", id));
     let mut chosen = None;
     let start = ui.cursor().min;
     let mut at = start;
@@ -590,24 +943,9 @@ fn chips_up_to(
         }
         at.x += w + GAP;
     }
-    if let Some(i) = focused_any {
-        let (left, right) = ui.input(|inp| {
-            (
-                inp.key_pressed(egui::Key::ArrowLeft) || inp.key_pressed(egui::Key::ArrowUp),
-                inp.key_pressed(egui::Key::ArrowRight) || inp.key_pressed(egui::Key::ArrowDown),
-            )
-        });
-        let next = if left {
-            Some((i + options.len() - 1) % options.len())
-        } else if right {
-            Some((i + 1) % options.len())
-        } else {
-            None
-        };
-        if let Some(n) = next {
-            ui.memory_mut(|m| m.request_focus(id.with(n)));
-            chosen = Some(n);
-        }
+    if let Some(n) = focused_any.and_then(|i| arrowed(ui, id.with(i), i, options.len())) {
+        ui.memory_mut(|m| m.request_focus(id.with(n)));
+        chosen = Some(n);
     }
     let size = vec2(ui.available_width(), at.y + height - start.y);
     ui.allocate_exact_size(size, Sense::hover());
@@ -617,7 +955,8 @@ fn chips_up_to(
 // ------------------------------------------------------------ radio card
 
 /// `RadioCard`: border-strong card, radio + label/description; checked
-/// border accent on the selected fill.
+/// border accent on the selected fill. On what floats a plain row
+/// ([`float::choice`]).
 pub fn radio_card(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -626,18 +965,25 @@ pub fn radio_card(
     checked: bool,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
+    if theme.floats {
+        return float::choice(ui, label, Some(desc), checked, false);
+    }
     let c = &theme.c;
     let width = ui.available_width();
     let text_w = width - 2.0 - 24.0 - 20.0 - 12.0;
     let l = Block::wrapped(ui, label, text::UI, c.text, text_w);
     let d = Block::wrapped(ui, desc, text::META, c.muted, text_w);
-    let h = 1.0 + 12.0 + l.height() + 2.0 + d.height() + 12.0 + 1.0;
+    let described = if desc.is_empty() {
+        0.0
+    } else {
+        2.0 + d.height()
+    };
+    let h = 1.0 + 12.0 + l.height() + described + 12.0 + 1.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, h.max(44.0)), Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, label));
-    ui.ctx()
-        .accesskit_node_builder(response.id, |node| node.set_description(desc));
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-radio-card", id)));
+    describe(ui, response.id, Some(desc).filter(|desc| !desc.is_empty()));
+    let id = Id::unique(("gelabber-radio-card", id));
     let hover = eased(ui.ctx(), id, response.hovered(), c.panel, c.hover);
     let (fill, border) = if checked {
         (c.selected, c.text)
@@ -691,7 +1037,7 @@ pub fn radio_mark_of(ui: &mut Ui, min: Pos2, checked: bool, disabled: bool) {
 
 /// Whether the [`select`] named `id` has its list open.
 pub fn select_open(ctx: &egui::Context, id: &str) -> bool {
-    let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
+    let open_id = Id::unique(("gelabber-select-open", id));
     ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false)
 }
 
@@ -709,7 +1055,7 @@ pub fn select_takes_escape(ctx: &egui::Context, id: &str) -> bool {
 
 /// Closes the list of the [`select`] named `id`.
 pub fn close_select(ctx: &egui::Context, id: &str) {
-    let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
+    let open_id = Id::unique(("gelabber-select-open", id));
     ctx.data_mut(|d| d.insert_temp(open_id, false));
 }
 
@@ -735,9 +1081,10 @@ pub fn select_named(
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 37.0), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, field_height(&theme)), Sense::click());
     crate::widgets::popover::focus_first(&response);
-    let open_id = scoped(ui.ctx(), Id::unique(("gelabber-select-open", id)));
+    let open_id = Id::unique(("gelabber-select-open", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     if response.clicked() {
         open = !open;
@@ -772,7 +1119,10 @@ pub fn select_named(
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 34.0, rect.bottom()));
     block.paint(
         &painter.with_clip_rect(clip),
-        pos2(rect.left() + 12.0, rect.top() + 8.0),
+        pos2(
+            rect.left() + 12.0,
+            (rect.center().y - block.height() / 2.0).floor(),
+        ),
     );
     icons::paint(
         painter,
@@ -826,36 +1176,11 @@ pub fn select_list(
 }
 
 fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, label)
-    });
-    let fill = if response.hovered() {
-        c.hover
-    } else if selected {
-        c.selected
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter()
-        .rect_filled(rect, corner(theme.radius.sm), fill);
-    let style = if selected {
-        text::UI.weight(600.0)
-    } else {
-        text::UI
-    };
-    let block = Block::single(ui, label, style, c.text);
-    block.paint(
-        ui.painter(),
-        pos2(rect.left() + 10.0, rect.center().y - block.height() / 2.0),
-    );
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
+    float::Row::new(label)
+        .role(egui::Role::ListBoxOption)
+        .checked(selected)
+        .chosen(selected)
+        .show(ui)
 }
 
 // ---------------------------------------------------------------- slider
@@ -880,8 +1205,40 @@ pub fn slider(
         value,
         (min, max, step),
         disabled,
+        None,
     )
 }
+
+/// [`slider`] with a small mark at `mark`, the value most people want: the
+/// pointer catches on it.
+pub fn slider_marked(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
+    value: &mut f64,
+    (min, max, step): (f64, f64, f64),
+    mark: f64,
+    disabled: bool,
+) -> bool {
+    let track = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 20.0));
+    let share = ((mark - min) / (max - min)) as f32;
+    let at = track.left() + 7.0 + (track.width() - 14.0) * share;
+    let c = Theme::of(ui.ctx()).c;
+    let tick = Rect::from_center_size(pos2(at, track.center().y), vec2(2.0, 12.0));
+    let alpha = if disabled { 0.45 } else { 1.0 };
+    ui.painter()
+        .rect_filled(tick, corner(1.0), c.muted.gamma_multiply(alpha));
+    let changed = slider(ui, id, (label, shown), value, (min, max, step), disabled);
+    let drawn = ui.input(|i| i.pointer.primary_down() || i.pointer.any_released());
+    let near = f64::from(CATCH / (track.width() - 14.0).max(1.0)) * (max - min);
+    if changed && drawn && (*value - mark).abs() <= near {
+        *value = mark;
+    }
+    changed
+}
+
+/// How near the pointer has to come to a slider's mark.
+const CATCH: f32 = 6.0;
 
 /// [`slider`] whose value is read as its number.
 pub fn slider_named(
@@ -892,7 +1249,55 @@ pub fn slider_named(
     (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, (label, None), value, (min, max, step), disabled)
+    range(
+        ui,
+        id,
+        (label, None),
+        value,
+        (min, max, step),
+        disabled,
+        None,
+    )
+}
+
+fn slider_id(id: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    Id::unique(("gelabber-slider", id))
+}
+
+/// Whether the slider `id` has the focus.
+pub fn slider_focused(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
+    let id = slider_id(id);
+    ctx.memory(|m| m.has_focus(id))
+}
+
+/// What a volume's slider has beyond [`slider`].
+#[derive(Clone, Copy, Debug)]
+pub struct Fader {
+    /// How loud it is there now, 0 to 1: drawn inside the filled part.
+    pub level: f32,
+    /// Where a double click puts it back to.
+    pub rest: f64,
+}
+
+/// [`slider`] for a volume.
+pub fn fader(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
+    value: &mut f64,
+    (min, max, step): (f64, f64, f64),
+    disabled: bool,
+    fader: Fader,
+) -> bool {
+    range(
+        ui,
+        id,
+        (label, Some(shown)),
+        value,
+        (min, max, step),
+        disabled,
+        Some(fader),
+    )
 }
 
 fn range(
@@ -902,12 +1307,13 @@ fn range(
     value: &mut f64,
     (min, max, step): (f64, f64, f64),
     disabled: bool,
+    fader: Option<Fader>,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let rect = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-slider", id)));
+    let id = slider_id(id);
     let sense = if disabled {
         Sense::hover()
     } else {
@@ -925,6 +1331,9 @@ fn range(
         let t = ((p.x - rect.left() - 7.0) / span).clamp(0.0, 1.0) as f64;
         let raw = min + t * (max - min);
         *value = ((raw - min) / step).round() * step + min;
+    }
+    if let Some(fader) = fader.filter(|_| response.double_clicked()) {
+        *value = fader.rest;
     }
     if response.has_focus() {
         // The arrows are the slider's, not egui's spatial focus moves: the
@@ -963,7 +1372,17 @@ fn range(
     painter.rect_filled(track, corner(2.0), rest.gamma_multiply(alpha));
     // The fill follows `--lr-range-value` of the whole input width.
     let fill = Rect::from_min_max(track.min, pos2(track.left() + width * t, track.bottom()));
-    painter.rect_filled(fill, corner(2.0), c.text.gamma_multiply(alpha));
+    // The level is the bright part: the rest of the fill steps back.
+    let filled = if fader.is_some() {
+        mix(ui_bg(ui), c.text, 0.5)
+    } else {
+        c.text
+    };
+    painter.rect_filled(fill, corner(2.0), filled.gamma_multiply(alpha));
+    if let Some(fader) = fader.filter(|f| f.level > 0.0) {
+        let loud = fill.with_max_x(fill.left() + fill.width() * fader.level.min(1.0));
+        painter.rect_filled(loud, corner(2.0), c.speaking.gamma_multiply(alpha));
+    }
     let cx = rect.left() + 7.0 + span * t;
     let center = pos2(cx, rect.center().y);
     painter.circle_filled(
@@ -1770,13 +2189,9 @@ impl<'a> RowButton<'a> {
     }
 }
 
-/// `.settings-action-row__title`: `--lr-type-ui` at weight 600.
-const ROW_TITLE: TextStyle = text::UI.weight(600.0);
-
-/// `ActionRow` (components/ActionRow.tsx, `.settings-action-row`): title
-/// and hint on the left, the status line under them, a small button on
-/// the right; min-height 52, padding 8, bottom hairline. True when the
-/// button was clicked.
+/// Something with a button that does it: what it is on the left with a hint
+/// and the status line under it, the button on the right, under the text in
+/// a narrow page. True when the button was clicked.
 pub fn action_row(
     ui: &mut Ui,
     title: &str,
@@ -1787,9 +2202,8 @@ pub fn action_row(
     action_row_badged(ui, title, &[], hint, status, button)
 }
 
-/// [`action_row`] with tags after the title ("Dieses Gerät", "Neu"):
-/// accent, 8px after it and each other, and no taller than the title's
-/// line.
+/// [`action_row`] with tags after the title ("Neu"), no taller than the
+/// title's line.
 pub fn action_row_badged(
     ui: &mut Ui,
     title: &str,
@@ -1801,8 +2215,23 @@ pub fn action_row_badged(
     action_row_buttons(ui, title, badges, hint, status, button.as_slice()).is_some()
 }
 
-/// [`action_row_badged`] with any number of buttons, 8px apart
-/// (`.settings-action-row__buttons`); the index of the one clicked.
+/// Where the buttons of a row stand under its text, from its lower left
+/// corner, in a new line where the width ends; and how tall they are.
+fn buttons_under(widths: &[f32], room: f32, height: f32) -> (Vec<Vec2>, f32) {
+    let mut at = Vec2::ZERO;
+    let mut places = Vec::new();
+    for w in widths {
+        if at.x > 0.0 && at.x + w > room {
+            at = vec2(0.0, at.y + height + space::S2);
+        }
+        places.push(at);
+        at.x += w + space::S2;
+    }
+    (places, at.y + height)
+}
+
+/// [`action_row_badged`] with any number of buttons; the index of the one
+/// clicked.
 pub fn action_row_buttons(
     ui: &mut Ui,
     title: &str,
@@ -1811,108 +2240,99 @@ pub fn action_row_buttons(
     status: Option<(&str, StatusTone)>,
     buttons: &[RowButton<'_>],
 ) -> Option<usize> {
-    action_row_of(ui, None, title, badges, hint, status, buttons)
-}
-
-/// [`action_row_buttons`] whose title is the heading of `section`, which has
-/// an address of its own.
-pub(super) fn section_row(
-    ui: &mut Ui,
-    section: Section,
-    title: &str,
-    hint: &str,
-    status: Option<(&str, StatusTone)>,
-    buttons: &[RowButton<'_>],
-) -> Option<usize> {
-    action_row_of(ui, Some(section), title, &[], hint, status, buttons)
-}
-
-fn action_row_of(
-    ui: &mut Ui,
-    section: Option<Section>,
-    title: &str,
-    badges: &[&str],
-    hint: &str,
-    status: Option<(&str, StatusTone)>,
-    buttons: &[RowButton<'_>],
-) -> Option<usize> {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
+    const BUTTON: f32 = crate::theme::control::SM;
+    let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     // A primary or danger label is set at 600, so its button is wider.
-    let button_widths: Vec<f32> = buttons
+    let widths: Vec<f32> = buttons
         .iter()
         .map(|b| b.widget().natural_width(ui))
         .collect();
-    // Each button with the gap before it: 16px after the text, else 8px.
-    let buttons_w = button_widths.iter().map(|w| w + 8.0).sum::<f32>()
-        + if buttons.is_empty() { 0.0 } else { 8.0 };
-    let text_w = (width - buttons_w).max(1.0);
-    let title_block = Block::single(ui, title, ROW_TITLE, c.text);
+    let gaps = space::S2 * buttons.len().saturating_sub(1) as f32;
+    let buttons_w = widths.iter().sum::<f32>() + gaps;
+    let alone = buttons.is_empty();
+    let beside = alone || width - buttons_w - space::S4 >= NAME_ROOM;
+    let text_w = if alone || !beside {
+        width
+    } else {
+        width - buttons_w - space::S4
+    };
+    let title_block = Block::wrapped(ui, title, text::UI, c.text, text_w);
     let hint_block = Block::wrapped(ui, hint, HINT, c.muted, text_w);
-    let status_h = status.map_or(0.0, |(message, _)| {
-        let block = Block::wrapped(ui, message, text::META, c.muted, text_w - 20.0);
-        4.0 + block.height().max(20.0)
-    });
     let hint_h = if hint.is_empty() {
         0.0
     } else {
         hint_block.height()
     };
-    let content_h = ROW_TITLE.line_px() + hint_h + status_h;
-    let height = (content_h + 17.0).max(52.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    crate::widgets::rule_h(
-        ui.painter(),
-        c.border,
-        rect.left()..=rect.right(),
-        rect.bottom() - 1.0,
-    );
-    // The content box is 8px under the top and over the hairline.
-    let middle = rect.top() + 8.0 + (height - 17.0) / 2.0;
-    let mut y = middle - content_h / 2.0;
+    let status_h = status.map_or(0.0, |(message, _)| {
+        let block = Block::wrapped(ui, message, text::META, c.muted, text_w - 20.0);
+        space::S1 + block.height().max(20.0)
+    });
+    let words = title_block.height() + hint_h + status_h;
+    let (places, under) = if beside {
+        (Vec::new(), 0.0)
+    } else {
+        let (places, height) = buttons_under(&widths, width, BUTTON);
+        (places, height + space::S1_5)
+    };
+    let least = if alone || !beside { 0.0 } else { BUTTON };
+    let content = (words + under).max(least);
+    let height = (content + 2.0 * ROW_PAD).max(ROW).ceil();
+    let (rect, row) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let over = ui.rect_contains_pointer(rect);
+    row_light(ui, rect, row.id, over);
+    section::row(ui, rect, title);
+
+    let mut y = rect.center().y - (words + under) / 2.0;
     title_block.paint(ui.painter(), pos2(rect.left(), y));
     let title_rect = Rect::from_min_size(pos2(rect.left(), y), title_block.size());
-    if let Some(section) = section {
-        section::heading(ui, section, title_rect, title);
-    } else {
-        let id = ui.scope_id().with(("action-row-title", title));
-        let label = ui.interact(title_rect, id, Sense::hover());
-        crate::widgets::announce(&label, egui::Role::Label, title);
-    }
-    let mut x = rect.left() + title_block.width() + 8.0;
+    let id = ui.scope_id().with(("action-row-title", title));
+    let label = ui.interact(title_rect, id, Sense::hover());
+    crate::widgets::announce(&label, egui::Role::Label, title);
+    let mut x = rect.left() + title_block.width() + space::S2;
     for badge in badges {
         let at = Rect::from_min_size(
-            pos2(x, y + ROW_TITLE.line_px() / 2.0 - 10.0),
+            pos2(x, y + text::UI.line_px() / 2.0 - 10.0),
             vec2(200.0, 20.0),
         );
         let tag = place(ui, UiBuilder::new().max_rect(at), |ui| {
             ui.add(Badge::new(badge))
         });
-        x = tag.rect.right() + 8.0;
+        x = tag.rect.right() + space::S2;
         crate::widgets::announce(&tag, egui::Role::Label, badge);
     }
-    y += ROW_TITLE.line_px();
+    y += title_block.height();
     if !hint.is_empty() {
-        hint_block.paint(ui.painter(), pos2(rect.left(), y));
-        let label = ui.interact(
-            Rect::from_min_size(pos2(rect.left(), y), hint_block.size()),
-            ui.scope_id().with(("action-row-hint", title)),
-            Sense::hover(),
-        );
+        let at = Rect::from_min_size(pos2(rect.left(), y), hint_block.size());
+        hint_block.paint(ui.painter(), at.min);
+        let id = ui.scope_id().with(("action-row-hint", title));
+        let label = ui.interact(at, id, Sense::hover());
         crate::widgets::announce(&label, egui::Role::Label, hint);
     }
     y += hint_h;
     if let Some((message, tone)) = status {
-        let at = Rect::from_min_size(pos2(rect.left(), y + 4.0), vec2(text_w, status_h - 4.0));
-        ui.put(at, InlineStatus::new(Some(message), tone));
+        let at = Rect::from_min_size(
+            pos2(rect.left(), y + space::S1),
+            vec2(text_w, status_h - space::S1),
+        );
+        put(ui, at, InlineStatus::new(Some(message), tone));
     }
+    y += status_h + space::S1_5;
     let mut clicked = None;
-    let mut x = rect.right() - buttons_w + 16.0;
-    for (index, (button, width)) in buttons.iter().zip(&button_widths).enumerate() {
-        let at = Rect::from_min_size(pos2(x, middle - 16.0), vec2(*width, 32.0));
-        x += width + 8.0;
-        let response = ui.put(at, button.widget().width(*width).disabled(button.disabled));
+    let mut x = rect.right() - buttons_w;
+    for (index, (button, width)) in buttons.iter().zip(&widths).enumerate() {
+        let min = match places.get(index) {
+            Some(place) => pos2(rect.left(), y) + *place,
+            None => pos2(x, rect.center().y - BUTTON / 2.0),
+        };
+        x += width + space::S2;
+        let at = Rect::from_min_size(min, vec2(*width, BUTTON));
+        let widget = button.widget().width(*width).disabled(button.disabled);
+        let response = put(ui, at, widget);
+        // "Ändern" alone does not say what; an external one says that.
+        if !button.external {
+            describe(ui, response.id, Some(title));
+        }
         if let Some(reason) = button.disabled_reason.filter(|_| button.disabled) {
             crate::widgets::Tooltip::new(reason)
                 .on_hover_or_focus(&response, crate::widgets::tooltip::Side::Above);
@@ -1921,8 +2341,6 @@ fn action_row_of(
             clicked = Some(index);
         }
     }
-    // `put` leaves the cursor under what it placed: back under the row.
-    ui.advance_cursor_after_rect(rect);
     clicked
 }
 
@@ -2047,8 +2465,9 @@ mod tests {
         let mut harness = egui_kittest::Harness::new_ui(|ui| {
             crate::fonts::install(ui.ctx());
             let (mut a, mut b) = (false, false);
-            switch_row_noted(ui, "noted", "Mit Hinweis", &mut a, false, "Blockiert.");
-            switch_row(ui, "plain", "Ohne Hinweis", None, &mut b, false);
+            let noted = Named::new("Mit Hinweis").hint("Blockiert.");
+            switch_row(ui, "noted", noted, &mut a, false);
+            switch_row(ui, "plain", "Ohne Hinweis", &mut b, false);
         });
         harness.run();
         let switches = |label: &'static str| {
@@ -2217,6 +2636,128 @@ mod tests {
             !reddish(*upright.get_pixel(8, 28)),
             "{:?}",
             upright.get_pixel(8, 28)
+        );
+    }
+
+    /// GEL-911: the thumb of a choice moves to the one just taken, and is
+    /// there at once under reduced motion.
+    #[test]
+    fn the_thumb_moves_to_the_choice_just_taken() {
+        use crate::screens::settings::prefs::{self, Motion};
+        use egui_kittest::kittest::Queryable;
+        for (motion, moves) in [(Motion::Full, true), (Motion::Reduce, false)] {
+            let _config = crate::platform::paths::testing::TempConfig::new("segments-thumb");
+            let frame = egui_kittest::Harness::builder().with_step_dt(1.0 / 60.0);
+            let mut h = frame.build_ui_state(
+                |ui, at: &mut usize| {
+                    crate::fonts::install(ui.ctx());
+                    if let Some(i) = choice_row(ui, "thumb", "Reihe", &["Eins", "Zwei"], *at) {
+                        *at = i;
+                    }
+                },
+                0,
+            );
+            prefs::update(&h.ctx, |p| p.motion = motion);
+            h.run_steps(20);
+            let thumb = |h: &egui_kittest::Harness<'_, usize>| {
+                let fill = raised(&Theme::of(&h.ctx)).1;
+                let shapes = &h.output().shapes;
+                let mut lefts = shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) if r.fill == fill => Some(r.rect.left()),
+                    _ => None,
+                });
+                lefts.next_back().expect("the thumb")
+            };
+            let start = thumb(&h);
+            let to = h.get_by_label("Zwei").rect().left();
+            h.get_by_label("Zwei").click();
+            let mut seen = Vec::new();
+            for _ in 0..20 {
+                h.step();
+                seen.push(thumb(&h));
+            }
+            assert_eq!(*h.state(), 1);
+            assert!((seen[19] - to).abs() < 1.0, "{seen:?} to {to}");
+            let between = seen.iter().any(|x| *x > start + 1.0 && *x < to - 1.0);
+            assert_eq!(between, moves, "{seen:?}");
+        }
+    }
+
+    /// GEL-911: the pointer catches on a slider's mark, the arrow keys do
+    /// not.
+    #[test]
+    fn the_pointer_catches_on_a_sliders_mark() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, value: &mut f64| {
+                crate::fonts::install(ui.ctx());
+                let range = (0.0, 200.0, 1.0);
+                slider_marked(
+                    ui,
+                    "marked",
+                    ("Regler", "100 %"),
+                    value,
+                    range,
+                    100.0,
+                    false,
+                );
+            },
+            40.0,
+        );
+        h.run();
+        let rect = h.get_by_label("Regler").rect();
+        let press = |h: &mut egui_kittest::Harness<'_, f64>, pos: Pos2| {
+            h.hover_at(pos);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                h.run_steps(2);
+            }
+        };
+        press(&mut h, rect.center() + vec2(5.0, 0.0));
+        assert_eq!(*h.state(), 100.0);
+        press(&mut h, rect.center() + vec2(12.0, 0.0));
+        assert!(*h.state() > 100.0, "past the mark");
+        press(&mut h, rect.center());
+        h.get_by_label("Regler").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(2);
+        assert_eq!(*h.state(), 101.0);
+    }
+
+    /// GEL-911: what a fold at the foot of a page holds comes into view when
+    /// it opens.
+    #[test]
+    fn a_fold_opened_at_the_foot_shows_what_it_holds() {
+        use egui_kittest::kittest::Queryable;
+        let size = vec2(480.0, 300.0);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(240.0);
+                    fold(ui, "foot", "Mehr", |ui| {
+                        let mut on = false;
+                        switch_row(ui, "inside", "Schalter", &mut on, false);
+                    });
+                    ui.add_space(20.0);
+                });
+            });
+        h.run_steps(4);
+        h.get_by_label("Mehr").click();
+        h.run_steps(40);
+        let inside = h
+            .get_by_role_and_label(egui::accesskit::Role::Switch, "Schalter")
+            .rect();
+        assert!(
+            Rect::from_min_size(Pos2::ZERO, size).contains_rect(inside),
+            "{inside:?}"
         );
     }
 }

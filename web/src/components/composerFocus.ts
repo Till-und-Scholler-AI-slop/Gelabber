@@ -68,14 +68,16 @@ export function holdsText(element: Element | null): boolean {
 /**
  * Whether opening a conversation may move the keyboard into its composer:
  * with a mouse or keyboard, not on a touch screen, where the on-screen
- * keyboard would open; and not away from a dialog or another field, such as
- * the search.
+ * keyboard would open; and not away from a dialog, an open menu or another
+ * field, such as the search.
  */
 export function mayFocusOnOpen(target: Window & typeof globalThis): boolean {
   if (target.matchMedia("(pointer: coarse)").matches) return false;
   const doc = target.document;
   if (modalOpen(doc)) return false;
   const active = doc.activeElement;
+  // Focus that leaves an open menu closes it.
+  if (active?.closest('.ui-popover[data-state="open"]')) return false;
   return !active || active === field || !editable(active);
 }
 
@@ -103,7 +105,7 @@ export function typesIntoComposer(doc: Document): boolean {
 /**
  * Hands the composer a letter typed while nothing has the keyboard; the
  * shell listens with it while the workspace is open. A key something else
- * used first (Kino's K, push-to-talk, a row's own keys) stays where it was:
+ * used first (the stage's F, push-to-talk, a row's own keys) stays where it was:
  * the decision waits until the key has passed every listener, like the
  * shell's shortcuts (useShellShortcuts). Moved there before the key is
  * done, the letter lands in the composer. Returns the undo.

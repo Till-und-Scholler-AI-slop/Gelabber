@@ -97,7 +97,7 @@ describe("Hinweis page", () => {
     await expect.element(textDe()).toHaveAttribute("aria-invalid", "true");
     await expect
       .element(textDe())
-      .toHaveAccessibleDescription("Bitte einen Text eingeben.");
+      .toHaveAccessibleDescription("Gib einen Text ein.");
     await expect.element(textEn()).not.toHaveAttribute("aria-invalid", "true");
     expect(fixture.requests).toEqual([]);
   });

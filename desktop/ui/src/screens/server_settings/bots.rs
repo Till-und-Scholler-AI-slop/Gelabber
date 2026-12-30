@@ -193,7 +193,7 @@ pub(super) fn section(
 ) -> bool {
     let Some(list) = s.list.clone() else {
         if !s.failed {
-            super::hint(ui, texts::bots_loading());
+            controls::hint(ui, texts::bots_loading());
         } else if crate::widgets::load_error(ui, texts::bots_load_failed(), s.load.is_some()) {
             s.reload(app, detail.server.id);
         }
@@ -221,7 +221,7 @@ pub(super) fn section(
         ui.add_space(space::S3);
     }
     if list.is_empty() {
-        super::hint(ui, texts::bots_empty());
+        controls::hint(ui, texts::bots_empty());
         return false;
     }
     list_top(ui);
@@ -336,7 +336,9 @@ fn menu(ui: &mut Ui, s: &mut Bots, bot: &Bot, place: Rect) {
         (common::delete(), Pick::Delete),
     ];
     let label = texts::more_actions_for(&bot.name);
-    let picked = rows::more_menu(ui, ("bot", bot.user_id), place, &label, &items);
+    let picked = rows::more_menu(ui, ("bot", bot.user_id), place, &label, &items, |pick| {
+        matches!(pick, Pick::Delete)
+    });
     // One call at a time: its answer names the bot the question was about.
     if s.token.is_some() || s.deleting.is_some() {
         return;

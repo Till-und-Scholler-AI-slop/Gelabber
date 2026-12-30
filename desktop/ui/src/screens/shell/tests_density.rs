@@ -1,4 +1,4 @@
-//! "Dichte" (GEL-236), measured on the three lists it applies to. The web's
+//! "Abstände" (GEL-236), measured on the three lists it applies to. The web's
 //! interface/density.browser.test.tsx expects the same numbers.
 
 use egui::Rect;
@@ -7,7 +7,9 @@ use egui_kittest::kittest::Queryable;
 use gelabber_i18n::members;
 use serde_json::json;
 
-use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_until_idle, workspace};
+use crate::app::testkit::{
+    ALLGEMEIN, FakeApi, HOME, Reply, add_members, launcher, wait_until_idle, workspace,
+};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs::{self, Density};
 use crate::setup::Launcher;
@@ -27,18 +29,12 @@ fn server(method: &str, path: &str) -> Option<Reply> {
         second["name"] = json!("Spieleabend");
         servers.push(second);
     } else if path == format!("/servers/{HOME}") {
-        let members = reply.body["members"].as_array_mut().expect("members");
-        for (id, name) in [ADA, &ADA.replace("a1", "a2"), &ADA.replace("a1", "a3")]
-            .into_iter()
-            .zip(["Ada", "Ben", "Cem"])
-        {
-            let mut member = members[0].clone();
-            member["user_id"] = json!(id);
-            member["name"] = json!(name);
-            member["username"] = json!(name.to_lowercase());
-            member["role"] = json!("member");
-            members.push(member);
-        }
+        let ids = [
+            ADA.to_owned(),
+            ADA.replace("a1", "a2"),
+            ADA.replace("a1", "a3"),
+        ];
+        add_members(&mut reply.body, ids.into_iter().zip(["Ada", "Ben", "Cem"]));
     }
     Some(reply)
 }
@@ -72,6 +68,30 @@ fn measured(h: &H) -> Measured {
         row(h, Role::Button, "Ada").height(),
         spacing(member("Ben"), member("Cem")),
     )
+}
+
+/// Someone just came into a room, so the rows under them are on their way:
+/// the choice moves them at once all the same.
+#[test]
+fn the_density_does_not_wait_for_rows_on_their_way() {
+    let _config = TempConfig::new("density-arrival");
+    let api = FakeApi::with_gateway(true, |method, path, _| server(method, path));
+    let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    crate::app::testkit::wait_for(&mut h, "the server's topic", |_| {
+        api.gateway.subscribed(HOME, None)
+    });
+    wait_until_idle(&mut h);
+    api.gateway.push(json!({"op": "sig", "t": "r", "s": HOME,
+        "snap": [{"u": ADA, "c": WOHNZIMMER, "v": false}]}));
+    crate::app::testkit::wait_for(&mut h, "Ada in the voice channel", |h| {
+        h.query_by_role_and_label(Role::Button, "Ada").is_some()
+    });
+    prefs::update(&h.ctx, |p| p.density = Density::Compact);
+    h.run_steps(3);
+    assert_eq!(
+        measured(&h),
+        ((44.0, 12.0), (30.0, 0.0), 30.0, 24.0, (38.0, 0.0))
+    );
 }
 
 /// The choice moves the rows of all three lists at once, also while they

@@ -154,6 +154,9 @@ describe("as a reaction", () => {
       page.getByRole("button", { name: "Reaktion hinzufügen" }),
     );
     await userEvent.click(
+      page.getByRole("button", { name: "Andere Reaktion auswählen" }),
+    );
+    await userEvent.click(
       page.getByRole("button", { name: ":party:", exact: true }),
     );
     expect(sent.api).toHaveBeenCalledWith(

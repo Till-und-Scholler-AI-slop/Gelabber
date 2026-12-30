@@ -2,18 +2,17 @@
 // time. Asked from the message's menu and from the "Saved" list.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { apiErrorMessage, fieldMessage } from "../auth/rules.ts";
 import { stampHolds, takeStamp } from "../auth/scope.ts";
 import { Modal } from "../components/Modal.tsx";
 import { notify } from "../components/toasts.ts";
-import { Button } from "../components/ui/Button.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatTime } from "../i18n/format.ts";
-import { TimeForm } from "../scheduled/TimeDialog.tsx";
+import { TimeActions, TimeForm } from "../scheduled/TimeDialog.tsx";
 import { formatSendAt } from "../scheduled/times.ts";
 import { closeReminder, useBookmarkDialogs } from "./dialogStore.ts";
 import { changeBookmark, useMarks } from "./queries.ts";
@@ -33,32 +32,30 @@ const LABELS = {
 } as const satisfies Record<ReminderPreset, string>;
 
 export function ReminderDialog() {
-  const t = useT(chat);
   const remind = useBookmarkDialogs((state) => state.remind);
+  // Close on unmount, so the next account starts with it closed.
+  useEffect(() => closeReminder, []);
   return (
-    <Modal
+    <ReminderQuestion
+      key={remind?.messageId}
       open={remind !== null}
-      onClose={closeReminder}
-      title={t("bookmarks.remindTitle")}
-    >
-      {remind ? (
-        <ReminderForm
-          key={remind.messageId}
-          messageId={remind.messageId}
-          at={remind.at}
-        />
-      ) : null}
-    </Modal>
+      messageId={remind?.messageId ?? ""}
+      at={remind?.at ?? null}
+    />
   );
 }
 
-function ReminderForm({
+function ReminderQuestion({
+  open,
   messageId,
   at,
 }: {
+  open: boolean;
   messageId: string;
   at: string | null;
 }) {
+  const formId = useId();
+  const [picking, setPicking] = useState(false);
   const t = useT(chat);
   const client = useQueryClient();
   const saved = useMarks().data?.has(messageId) ?? false;
@@ -99,37 +96,61 @@ function ReminderForm({
     }
   };
   return (
-    <div className="reminder">
-      <ul className="reminder-presets">
+    <Modal
+      open={open}
+      onClose={closeReminder}
+      title={t("bookmarks.remindTitle")}
+      footer={
+        picking ? (
+          <TimeActions
+            form={formId}
+            label={t("bookmarks.remind")}
+            pending={busy === "picked"}
+            onClose={closeReminder}
+          />
+        ) : undefined
+      }
+    >
+      <div className="reminder">
         {REMINDER_PRESETS.map((preset) => (
-          <li key={preset}>
-            <Button
-              className="w-full"
-              pending={busy === preset}
-              disabled={busy !== null}
-              onClick={() => void set(preset, presetTime(preset, new Date()))}
-            >
-              {t(LABELS[preset], {
-                time: formatTime(presetTime(preset, new Date())),
-              })}
-            </Button>
-          </li>
+          <button
+            key={preset}
+            type="button"
+            className="shell-menu-item"
+            disabled={busy !== null}
+            onClick={() => void set(preset, presetTime(preset, new Date()))}
+          >
+            {t(LABELS[preset], {
+              time: formatTime(presetTime(preset, new Date())),
+            })}
+          </button>
         ))}
-      </ul>
+        {picking ? null : (
+          <button
+            type="button"
+            className="shell-menu-item"
+            disabled={busy !== null}
+            onClick={() => setPicking(true)}
+          >
+            {t("schedule.pick")}
+          </button>
+        )}
+      </div>
       {error ? (
         <p role="alert" className="saved-error">
           {error}
         </p>
       ) : null}
-      <TimeForm
-        field="remind_at"
-        latest={LATEST_REMINDER_MS}
-        current={at ?? undefined}
-        confirmLabel={t("bookmarks.remind")}
-        pending={busy === "picked"}
-        onClose={closeReminder}
-        onConfirm={(picked) => void set("picked", picked)}
-      />
-    </div>
+      {picking ? (
+        <TimeForm
+          id={formId}
+          field="remind_at"
+          autoFocus
+          latest={LATEST_REMINDER_MS}
+          current={at ?? undefined}
+          onConfirm={(picked) => void set("picked", picked)}
+        />
+      ) : null}
+    </Modal>
   );
 }

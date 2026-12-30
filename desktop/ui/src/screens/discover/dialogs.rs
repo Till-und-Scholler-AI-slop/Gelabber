@@ -96,11 +96,12 @@ pub(super) fn close(s: &mut State) {
 fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
     let pending = form.pending.is_some();
     let mut done = false;
-    let output = Modal::new(("discover-request", form.server), texts::request_title()).show(
+    let name = form.name.clone();
+    let modal = Modal::new(("discover-request", form.server), texts::request_title()).about(&name);
+    let output = modal.show(
         ctx,
         |ui| {
-            ui.spacing_mut().item_spacing.y = space::S5;
-            lead(ui, &texts::request_lead(&form.name));
+            ui.spacing_mut().item_spacing.y = space::S4;
             lead(ui, texts::request_moderators());
             let prompt = form.prompt.as_deref();
             let entered = form.message.field(ui, prompt, form.required, true);
@@ -110,6 +111,7 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
                 ui,
                 texts::request_submit(),
                 texts::request_sending(),
+                form.message.there(form.required),
                 pending,
                 cooldown,
             );

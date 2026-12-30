@@ -6,6 +6,7 @@ import type { SessionStamp } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { reportServerVersion } from "../serverVersion.ts";
+import { takeEarlyRead } from "./earlyReads.ts";
 import { isUser, reportMalformed } from "./shapes.ts";
 
 export type FieldCode =
@@ -923,12 +924,7 @@ function rememberServerClock(response: Response): void {
 
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({
-    Accept: "application/json",
-    // Without it a v0.32 server leaves forums out (GEL-272).
-    // remove in v0.34
-    "X-Gelabber-Knows": "forums",
-  });
+  const headers = new Headers({ Accept: "application/json" });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {
@@ -946,6 +942,13 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   );
 
   try {
+    const early =
+      method === "GET"
+        ? takeEarlyRead(path, () => readCookieState()?.generation)
+        : null;
+    // Its `Date` sets no clock: the answer may have waited for this script.
+    const answered = early && (await early);
+    if (answered) return answered;
     const response = await fetch(`${API_BASE}${path}`, {
       method,
       headers,

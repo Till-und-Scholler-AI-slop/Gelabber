@@ -1,0 +1,91 @@
+/* A message as a row of a list (SmallRow.tsx): a hit, a pin, a mention. */
+.lr-small-row {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.lr-small-row:has(> .lr-small-row__main > .lr-small-row__open):hover,
+.lr-small-row:has(.lr-small-row__open:focus-visible) {
+  background: var(--lr-hover);
+}
+.lr-small-row__main {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.lr-small-row__open {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.lr-small-row__open:focus-visible {
+  outline: none;
+}
+/* The whole row is its button; the files over it stay theirs. */
+.lr-small-row__open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.lr-small-row__open:focus-visible::after {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: -2px;
+}
+.lr-small-row__main > :not(.lr-small-row__open, .lr-small-row__head) {
+  position: relative;
+  z-index: 1;
+  justify-self: start;
+  max-width: 100%;
+}
+.lr-small-row__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.lr-small-row__head > :is(strong, .lr-small-row__place) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-small-row__head > strong {
+  font-weight: 600;
+}
+.lr-small-row__head > :is(.lr-small-row__place, time) {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-small-row__head > time {
+  flex-shrink: 0;
+}
+.lr-small-row__text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  color: var(--lr-text);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.lr-small-row__text:empty {
+  display: none;
+}
+.lr-small-row__actions {
+  position: absolute;
+  z-index: 2;
+  top: 4px;
+  right: 8px;
+  display: flex;
+  border-radius: var(--lr-radius);
+  background: var(--lr-elevated);
+}
+@media (hover: hover) {
+  .lr-small-row:not(:hover, :focus-within) > .lr-small-row__actions {
+    opacity: 0;
+  }
+}

@@ -7,107 +7,95 @@
 use crate::{Locale, get};
 
 crate::strings! {
-    alerts_title = "Nachrichten" | "Messages";
-    alerts_toasts = "Popup bei neuen Nachrichten in anderen Unterhaltungen" | "Pop-up for new messages in other conversations";
+    alerts_toasts = "Hinweis in der App" | "Notice in the app";
+    in_app_title = "In der App" | "In the app";
     alerts_voice_chat = "Chat-Vorschau im Sprachkanal" | "Chat preview in voice channels";
-    alerts_voice_chat_hint = "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist."
-        | "Shows new messages briefly on the voice channel’s page while its chat is closed.";
     /// The desktop app's switch: its window, not a browser tab.
-    alerts_desktop_app = "Benachrichtigung, wenn das Gelabber-Fenster nicht im Vordergrund ist"
-        | "Notification when the Gelabber window is not in the foreground";
+    alerts_desktop_app = "Benachrichtigungen vom System" | "System notifications";
     /// The desktop app's note under that switch: there is no browser
     /// permission to ask for.
-    alerts_desktop_app_note = "Benachrichtigungen laufen über dein System. Sperrbildschirm und „Nicht stören“ stellst du dort ein."
-        | "Notifications go through your system. You set the lock screen and “Do not disturb” there.";
+    /// Prevents: looking for "do not disturb" here.
+    alerts_desktop_app_note = "„Nicht stören“ stellst du im System ein."
+        | "You set “Do not disturb” in your system.";
     /// The desktop app's note under that switch where the system has no
     /// notification service (a Linux session without one): the switch is
     /// off and cannot be turned on.
-    alerts_desktop_app_none = "Dein System bietet keinen Benachrichtigungsdienst an. Läuft einer, geht der Schalter nach einem Neustart von Gelabber wieder."
-        | "Your system offers no notification service. Once one runs, the switch works again after Gelabber restarts.";
+    alerts_desktop_app_none = "Dein System zeigt keine Benachrichtigungen."
+        | "Your system shows no notifications.";
     alerts_sound = "Ton bei neuen Nachrichten" | "Sound for new messages";
     /// Plays the message cue once (GEL-514).
     alerts_sound_listen = "Anhören" | "Listen";
-    alerts_sound_hint = "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist."
-        | "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.";
-    /// The link to Settings › Audio under the message sound (GEL-247).
-    alerts_call_sounds_link = "Lautstärke und Signaltöne stehen unter Audio"
-        | "Volume and call sounds are under Audio";
+    /// The link to Settings › Sound & video under the message sound (GEL-247).
     /// The desktop app's line under its notification switch where it has a
     /// tray: closed without one, the app ends (GEL-247).
-    alerts_tray_hint = "Bei geschlossenem Fenster kommen Benachrichtigungen nur an, solange Gelabber im Infobereich weiterläuft."
-        | "With the window closed, notifications only arrive while Gelabber keeps running in the notification area.";
+    /// Prevents: expecting it while the window is open.
+    alerts_tray_hint = "Nur, solange Gelabber im Hintergrund läuft." | "Only while Gelabber runs in the background.";
     alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";
-    alerts_open_sound_hint = "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton."
-        | "Messages in the conversation you are reading play the sound too.";
-    alerts_unread_dot = "Punkt für ungelesene Nachrichten anzeigen" | "Show a dot for unread messages";
+    alerts_unread_dot = "Punkt für Ungelesenes" | "Dot for unread messages";
     /// The desktop app's line under that switch: its window, not a tab.
-    alerts_unread_dot_hint_app = "Im Fenstertitel, am App-Symbol und im Infobereich. Erwähnungen und Direktnachrichten zählen weiter."
-        | "In the window title, on the app icon and in the notification area. Mentions and direct messages still count.";
+    alerts_unread_dot_hint_app = "Am App-Symbol und im Infobereich."
+        | "On the app icon and in the notification area.";
     /// Only the desktop app has this switch: a browser tab cannot flash.
     alerts_flash = "Taskleiste bei Direktnachrichten blinken lassen" | "Flash the taskbar for direct messages";
-    alerts_flash_hint = "Wenn das Gelabber-Fenster nicht im Vordergrund ist."
-        | "When the Gelabber window is not in the foreground.";
 
     /// The kinds of system notification the desktop app shows (GEL-235),
     /// switched under its notification switch; the push's kinds.
-    kind_server = "Servernachrichten" | "Server messages";
+    kind_server = "Server" | "Servers";
     kind_dm = "Direktnachrichten" | "Direct messages";
-    kind_request = "Freundschafts- und Nachrichtenanfragen" | "Friend and message requests";
+    kind_request = "Anfragen" | "Requests";
     kind_voice = "Anrufe und Live" | "Calls and Live";
+    column_notice = "Meldung" | "Notice";
+    column_sound = "Ton" | "Sound";
 
-    /// Lives announced independently of the message level (GEL-235): the
-    /// account's switch, under its own legend, and a server's in its
-    /// dialog.
-    live_title = "Live" | "Live";
     live_notices = "Live-Hinweise" | "Live notices";
-    live_notices_hint_account = "Für Server, auf denen du nichts gewählt hast."
-        | "For servers where you have not chosen.";
+    live_notices_hint_account = "Server mit eigener Einstellung bleiben, wie sie sind."
+        | "Servers with their own setting stay as they are.";
 
     /// Who hears about reactions to their own messages (GEL-231), an
     /// account setting.
-    reactions_title = "Reaktionen auf meine Nachrichten" | "Reactions to my messages";
+    reactions_title = "Reaktionen auf deine Nachrichten" | "Reactions to your messages";
     reactions_off = "Aus" | "Off";
     reactions_dms = "In Direktnachrichten" | "In direct messages";
     reactions_all = "Überall" | "Everywhere";
 
-    privacy_title = "Sperrbildschirm" | "Lock screen";
+    privacy_title = "Meldungen" | "Notifications";
     privacy_hide_content = "Inhalt in Benachrichtigungen verbergen" | "Hide content in notifications";
-    privacy_hide_content_hint = "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Chat. Gilt für alle Geräte deines Kontos."
-        | "Notifications only show “New message from …”, without text or chat. Applies to all devices on your account.";
-    privacy_failed = "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
-        | "The setting could not be saved. Try again.";
+    /// Prevents: expecting no notification at all.
+    privacy_hide_content_hint = "Zeigt nur „Neue Nachricht von …“."
+        | "Only shows “New message from…”.";
+    privacy_failed = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
 
+    dialog_title = "Mitteilungen" | "Notifications";
+    /// Behind the level that holds without a choice.
+    level_standard = "Standard" | "Default";
     dialog_gone = "Nicht mehr verfügbar." | "No longer available.";
-    dialog_not_saved = "Nicht gespeichert. Versuch es noch einmal." | "Not saved. Try again.";
+    dialog_not_saved = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
     dialog_mute = "Stummschalten" | "Mute";
     /// The mute field while nothing is muted.
-    mute_off = "Nein" | "No";
+    mute_off = "Aus" | "Off";
     dialog_category_muted = "Die ganze Kategorie ist gerade stumm." | "The whole category is muted right now.";
     dialog_server_muted = "Der ganze Server ist gerade stumm." | "The whole server is muted right now.";
-    dialog_level_legend = "Benachrichtigen bei" | "Notify me about";
-    voice_call = "Push, wenn ein Anruf beginnt" | "Push when a call begins";
+    voice_call = "Melden, wenn ein Anruf beginnt" | "Notify when a call begins";
     dialog_mark_read = "Als gelesen markieren" | "Mark as read";
     suppress_everyone = "@everyone und @here ignorieren" | "Ignore @everyone and @here";
     /// The server's channels with a setting of their own (GEL-207).
-    dialog_channels_legend = "Eigene Einstellungen" | "Own settings";
+    dialog_channels_legend = "Ausnahmen" | "Exceptions";
     dialog_channel_reset = "Zurücksetzen" | "Reset";
     dialog_all_settings = "Alle Benachrichtigungseinstellungen" | "All notification settings";
 
     /// Settings › Notifications: the servers with a setting of their own
     /// (GEL-210).
     servers_title = "Server" | "Servers";
-    servers_none = "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest."
-        | "No server has its own setting yet. Set one in a server’s menu.";
+    servers_none = "Noch keine Ausnahmen." | "No exceptions yet.";
     servers_change = "Ändern" | "Change";
 
-    mute_quarter_hour = "15 Minuten" | "15 minutes";
-    mute_hour = "1 Stunde" | "1 hour";
-    mute_three_hours = "3 Stunden" | "3 hours";
-    mute_eight_hours = "8 Stunden" | "8 hours";
-    mute_day = "24 Stunden" | "24 hours";
+    mute_quarter_hour = "15 Min." | "15 min";
+    mute_hour = "1 Std." | "1 h";
+    mute_three_hours = "3 Std." | "3 h";
+    mute_eight_hours = "8 Std." | "8 h";
+    mute_day = "1 Tag" | "1 day";
     mute_three_days = "3 Tage" | "3 days";
-    mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
-    mute_forever_short = "Bis zum Einschalten" | "Until turned on";
+    mute_forever = "Immer" | "Always";
 
     level_all = "Alle Nachrichten" | "All messages";
     level_mentions = "Nur @Erwähnungen" | "Only @mentions";
@@ -188,14 +176,6 @@ pub fn reminder_sentence(author: &str) -> String {
     }
 }
 
-/// "Benachrichtigungen: {name}".
-pub fn dialog_title_for(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Benachrichtigungen: {name}"),
-        Locale::En => format!("Notifications: {name}"),
-    }
-}
-
 /// A listed channel's "Zurücksetzen", by name: "{name} zurücksetzen".
 pub fn dialog_channel_reset_label(name: &str) -> String {
     match get() {
@@ -235,14 +215,6 @@ pub fn level_server_default(level: &str) -> String {
     match get() {
         Locale::De => format!("Server-Standard: {level}"),
         Locale::En => format!("Server default: {level}"),
-    }
-}
-
-/// The level that holds without a choice: "{level} (Standard)".
-pub fn level_standard(level: &str) -> String {
-    match get() {
-        Locale::De => format!("{level} (Standard)"),
-        Locale::En => format!("{level} (default)"),
     }
 }
 

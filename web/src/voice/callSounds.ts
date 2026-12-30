@@ -2,9 +2,14 @@ import {
   ALL_CALL_SOUND_GROUPS,
   CALL_SOUND_GROUP,
   type CallSound,
+  type CallSoundGroup,
 } from "./callSoundGroups.ts";
 import { renderCue, type CueName } from "./callSoundSynth.ts";
-import { useMediaSettings, type MediaSettings } from "./settings.ts";
+import {
+  useMediaSettings,
+  type MediaSettings,
+  type PushKind,
+} from "./settings.ts";
 import { useToasts } from "../components/toasts.ts";
 import { SOUND_NOTICE_MS, soundUnlockOffer } from "./soundUnlock.ts";
 import { notificationOfferShown } from "../pwa/notificationOffer.ts";
@@ -231,7 +236,25 @@ export const playCallSound = (
   kind: CallSound,
   options?: { remote?: boolean },
 ): void => player.play(kind, options);
-export const previewCallSound = (kind: CallSound): void => player.preview(kind);
+
+/** From the start of one sound to the next one's, as on the desktop
+ * (desktop/ui/src/screens/settings/sounds.rs). */
+const APART_MS = 700;
+let previewing: ReturnType<typeof setTimeout> | undefined;
+
+/** Plays a group's sounds one after the other. */
+export function previewCallSoundGroup(group: CallSoundGroup): void {
+  clearTimeout(previewing);
+  const [first, ...rest] = (
+    Object.keys(CALL_SOUND_GROUP) as CallSound[]
+  ).filter((kind) => CALL_SOUND_GROUP[kind] === group);
+  const next = (kind: CallSound | undefined) => {
+    if (!kind) return;
+    player.preview(kind);
+    previewing = setTimeout(() => next(rest.shift()), APART_MS);
+  };
+  next(first);
+}
 
 // Its own element and switch: a message cue neither cuts off a call cue nor
 // plays when only call sounds are on, and no group of theirs holds it back.
@@ -241,7 +264,7 @@ const messagePlayer: CallSoundPlayer = new CallSoundPlayer(
     const settings = useMediaSettings.getState();
     return {
       ...settings,
-      callSounds: settings.messageSound,
+      callSounds: settings.soundKinds.length > 0,
       callSoundGroups: ALL_CALL_SOUND_GROUPS,
     };
   },
@@ -260,17 +283,25 @@ const offerSoundUnlock = soundUnlockOffer({
 });
 useMediaSettings.subscribe((next, prev) => {
   if (
-    next.messageSound !== prev.messageSound ||
+    next.soundKinds !== prev.soundKinds ||
     next.callSoundVolume !== prev.callSoundVolume ||
     next.outputVolume !== prev.outputVolume ||
     next.audioOutputId !== prev.audioOutputId
   )
     messagePlayer.stop();
 });
-export const playMessageSound = (): void => messagePlayer.play("message");
+export const previewMessageSound = (): void => messagePlayer.preview("message");
+/** The cue of something of this kind; a reminder has none. */
+export function playMessageSound(kind: PushKind | null): void {
+  if (kind === null || useMediaSettings.getState().soundKinds.includes(kind))
+    messagePlayer.play("message");
+}
 /** Someone went live elsewhere (liveNotices.ts): the Live cue, under the
  * message cue's switch. */
-export const playLiveSound = (): void => messagePlayer.play("liveStart");
+export function playLiveSound(): void {
+  if (useMediaSettings.getState().soundKinds.includes("voice"))
+    messagePlayer.play("liveStart");
+}
 export const unlockCallSounds = (): void => player.unlock();
 export const stopCallSounds = (): void => player.stop();
 export const setCallSoundsDeafened = (value: boolean): void =>

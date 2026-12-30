@@ -1,0 +1,335 @@
+/* The look-up of a conversation (LookUp.tsx): beside the chat, or in its
+   place where there is no room for both. */
+.lr-message-pane__chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* If the keyboard model and call dock leave less than the controls' minimum
+     height, the composer remains reachable inside this conversation pane. */
+  overflow-y: auto;
+}
+.lr-look-up {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--lr-page, var(--lr-bg));
+}
+.lr-look-up[data-beside] {
+  flex: 0 0 320px;
+  border-left: 1px solid var(--lr-border);
+  background: var(--lr-panel);
+}
+.lr-message-pane[data-look-up="covers"] > .lr-message-pane__chat {
+  display: none;
+}
+/* What floats over the header. */
+.workspace-main:has(.lr-message-pane[data-look-up="covers"])
+  :is(.workspace-mobile-topbar, .member-drawer-trigger) {
+  display: none;
+}
+.lr-look-up__head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--lr-header-height);
+  padding: 8px 12px;
+}
+.lr-look-up__part {
+  padding-bottom: 12px;
+}
+.lr-look-up__part > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.lr-look-up__part > header > h3 {
+  font: inherit;
+}
+.lr-look-up__part > header > button:hover {
+  color: var(--lr-text);
+  text-decoration: underline;
+}
+
+.lr-details-tabs {
+  display: flex;
+  min-width: 0;
+  padding: 0 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--lr-border);
+}
+.lr-details-tab {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 8px;
+  border-bottom: 2px solid transparent;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.lr-details-tab:hover {
+  color: var(--lr-text);
+}
+.lr-details-tab[aria-selected="true"] {
+  border-bottom-color: var(--lr-text);
+  color: var(--lr-text);
+  font-weight: 600;
+}
+.lr-details-tab:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: -2px;
+  border-radius: var(--lr-radius-sm);
+}
+.lr-details-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.lr-details-list:empty {
+  display: none;
+}
+
+.lr-details-list.is-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 4px;
+  padding: 4px 12px;
+}
+.lr-details-list > .is-fold {
+  grid-column: 1 / -1;
+}
+.lr-shared-cover:focus {
+  outline: none;
+}
+.lr-shared-open {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-panel);
+  cursor: pointer;
+}
+.lr-shared-open:hover {
+  border-color: var(--lr-border-strong);
+}
+.lr-shared-open > :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lr-shared-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: auto;
+  border-radius: 999px;
+  background: rgb(14 14 16 / 0.72);
+  color: #f2f2f2;
+}
+.lr-spoiler-cover > .lr-shared-play {
+  display: none;
+}
+.lr-shared-name {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 8px;
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-shared-name > span {
+  overflow-wrap: anywhere;
+}
+.lr-spoiler-cover > .lr-shared-name {
+  visibility: hidden;
+}
+.lr-shared-about {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.lr-shared-sent {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+}
+.lr-shared-about > .lr-shared-sent {
+  flex-direction: column;
+  gap: 0;
+}
+.lr-shared-sent > strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-shared-sent > time {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 11px;
+}
+
+.lr-details-list:not(.is-media) > li:not(.is-fold) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.lr-shared-main {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+.lr-shared-main > * {
+  max-width: 100%;
+}
+.lr-shared-link {
+  display: grid;
+  max-width: 100%;
+}
+.lr-shared-link > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-shared-link > strong + span {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-shared-link > :first-child {
+  color: var(--lr-text);
+}
+.lr-shared-link:hover > :first-child {
+  text-decoration: underline;
+}
+
+/* The one row under the field: where, which, in what order. */
+.lr-search-choices {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  padding: 4px 6px 0;
+}
+.lr-search-choices > :last-child {
+  margin-left: auto;
+}
+.lr-menu-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--lr-control-xs);
+  padding: 0 6px;
+  border-radius: var(--lr-radius);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  white-space: nowrap;
+}
+.lr-menu-word:is(:hover, [aria-expanded="true"]) {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.lr-search-count {
+  padding: 8px 12px 4px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.lr-search-none {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 8px 12px;
+  color: var(--lr-muted);
+}
+.lr-search-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0 16px;
+  font-size: 14px;
+}
+.lr-search-results > p,
+.lr-search-results > [role="alert"] {
+  padding: 8px 12px;
+  color: var(--lr-muted);
+}
+.lr-search-results .lr-blocked-fold {
+  padding: 8px 12px;
+}
+
+/* The name in the header, which opens the conversation's menu. */
+.lr-name-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% + 6px);
+  margin-left: -6px;
+  padding: 2px 6px;
+  border-radius: var(--lr-radius);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+}
+.lr-name-button:is(:hover, [aria-expanded="true"]) {
+  background: var(--lr-hover);
+}
+.lr-name-button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lr-name-button > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+h1:has(> .lr-name-button) {
+  overflow: visible;
+}
+/* A post's title at the start of the post, in as many lines as it needs. */
+.lr-history-start .lr-name-button {
+  display: block;
+}
+.lr-history-start .lr-name-button > svg {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.lr-look-up-toggle {
+  position: relative;
+  margin-left: auto;
+}
+.lr-look-up-toggle > .unread-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--lr-bg);
+}

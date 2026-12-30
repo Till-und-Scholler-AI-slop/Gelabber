@@ -17,7 +17,7 @@ import {
 import { useCallEntry } from "../voice/useCallEntry.ts";
 
 /**
- * "Gerade aktiv" (GEL-241): the running calls of all the user's servers,
+ * "Im Anruf" (GEL-241): the running calls of all the user's servers,
  * each with the way in. Nothing without one. Rows keep their places while
  * the pointer or the focus is on the list.
  */
@@ -87,8 +87,7 @@ function ActiveCallRow({ row }: { row: ActiveRow }) {
           ) : null}
         </span>
         <span className="friend-row__detail">
-          {server.name}
-          {" · "}
+          {`${server.name}, `}
           {ended
             ? t("active.ended")
             : ts("overview.callPeople", { count: row.count })}

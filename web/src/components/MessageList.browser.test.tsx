@@ -629,6 +629,26 @@ describe("a place shown again", () => {
     expect(atLatest.mock.lastCall).toEqual([false]);
   });
 
+  it("stands there when the rows below turn out taller than estimated", async () => {
+    // Texts of nine lines at the end, which the list never drew.
+    const items = messages.map((item, i) =>
+      i > 25 ? message(i, `Nachricht ${i}${"\nZeile".repeat(8)}`) : item,
+    );
+    queryClient = new QueryClient();
+    const screen = await render(tree(items.slice(0, 5)));
+    const log = screen.getByRole("log", { name: "Nachrichten" });
+    const list = log.element() as HTMLElement;
+    const row = (n: number) => list.querySelector(`[data-index="${n}"]`);
+    await expect.poll(() => row(4)).not.toBeNull();
+    atLatest.mockClear();
+    await screen.rerender(tree(items, null, { id: "m25", offset: 20, n: 1 }));
+    await expect.poll(() => row(29)).not.toBeNull();
+    await expect.poll(() => stacked(list)).toBe(true);
+    expect(rowOffset(list, row(25)!)).toBeCloseTo(20, 0);
+    expect(gap(list)).toBeGreaterThan(16);
+    expect(atLatest).not.toHaveBeenCalledWith(true);
+  });
+
   it("is at the newest message when the list cannot scroll down that far", async () => {
     const { log, rerender } = await renderList();
     const list = log.element() as HTMLElement;
@@ -898,7 +918,7 @@ it("ends a theme tried on with the first Esc, from the card's button", async () 
     </>,
   );
   const tried = () => useThemePreview.getState().preview !== null;
-  const button = page.getByRole("button", { name: "Anprobieren" });
+  const button = page.getByRole("button", { name: "Vorschau" });
   await button.click();
   await expect.element(button).toHaveFocus();
   expect(tried()).toBe(true);

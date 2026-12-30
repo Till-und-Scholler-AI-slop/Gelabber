@@ -465,7 +465,7 @@ mod tests {
         let (files, notes) = loading.lock().take().unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].filename, "da.txt");
-        assert_eq!(notes, ["weg.txt konnte nicht gelesen werden."]);
+        assert_eq!(notes, ["weg.txt ist nicht lesbar."]);
     }
 
     /// GEL-614: the server's own limit decides, and the note names it.
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
+                "Ordner gehen nicht. Zieh die Dateien hierher.",
                 "leer.txt ist leer.",
             ]
         );

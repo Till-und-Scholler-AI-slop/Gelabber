@@ -56,6 +56,8 @@ pub(crate) mod status_editor;
 #[cfg(test)]
 mod tests_channel_dialog;
 #[cfg(test)]
+mod tests_columns;
+#[cfg(test)]
 mod tests_content_notice;
 #[cfg(test)]
 mod tests_density;
@@ -91,7 +93,6 @@ mod tests_server_tags;
 mod tests_switcher;
 #[cfg(test)]
 mod tests_welcome;
-pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;
 pub mod username_prompt;
@@ -99,17 +100,18 @@ pub mod version_notice;
 mod voice_crowd;
 pub mod welcome;
 
-use egui::{CornerRadius, Key, Modifiers, Rect, Stroke, Ui, UiBuilder, pos2};
+use egui::{CornerRadius, Key, Modifiers, Rect, Stroke, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{ChannelKind, OpState, View};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::chat::composer::Tool;
-use crate::screens::layout::{self, Columns, RAIL_WIDTH};
+use crate::screens::layout::{self, Columns, RAIL_WIDTH, Right};
 use crate::screens::{chat, discover, server_settings, settings, voice, whiteboard};
+use crate::theme::motion::{PANEL, PANEL_EXIT};
 use crate::theme::{Theme, in_sidebar, layout::DOCK_HEIGHT};
-use crate::widgets::{edge_v, page_nav};
+use crate::widgets::{edge_v, motion, page_nav};
 
 pub use state::{Memory, Place};
 
@@ -189,6 +191,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     effects(ui, app);
     layout::settle_drawer(ui.ctx());
     voice::video::sweep(ui.ctx(), app.call);
+    voice::look::hear(ui.ctx(), app.call.levels());
     let route = app.nav.route().clone();
     // A modal that is not the shell's (a voice or chat dialog, a settings
     // confirm) holds the shortcuts too, as useShellShortcuts does.
@@ -199,92 +202,58 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // Until its content notice is confirmed, nothing of a page is there.
     let notice = content_notice::of(app, &route);
     let stage = stage_of(app, &route).filter(|_| notice.is_none());
-    let kino = stage.is_some_and(|(s, c)| voice::page::kino(ui.ctx(), app, s, c));
     // The chat beside a stage belongs to its page.
     if stage.is_none() || blocked_route(app, &route).is_some() {
         voice::chat::clear(ui.ctx());
     }
-    shortcuts(ui, app, &route, other_modal, kino);
+    shortcuts(ui, app, &route, other_modal);
 
     // A running call's bar takes the bottom strip next to the user panel;
     // the page and the member panel end above it.
-    // The columns: the member list counts where one is beside the page
-    // (next to pictures it starts closed, so the voice page says first).
-    if let Route::Channel(s, c) = route {
-        let staged = is_voice(app, c) && voice::page::staged(ui.ctx(), app, s, c);
-        layout::set_members_video(ui.ctx(), staged);
-    } else if let Route::Server(_) = route {
-        layout::set_members_video(ui.ctx(), false);
-    }
     // A voice channel's open chat folds the member list away where only
     // the list's room keeps it from standing beside the stage (design
     // review F1): `fold` is the page's width without the list.
     let fold = match route {
         Route::Channel(s, c)
-            if is_voice(app, c)
-                && !kino
-                && blocked_route(app, &route).is_none()
-                && notice.is_none() =>
+            if is_voice(app, c) && blocked_route(app, &route).is_none() && notice.is_none() =>
         {
-            let page = |members| {
-                layout::page_rect(screen, layout::columns(ui.ctx(), screen, members), members)
-                    .width()
-            };
-            let without = page(false);
-            let stage = voice::chat::stage_min(app, s, c);
-            voice::chat::foldable(ui.ctx(), page(true), without, stage).then_some(without)
+            chat_fold(ui.ctx(), app, screen, s, c)
         }
         _ => None,
     };
     let chat_room = fold.is_some() && layout::sidebars(ui.ctx()).chat_open;
     layout::set_members_chat_room(ui.ctx(), chat_room);
-    // A DM's profile takes the member list's place (GEL-324).
-    let profile = match route {
-        // The stage of its call takes that room.
-        Route::Dm(c) if stage.is_none() && layout::profile_visible(ui.ctx()) => {
-            profile_peer(app, c)
-        }
-        _ => None,
+    let right = if blocked_route(app, &route).is_none() && notice.is_none() {
+        right_of(ui.ctx(), app, &route, stage.is_some())
+    } else {
+        None
     };
-    let members_shown = match route {
-        // The overview's panel opens and closes as on the channel pages.
-        Route::Server(_) | Route::Channel(..) => layout::members_visible(ui.ctx()),
-        Route::Dm(_) => profile.is_some(),
-        _ => false,
-    } && blocked_route(app, &route).is_none()
-        && notice.is_none();
-    // A narrow window shows the list over the page instead (GEL-259).
-    let beside = members_shown && layout::members_beside(screen.width());
-    let over = members_shown && !beside;
-    let mut cols = layout::columns(ui.ctx(), screen, members_shown);
+    layout::set_right(ui.ctx(), right);
+    let mut cols = layout::columns(ui.ctx(), screen, right);
     let bare = sidebarless(ui.ctx(), app, &route);
-    let slide = egui::Id::unique("gelabber-sidebar-slide");
+    let folded = layout::collapsed(ui.ctx()) || bare;
+    let list_width = cols.sidebar_open;
     if bare {
-        crate::widgets::unfold::openness(ui.ctx(), slide, false);
         (cols.sidebar, cols.sidebar_open, cols.over) = (0.0, 0.0, false);
     }
-    // Kino's bar spans the window; otherwise it starts where the page does.
-    let bar = bar_height(ui, app, screen, (!kino).then_some(cols));
+    // Both columns slide: they keep their width and only as much of them
+    // shows. The page has the width it ends with from the first frame, so
+    // its text wraps once, and moves along with the channel list.
+    let slide = |id: egui::Id, open: bool| {
+        let seconds = if open { PANEL } else { PANEL_EXIT };
+        motion::toggled_in(ui.ctx(), id, open, seconds)
+    };
+    let narrow = layout::channels_narrow(screen.width());
+    let list_open = slide(egui::Id::unique(("channel-list", narrow)), !folded);
+    let list_edge = screen.left() + RAIL_WIDTH + list_width * list_open;
+    // The bar starts where the page does.
+    let bar_left = cols.page_left(screen);
+    let bar = bar_height(ui.ctx(), app);
     let content = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - bar));
-    if let Some((s, c)) = stage.filter(|_| kino) {
-        // Kino: the stage takes the window but for the call bar.
-        let mut main = ui.new_child(UiBuilder::new().max_rect(content));
-        voice::show(&mut main, app, s, c);
-        // Kino hides the chat; a new message still shows over the stage,
-        // under Kino's own bar in that corner.
-        let plan = voice::chat::plan(ui.ctx(), app, (s, c), content.width(), true, None);
-        voice::chat::keys(ui, plan);
-        voice::chat::preview(&mut main, app, content, 68.0, 16.0);
-        call_bar(ui, app, screen, None);
-        dialogs::show(ui, app);
-        crate::screens::feedback::dialog::show(ui.ctx(), app);
-        // The switcher, profiles and toasts stay over Kino, and the
-        // client's notices (kicked, banned, failures) are taken meanwhile.
-        overlays::show(ui, app);
-        return;
-    }
+    let aside = place_right(ui.ctx(), &route, content, cols, right);
+    let covered = aside.is_some_and(|aside| aside.full && !matches!(aside.right, Right::Lookup(_)));
+    layout::set_page_covered(ui.ctx(), covered);
 
-    let folded = layout::collapsed(ui.ctx()) || bare;
     let rail_full = Rect::from_min_max(
         screen.min,
         pos2(screen.left() + RAIL_WIDTH, screen.bottom()),
@@ -295,20 +264,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             rail_full.min,
             pos2(
                 rail_full.right(),
-                rail_full.bottom() - user_panel::rail_height(app.client),
+                rail_full.bottom() - crate::screens::layout::RAIL_PANEL_HEIGHT,
             ),
         )
     } else {
         rail_full
     };
     let column = Rect::from_min_max(
-        pos2(rail.right(), screen.top()),
-        pos2(rail.right() + cols.sidebar, screen.bottom()),
+        pos2(list_edge - list_width, screen.top()),
+        pos2(list_edge, screen.bottom()),
     );
-    // After a page without a list the page moves off this one.
-    if !bare {
-        cols.sidebar *= crate::widgets::unfold::openness(ui.ctx(), slide, true);
-    }
+    // The column comes out from under the rail.
+    let list_view = Rect::from_min_max(pos2(rail.right(), screen.top()), column.max);
     // The sidebar's own part ends where the user panel starts. The panel
     // is one strip with the call bar: a bar taller with a notice in its own
     // row makes it as tall, so their top lines meet (GEL-515).
@@ -317,29 +284,39 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     } else {
         bar.max(DOCK_HEIGHT)
     };
-    let sidebar = Rect::from_min_max(
-        column.min,
-        pos2(column.right(), column.bottom() - panel_height),
+    let panel_top = column.bottom() - panel_height;
+    // An update that waits for the restart has a row over the panel.
+    let update = pos2(
+        column.left(),
+        panel_top - user_panel::update_height(ui.ctx()),
     );
+    let update = Rect::from_min_max(update, pos2(column.right(), panel_top));
+    let sidebar = Rect::from_min_max(column.min, pos2(column.right(), update.top()));
+    let foot = Rect::from_min_max(pos2(rail.left(), rail.bottom()), rail_full.max);
     let dock = if folded {
-        Rect::from_min_max(pos2(rail.left(), rail.bottom()), rail_full.max)
+        // The own picture goes along with the list that closes.
+        foot.translate(vec2(RAIL_WIDTH * list_open, 0.0))
     } else {
-        Rect::from_min_max(pos2(column.left(), sidebar.bottom()), column.max)
+        Rect::from_min_max(pos2(column.left(), panel_top), column.max)
     };
     let sidebars = theme.sidebars.as_ref().unwrap_or(&theme);
     if folded {
-        ui.painter().rect_filled(dock, 0.0, sidebars.c.rail);
+        ui.painter().rect_filled(foot, 0.0, sidebars.c.rail);
         edge_v(
             ui.painter(),
             sidebars,
-            dock.right() - 1.0,
-            dock.top()..=dock.bottom(),
+            foot.right() - 1.0,
+            foot.top()..=foot.bottom(),
         );
-    } else {
+    }
+    // Closing, the list is still drawn, and takes no part in anything else.
+    let open = list_open > 0.0;
+    if open {
+        let painter = ui.painter().with_clip_rect(list_view);
         let fill = sidebars.sidebar_fill();
-        fill.paint(ui.painter(), column, CornerRadius::ZERO, Stroke::NONE);
+        fill.paint(&painter, column, CornerRadius::ZERO, Stroke::NONE);
         edge_v(
-            ui.painter(),
+            &painter,
             sidebars,
             column.right() - 1.0,
             column.top()..=column.bottom(),
@@ -359,14 +336,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     in_sidebar(ui, |ui| rail::show(ui, app, rail, active_server, dm_active));
     // Before the pages: an open row menu takes Esc and the arrows first.
     row_menu::show(ui, app);
-    // Server settings have their pages in the channel list's place; what
-    // comes there fades in.
-    let lists_pages = matches!(route, Route::ServerSettings(s) if server_settings::has_pages(app, s))
-        && blocked_route(app, &route).is_none();
-    let list = if lists_pages { "settings" } else { "channels" };
+    // The settings have their pages in the channel list's place; what comes
+    // there fades in.
+    let list = match route {
+        Route::Settings(_) => "settings",
+        Route::ServerSettings(s)
+            if server_settings::has_pages(app, s) && blocked_route(app, &route).is_none() =>
+        {
+            "server-settings"
+        }
+        _ => "channels",
+    };
+    let lists_pages = list != "channels";
     let list_shown = page_nav::enter(ui.ctx(), "shell-sidebar", list, None).shown;
     let channels = |ui: &mut Ui, app: &mut AppCtx, s, channel, overview| {
-        in_sidebar(ui, |ui| {
+        in_column(ui, list_view, |ui| {
             let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
             side.multiply_opacity(list_shown);
             channel_sidebar::show(&mut side, app, sidebar, s, channel, overview);
@@ -374,39 +358,69 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     };
     friends::settle(ui.ctx(), app);
     // The navigation ends with the user panel; the page (`<main>`) follows.
-    let main_at = pos2(cols.page_left(screen), screen.top());
+    let main_at = pos2(list_edge, screen.top());
     // Then, as the web's DOM has them, the channel list's edge and the
     // button at the page's start; edges::paint draws them over the page.
     let panel = |ui: &mut Ui, app: &mut AppCtx| {
-        in_sidebar(ui, |ui| user_panel::show(ui, app, dock, context));
+        let view = if folded { screen } else { list_view };
+        in_column(ui, view, |ui| {
+            if !folded {
+                user_panel::update_row(ui, app, update);
+            }
+            user_panel::show(ui, app, dock, context)
+        });
         if !bare {
             edges::channels(ui, column, cols, !folded);
         }
         // Where the settings have their list as a page, "Zurück" stands here.
-        if !bare && !(folded && lists_pages) {
+        // A view in the page's place has the way back there.
+        let full = aside.is_some_and(|aside| aside.full);
+        if !full && !bare && !(folded && lists_pages) {
             edges::toggle(ui, main_at.x, main_at.y);
         }
         crate::app::content_anchor(ui, main_at);
+        // Esc closes the list over the page, before the page under it but
+        // after a menu, a card or a dialog over it.
+        let covered = other_modal || dialog_open(ui.ctx()) || overlays::is_open(ui.ctx());
+        if cols.over && !covered && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            ui.memory_mut(|m| m.request_focus(edges::toggle_id()));
+            layout::close_drawer(ui.ctx());
+        }
     };
     // SelectedServer: a server an operator blocked opens to its notice.
     let blocked_server = blocked_route(app, &route);
-    // Folded, the sidebars draw nothing; the shortcuts work without them.
-    let open = !folded;
+    let ends = right.filter(|_| !layout::right_full(ui.ctx()));
+    let page = layout::page_rect(content, cols, ends.map_or(0.0, |_| cols.members));
+    let page = if narrow {
+        page
+    } else {
+        page.translate(vec2(list_edge - cols.page_left(screen), 0.0))
+    };
+    let place = PageAt {
+        page,
+        view: Rect::from_min_max(
+            pos2(list_edge, content.top()),
+            pos2(
+                content.right() - aside.map_or(0.0, |aside| aside.taken),
+                content.bottom(),
+            ),
+        ),
+        waits: cols.over,
+        covered,
+    };
     match route.clone() {
         _ if crate::screens::missing(ui.ctx(), app) => {
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
-            crate::screens::auth::not_found::pane(&mut page_ui(ui, page, cols), app, page);
+            crate::screens::auth::not_found::pane(&mut page_ui(ui, place), app, page);
         }
         _ if let Some(server) = &blocked_server => {
             if open {
-                in_sidebar(ui, |ui| {
+                in_column(ui, list_view, |ui| {
                     channel_sidebar::brand_named(ui, sidebar, &server.name)
                 });
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
-            blocked::show(&mut page_ui(ui, page, cols), app, page, server);
+            blocked::show(&mut page_ui(ui, place), app, page, server);
         }
         Route::Server(s) | Route::Channel(s, _) | Route::Whiteboard(s)
             if let Some(notice) = notice =>
@@ -422,26 +436,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 channels(ui, app, s, channel, channel.is_none());
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
-            content_notice::show(&mut page_ui(ui, page, cols), app, page, notice);
+            content_notice::show(&mut page_ui(ui, place), app, page, notice);
         }
         Route::Server(s) => {
             if open {
                 channels(ui, app, s, None, true);
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, beside);
-            overview::show(&mut page_ui(ui, page, cols), app, page, s);
-            edges::members(ui, content, cols, beside);
-            if beside {
-                in_sidebar(ui, |ui| {
-                    members::show(ui, app, members_rect(content, cols), s, None);
-                });
-            } else if over {
-                over_page(ui, page, "gelabber-members-over", |ui, rect| {
-                    members::show(ui, app, rect, s, None);
-                });
-            }
+            overview::show(&mut page_ui(ui, place), app, page, s);
         }
         Route::Channel(s, c) => {
             // A post stands in the lists as its forum.
@@ -451,31 +453,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             panel(ui, app);
             let voice_room = is_voice(app, c);
-            let page = layout::page_rect(content, cols, beside);
             if voice_room {
                 // Shown from the user's own choice, the list folds as the
                 // chat opens.
-                let fold = fold.filter(|_| layout::members_chosen(ui.ctx()));
-                voice_page(ui, app, page, cols, s, c, fold);
+                // Asked anew: the channel may have come in during this pass.
+                let fold = chat_fold(ui.ctx(), app, screen, s, c)
+                    .filter(|_| layout::members_chosen(ui.ctx()));
+                voice_page(ui, app, place, s, c, fold);
+                let mut stage = page;
+                stage.min.y += layout::HEADER_HEIGHT;
+                overview::rooms::growing(ui, c, stage);
             } else {
-                let mut main = page_ui(ui, page, cols);
+                let mut main = page_ui(ui, place);
                 chat::channel_page(&mut main, app, s, c);
-            }
-            edges::members(ui, content, cols, beside);
-            if beside {
-                in_sidebar(ui, |ui| {
-                    members::show(ui, app, members_rect(content, cols), s, Some(listed));
-                });
-            } else if over {
-                over_page(ui, page, "gelabber-members-over", |ui, rect| {
-                    members::show(ui, app, rect, s, Some(listed));
-                });
             }
         }
         Route::ServerSettings(s) => {
             if open {
                 if lists_pages {
-                    in_sidebar(ui, |ui| {
+                    in_column(ui, list_view, |ui| {
                         let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
                         side.multiply_opacity(list_shown);
                         server_settings::sidebar(&mut side, app, s);
@@ -485,7 +481,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 }
             }
             panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
+            let mut main = page_ui(ui, place);
             server_settings::page(&mut main, app, s);
         }
         Route::Whiteboard(s) => {
@@ -493,90 +489,76 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 channels(ui, app, s, None, false);
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
-            whiteboard::show(&mut page_ui(ui, page, cols), app, page, s);
+            whiteboard::show(&mut page_ui(ui, place), app, page, s);
         }
         Route::Settings(area) => {
             if open {
-                in_sidebar(ui, |ui| {
+                in_column(ui, list_view, |ui| {
                     let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+                    side.multiply_opacity(list_shown);
                     settings::sidebar(&mut side, app, area.as_deref());
                 });
             }
             panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
+            let mut main = page_ui(ui, place);
             settings::page(&mut main, app, area.as_deref());
         }
         Route::Dms => {
             if open {
-                in_sidebar(ui, |ui| dm_sidebar::show(ui, app, sidebar, None));
+                in_column(ui, list_view, |ui| dm_sidebar::show(ui, app, sidebar, None));
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
-            dm_index::show(&mut page_ui(ui, page, cols), app, page);
+            dm_index::show(&mut page_ui(ui, place), app, page);
         }
         Route::Friends => {
             if open {
-                in_sidebar(ui, |ui| dm_sidebar::show(ui, app, sidebar, None));
+                in_column(ui, list_view, |ui| dm_sidebar::show(ui, app, sidebar, None));
             }
             panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
-            friends::friends_page(&mut main, app, layout::page_rect(content, cols, false));
+            let mut main = page_ui(ui, place);
+            friends::friends_page(&mut main, app, page);
         }
         Route::OperatorMessages => {
             if open {
-                in_sidebar(ui, |ui| dm_sidebar::show(ui, app, sidebar, None));
+                in_column(ui, list_view, |ui| dm_sidebar::show(ui, app, sidebar, None));
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
-            operator_messages::page(&mut page_ui(ui, page, cols), app, page);
+            operator_messages::page(&mut page_ui(ui, place), app, page);
         }
         Route::Dm(c) => {
             if open {
-                in_sidebar(ui, |ui| dm_sidebar::show(ui, app, sidebar, Some(c)));
+                in_column(ui, list_view, |ui| {
+                    dm_sidebar::show(ui, app, sidebar, Some(c))
+                });
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, beside);
             if stage.is_some() {
-                voice_page(ui, app, page, cols, c, c, None);
+                voice_page(ui, app, place, c, c, None);
             } else {
-                chat::dm_page(&mut page_ui(ui, page, cols), app, c);
-            }
-            // After the page: the column follows the composer in Tab order.
-            if let Some(peer) = profile {
-                if beside {
-                    in_sidebar(ui, |ui| {
-                        overlays::profile::column(ui, app, members_rect(content, cols), peer);
-                    });
-                } else {
-                    over_page(ui, page, "gelabber-profile-over", |ui, rect| {
-                        overlays::profile::column(ui, app, rect, peer);
-                    });
-                }
+                chat::dm_page(&mut page_ui(ui, place), app, c);
             }
         }
         Route::Discover(search) => {
             panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
+            let mut main = page_ui(ui, place);
             discover::page(&mut main, app, &search);
         }
         Route::OwnRequests => {
             panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
+            let mut main = page_ui(ui, place);
             discover::own::page(&mut main, app);
         }
         _ => {
             // `/`: the brand sidebar; the page sends the user on.
             if open {
-                in_sidebar(ui, |ui| channel_sidebar::brand(ui, sidebar));
+                in_column(ui, list_view, |ui| channel_sidebar::brand(ui, sidebar));
             }
             panel(ui, app);
-            let page = layout::page_rect(content, cols, false);
             if !home::redirect(ui, app) {
-                home::first_server(&mut page_ui(ui, page, cols), app, page);
+                home::first_server(&mut page_ui(ui, place), app, page);
             } else if home::loading(ui.ctx(), app) {
                 crate::widgets::skeleton::main(
-                    &page_ui(ui, page, cols),
+                    &page_ui(ui, place),
                     page,
                     crate::widgets::skeleton::Kind::Overview,
                     egui::Id::unique("home-skeleton"),
@@ -584,13 +566,37 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
         }
     }
-    if cols.over {
+    // After the page: it follows the composer in Tab order.
+    if let Some(aside) = aside {
+        show_right(ui, app, &route, aside);
+        if aside.full && !matches!(aside.right, Right::Lookup(_)) {
+            edges::back(ui, main_at.x, main_at.y);
+        }
+        // A chat beside it looks after its Esc itself.
+        let waits = crate::widgets::popover::any_open(ui.ctx())
+            || crate::widgets::modal::any_open(ui.ctx())
+            || overlays::is_open(ui.ctx());
+        let closes = match aside.right {
+            Right::Lookup(_) => false,
+            Right::Person { .. } => true,
+            Right::Members | Right::Profile => aside.full || layout::drawer_open(ui.ctx()),
+        };
+        if closes && !waits && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            layout::close_right(ui.ctx());
+        }
+    }
+    if matches!(route, Route::Server(_) | Route::Channel(..)) && blocked_server.is_none() {
+        let beside = aside.is_some_and(|p| p.right == Right::Members && !p.full && right.is_some());
+        edges::members(ui, place.view.right(), content.y_range(), cols, beside);
+    }
+    if narrow && open {
         // The page waits under the channel list, dimmed, and a click on it
         // closes the list, as the web's drawer's backdrop does.
-        let strip = Rect::from_min_max(pos2(cols.page_left(screen), content.top()), content.max);
-        ui.painter().rect_filled(strip, 0.0, theme.c.backdrop);
+        let strip = Rect::from_min_max(pos2(list_edge, content.top()), content.max);
+        let dim = theme.c.backdrop.gamma_multiply(list_open);
+        ui.painter().rect_filled(strip, 0.0, dim);
         let id = egui::Id::unique("gelabber-channel-list-backdrop");
-        if ui.interact(strip, id, egui::Sense::click()).clicked() {
+        if cols.over && ui.interact(strip, id, egui::Sense::click()).clicked() {
             layout::set_collapsed(ui.ctx(), true);
         }
     }
@@ -598,15 +604,54 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     edges::paint(ui);
     // The watched Live stays in view off the call's page (GEL-147); after
     // the page, whose composer it keeps clear of.
-    let page = layout::page_rect(content, cols, beside);
     voice::floating::show(ui, app, &route, page);
-    call_bar(ui, app, screen, Some(cols));
-    preview::banner(ui.ctx(), app, &route);
-    joins_pause::banner(ui.ctx(), app, &route);
+    call_bar(ui, app, screen, bar_left, list_edge);
+    preview::banner(ui, app, &route);
+    joins_pause::banner(ui, app, &route);
     join_steps::open(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
     overlays::show(ui, app);
+}
+
+/// How wide the page of a voice channel is without the member list, where
+/// only the list's room keeps the chat from standing beside the stage.
+fn chat_fold(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    screen: Rect,
+    server: Uuid,
+    channel: Uuid,
+) -> Option<f32> {
+    let page = |right: Option<Right>| {
+        let cols = layout::columns(ctx, screen, right);
+        let taken = right.map_or(0.0, |_| cols.members);
+        layout::page_rect(screen, cols, taken).width()
+    };
+    let (with, without) = (page(Some(Right::Members)), page(None));
+    let stage = voice::chat::stage_min(app, server, channel);
+    voice::chat::foldable(ctx, with, without, stage).then_some(without)
+}
+
+/// Where the page is drawn: `page` is the room it ends with, `view` what of
+/// it shows while a column beside it still slides.
+#[derive(Clone, Copy)]
+struct PageAt {
+    page: Rect,
+    view: Rect,
+    /// A channel list lies over it (GEL-259).
+    waits: bool,
+    /// A view of its own has its place: it stays, unseen.
+    covered: bool,
+}
+
+/// Draws in the sidebars' colours and only inside `view`: a column that
+/// slides is cut, not squeezed.
+fn in_column(ui: &mut Ui, view: Rect, draw: impl FnOnce(&mut Ui)) {
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(view.intersect(clip));
+    in_sidebar(ui, draw);
+    ui.set_clip_rect(clip);
 }
 
 /// A voice channel's page (`VoiceChatFrame`): its stage, and its chat
@@ -615,57 +660,67 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
 fn voice_page(
     ui: &mut Ui,
     app: &mut AppCtx,
-    page: Rect,
-    cols: Columns,
+    place: PageAt,
     server: Uuid,
     channel: Uuid,
     fold: Option<f32>,
 ) {
-    let plan = voice::chat::plan(ui.ctx(), app, (server, channel), page.width(), false, fold);
+    let page = place.page;
+    let plan = voice::chat::plan(ui.ctx(), app, (server, channel), page.width(), fold);
     voice::chat::keys(ui, plan);
+    if plan.shown && plan.layout == layout::ChatLayout::Panel {
+        let mut main = page_ui(ui, place);
+        if chat::voice_chat(&mut main, app, server, channel, false) {
+            voice::chat::set_shown(ui.ctx(), plan, false);
+        }
+        return;
+    }
+    let (width, max) = match plan.layout {
+        layout::ChatLayout::Column { chat, max } => (chat, max),
+        layout::ChatLayout::Panel => (0.0, 0.0),
+    };
+    // The stage has its room at once and glides there on its own; the
+    // column slides over it, and the header's buttons keep to its edge.
+    let split = page.right() - if plan.shown { width } else { 0.0 };
+    let ppp = ui.ctx().pixels_per_point();
+    let edge = page.right() - (width * plan.share * ppp).round() / ppp;
+    if plan.share > 0.0 && plan.share < 1.0 {
+        crate::gradient::paint_page(ui.painter(), page);
+    }
+    let mut main = page_ui(ui, place);
+    main.set_max_width(split - page.left());
+    voice::show(&mut main, app, server, channel, edge);
     if !plan.shown {
-        let mut main = page_ui(ui, page, cols);
-        voice::show(&mut main, app, server, channel);
         // Under the stage's header, clear of the toasts at the window's
         // top right.
         voice::chat::preview(&mut main, app, page, layout::HEADER_HEIGHT + 12.0, 12.0);
-        return;
     }
-    match plan.layout {
-        layout::ChatLayout::Column { chat: width, max } => {
-            let split = page.right() - width;
-            let stage = Rect::from_min_max(page.min, pos2(split, page.bottom()));
-            let column = Rect::from_min_max(pos2(split, page.top()), page.max);
-            let mut main = page_ui(ui, stage, cols);
-            voice::show(&mut main, app, server, channel);
-            if layout::chat_edge_moves(max) {
-                edges::chat(ui, split, page.y_range(), width, max, plan);
-            }
-            let mut side = ui.new_child(UiBuilder::new().max_rect(column));
-            side.set_clip_rect(column.intersect(ui.clip_rect()));
-            // Beside the stage, the stage's button closes it.
-            chat::voice_chat(&mut side, app, server, channel, true);
-            // `border-left` of the column, over what the chat painted.
-            edge_v(ui.painter(), &Theme::of(ui.ctx()), split, page.y_range());
+    if edge < page.right() {
+        if plan.shown && layout::chat_edge_moves(max) {
+            edges::chat(ui, split, page.y_range(), width, max, plan);
         }
-        layout::ChatLayout::Panel => {
-            let mut main = page_ui(ui, page, cols);
-            if chat::voice_chat(&mut main, app, server, channel, false) {
-                voice::chat::set_shown(ui.ctx(), plan, false);
-            }
-        }
+        let column = Rect::from_min_size(pos2(edge, page.top()), vec2(width, page.height()));
+        let mut side = ui.new_child(UiBuilder::new().max_rect(column));
+        side.set_clip_rect(column.intersect(place.view).intersect(ui.clip_rect()));
+        // Beside the stage, the stage's button closes it.
+        chat::voice_chat(&mut side, app, server, channel, true);
+        // `border-left` of the column, over what the chat painted.
+        edge_v(ui.painter(), &Theme::of(ui.ctx()), edge, page.y_range());
     }
 }
 
-/// The page's own Ui: what it draws and senses stays inside `rect`, and
-/// out from under a channel list that lies over it, which leaves it
-/// waiting (GEL-259).
-fn page_ui(ui: &mut Ui, rect: Rect, cols: Columns) -> Ui {
-    let mut builder = UiBuilder::new().max_rect(rect);
-    let mut clip = rect.intersect(ui.clip_rect());
-    if cols.over {
+/// The page's own Ui: what it draws and senses stays inside its room, and
+/// out from under the columns beside or over it. Under an open channel list
+/// it waits (GEL-259).
+fn page_ui(ui: &mut Ui, place: PageAt) -> Ui {
+    let mut builder = UiBuilder::new().max_rect(place.page);
+    let mut clip = place.page.intersect(place.view).intersect(ui.clip_rect());
+    if place.waits {
         builder = builder.disabled();
-        clip.min.x = clip.min.x.max(rect.left() + cols.sidebar);
+    }
+    if place.covered {
+        builder = builder.disabled();
+        clip = Rect::NOTHING;
     }
     let mut main = ui.new_child(builder);
     main.set_clip_rect(clip);
@@ -693,36 +748,38 @@ fn stage_of(app: &AppCtx, route: &Route) -> Option<(Uuid, Uuid)> {
     }
 }
 
-/// The call bar in the bottom strip, from the sidebar's edge (Kino and the
-/// pages outside the workspace: from the window's).
-/// `cols`: the shell's columns, or `None` for a bar across the window.
-pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, cols: Option<Columns>) {
+/// The call bar in the bottom strip, from `left` (the page's; on
+/// the pages outside the workspace the window's) to the window's right
+/// end; `edge` is where that is while the channel list slides. It comes up
+/// from below and goes back there, also after the call has ended.
+pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, left: f32, edge: f32) {
     let account = app.client.with_state(|s| s.me().map(|m| m.id));
     voice::levels::sync::<voice::volume::Level>(ui.ctx(), app.call, account);
     voice::levels::sync::<gelabber_call::LiveLevel>(ui.ctx(), app.call, account);
     voice::dialogs::show(ui, app);
+    let shown = bar_height(ui.ctx(), app);
+    let top = screen.bottom() - shown;
+    let at = pos2(edge, top);
     if !voice::call_bar::visible(app) {
+        motion::left_over(ui, "call-bar", at, if shown > 0.0 { 1.0 } else { 0.0 });
         return;
     }
-    let left = bar_left(screen, cols);
-    let height = bar_height(ui, app, screen, cols);
-    let rect = Rect::from_min_max(pos2(left, screen.bottom() - height), screen.max);
-    crate::toasts::set_floor(ui.ctx(), rect.top());
+    let rect = Rect::from_min_size(at, vec2(screen.right() - left, voice::call_bar::HEIGHT));
     let mut bar = ui.new_child(UiBuilder::new().max_rect(rect));
-    voice::call_bar::show(&mut bar, app, rect);
+    motion::pictured(&mut bar, "call-bar", at, |bar| {
+        voice::call_bar::show(bar, app, rect);
+    });
 }
 
-fn bar_left(screen: Rect, cols: Option<Columns>) -> f32 {
-    cols.map_or(screen.left(), |c| c.page_left(screen))
-}
-
-/// The call bar's height (0 without one): taller with a notice in it, and
-/// the page above it ends there, as the web reserves the measured dock.
-pub(crate) fn bar_height(ui: &Ui, app: &AppCtx, screen: Rect, cols: Option<Columns>) -> f32 {
-    if !voice::call_bar::visible(app) {
-        return 0.0;
-    }
-    voice::call_bar::height(ui, app, screen.right() - bar_left(screen, cols))
+/// How much of the call bar shows (0 without one); the page above it ends
+/// there.
+pub(crate) fn bar_height(ctx: &egui::Context, app: &AppCtx) -> f32 {
+    let (height, seconds) = if voice::call_bar::visible(app) {
+        (voice::call_bar::HEIGHT, PANEL)
+    } else {
+        (0.0, PANEL_EXIT)
+    };
+    motion::list_shift_in(ctx, "call-bar", height, seconds)
 }
 
 /// Whether a shell dialog is open (shortcuts keep off then).
@@ -740,33 +797,126 @@ fn profile_peer(app: &AppCtx, channel: Uuid) -> Option<Uuid> {
     })
 }
 
-/// The member list or a DM's profile where a narrow window has no room for
-/// its column: over the end of `page`, under its header, so the button that
-/// opened it stays in view to close it.
-fn over_page(ui: &Ui, page: Rect, id: &str, draw: impl FnOnce(&mut Ui, Rect)) {
-    let width = layout::sidebars(ui.ctx())
-        .members
-        .unwrap_or(layout::MEMBERS_WIDTH)
-        .min(page.width());
-    let rect = Rect::from_min_max(
-        pos2(page.right() - width, page.top() + layout::HEADER_HEIGHT),
-        page.max,
-    );
-    egui::Area::new(egui::Id::unique(id))
-        .order(egui::Order::Middle)
-        .fixed_pos(rect.min)
-        .constrain(false)
-        .show(ui.ctx(), |ui| {
-            ui.set_min_size(rect.size());
-            in_sidebar(ui, |ui| draw(ui, rect));
-        });
+/// What stands right of the page of `route` now.
+fn right_of(ctx: &egui::Context, app: &AppCtx, route: &Route, staged: bool) -> Option<Right> {
+    match layout::asked(ctx) {
+        Some(Right::Lookup(of)) => {
+            let here = match *route {
+                Route::Channel(_, c) | Route::Dm(c) => c == of,
+                _ => false,
+            };
+            if !here {
+                layout::ask(ctx, None);
+            } else if !staged && !is_voice(app, of) {
+                return Some(Right::Lookup(of));
+            }
+        }
+        asked @ Some(_) => return asked,
+        None => {}
+    }
+    match *route {
+        // The overview's panel opens and closes as on the channel pages.
+        Route::Server(_) | Route::Channel(..) => {
+            layout::members_visible(ctx).then_some(Right::Members)
+        }
+        // The stage of its call takes that room.
+        Route::Dm(c) if !staged && layout::profile_visible(ctx) => {
+            profile_peer(app, c).map(|_| Right::Profile)
+        }
+        _ => None,
+    }
 }
 
-fn members_rect(screen: Rect, cols: Columns) -> Rect {
-    Rect::from_min_max(
-        pos2(screen.right() - cols.members, screen.top()),
-        screen.max,
-    )
+/// Where [`Right`] is drawn in this frame.
+#[derive(Clone, Copy)]
+struct PlaceRight {
+    right: Right,
+    rect: Rect,
+    /// How much of the page's end it takes.
+    taken: f32,
+    /// A view of its own in the page's place.
+    full: bool,
+}
+
+/// The place of `right`; of what stood there last on its way out.
+fn place_right(
+    ctx: &egui::Context,
+    route: &Route,
+    content: Rect,
+    cols: Columns,
+    right: Option<Right>,
+) -> Option<PlaceRight> {
+    let last = egui::Id::unique("gelabber-right-last");
+    if let Some(right) = right.filter(|_| layout::right_full(ctx)) {
+        layout::right_drawn(ctx, route.path(), 0.0);
+        let page = layout::page_rect(content, cols, 0.0);
+        let place = PlaceRight {
+            right,
+            rect: page,
+            taken: 0.0,
+            full: true,
+        };
+        layout::set_place(ctx, Some((place.right, place.rect)));
+        return Some(place);
+    }
+    let target = right.map_or(0.0, |_| cols.members);
+    let taken = layout::right_drawn(ctx, route.path(), target);
+    if let Some(right) = right {
+        ctx.data_mut(|d| d.insert_temp(last, (right, cols.members)));
+    }
+    let shown: Option<(Right, f32)> = ctx.data(|d| d.get_temp(last));
+    let place = shown.filter(|_| taken > 0.0).map(|(right, width)| {
+        let left = content.right() - taken;
+        PlaceRight {
+            right,
+            rect: Rect::from_min_size(
+                pos2(left, content.top()),
+                egui::vec2(width.max(taken), content.height()),
+            ),
+            taken,
+            full: false,
+        }
+    });
+    layout::set_place(ctx, place.map(|place| (place.right, place.rect)));
+    place
+}
+
+/// Draws it; what is looked up belongs to the conversation, which has drawn
+/// it already.
+fn show_right(ui: &mut Ui, app: &mut AppCtx, route: &Route, place: PlaceRight) {
+    let shown = if place.full {
+        let page = match place.right {
+            Right::Members => "members",
+            Right::Profile => "profile",
+            Right::Person { .. } => "person",
+            Right::Lookup(_) => "lookup",
+        };
+        page_nav::enter(ui.ctx(), "shell-right", page, None).shown
+    } else {
+        1.0
+    };
+    in_sidebar(ui, |ui| {
+        let mut side = ui.new_child(UiBuilder::new().max_rect(place.rect));
+        side.set_clip_rect(place.rect.intersect(ui.clip_rect()));
+        side.multiply_opacity(shown);
+        let (ui, rect) = (&mut side, place.rect);
+        match (place.right, route) {
+            (Right::Members, Route::Server(s)) => members::show(ui, app, rect, *s, None),
+            (Right::Members, Route::Channel(s, c)) => {
+                let listed = app.client.with_state(|state| state.listed_channel(*c));
+                members::show(ui, app, rect, *s, Some(listed));
+            }
+            (Right::Profile, Route::Dm(c)) => {
+                if let Some(peer) = profile_peer(app, *c) {
+                    overlays::profile::column(ui, app, rect, None, peer);
+                }
+            }
+            (Right::Person { server, user }, _) => {
+                overlays::profile::column(ui, app, rect, server, user);
+            }
+            _ => {}
+        }
+    });
 }
 
 /// What a route does besides drawing: the client's view (topics, history,
@@ -779,31 +929,30 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
         let first = s.effects_for.as_deref() != Some(href.as_str());
         s.effects_for = Some(href.clone());
         if first {
-            s.server_menu = false;
             s.row_menu = None;
         }
         first
     });
-    // Kino belongs to the room's page: another page leaves it, and a
-    // narrow window's open list closes.
+    // A narrow window's open list closes with its page.
     if first {
-        voice::stage::set_kino(ui.ctx(), false);
         layout::close_drawer(ui.ctx());
+        let stays = match (layout::asked(ui.ctx()), &route) {
+            (Some(Right::Lookup(of)), Route::Channel(_, c) | Route::Dm(c)) => of == *c,
+            _ => false,
+        };
+        if !stays {
+            layout::ask(ui.ctx(), None);
+        }
     }
     let user = app.client.with_state(|s| s.me().map(|m| m.id));
     let blocked = blocked_route(app, &route).is_some();
-    let board = match route {
-        // Nor is a board read before the server, or before its notice is
-        // confirmed.
-        Route::Whiteboard(s)
-            if !blocked
-                && content_notice::of(app, &route).is_none()
-                && app.client.with_state(|st| st.detail(s).is_some()) =>
-        {
-            Some(s)
-        }
-        _ => None,
-    };
+    // Nor is a board read before the server, or before its notice is
+    // confirmed.
+    let board = whiteboard::shown_on(ui.ctx(), app, &route).filter(|s| {
+        !blocked
+            && content_notice::of(app, &route).is_none()
+            && app.client.with_state(|st| st.detail(*s).is_some())
+    });
     whiteboard::keep_open(ui.ctx(), app, board);
     match &route {
         // Blocked: nothing of it loads; the notice needs only the list.
@@ -971,10 +1120,10 @@ fn shell_key(key: Key, modifiers: Modifiers) -> Option<ShellKey> {
     }
 }
 
-/// The keys of [`shell_key`]. Kino has no channel or member list to fold.
+/// The keys of [`shell_key`].
 /// Alt Gr does not count: egui-winit reports it without Strg and Alt
 /// (`composer`).
-fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: bool) {
+fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool) {
     if other_modal || dialog_open(ui.ctx()) || overlays::is_open(ui.ctx()) {
         return;
     }
@@ -1000,11 +1149,10 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
     let Some(does) = pressed.pop() else { return };
     let (kind, step) = match does {
         ShellKey::Step(kind, step) => (kind, step),
-        ShellKey::Fold if !kino => {
+        ShellKey::Fold => {
             return layout::set_collapsed(ctx, !layout::collapsed(ctx));
         }
-        ShellKey::Members if !kino => return toggle_side_panel(ctx, app, route),
-        ShellKey::Fold | ShellKey::Members => return,
+        ShellKey::Members => return toggle_side_panel(ctx, app, route),
         ShellKey::Settings => {
             let href = settings::entry(ctx, app);
             return settings::go(ctx, app, &href);
@@ -1356,7 +1504,7 @@ mod tests {
             ..Default::default()
         });
         press(&mut harness, Row::Settings, 0);
-        wait_for_path(&mut harness, "/settings/audio");
+        wait_for_path(&mut harness, "/settings/media");
         press(&mut harness, Row::CallChannel, 0);
         wait_for_path(&mut harness, &format!("/s/{HOME}/c/{VOICE}"));
 
@@ -1427,7 +1575,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Overview");
-        for label in ["Direct messages", "Add server", "Invite people", "Settings"] {
+        for label in ["Direct messages", "Add server", "Settings"] {
             assert!(
                 harness.query_all_by_label(label).next().is_some(),
                 "{label}"

@@ -13,7 +13,6 @@ import {
   useBlockedIds,
   useUnblock,
 } from "../blocks/queries.ts";
-import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import {
   confirmRemoveFriend,
@@ -25,13 +24,18 @@ import {
   useWithdrawFriend,
 } from "../friends/queries.ts";
 import { openReport } from "../reports/reportTarget.ts";
-import { useLiftTimeout } from "../servers/queries.ts";
+import { canReceive } from "../pages/serverSettingsPages.ts";
+import { useLiftTimeout, useResetNickname } from "../servers/queries.ts";
 import { mayModerate } from "../servers/roles.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { displayName } from "./displayName.ts";
 import { useNicknames, useRemoveNickname } from "./nicknames.ts";
-import { personMenuEntries, type PersonSurface } from "./personMenuEntries.ts";
+import {
+  personMenuEntries,
+  type PersonEntry,
+  type PersonSurface,
+} from "./personMenuEntries.ts";
 import { askModeration, askNickname, requestMention } from "./requests.ts";
 
 /** Whom the menu is for: their account's name, as mentions and reports
@@ -58,7 +62,7 @@ export type PersonPlace = {
 export function usePersonEntries(
   person: MenuPerson,
   place: PersonPlace,
-): MenuEntry[] {
+): PersonEntry[] {
   const me = useUserId();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -78,10 +82,16 @@ export function usePersonEntries(
   const { server } = place;
   const member = server?.members.find((m) => m.user_id === person.id);
   const lift = useLiftTimeout(server?.id ?? "");
+  const resetNickname = useResetNickname(server?.id ?? "");
   const timedOut = useActiveTimeout(member?.timeout_until) !== null;
   const relation = relationTo(friendList, me, person.id);
   const moderated =
     server && member && mayModerate(server, me, member) ? member : null;
+
+  const receiver =
+    server?.role === "owner" && member && canReceive(server, member)
+      ? member
+      : null;
 
   return personMenuEntries(
     {
@@ -96,7 +106,10 @@ export function usePersonEntries(
       nickname: nickname !== undefined,
       surface: place.surface,
       canWrite: Boolean(place.mentionIn),
-      moderation: moderated ? { timedOut } : null,
+      moderation: moderated
+        ? { timedOut, nicknamed: Boolean(moderated.nickname) }
+        : null,
+      canReceive: receiver !== null,
     },
     {
       profile: place.openProfile,
@@ -145,6 +158,11 @@ export function usePersonEntries(
           server: server?.id,
         }),
       liftTimeout: () => lift.mutate(person.id),
+      resetNickname: () => resetNickname.mutate(person.id),
+      transfer: () => {
+        if (server && receiver)
+          askModeration({ server, member: receiver, action: "transfer" });
+      },
       timeout: () => moderate("timeout"),
       kick: () => moderate("kick"),
       ban: () => moderate("ban"),

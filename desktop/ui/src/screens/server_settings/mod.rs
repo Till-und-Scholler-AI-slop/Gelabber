@@ -49,7 +49,7 @@ use gelabber_i18n::{common, server_settings as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-pub(crate) use self::dates::medium_date;
+pub(crate) use self::dates::{medium_date, medium_date_time};
 pub(crate) use self::hierarchy::link_roles;
 pub(crate) use self::invites::invite_line;
 pub(crate) use self::pages::{Page, roles_href};
@@ -409,7 +409,8 @@ fn list(ui: &mut Ui, app: &mut AppCtx, s: &State, detail: &ServerDetail, current
             }
         }
         Some(PageNavEvent::Back) => close::server_settings(ui.ctx(), app, server),
-        None => {}
+        // This list has no search.
+        Some(PageNavEvent::Found(_)) | None => {}
     }
 }
 
@@ -480,7 +481,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     match page {
         Some(page) => {
             controls::header(ui, rect, page.label(), None);
-            if levels && back_button(ui, rect) {
+            if levels && page_nav::back_button(ui, rect) {
                 app.nav.replace(&format!("/s/{server}/settings"));
             }
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), layout::HEADER_HEIGHT));
@@ -515,21 +516,6 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         close::server_settings(&ctx, app, server);
     }
     controls::show_confirm(&ctx);
-}
-
-/// "Zurück" to the list, where the channel list's button stands on other
-/// pages.
-fn back_button(ui: &mut Ui, rect: Rect) -> bool {
-    let size = crate::theme::control::SM;
-    let at = Rect::from_min_size(
-        pos2(
-            rect.left() + space::S3,
-            rect.top() + (layout::HEADER_HEIGHT - size) / 2.0,
-        ),
-        egui::Vec2::splat(size),
-    );
-    let button = crate::widgets::IconButton::new(crate::icons::Icon::Chevron, common::back());
-    ui.add(button.turned(1).at(at)).clicked()
 }
 
 /// `page` under its header, over the bar that saves its texts.
@@ -648,7 +634,7 @@ fn contents(ui: &mut Ui, app: &mut AppCtx, st: &mut State, view: &View<'_>, page
 
 /// A refused save leads to its first refused field: `response`, once that is
 /// one of `fields`, takes the focus and comes into view.
-fn lead_to(errors: &mut FormErrors, fields: &[&str], response: &egui::Response) {
+pub(crate) fn lead_to(errors: &mut FormErrors, fields: &[&str], response: &egui::Response) {
     if errors.focus.as_deref().is_some_and(|f| fields.contains(&f)) {
         errors.focus = None;
         response.request_focus();
@@ -667,15 +653,6 @@ fn part(ui: &mut Ui, title: &str) {
     block.paint(ui.painter(), rect.min);
     crate::widgets::announce(&response, egui::Role::Heading, title);
     ui.add_space(space::S3);
-}
-
-/// A muted sentence that screen readers read out: what a list says while it
-/// has nothing to show.
-fn hint(ui: &mut Ui, s: &str) {
-    let rect = controls::hint(ui, s);
-    let id = ui.scope_id().with(("hint", s));
-    let said = ui.interact(rect, id, egui::Sense::hover());
-    crate::widgets::announce(&said, egui::Role::Label, s);
 }
 
 fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) {

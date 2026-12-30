@@ -1,27 +1,5 @@
-/* "Entdecken" (docs/design/v0.10/directory.png): the sidebar reuses the
-   settings rows; the page is a title, a search and one row per server. */
-.discover-filter {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  text-align: left;
-}
-.discover-filter[aria-pressed="true"] {
-  background: var(--lr-selected);
-  color: var(--lr-text);
-  font-weight: 600;
-}
-.discover-filter[aria-pressed="true"]::before {
-  content: "";
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: 0;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--lr-accent);
-}
-
+/* "Entdecken": the title in the header line, search and filters in one row,
+   and a row per server. */
 .discover-screen {
   display: flex;
   flex: 1;
@@ -37,26 +15,27 @@
 }
 .discover-page {
   max-width: 940px;
-  padding: 27px 40px 40px;
+  min-height: 100%;
+  padding: 20px 40px 40px;
+  display: flex;
+  flex-direction: column;
 }
-.discover-page-head h1 {
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: -0.2px;
-  color: var(--lr-text);
+.discover-head {
+  display: flex;
+  align-items: center;
+  padding-inline: 40px;
 }
-.discover-page-head p {
-  margin-top: 4px;
-  font-size: 14px;
-  color: var(--lr-muted);
+.discover-head h1 {
+  font: var(--lr-type-title-sm);
 }
-
 .discover-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--lr-space-2) var(--lr-space-3);
-  margin-top: var(--lr-space-5);
+}
+.discover-own {
+  display: none;
 }
 .discover-search {
   position: relative;
@@ -78,8 +57,7 @@
 }
 
 .discover-list,
-.discover-skeleton,
-.discover-empty {
+.discover-skeleton {
   margin-top: 18px;
 }
 .discover-list {
@@ -95,8 +73,6 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  /* 84px from line to line: the 56px tile, 14px above and 13px below. */
-  min-height: 84px;
   padding: 14px 0 13px;
   border-bottom: 1px solid var(--lr-border);
 }
@@ -106,13 +82,13 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 72px;
+  height: 72px;
   overflow: hidden;
   border-radius: var(--lr-radius-lg);
   background: var(--server-tile, var(--lr-surface));
   color: var(--lr-text);
-  font: 600 18px / 1 var(--lr-font);
+  font: 600 22px / 1 var(--lr-font);
 }
 .discover-row-text {
   flex: 1;
@@ -152,9 +128,14 @@
   filter: none;
   cursor: not-allowed;
 }
-.discover-empty {
-  font-size: 14px;
-  color: var(--lr-muted);
+/* Quiet until it is the row under the pointer. */
+@media (hover: hover) {
+  .discover-row:hover .discover-join,
+  .discover-join:focus-visible {
+    border-color: transparent;
+    background: var(--lr-accent-image, var(--lr-accent));
+    color: var(--lr-accent-ink);
+  }
 }
 .discover-more {
   display: flex;
@@ -165,21 +146,33 @@
 /* Phones have the top bar with the drawer button instead. */
 @container app (max-width: 800px) {
   .discover-page {
-    padding: 20px 16px 32px;
+    padding: 16px 16px 32px;
+  }
+  /* The top bar names the page; screen readers keep the heading. */
+  .discover-head {
+    position: absolute;
+    display: block;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .discover-own {
+    display: inline-flex;
   }
   .discover-row {
     flex-wrap: wrap;
     gap: 12px;
   }
   .discover-tile {
-    width: 44px;
-    height: 44px;
-    font-size: 15px;
+    width: 56px;
+    height: 56px;
+    font-size: 18px;
   }
   .discover-row-text {
-    flex-basis: calc(100% - 56px);
+    flex-basis: calc(100% - 68px);
   }
   .discover-action {
-    margin-left: 56px;
+    margin-left: 68px;
   }
 }

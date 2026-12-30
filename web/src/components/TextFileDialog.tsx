@@ -18,7 +18,7 @@ import { DownloadLink } from "./Attachments.tsx";
 import { Modal } from "./Modal.tsx";
 import type { TextFile } from "./openViewer.ts";
 import { buttonClass } from "./ui/buttonClass.ts";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { Switch } from "./ui/Switch.tsx";
 
 export function TextFileDialog({
@@ -64,7 +64,7 @@ function TextFileView({ file: { attachment, text } }: { file: TextFile }) {
     <div className="lr-text-file">
       <div className="lr-text-file-tools">
         {attachment.content_type === "text/markdown" ? (
-          <ChipGroup<View>
+          <Strip<View>
             label={t("textFile.view")}
             options={[
               { value: "source", label: t("textFile.source") },

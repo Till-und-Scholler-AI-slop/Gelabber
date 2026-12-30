@@ -10,7 +10,7 @@ crate::strings! {
     /// messages.
     people = "Leute" | "People";
     group_requests = "Offene Anfragen" | "Open requests";
-    group_calls = "Im Gespräch" | "In a call";
+    group_calls = "Im Anruf" | "In a call";
     group_offline = "Offline" | "Offline";
     /// Under the name of someone who sent a friend request.
     wants_friend = "möchte befreundet sein" | "wants to be friends";
@@ -28,6 +28,7 @@ crate::strings! {
     search_label = "Freunde suchen" | "Search friends";
     blocked_link = "Blockierte Personen" | "Blocked people";
     action_message = "Nachricht" | "Message";
+    /// Prevents: fearing that the messages go.
     action_remove_hint = "Eure Unterhaltung bleibt." | "Your conversation stays.";
     action_remove = "Entfernen" | "Remove";
     action_accept = "Annehmen" | "Accept";
@@ -36,24 +37,22 @@ crate::strings! {
     action_failed = "Das hat nicht geklappt." | "That didn’t work.";
     add_open = "Freund hinzufügen" | "Add a friend";
     add_title = "Freund hinzufügen" | "Add a friend";
+    /// Prevents: typing the display name.
     add_hint = "Zum Beispiel @lena oder K7QX-M2PD" | "For example @lena or K7QX-M2PD";
     add_label = "Benutzername oder Freundescode" | "Username or friend code";
     add_submit = "Anfrage senden" | "Send request";
-    send_failed = "Die Anfrage wurde nicht gesendet." | "The request wasn’t sent.";
+    send_failed = "Anfrage nicht gesendet." | "Request not sent.";
     code_title = "Dein Freundescode" | "Your friend code";
     code_copy_link = "Link kopieren" | "Copy link";
-    code_qr_label = "QR-Code mit dem Link zu deinem Freundescode"
-        | "QR code with the link to your friend code";
+    code_qr_label = "QR-Code zu deinem Freundescode" | "QR code for your friend code";
     code_regenerate = "Neuen Code erstellen" | "Create a new code";
     code_regenerate_confirm = "Neuen Freundescode erstellen?" | "Create a new friend code?";
-    code_regenerate_hint = "Der alte Code und seine Links gehen dann nicht mehr."
-        | "The old code and its links stop working.";
+    /// Prevents: cutting off links that are still in use.
+    code_regenerate_hint = "Alter Code und alte Links gelten nicht mehr." | "The old code and its links stop working.";
     code_regenerate_failed = "Kein neuer Code erstellt." | "No new code created.";
-    code_loading = "Code wird geladen …" | "Loading code …";
+    code_loading = "Code wird geladen …" | "Loading code…";
     card_add = "Freund hinzufügen" | "Add friend";
-    card_pending = "Anfrage gesendet" | "Request sent";
     card_incoming = "Anfrage annehmen" | "Accept request";
-    card_friends = "Befreundet" | "Friends";
     requests_open = "Ansehen" | "View";
     requests_load_failed = "Anfragen nicht geladen." | "Requests not loaded.";
     /// The toast after declining a request (GEL-318).
@@ -68,8 +67,9 @@ crate::strings! {
     nickname_set = "Spitzname festlegen" | "Set nickname";
     nickname_remove = "Spitzname entfernen" | "Remove nickname";
     nickname_label = "Spitzname" | "Nickname";
+    /// Prevents: holding back for fear that it is seen.
     nickname_hint = "Nur du siehst ihn." | "Only you see it.";
-    nickname_failed = "Der Spitzname wurde nicht gespeichert." | "The nickname wasn’t saved.";
+    nickname_failed = "Spitzname nicht gespeichert." | "Nickname not saved.";
 }
 
 /// The title of the nickname dialog (GEL-313).
@@ -194,11 +194,12 @@ pub fn bar_outgoing_full(name: &str) -> String {
     }
 }
 
-/// "Bis zur Annahme {count} Nachrichten, nur Text ohne Links": the line
+/// "Bis zur Annahme {count} Nachrichten, nur Text ohne Links.": the line
 /// under a message request in the new-message dialog (GEL-261).
+/// Prevents: sending more than arrives.
 pub fn new_message_request_rule(count: i64) -> String {
     match get() {
-        Locale::De => format!("Bis zur Annahme {count} Nachrichten, nur Text ohne Links"),
-        Locale::En => format!("{count} messages until they accept, text only without links"),
+        Locale::De => format!("Bis zur Annahme {count} Nachrichten, nur Text ohne Links."),
+        Locale::En => format!("{count} messages until they accept, text only without links."),
     }
 }

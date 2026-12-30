@@ -214,7 +214,7 @@ describe("joining behind a content warning", () => {
 
   it("confirms the server's, then the channel's, then joins", async () => {
     joinChannel(membership, sofa);
-    (await asked("Diese Inhalte sind nur für Erwachsene"))(true);
+    (await asked("Nur für Erwachsene"))(true);
     (await asked("Dieser Kanal enthält Spoiler"))(true);
     await vi.waitFor(() => expect(session.joinVoice).toHaveBeenCalledOnce());
     expect(calls.map((path) => path.replace(/^.*\/api/, ""))).toEqual([
@@ -272,7 +272,7 @@ describe("joining behind a content warning", () => {
     joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
     await vi.waitFor(() =>
       expect(useToasts.getState().toasts[0]?.message).toContain(
-        "Der Server konnte nicht geladen werden.",
+        "Server nicht geladen.",
       ),
     );
     expect(session.joinVoice).not.toHaveBeenCalled();
@@ -281,7 +281,7 @@ describe("joining behind a content warning", () => {
 
   it("neither confirms nor joins when it is turned down", async () => {
     joinChannel(membership, sofa);
-    (await asked("Diese Inhalte sind nur für Erwachsene"))(false);
+    (await asked("Nur für Erwachsene"))(false);
     await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
     expect(calls).toEqual([]);
     expect(session.joinVoice).not.toHaveBeenCalled();
@@ -403,7 +403,7 @@ describe("joining a channel someone blocked is in", () => {
     applyVoiceJoin("s1", "max", "kino");
     join("kino");
     expect(asked()).toMatchObject({
-      title: "Eine Person, die du blockiert hast, ist in diesem Kanal.",
+      title: "In diesem Kanal ist jemand, den du blockierst.",
       message: "Ihr werdet euch gegenseitig hören.",
       confirmLabel: "Trotzdem beitreten",
     });
@@ -465,7 +465,7 @@ describe("joining a channel someone blocked is in", () => {
     expect(asked()?.confirmLabel).toBe("Trotzdem beitreten");
     await answer(true);
     expect(joined()).toEqual([]);
-    expect(asked()?.confirmLabel).toBe("Hierher holen");
+    expect(asked()?.confirmLabel).toBe("Hierher wechseln");
     await answer(true);
     expect(session.joinVoice.mock.calls).toEqual([
       [
@@ -565,9 +565,7 @@ describe("a conversation's call", () => {
     );
     applyVoiceJoin("d9", "lena", "d9");
     joinCall(dm("d1"));
-    expect(asked()?.title).toBe(
-      "Du bist auf einem anderen Gerät im Anruf: Mia.",
-    );
+    expect(asked()?.title).toBe("Anruf auf einem anderen Gerät: Mia");
     await answer(true);
     expect(session.joinVoice.mock.calls).toEqual([
       [{ ...dm("d1"), takeOver: true }],

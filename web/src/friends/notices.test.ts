@@ -66,7 +66,7 @@ describe("the notice of a request frame", () => {
     });
     expect(requestPath(friend("incoming"))).toBe("/d/friends");
     expect(requestPath(friend("accepted"))).toBe("/d/friends");
-    expect(requestPath(message("incoming"))).toBe("/d/requests");
+    expect(requestPath(message("incoming"))).toBe("/d/friends");
     expect(requestPath(message("accepted"))).toBe("/d/dm-1");
     expect(requestText(friend("incoming"))).toBe(
       "Ada hat dir eine Freundschaftsanfrage geschickt",

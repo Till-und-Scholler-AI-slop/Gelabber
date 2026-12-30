@@ -3,7 +3,7 @@
 //! the invite link, channel and category forms, delete confirmations and
 //! "Neue Nachricht". One is open at a time; [`show`] draws it.
 
-use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, Category, Channel, Client, Invite, OpState, PostCard};
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
 use super::channel_dialog::{self, CategoryForm, ChannelForm};
-use super::common::{self, paint_mid};
+use super::common::paint_mid;
 use super::invite_roles;
 use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
@@ -20,14 +20,14 @@ use super::people::Candidate;
 pub use super::state::InviteState;
 use super::state::{self, Created, Dialog, NewMessage, Terms};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::route::Route;
 use crate::rules;
 use crate::screens::chat::forum;
 use crate::task::Pending;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField};
+use crate::theme::{Theme, control, corner, space};
+use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField, float};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
     (servers::terms_expiry_hour, Some(1)),
@@ -376,7 +376,7 @@ fn roles_note(terms: &Terms) -> String {
     }
 }
 
-/// `termsSummary`: "gültig 7 Tage, unbegrenzt nutzbar, vergibt 2 Rollen".
+/// `termsSummary`: "gültig 1 Woche, unbegrenzt nutzbar, vergibt 2 Rollen".
 fn summary(terms: &Terms) -> String {
     let expiry = match EXPIRY[terms.expiry].1 {
         None => servers::terms_valid_forever().to_owned(),
@@ -494,11 +494,11 @@ fn retarget(s: &InviteState) -> Retarget {
 /// The dialog goes away: revokes what [`InviteState::leave`] names.
 pub fn close_invite(client: &Client, s: &InviteState) {
     if let Some(code) = s.leave() {
-        client.revoke_invite(&code);
+        client.revoke_unused_invite(s.server, &code);
     }
 }
 
-/// The line under the link, also what "Link kopiert · …" names: what is
+/// The line under the link, also what "Link kopiert: …" names: what is
 /// left of a link from before, the terms of one made here.
 fn link_line(s: &InviteState, now_ms: f64) -> String {
     match &s.invite {
@@ -571,12 +571,12 @@ pub fn serve_invite(app: &AppCtx, s: &mut InviteState) {
         && s.error.is_none()
         && let Some(code) = want(app, s, s.terms.clone())
     {
-        app.client.revoke_invite(&code);
+        app.client.revoke_unused_invite(s.server, &code);
     }
     if let Some((terms, result)) = crate::task::poll(&mut s.creating)
         && let Some(code) = settle(s, terms, result)
     {
-        app.client.revoke_invite(&code);
+        app.client.revoke_unused_invite(s.server, &code);
     }
 }
 
@@ -594,8 +594,9 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
         .as_ref()
         .map(|(i, _)| app.client.http().invite_link(&i.code))
         .unwrap_or_default();
-    let title = servers::invite_title(&s.name);
-    let output = Modal::new(("invite", s.server), &title).show(
+    let name = s.name.clone();
+    let modal = Modal::new(("invite", s.server), shell::server_menu_invite()).about(&name);
+    let output = modal.show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
@@ -615,12 +616,11 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             // The link and "Link kopieren".
             let row_w = ui.available_width();
             let copy_label = servers::invite_copy();
-            let copy_w = Block::single(ui, copy_label, text::UI.weight(600.0), c.text).width()
-                + 16.0
-                + 8.0
-                + 34.0;
-            let (row, _) = ui.allocate_exact_size(Vec2::new(row_w, 36.0), egui::Sense::hover());
-            let field = Rect::from_min_size(row.min, Vec2::new(row_w - copy_w - 8.0, 36.0));
+            let copy_button = Button::new(copy_label).primary().icon(Icon::Copy);
+            let copy_w = copy_button.natural_width(ui);
+            let high = control::FLOAT;
+            let (row, _) = ui.allocate_exact_size(Vec2::new(row_w, high), egui::Sense::hover());
+            let field = Rect::from_min_size(row.min, Vec2::new(row_w - copy_w - 8.0, high));
             let shown = if creating {
                 servers::invite_making()
             } else {
@@ -629,10 +629,10 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             link_box(ui, field, shown);
             let copy_rect = Rect::from_min_size(
                 pos2(field.right() + 8.0, row.top()),
-                Vec2::new(copy_w, 36.0),
+                Vec2::new(copy_w, high),
             );
             let mut copy = ui.new_child(egui::UiBuilder::new().max_rect(copy_rect));
-            let copy_button = copy.add(Button::new(copy_label).primary().icon(Icon::Copy));
+            let copy_button = copy.add(copy_button);
             // `initialFocus` on "Link kopieren".
             if crate::widgets::field::mounted(ui.ctx(), Id::unique("gelabber-invite-open")) {
                 copy_button.request_focus();
@@ -650,17 +650,26 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     s.status = Some((message, tone));
                 }
             }
-            match &s.status {
+            // What holds for the link, and "Neuer Link": one with the terms
+            // chosen here, whatever the member made before.
+            let (line, _) = ui.allocate_exact_size(Vec2::new(row_w, high), egui::Sense::hover());
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            let mut line = ui.new_child(egui::UiBuilder::new().max_rect(line).layout(layout));
+            let fresh = Button::new(servers::invite_fresh())
+                .ghost()
+                .disabled(creating);
+            if s.invite.is_some() && line.add(fresh).clicked() {
+                s.creating = Some(create_invite(app, s, s.terms.clone()));
+            }
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            line.with_layout(layout, |ui| match &s.status {
                 Some((message, tone)) => {
                     ui.add(InlineStatus::new(Some(message), *tone));
                 }
                 None => {
-                    let (r, _) =
-                        ui.allocate_exact_size(Vec2::new(row_w, 20.0), egui::Sense::hover());
-                    let block = Block::single(ui, &link_line(s, s.opened_at), text::META, c.muted);
-                    paint_mid(ui.painter(), &block, r.left(), r.center().y);
+                    text::label(ui, &link_line(s, s.opened_at), text::META, c.muted);
                 }
-            }
+            });
             if s.error.is_some() && s.invite.is_some() {
                 text::label(ui, servers::invite_replace_failed(), text::META, c.danger);
             }
@@ -674,52 +683,12 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 let shown = text::label(ui, note, text::META, c.muted);
                 crate::widgets::announce(&shown, egui::Role::Label, note);
             }
-            // "Neuer Link": a new link with the chips' terms, whatever the
-            // member made before.
-            if s.invite.is_some()
-                && ui
-                    .add(
-                        Button::new(servers::invite_fresh())
-                            .small()
-                            .disabled(creating),
-                    )
-                    .clicked()
-            {
-                s.creating = Some(create_invite(app, s, s.terms.clone()));
-            }
-            // "Link-Optionen ändern".
-            ui.add_space(4.0);
-            let (r, _) =
-                ui.allocate_exact_size(Vec2::new(row_w, 1.0 + 12.0 + 32.0), egui::Sense::hover());
-            crate::widgets::hairline_h(ui.painter(), &theme, r.left()..=r.right(), r.top());
-            let label = Block::single(ui, servers::invite_terms_editor(), text::UI, c.muted);
-            let summary_rect = Rect::from_min_size(
-                pos2(r.left(), r.top() + 13.0),
-                Vec2::new(label.width() + 4.0 + 14.0, 32.0),
-            );
-            let response = common::click(ui, summary_rect, Id::unique("invite-terms"));
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, servers::invite_terms_editor())
-            });
-            let color = if response.hovered() { c.text } else { c.muted };
-            paint_mid(
-                ui.painter(),
-                &label,
-                summary_rect.left(),
-                summary_rect.center().y,
-            );
-            // The chevron points right while closed (`rotate: -90deg`).
-            let chevron = pos2(summary_rect.right() - 14.0, summary_rect.center().y - 7.0);
-            let turn = if s.terms_open { 0 } else { 3 };
-            icons::paint_turned(ui.painter(), Icon::Chevron, chevron, 14.0, color, turn);
-            if response.clicked() {
+            let terms = float::Row::new(servers::invite_terms_editor()).tall();
+            if terms.fold(s.terms_open).show(ui).clicked() {
                 s.terms_open = !s.terms_open;
             }
             if s.terms_open {
-                // Column gap 8, margin-top 8; each heading 8 more (the
-                // panel's 12 after the summary already counts).
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.spacing_mut().item_spacing.y = space::S1_5;
                 let mut changed = None;
                 for (n, (heading, options, current, which)) in [
                     (
@@ -741,14 +710,11 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     if n > 0 {
                         ui.add_space(8.0);
                     }
-                    text::label(ui, heading, text::GROUP, c.muted);
-                    super::overlays::row(ui, 32.0, 8.0, |ui| {
-                        for (i, option) in options.iter().enumerate() {
-                            if chip(ui, option, i == current).clicked() && i != current {
-                                changed = Some((which, i));
-                            }
-                        }
-                    });
+                    float::section(ui, heading);
+                    let picked = float::strip(ui, heading, &options, Some(current));
+                    if let Some(i) = picked.filter(|i| *i != current) {
+                        changed = Some((which, i));
+                    }
                 }
                 let offered = invite_roles::offered(app, s.server);
                 let toggled = if offered.is_empty() {
@@ -756,7 +722,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 } else {
                     ui.add_space(8.0);
                     let given = &s.terms.roles;
-                    s.roles.show(ui, app, s.server, &offered, given)
+                    invite_roles::show(ui, &offered, given)
                 };
                 if changed.is_some() || toggled.is_some() {
                     match changed {
@@ -785,7 +751,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                         }
                         Retarget::Want => {
                             if let Some(code) = want(app, s, s.terms.clone()) {
-                                app.client.revoke_invite(&code);
+                                app.client.revoke_unused_invite(s.server, &code);
                             }
                         }
                     }
@@ -807,8 +773,8 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
     ui.painter().rect(
         field,
         corner(theme.radius.sm),
-        c.surface,
-        Stroke::new(1.0, c.border_strong),
+        if theme.floats { c.elevated } else { c.surface },
+        Stroke::new(1.0, if theme.floats { c.rim } else { c.border_strong }),
         StrokeKind::Inside,
     );
     // `ui-monospace` 13px.
@@ -824,43 +790,6 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
     };
     let block = Block::new(ui, job, mono);
     paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
-}
-
-/// `.ui-chip`: 32 tall, pill, accent border and selected fill when chosen.
-pub(crate) fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let style = if selected {
-        text::UI.weight(600.0)
-    } else {
-        text::UI
-    };
-    let block = Block::single(ui, label, style, c.text);
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(block.width() + 26.0, 32.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-    let fill = if selected {
-        c.selected
-    } else if response.hovered() {
-        c.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect(
-        rect,
-        corner(theme.radius.full),
-        fill,
-        Stroke::new(1.0, if selected { c.text } else { c.border_strong }),
-        StrokeKind::Inside,
-    );
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.full, &theme);
-    }
-    paint_mid(ui.painter(), &block, rect.left() + 13.0, rect.center().y);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
 }
 
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you
@@ -1026,11 +955,11 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         };
         let button = Button::new(label)
             .primary()
-            .disabled(!ready)
+            .needs(ready)
             .pending(busy.then_some(label));
         go |= ui.add(button).clicked() && ready && !busy;
     };
-    let output = Modal::new("new-message", dms::new_message()).show(
+    let output = Modal::new("new-message", dms::new_message()).search().show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1325,6 +1254,9 @@ mod tests {
                     "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
+            if method == "GET" && path == format!("/servers/{HOME}/invites/mine") {
+                return Some(Reply::json(serde_json::json!([])));
+            }
             if method == "DELETE" && path.starts_with("/invites/") {
                 return Some(Reply::json(serde_json::Value::Null));
             }
@@ -1345,13 +1277,12 @@ mod tests {
         wait_for(&mut harness, "the first link", |_| served_now() == 1);
         harness.run_steps(3);
         click(&mut harness, "Link-Optionen ändern");
-        crate::app::testkit::wait_for_label(&mut harness, "1 Stunde");
-        click(&mut harness, "1 Stunde");
+        crate::app::testkit::wait_for_label(&mut harness, "1 Std.");
+        click(&mut harness, "1 Std.");
         wait_for(&mut harness, "the held request", |_| posts() == 2);
-        crate::app::testkit::click_now(&mut harness, "24 Stunden", |h| {
+        crate::app::testkit::click_now(&mut harness, "1 Tag", |h| {
             use egui_kittest::kittest::Queryable;
-            h.query_by_label("24 Stunden")
-                .map(crate::app::testkit::id_of)
+            h.query_by_label("1 Tag").map(crate::app::testkit::id_of)
         });
         wait_for(&mut harness, "the newest link", |_| served_now() == 2);
         harness.run_steps(5);
@@ -1582,7 +1513,7 @@ mod tests {
         wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 
-    /// Decision 7: a link from before states what is left of it, a link
+    /// A link from before states what is left of it, a link
     /// made here its terms.
     #[test]
     fn a_link_from_before_says_what_is_left() {
@@ -1607,7 +1538,7 @@ mod tests {
         );
         s.invite = Some((invite("siebentage22"), Terms::default()));
         s.made = true;
-        assert_eq!(link_line(&s, now_ms), "gültig 7 Tage, unbegrenzt nutzbar");
+        assert_eq!(link_line(&s, now_ms), "gültig 1 Woche, unbegrenzt nutzbar");
     }
 
     /// A 7-day link the member made a day ago, as `…/invites/mine` lists it.
@@ -1691,6 +1622,43 @@ mod tests {
         wait_for(&mut harness, "the revoke", |_| {
             api.saw("DELETE /invites/siebentage22")
         });
+    }
+
+    #[test]
+    fn a_link_someone_joined_through_stays() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, wait_for, wait_until_idle, workspace};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-used");
+        let joined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let used = joined.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut link = week_from_before();
+            link["uses"] = serde_json::json!(1);
+            if method == "GET" && path == format!("/servers/{HOME}/invites/mine") {
+                return Some(Reply::json(if used.load(Ordering::SeqCst) {
+                    serde_json::json!([link])
+                } else {
+                    serde_json::json!([])
+                }));
+            }
+            if method == "POST" && path == format!("/servers/{HOME}/invites") {
+                link["uses"] = serde_json::json!(0);
+                return Some(Reply::json(link));
+            }
+            workspace(method, path)
+        });
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        wait_until_idle(&mut harness);
+        joined.store(true, Ordering::SeqCst);
+        api.seen.lock().clear();
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the second look", |_| {
+            api.saw(&format!("GET /servers/{HOME}/invites/mine"))
+        });
+        wait_until_idle(&mut harness);
+        assert!(!deleted_any(&api));
     }
 
     #[test]
@@ -1799,7 +1767,7 @@ mod tests {
         let _config = TempConfig::new("dialog-discard");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         const NAME: &str = "Name";
         let question = "Änderungen verwerfen?";
         // Empty: Esc closes it.
@@ -1849,7 +1817,7 @@ mod tests {
     fn invite_summaries() {
         assert_eq!(
             summary(&Terms::default()),
-            "gültig 7 Tage, unbegrenzt nutzbar"
+            "gültig 1 Woche, unbegrenzt nutzbar"
         );
         assert_eq!(summary(&terms(3, 0)), "unbegrenzt gültig, 1-mal nutzbar");
     }

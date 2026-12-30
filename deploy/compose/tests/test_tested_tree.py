@@ -1,5 +1,4 @@
 """Which pull request run a push reuses (.github/workflows/scripts/tested_tree.py)."""
-import importlib.util
 import io
 import json
 import os
@@ -9,6 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from script_module import load_script
 import workflow_data
 from workflow_expressions import condition
 
@@ -20,14 +20,7 @@ HEAD = 'b' * 40
 TREE = 'c' * 40
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('tested_tree', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-tested_tree = load()
+tested_tree = load_script('tested_tree', SCRIPT)
 
 
 def pull(**changes):
@@ -86,12 +79,6 @@ class CandidateRunsTest(unittest.TestCase):
 class StandsForTest(unittest.TestCase):
     def test_same_tree_with_every_area(self):
         self.assertTrue(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), TREE))
-
-    def test_a_record_of_an_older_run_still_stands(self):
-        # Runs before GEL-474 also recorded the commit they were tested on; their records live 30 days.
-        tested = {**tested_tree.record(ALL, SHA, TREE, candidate=True), 'base': 'd' * 40}
-        self.assertTrue(tested_tree.stands_for(tested, TREE))
-        self.assertTrue(tested_tree.stands_for(tested, TREE, candidate=True))
 
     def test_another_tree_or_fewer_areas_are_no_reuse(self):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), 'f' * 40))

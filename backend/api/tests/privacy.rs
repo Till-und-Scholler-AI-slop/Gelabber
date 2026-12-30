@@ -3,23 +3,15 @@
 //! profile tells the viewer about writing and asking the person. What the
 //! settings refuse is in `dms.rs` and `friends.rs`.
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as person};
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::AppState;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, connect, until, until_skipping};
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 async fn privacy(client: &mut Client) -> Value {
     let res = client.send(Method::GET, "/api/privacy", None).await;
@@ -33,28 +25,10 @@ async fn change(client: &mut Client, body: Value) -> common::Response {
 
 /// `owner` makes a server and each of `members` joins it.
 async fn shared_server(owner: &mut Client, members: &mut [&mut Client]) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, "Club").await;
+    let server = res["id"].as_str().unwrap().to_owned();
     for member in members {
-        let invite = owner
-            .send(
-                Method::POST,
-                &format!("/api/servers/{server}/invites"),
-                Some(json!({})),
-            )
-            .await;
-        let code = invite.body["code"].as_str().unwrap();
-        let res = member
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        join(owner, member, &server).await;
     }
     server
 }

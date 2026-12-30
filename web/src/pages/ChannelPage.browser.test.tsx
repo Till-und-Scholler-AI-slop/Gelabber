@@ -20,6 +20,8 @@ const wire = vi.hoisted(() => ({
   socket: null as unknown,
   /** Whether the pane's channel has no messages, for its start. */
   empty: false,
+  /** Whether the pane reads its messages and says how that went. */
+  reads: false,
 }));
 vi.mock("../ws/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ws/client.ts")>()),
@@ -27,28 +29,45 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
 }));
 // The pane as far as the page decides it: whether the composer's field or
 // a line why not shows (Composer.test.tsx draws the line), reacting, and
-// what the channel's start shows under its first line, and whether a
+// what the channel's name offers and its start shows, and whether a
 // former member's message offers "Konto sperren" (MessageRow tests the row).
 vi.mock("../components/MessagePane.tsx", async () => {
   const { useContext } = await import("react");
   const { BanAuthor } = await import("../components/messagePaneContext.ts");
+  const { useMessages } = await import("../messages/queries.ts");
+  function Reads({ channelId }: { channelId: string }) {
+    const { status } = useMessages(channelId, true);
+    return <p>Verlauf {status}</p>;
+  }
   return {
     MessagePane: (props: {
+      channelId: string;
       title: ReactNode;
       about?: ReactNode;
       channelName: string;
+      members: MentionMembers;
       canSend: boolean;
       readOnlyNote?: string;
       preview?: { writes: boolean };
       canReact: boolean;
       start?: (empty: boolean) => ReactNode;
+      menu?: readonly MenuEntry[];
     }) => {
       const banAuthor = useContext(BanAuthor);
       return (
         <>
           <header>{props.title}</header>
+          {props.menu?.map((entry) =>
+            entry.kind === "item" ? (
+              <button key={entry.label} type="button" onClick={entry.onSelect}>
+                {entry.label}
+              </button>
+            ) : null,
+          )}
           {props.about}
+          {props.members.overdue ? <p>Mitgliederliste fehlt</p> : null}
           <p>Kanal {props.channelName}</p>
+          {wire.reads ? <Reads channelId={props.channelId} /> : null}
           <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
           {props.canSend ? (
             <textarea aria-label="Nachricht" />
@@ -82,13 +101,15 @@ vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
+import type { MentionMembers } from "../messages/mentions.ts";
+import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { InvitePromptHost } from "../components/InviteDialog.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import { useToasts } from "../components/toasts.ts";
 import { dismissInvitePrompt } from "../servers/invitePrompt.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { serverKeys, WHOLE_LIST_TIMEOUT_MS } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { Gateway } from "../ws/client.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
@@ -143,6 +164,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wire.empty = false;
+  wire.reads = false;
   dismissInvitePrompt();
   (wire.gateway as Gateway).stop();
   useToasts.setState({ toasts: [] });
@@ -152,6 +174,20 @@ afterEach(() => {
 
 /** The workspace as the app mounts it: the bridge above the channel page. */
 async function mount(channelId: string) {
+  const mounted = await open(channelId, (client) =>
+    client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
+      ...served,
+    }),
+  );
+  await expect.element(page.getByText(`Kanal ${channelId}`)).toBeVisible();
+  return mounted;
+}
+
+/** The same with nothing known of the server, unless `fill` adds it. */
+async function open(
+  channelId: string,
+  fill: (client: QueryClient) => void = () => {},
+) {
   function Workspace() {
     const { serverId, channelId } = useParams({ strict: false });
     useRealtimeBridge(serverId, undefined, channelId);
@@ -188,9 +224,7 @@ async function mount(channelId: string) {
     }),
   });
   const client = new QueryClient();
-  client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
-    ...served,
-  });
+  fill(client);
   await router.load();
   await render(
     <QueryClientProvider client={client}>
@@ -198,9 +232,233 @@ async function mount(channelId: string) {
       <Toasts />
     </QueryClientProvider>,
   );
-  await expect.element(page.getByText(`Kanal ${channelId}`)).toBeVisible();
   return { router, client };
 }
+
+describe("a start at a channel, on a slow network", () => {
+  const CHANNEL = "11111111-1111-4111-8111-111111111111";
+  const messages = `/api/channels/${CHANNEL}/messages`;
+  const asked = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.map(
+        ([input]) => new URL(String(input), location.href).pathname,
+      );
+  /** The server's detail comes only when the test sends it. */
+  function holdServer(history: () => Response) {
+    let send = () => {};
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname } = new URL(String(input), location.href);
+      if (pathname === "/api/servers/s1")
+        return new Promise((resolve) => {
+          send = () => resolve(Response.json(served));
+        });
+      if (pathname === messages) return Promise.resolve(history());
+      if (pathname.startsWith("/api/posts/"))
+        return Promise.resolve(refused("not_found", 404));
+      return answer(input, init);
+    });
+    return () => send();
+  }
+  const refused = (code: string, status: number) =>
+    Response.json({ error: code, message: code }, { status });
+
+  it("asks for the messages beside the server, and once", async () => {
+    served = server([CHANNEL]);
+    const sendServer = holdServer(() =>
+      Response.json({ messages: [], has_more: false }),
+    );
+    await open(CHANNEL);
+    await expect.poll(asked).toContain(messages);
+    expect(page.getByText(`Kanal ${CHANNEL}`).query()).toBeNull();
+    sendServer();
+    await expect.element(page.getByText(`Kanal ${CHANNEL}`)).toBeVisible();
+    expect(asked().filter((path) => path === messages)).toHaveLength(1);
+  });
+
+  describe("whose messages cannot be read (GEL-1015)", () => {
+    const reads = () => asked().filter((path) => path === messages).length;
+    const outage = () => refused("unavailable", 503);
+    /** The page's first connection, whose round reads at once. */
+    function connect() {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      socket.emit("open");
+      socket.frame({ op: "ok", s: "s1", c: CHANNEL, n: 2 });
+    }
+    beforeEach(() => {
+      (wire.gateway as Gateway).stop();
+      socket = new TestSocket();
+      const gateway = new Gateway({ open: () => socket });
+      gateway.start();
+      wire.gateway = gateway;
+      wire.reads = true;
+      served = server([CHANNEL]);
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    it("leaves a failed read to the pane when it connects before it", async () => {
+      const sendServer = holdServer(outage);
+      const { client } = await open(CHANNEL);
+      const history = () =>
+        client.getQueryCache().findAll({
+          predicate: ({ queryKey }) => queryKey[3] === "messages",
+        })[0]?.state;
+      await expect.poll(() => history()?.status).toBe("error");
+      connect();
+      // The round has been there once it marked the history.
+      await expect.poll(() => history()?.isInvalidated).toBe(true);
+      expect(reads()).toBe(1);
+      sendServer();
+      await expect.element(page.getByText("Verlauf error")).toBeVisible();
+      expect(reads()).toBe(2);
+    });
+
+    it("recovers by itself when it connects after the pane's read failed", async () => {
+      let answer = outage;
+      const sendServer = holdServer(() => answer());
+      await open(CHANNEL);
+      await expect.poll(reads).toBe(1);
+      sendServer();
+      await expect.element(page.getByText("Verlauf error")).toBeVisible();
+      answer = () => Response.json({ messages: [], has_more: false });
+      connect();
+      await expect.element(page.getByText("Verlauf success")).toBeVisible();
+    });
+  });
+
+  it("opens the first channel when the messages are refused and the server lacks the channel", async () => {
+    served = server(["allgemein"]);
+    const sendServer = holdServer(() => refused("not_found", 404));
+    const { router } = await open(CHANNEL);
+    await expect.poll(asked).toContain(messages);
+    sendServer();
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/s/s1/c/allgemein");
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("asks for no messages of an address that is no channel's id", async () => {
+    const sendServer = holdServer(() => refused("not_found", 404));
+    await open("allgemein");
+    await expect.poll(asked).toContain("/api/servers/s1");
+    sendServer();
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(asked().filter((path) => path.endsWith("/messages"))).toEqual([]);
+  });
+});
+
+describe("a very large server, whose member list takes long (GEL-1013)", () => {
+  const CHANNEL = "11111111-1111-4111-8111-111111111111";
+  const people = ["lena", "jonas"].map((id) => fakeMember(id, id));
+  const whole = (kind: Channel["kind"] = "text"): ServerDetail => ({
+    ...server([CHANNEL]),
+    channels: [fakeChannel(CHANNEL, { kind })],
+    permissions: ["send_messages", "moderate_members"],
+    members: [...people, fakeMember("mia", "Mia")],
+  });
+  const asked = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.map(([input]) => new URL(String(input), location.href))
+      .filter(({ pathname }) => pathname === "/api/servers/s1")
+      .map(({ search }) => search);
+  /** `first` answers the page's own read, `served` the one for everybody,
+   * once the test sends it. */
+  function holdList(first: ServerDetail) {
+    let send = () => {};
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname, search } = new URL(String(input), location.href);
+      if (pathname !== "/api/servers/s1") return answer(input, init);
+      if (search) return Promise.resolve(Response.json(first));
+      return new Promise((resolve) => {
+        send = () => resolve(Response.json(served));
+      });
+    });
+    return () => send();
+  }
+  const ban = page.getByRole("button", { name: "Konto sperren" });
+
+  it("shows a text channel before it, and what needs everybody after it", async () => {
+    served = whole();
+    const sendList = holdList({
+      ...served,
+      members: people,
+      members_left_out: true,
+    });
+    await open(CHANNEL);
+    await expect.element(page.getByText(`Kanal ${CHANNEL}`)).toBeVisible();
+    await expect.element(page.getByLabelText("Nachricht")).toBeVisible();
+    // An author who is not in the list has not left the server.
+    expect(ban.query()).toBeNull();
+    await expect.poll(asked).toEqual([`?people_of=${CHANNEL}`, ""]);
+    sendList();
+    await expect.element(ban).toBeVisible();
+  });
+
+  it("stops waiting for everybody once their list has failed (GEL-1019)", async () => {
+    served = whole();
+    holdList({ ...served, members: people, members_left_out: true });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let fail = () => {};
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname, search } = new URL(String(input), location.href);
+      if (pathname !== "/api/servers/s1" || search) return answer(input, init);
+      return new Promise((_, reject) => {
+        fail = () => reject(new TypeError("cut off"));
+      });
+    });
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    await open(CHANNEL);
+    await expect.poll(asked).toEqual([`?people_of=${CHANNEL}`, ""]);
+    expect(limit).toHaveBeenCalledWith(WHOLE_LIST_TIMEOUT_MS);
+    const missing = page.getByText("Mitgliederliste fehlt");
+    expect(missing.query()).toBeNull();
+    fail();
+    await expect.element(missing).toBeVisible();
+    await expect.element(page.getByLabelText("Nachricht")).toBeVisible();
+  });
+
+  it("waits for everybody with a forum", async () => {
+    served = whole("forum");
+    const sendList = holdList({
+      ...served,
+      members: people,
+      members_left_out: true,
+    });
+    await open(CHANNEL);
+    await expect.poll(asked).toContain("");
+    expect(page.getByRole("heading", { name: CHANNEL }).query()).toBeNull();
+    sendList();
+    await expect
+      .element(page.getByText(CHANNEL, { exact: true }).first())
+      .toBeVisible();
+  });
+
+  it("reads the server as before when the first answer fails", async () => {
+    served = whole();
+    const sendList = holdList(served);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      String(input).includes("people_of")
+        ? Promise.resolve(Response.json({ error: "internal" }, { status: 500 }))
+        : answer(input, init),
+    );
+    await open(CHANNEL);
+    await expect.poll(asked).toContain("");
+    sendList();
+    await expect.element(ban).toBeVisible();
+  });
+
+  it("asks once where the first answer has everybody", async () => {
+    served = whole();
+    holdList(served);
+    await open(CHANNEL);
+    await expect.element(ban).toBeVisible();
+    expect(asked()).toEqual([`?people_of=${CHANNEL}`]);
+  });
+});
 
 describe("a channel that goes away while it is open", () => {
   it("says it was deleted and opens the first channel", async () => {
@@ -352,7 +610,7 @@ describe("a channel's topic (GEL-186)", () => {
     served.channels[1]!.topic = "Was **ansteht**\nund wann";
     socket.frame({ op: "e", t: "e", s: "s1", n: 1, d: { k: "a" } });
     await expect.poll(() => line().query()?.textContent).toBe("Was ansteht");
-    const details = page.getByRole("region", { name: "Thema" });
+    const details = page.getByRole("region", { name: "Kanalthema" });
     expect(details.element().textContent).toContain("und wann");
 
     served = server(["allgemein", "zweiter"]);
@@ -557,40 +815,25 @@ it("says to accept the rules in place of the field until the member did", async 
   await expect.element(react()).toBeVisible();
 });
 
-// GEL-103: the start says whom a limited channel is for and offers the
-// next step.
+// GEL-103: the start says what the channel is about and offers the next
+// step.
 describe("the start of a channel", () => {
   const person = (user_id: string, name: string) =>
     fakeMember(user_id, name, {
       role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
     });
-  const role = (id: string, name: string, position: number) =>
-    fakeRole(id, name, { position });
   const start = () => page.getByRole("region", { name: "Anfang" });
 
-  it("says whom a limited channel is for, and nothing for an open one", async () => {
+  it("says what the channel is about, and nothing without a topic", async () => {
     served = {
       ...server(["offen"]),
       channels: [
-        { ...channel("planung"), limited: true, role_ids: ["r-mod"] },
-        { ...channel("geheim"), limited: true },
+        { ...channel("planung"), topic: "Wer bringt was mit?" },
         channel("offen"),
       ],
-      roles: [role("r-mod", "Moderation", 0)],
-      members: [person("jonas", "Jonas"), person("lena", "Lena")],
     };
     const { router } = await mount("planung");
-    await expect
-      .element(start())
-      .toHaveTextContent("Dieser Kanal ist für Moderation.");
-
-    await router.navigate({
-      to: "/s/$serverId/c/$channelId",
-      params: { serverId: "s1", channelId: "geheim" },
-    });
-    await expect
-      .element(start())
-      .toHaveTextContent("Dieser Kanal ist nur für den Inhaber.");
+    await expect.element(start()).toHaveTextContent("Wer bringt was mit?");
 
     await router.navigate({
       to: "/s/$serverId/c/$channelId",
@@ -607,7 +850,7 @@ describe("the start of a channel", () => {
       members: [person("jonas", "Jonas"), person("lena", "Lena")],
     };
     await mount("allgemein");
-    await start().getByRole("button", { name: "Kanal bearbeiten" }).click();
+    await page.getByRole("button", { name: "Kanal bearbeiten" }).click();
     const dialog = page.getByRole("dialog", { name: "Kanal bearbeiten" });
     await expect.element(dialog).toBeVisible();
     await expect
@@ -618,7 +861,7 @@ describe("the start of a channel", () => {
   it("offers no edit without manage_channels", async () => {
     await mount("allgemein");
     expect(
-      start().getByRole("button", { name: "Kanal bearbeiten" }).query(),
+      page.getByRole("button", { name: "Kanal bearbeiten" }).query(),
     ).toBeNull();
   });
 
@@ -698,7 +941,7 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kai wurde gesperrt");
+      .toHaveTextContent("Kai gesperrt");
     const bans = vi
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith("/s1/ban"))

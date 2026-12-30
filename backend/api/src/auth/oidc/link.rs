@@ -26,6 +26,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::auth::session;
 use crate::auth::user::{self, User};
 use crate::auth::username;
 use crate::config::OperatorContact;
@@ -219,12 +220,7 @@ pub async fn create(
                 .bind(id)
                 .execute(&mut *conn)
                 .await?;
-            let revoked =
-                sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-                    .bind(id)
-                    .fetch_all(&mut *conn)
-                    .await?;
-            (account, revoked)
+            (account, session::delete_all(conn, id).await?)
         }
     };
     attach(conn, account.id, identity).await?;

@@ -9,8 +9,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, STAMMGAESTE, click, click_last, click_role, click_save, launcher, lena,
-    member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, STAMMGAESTE, account, click, click_last, click_role, click_save, gone,
+    launcher, lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -101,10 +101,7 @@ fn api(user: Value, detail: Value) -> (FakeApi, Arc<Mutex<Held>>) {
                 Some(Reply::json(held.detail["rules"].clone()))
             }
             _ => match (method, path) {
-                ("GET", "/auth/session") => Some(Reply::json(json!({
-                    "user": user, "csrf_token": "csrf", "operator": false,
-                    "server_version": env!("CARGO_PKG_VERSION"),
-                }))),
+                ("GET", "/auth/session") => account(&user, method, path),
                 ("GET", "/servers") => Some(Reply::json(json!([held.detail]))),
                 _ => workspace(method, path),
             },
@@ -134,10 +131,6 @@ fn settings(api: &FakeApi) -> Harness {
 fn reload(h: &mut Harness) {
     let client = h.state_mut().app().expect("the app").client().clone();
     client.refresh_server(HOME.parse().unwrap());
-}
-
-fn gone(h: &mut Harness, label: &'static str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
 }
 
 fn menu(h: &mut Harness) {
@@ -206,7 +199,15 @@ fn whoever_closes_the_rules_can_accept_them_later() {
 
     let sentence = h.get_by_label(NOTICE).rect();
     assert!(sentence.bottom() < greeting(&h), "it pushes the page down");
-    click_role(&mut h, Role::Button, "Regeln");
+    let painted = crate::app::testkit::painted_texts(&h);
+    let notices = painted.iter().filter(|(text, _)| text == NOTICE).count();
+    assert_eq!(notices, 1, "it is said once");
+    // The row's button; the room to join has one too.
+    crate::app::testkit::click_node(&mut h, "Regeln", |h| {
+        h.query_all_by_role_and_label(Role::Button, "Regeln")
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .map(crate::app::testkit::id_of)
+    });
     wait_for_label(&mut h, TITLE);
     click(&mut h, ACCEPT);
     gone(&mut h, NOTICE);

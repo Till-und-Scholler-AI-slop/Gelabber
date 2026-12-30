@@ -2,7 +2,7 @@
 //! which reads them in a conversation of their own, hears of them on its
 //! sockets, and finds measures there when the operator asked for it.
 
-use crate::common;
+use crate::common::{self, PASSWORD, create_server, registered};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,7 +16,6 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws::{self, connect};
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 const TOM: &str = "tom@example.test";
 
@@ -25,14 +24,6 @@ fn with_operator(mut state: AppState) -> AppState {
     state.public_url = Some("https://chat.example.org".parse().unwrap());
     state.operator_contact = Some(OperatorContact::Mail("abuse@example.org".to_owned()));
     state
-}
-
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 async fn write(op: &mut Client, to: &str, content: Value) -> common::Response {
@@ -288,15 +279,8 @@ async fn a_measure_posts_its_notice_when_asked_to(pool: PgPool) {
     let mut lena = registered(&state, LENA, "Lena").await;
     let mut tom = registered(&state, TOM, "Tom").await;
     let ben = registered(&state, "ben@example.test", "Ben").await;
-    let res = tom
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Keller" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(&mut tom, "Keller").await;
+    let server = res["id"].as_str().unwrap().to_owned();
 
     // Without "message" the measure posts nothing.
     let res = lena

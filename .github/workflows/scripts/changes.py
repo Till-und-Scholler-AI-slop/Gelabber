@@ -15,11 +15,14 @@ import re
 import sys
 
 CI = '.github/workflows/ci.yml'
+MIRROR = '.github/workflows/scripts/docker-hub-mirror.sh'
 AREAS = {
     # upgrade-from.sh picks and checks the upgrade test's release in the rust
-    # job, with previous_release.sh.
+    # job, with previous_release.sh; the others start its containers.
     'backend': ('backend/', 'rust-toolchain.toml', '.dockerignore', CI,
-                '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh'),
+                '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh',
+                '.github/workflows/scripts/start-databases.sh', '.github/workflows/scripts/start-minio.sh',
+                '.github/workflows/scripts/pull-official-images.sh', MIRROR),
     # The emoji data is generated into the backend, the web client and the
     # desktop app, and checked in web-lint-build; landingImage.test.mjs reads the
     # drawn preview the landing page must not show.
@@ -78,7 +81,7 @@ AREAS = {
                'web/Dockerfile', 'desktop/packaging/updater.pub'),
     'minio': ('deploy/compose/minio/', 'deploy/compose/mc/', 'deploy/compose/minio-init.sh',
               'deploy/compose/compose.yaml',
-              CI, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
+              CI, MIRROR, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
 }
 # What the minio job builds the MinIO server and mc from, each on its own;
 # otherwise it checks the published pinned image (minio-images.yml).
@@ -111,12 +114,12 @@ SOURCES = {'api': re.compile(r'backend/(?:api|shared)/src/.+|backend/api/migrati
 # never a path of NOT_BUILT.
 IMAGES = (
     {'name': 'api', 'context': '.', 'file': 'backend/api/Dockerfile',
-     'inputs': ('.dockerignore', CI, 'rust-toolchain.toml',
+     'inputs': ('.dockerignore', CI, MIRROR, 'rust-toolchain.toml',
                 'backend/Cargo.toml', 'backend/Cargo.lock', 'backend/api/', 'backend/shared/',
                 'backend/media/Cargo.toml', 'backend/build/debian-snapshot.sources',
                 'backend/build/rust-build-ca.sh', 'backend/build/rust-deps-recipe.sh')},
     {'name': 'media', 'context': '.', 'file': 'backend/media/Dockerfile',
-     'inputs': ('.dockerignore', CI, 'rust-toolchain.toml',
+     'inputs': ('.dockerignore', CI, MIRROR, 'rust-toolchain.toml',
                 'backend/Cargo.toml', 'backend/Cargo.lock', 'backend/media/', 'backend/shared/',
                 'backend/api/Cargo.toml', 'backend/build/debian-snapshot.sources',
                 'backend/build/rust-build-ca.sh', 'backend/build/rust-deps-recipe.sh',
@@ -125,7 +128,7 @@ IMAGES = (
                 'backend/build/install-mediasoup-debian-build-tools.sh',
                 'backend/build/check-media-image.py')},
     {'name': 'web', 'context': 'web', 'file': 'web/Dockerfile',
-     'inputs': ('web/', CI)},
+     'inputs': ('web/', CI, MIRROR)},
 )
 
 def touches(path, prefixes):

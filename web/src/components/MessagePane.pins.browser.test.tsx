@@ -139,9 +139,9 @@ function show({ canPin = true, dm = false } = {}) {
   );
 }
 
-const toggle = (name = "Angepinnte Nachrichten") =>
+const toggle = (name = "Suche") =>
   page.getByRole("button", { name, exact: true });
-const list = () => page.getByRole("region", { name: "Angepinnte Nachrichten" });
+const list = () => page.getByRole("complementary", { name: "Suche" });
 const entries = () =>
   list()
     .getByRole("article")
@@ -156,7 +156,8 @@ describe("pinned messages", () => {
   it("pins after asking which message, and unpins from the menu", async () => {
     await show();
     await menuOf("the rules");
-    await item("Nachricht anpinnen").click();
+    await item("Mehr").click();
+    await item("Anpinnen").click();
     const question = page.getByRole("alertdialog", {
       name: "Nachricht anpinnen?",
     });
@@ -169,6 +170,7 @@ describe("pinned messages", () => {
     await expect
       .poll(async () => {
         await menuOf("the rules");
+        await item("Mehr").click();
         const offered = item("Nachricht abpinnen").query() !== null;
         if (!offered) await userEvent.keyboard("{Escape}");
         return offered;
@@ -190,8 +192,9 @@ describe("pinned messages", () => {
 
     await list().getByRole("button", { name: "Abpinnen" }).first().click();
     await expect.poll(entries).toEqual(["Bea"]);
-    await list().getByRole("button", { name: "Springen" }).click();
-    await expect.element(list()).not.toBeInTheDocument();
+    await list()
+      .getByRole("button", { name: /the rules/ })
+      .click();
     await expect
       .poll(
         () =>
@@ -208,7 +211,7 @@ describe("pinned messages", () => {
     pinned = ["m1"];
     unseen = true;
     await show();
-    await toggle("Angepinnte Nachrichten, neu angepinnt").click();
+    await toggle("Suche, neu angepinnt").click();
     await expect.element(toggle()).toBeVisible();
     await vi.waitFor(() => expect(unseen).toBe(false));
     await userEvent.keyboard("{Escape}");
@@ -220,7 +223,8 @@ describe("pinned messages", () => {
     pinned = ["m1"];
     await show({ canPin: false });
     await menuOf("the rules");
-    await expect.element(item("Text kopieren")).toBeVisible();
+    await item("Mehr").click();
+    await expect.element(item("Als ungelesen markieren")).toBeVisible();
     await expect.element(item("Nachricht abpinnen")).not.toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     await toggle().click();
@@ -254,22 +258,21 @@ describe("pinned messages", () => {
     await toggle().click();
     await expect.element(list().getByText("Spoiler")).toBeVisible();
     expect(list().getByText("ending.png").query()).toBeNull();
-    expect(list().element().querySelector("img")).toBeNull();
     useInterfacePreferences.setState({ spoilers: "always" });
     await expect.element(list().getByText("ending.png")).toBeVisible();
-    expect(list().element().querySelector("img")).not.toBeNull();
   });
 
   it("says that the list is full", async () => {
     full = true;
     await show();
     await menuOf("the rules");
-    await item("Nachricht anpinnen").click();
+    await item("Mehr").click();
+    await item("Anpinnen").click();
     await page.getByRole("button", { name: "Anpinnen", exact: true }).click();
     await expect
       .element(
         page.getByText(
-          "Nachricht nicht angepinnt. Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab.",
+          "Nachricht nicht angepinnt. Höchstens 50 angepinnt. Pinne zuerst eine ab.",
         ),
       )
       .toBeVisible();

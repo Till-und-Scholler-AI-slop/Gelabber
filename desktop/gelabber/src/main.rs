@@ -151,7 +151,6 @@ impl eframe::App for Desktop {
             test.frame();
         }
         eframe::App::ui(&mut self.launcher, ui, frame);
-        self.platform.paint(ui.ctx());
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -160,6 +159,9 @@ impl eframe::App for Desktop {
 
     fn on_exit(&mut self) {
         self.platform.on_exit();
+        if let Some(app) = self.launcher.app() {
+            app.client().finish_deletes();
+        }
     }
 }
 

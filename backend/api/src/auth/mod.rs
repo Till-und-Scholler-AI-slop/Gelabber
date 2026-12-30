@@ -104,21 +104,29 @@ pub(crate) async fn confirm_owner(
     let Some(stored) = user::password_hash_by_id(&state.db, current.user.id).await? else {
         return recently_signed_in(current);
     };
-    if current_password.is_empty() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "current_password",
-            "required",
-        )])));
+    check_password(state, current, stored, current_password, "current_password").await
+}
+
+/// Checks `typed` against the account's password `stored`. Wrong guesses
+/// from all of the account's sessions share one count, apart from sign-in
+/// ([`Guesser::Session`]). Answers `422` with `field` `required` or `wrong`.
+pub(crate) async fn check_password(
+    state: &AppState,
+    current: &CurrentSession,
+    stored: String,
+    typed: String,
+    field: &'static str,
+) -> Result<(), ApiError> {
+    let refused = |code| ApiError::Validation(FieldErrors::from([(field, code)]));
+    if typed.is_empty() {
+        return Err(refused("required"));
     }
     let key = validate::canonical(&current.user.email);
     let guess = limits::login_attempt(state, &key, Guesser::Session)?;
-    let ok = current_password.chars().count() <= validate::PASSWORD_MAX
-        && password::verify(current_password, Some(stored)).await?;
+    let ok = typed.chars().count() <= validate::PASSWORD_MAX
+        && password::verify(typed, Some(stored)).await?;
     if !ok {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "current_password",
-            "wrong",
-        )])));
+        return Err(refused("wrong"));
     }
     limits::login_succeeded(state, guess);
     Ok(())
@@ -630,6 +638,45 @@ fn send_mail(
     });
 }
 
+/// Tells the account's owner about a new way in, when account mail is on
+/// and the address has mail left this hour.
+fn notify_owner(state: &AppState, account: &User, news: Outgoing) {
+    let Some(mailer) = state.mail.as_ref() else {
+        return;
+    };
+    let email = validate::canonical(&account.email);
+    let budget = MailBudget::Registration;
+    if limits::mail_allowed(state, budget, &email) {
+        send_mail(state, mailer, budget, account.id, &email, news);
+    }
+}
+
+/// Mails a notice to the account from its `Notice` budget, if it has a
+/// confirmed address and is neither disabled, deactivated nor deleted.
+/// Returns whether one goes out.
+pub(crate) async fn send_notice(
+    state: &AppState,
+    user_id: uuid::Uuid,
+    mail: Mail,
+) -> Result<bool, ApiError> {
+    let account: Option<(String, Locale)> = sqlx::query_as(
+        "SELECT email, locale FROM users \
+         WHERE id = $1 AND email_verified_at IS NOT NULL \
+           AND disabled_at IS NULL AND deactivated_at IS NULL AND deleted_at IS NULL",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((email, locale)) = account else {
+        return Ok(false);
+    };
+    let allowed = limits::mail_allowed(state, MailBudget::Notice, &email);
+    if allowed {
+        send_mail_to(state, &email, locale, mail, MailBudget::Notice);
+    }
+    Ok(allowed)
+}
+
 /// Sends `mail` to an address without an account (a beta invitation, the
 /// address an account left) in `locale`, after the response. The caller
 /// reserved it from `budget` ([`limits::mail_allowed`]); a mail that cannot
@@ -958,18 +1005,15 @@ async fn change_password(
     validate::finish(errors)?;
     let new_password = new_password.expect("validated");
 
-    if stored.is_some() {
-        let key = validate::canonical(&current.user.email);
-        let guess = limits::login_attempt(&state, &key, Guesser::Session)?;
-        let ok = body.current_password.chars().count() <= validate::PASSWORD_MAX
-            && password::verify(body.current_password, stored).await?;
-        if !ok {
-            return Err(ApiError::Validation(FieldErrors::from([(
-                "current_password",
-                "wrong",
-            )])));
-        }
-        limits::login_succeeded(&state, guess);
+    if let Some(stored) = stored {
+        check_password(
+            &state,
+            &current,
+            stored,
+            body.current_password,
+            "current_password",
+        )
+        .await?;
     } else {
         recently_signed_in(&current)?;
     }

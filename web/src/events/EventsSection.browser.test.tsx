@@ -36,6 +36,7 @@ import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import type { EventPlan, ServerEvent } from "./api.ts";
 import { EventsSection } from "./EventsSection.tsx";
+import { useMayPlanEvent } from "./queries.ts";
 import { useEventNoticeBridge } from "./notices.ts";
 import "../theme/startup.ts";
 import "../index.css";
@@ -187,18 +188,27 @@ describe("the events of the overview", () => {
       expect(button(name).elements()).toHaveLength(0);
   });
 
-  it("is not there without events for a member, and offers one to a manager", async () => {
-    const screen = await mount(member);
-    await expect
-      .poll(() => vi.mocked(fetch).mock.calls.length)
-      .toBeGreaterThan(0);
+  it("is not there without events, where who may is offered to plan one", async () => {
+    const offered = (shown: ServerDetail) => {
+      const Offer = () => (useMayPlanEvent(shown) ? <p>Plant eins</p> : null);
+      return (
+        <QueryClientProvider client={new QueryClient()}>
+          <EventsSection server={shown} />
+          <Offer />
+        </QueryClientProvider>
+      );
+    };
+    const offer = page.getByText("Plant eins");
+    const screen = await render(offered(manager));
+    await expect.element(offer).toBeVisible();
     expect(section().elements()).toHaveLength(0);
     await screen.unmount();
-    await mount(manager);
-    await expect
-      .element(section().getByText("Es ist kein Event geplant."))
-      .toBeVisible();
+    // Nor for a member, or while one is planned: the list has the button.
+    await render(offered(member));
+    events = [event()];
+    await render(offered(manager));
     await expect.element(button("Event erstellen")).toBeVisible();
+    expect(offer.elements()).toHaveLength(0);
   });
 
   it("marks me as going and takes it back", async () => {
@@ -256,6 +266,7 @@ describe("the events of the overview", () => {
 
 describe("the event dialog", () => {
   it("creates an event with its times in UTC", async () => {
+    events = [event()];
     await mount(manager);
     await button("Event erstellen").click();
     const form = dialog("Event erstellen");
@@ -292,6 +303,7 @@ describe("the event dialog", () => {
   });
 
   it("asks for a title and an end after the start before it sends", async () => {
+    events = [event()];
     await mount(manager);
     await button("Event erstellen").click();
     const form = dialog("Event erstellen");
@@ -303,11 +315,7 @@ describe("the event dialog", () => {
       .element(form.getByLabelText("Titel"))
       .toHaveAttribute("aria-invalid", "true");
     await expect
-      .element(
-        form.getByText(
-          "Das Ende muss nach dem Beginn und in der Zukunft liegen.",
-        ),
-      )
+      .element(form.getByText("Das Ende muss nach dem Beginn liegen."))
       .toBeVisible();
     expect(sent).toEqual([]);
   });
@@ -317,6 +325,7 @@ describe("the event dialog", () => {
       status: 422,
       body: { error: "validation", fields: { starts_at: "too_soon" } },
     };
+    events = [event()];
     await mount(manager);
     await button("Event erstellen").click();
     const form = dialog("Event erstellen");
@@ -355,9 +364,7 @@ describe("the event dialog", () => {
       .getByRole("alertdialog", { name: "Event absagen?" })
       .getByRole("button", { name: "Event absagen" })
       .click();
-    await expect
-      .element(section().getByText("Es ist kein Event geplant."))
-      .toBeVisible();
+    await expect.element(section()).not.toBeInTheDocument();
     expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual([
       "DELETE /api/events/e1",
     ]);

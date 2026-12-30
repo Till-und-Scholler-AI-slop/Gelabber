@@ -113,7 +113,8 @@ it("asks the server's question and wants an answer", async () => {
   await show(<RequestJoinDialog listing={listing} onClose={() => {}} />);
   const field = page.getByRole("textbox", { name: "Was baust du an?" });
   const submit = page.getByRole("button", { name: "Anfrage senden" });
-  await userEvent.click(submit);
+  await expect.element(submit).toHaveAttribute("aria-disabled", "true");
+  await userEvent.type(field, "{Enter}");
   await expect.element(field).toHaveAttribute("aria-invalid", "true");
   expect(calls("POST")).toEqual([]);
   await userEvent.fill(field, "Tomaten");

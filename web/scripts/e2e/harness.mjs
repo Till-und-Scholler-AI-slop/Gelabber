@@ -16,6 +16,14 @@ import {
 import { instrument, sample } from "./probe.mjs";
 import { selection, wanted, requiredCase, gate } from "./selection.mjs";
 import { browserLaunchOptions, iceAdapterOptions } from "./browser-options.mjs";
+import {
+  createServer,
+  endLive,
+  joinButton,
+  openInvite,
+  openNewChannel,
+  register,
+} from "../page-flows.mjs";
 
 export class CheckFailure extends Error {
   constructor(code, metrics = {}) {
@@ -284,7 +292,9 @@ export function chatRequests(page, now = () => Date.now()) {
 // What the owner's page shows when its invite link does not come: its path
 // (IDs masked), each dialog's name and text, and the link field's state.
 export function invitePageState() {
-  const field = document.querySelector('input[aria-label="Einladungslink"]');
+  const field = document.querySelector(
+    'dialog[open] input[aria-label="Einladungslink"]',
+  );
   return {
     path: location.pathname.replace(/[0-9a-f-]{36}/g, ":id"),
     dialogs: [
@@ -481,19 +491,15 @@ export async function startHarness() {
     actors.push(result);
     await step(`${label}-register-page`, async () => {
       await page.goto(`${base}/register`);
-      await page.getByLabel("Name", { exact: true }).fill(`E2E ${label}`);
-      await page
-        .getByLabel("Benutzername")
-        .fill(`e2e.${randomBytes(6).toString("hex")}`);
     });
-    await step(`${label}-register-submit`, async () => {
-      await page.getByLabel("E-Mail-Adresse").fill(email);
-      await page.getByLabel("Passwort", { exact: true }).fill(password);
-      await page
-        .getByRole("button", { name: "Registrieren", exact: true })
-        .click();
-      await page.waitForURL((url) => !url.pathname.includes("register"));
-    });
+    await step(`${label}-register-submit`, () =>
+      register(page, {
+        name: `E2E ${label}`,
+        username: `e2e.${randomBytes(6).toString("hex")}`,
+        email,
+        password,
+      }),
+    );
     const session = await api(result, "/auth/session");
     check(session.body?.user?.id, "registration-session-missing");
     result.id = session.body.user.id;
@@ -517,28 +523,17 @@ export async function startHarness() {
     // The owner's invite requests from here on, for a failed invite step
     // (GEL-423).
     const invites = inviteRequests(owner.page);
-    await step("server-create", async () => {
-      await owner.page
-        .getByRole("button", { name: "Server erstellen", exact: true })
-        .first()
-        .click();
-      dialog = owner.page.getByRole("dialog", { name: "Server erstellen" });
-      await dialog.getByLabel("Name", { exact: true }).fill(`E2E ${suffix}`);
-      await dialog
-        .getByRole("button", { name: "Erstellen", exact: true })
-        .click();
-      // Creating a community opens its overview with an invite link already
-      // made. Keep the link, then select the actual text channel through the
-      // UI before continuing the message scenarios.
-      await owner.page.waitForURL(/\/s\/[^/]+(?:\/c\/[^/]+)?$/);
-    });
-    const serverId = new URL(owner.page.url()).pathname.split("/")[2];
+    const serverId = await step("server-create", () =>
+      createServer(owner.page, `E2E ${suffix}`),
+    );
+    // Keep the link, then select the actual text channel through the UI
+    // before continuing the message scenarios.
     const invite = await step("invite-link", async () => {
-      dialog = owner.page.getByRole("dialog", { name: /einladen$/ });
+      dialog = await openInvite(owner.page);
       try {
         await owner.page.waitForFunction(() =>
           document
-            .querySelector('input[aria-label="Einladungslink"]')
+            .querySelector('dialog[open] input[aria-label="Einladungslink"]')
             ?.value.includes("/invite/"),
         );
       } catch (error) {
@@ -582,12 +577,8 @@ export async function startHarness() {
     // In a case, its row lists these steps.
     async function channel(name, kind = "Sprache") {
       await caseStep("channel-menu", async () => {
-        await owner.page.locator("summary.server-sidebar-menu-button").click();
-        await owner.page
-          .getByRole("button", { name: "Kanal erstellen", exact: true })
-          .click();
+        dialog = await openNewChannel(owner.page);
       });
-      dialog = owner.page.getByRole("dialog", { name: "Kanal erstellen" });
       await caseStep("channel-form", async () => {
         await dialog.getByText(kind, { exact: true }).click();
         await dialog.getByLabel("Name", { exact: true }).fill(name);
@@ -626,7 +617,18 @@ export async function startHarness() {
       await who.page
         .getByRole("button", { name: "Beitreten", exact: true })
         .click();
-      await who.page.waitForURL(/\/s\//);
+      try {
+        await who.page.waitForURL(/\/s\//);
+      } catch (error) {
+        if (error && typeof error === "object")
+          error.evidence = {
+            page: await deadlineProbe(
+              () => who.page.evaluate(invitePageState),
+              Date.now() + 2_000,
+            ).catch(() => null),
+          };
+        throw error;
+      }
       await who.page.goto(`${base}${voicePath}`);
     }
     const member = await actor("Member");
@@ -965,10 +967,6 @@ export async function confirmDialog(actor, label) {
     .getByRole("button", { name: label, exact: true })
     .click();
 }
-// "Live gehen" is the call bar's Live control: a menu where a Live can carry
-// sound, a single toggle elsewhere. While live it opens the list of who
-// watches, which holds the button "Live beenden".
-const LIVE_ENTRIES = new Set(["Live gehen", "Live beenden"]);
 /** A Live's tile on the channel page's stage, where Lives are watched: its
  * caption has the LIVE badge. */
 export function liveTiles(page) {
@@ -976,34 +974,25 @@ export function liveTiles(page) {
     .locator("figure")
     .filter({ has: page.locator("figcaption.voice-live-caption") });
 }
-// Scenarios say "Beitreten" for the voice room's join control, which reads
-// so, or "Hierher wechseln" from another call. Only the room's: the Live
-// hint and the live toast offer their own "Zuschauen" from elsewhere.
-const VOICE_JOIN = /^(Beitreten|Hierher wechseln)$/;
 /** Opens the microphone and headset beside the room's join control. A join
  * starts as the last call left them (GEL-114), so a scenario that muted an
  * actor would otherwise hand the next one a muted microphone. */
 export async function openJoinAudio(actor) {
-  const room = actor.page.locator(".voice-room");
-  await room.getByRole("button", { name: VOICE_JOIN }).first().waitFor();
+  const bar = actor.page.locator(".voice-join-bar");
+  await joinButton(actor.page).waitFor();
   const closed = (name) =>
-    room.getByRole("button", { name, exact: true, pressed: true });
+    bar.getByRole("button", { name, exact: true, pressed: true });
   // The headset first: turning it on brings back the microphone choice.
   for (const name of ["Taubschalten", "Stummschalten"])
     if (await closed(name).count()) await closed(name).first().click();
   for (const name of ["Taubschalten", "Stummschalten"])
     await closed(name).first().waitFor({ state: "hidden" });
 }
-async function joinVoiceRoom(actor) {
-  await actor.page
-    .locator(".voice-room")
-    .getByRole("button", { name: VOICE_JOIN })
-    .first()
-    .click();
-}
 export async function click(actor, name) {
+  // Scenarios say "Beitreten" for the voice room's join control, whatever it
+  // reads.
   if (name === "Beitreten") {
-    await joinVoiceRoom(actor);
+    await joinButton(actor.page).click();
     return;
   }
   if (name === "Kamera") {
@@ -1020,36 +1009,20 @@ export async function click(actor, name) {
         .click();
     return;
   }
-  if (LIVE_ENTRIES.has(name)) {
-    const control = actor.page
-      .getByRole("button", { name: "Live gehen", exact: true })
-      .first();
-    const popup = await control.getAttribute("aria-haspopup");
-    const live = (await control.getAttribute("aria-pressed")) === "true";
-    await control.click();
-    if (popup === null) return;
-    if (live) {
-      // Live: the press lists who watches; "Live gehen" only opens it.
-      if (name === "Live beenden")
-        await actor.page
-          .locator(".voice-watchers")
-          .getByRole("button", { name, exact: true })
-          .click();
-      return;
-    }
-    await actor.page.getByRole("menuitem", { name, exact: true }).click();
+  if (name === "Live beenden") {
+    await endLive(actor.page);
     return;
   }
   if (name === "Zuschauen") {
     // A Live is watched in its voice channel: join the call first, then
-    // the tile's button, not the hint's or a toast's.
+    // the tile's button. The Live hint and the live toast offer their own.
     const room = actor.page.locator(".voice-room");
-    const join = room.getByRole("button", { name: VOICE_JOIN });
+    const join = joinButton(actor.page);
     const watch = room.getByRole("button", { name, exact: true });
     // Right after a navigation the room is not drawn yet: decide only once
     // it shows the join control or a Live to watch.
     await join.or(watch).first().waitFor();
-    if (await join.count()) await joinVoiceRoom(actor);
+    if (await join.count()) await join.click();
     await watch.first().click();
     return;
   }

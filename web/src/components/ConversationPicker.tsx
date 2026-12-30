@@ -16,14 +16,12 @@ import { useWritableConversations } from "./useWritableConversations.ts";
 export function ConversationPicker({
   files,
   textOnly,
-  hint,
   busy,
   onPick,
 }: {
   /** What goes there (`useWritableConversations`). */
   files: boolean;
   textOnly: boolean;
-  hint?: string;
   busy?: boolean;
   onPick: (to: Conversation) => void;
 }) {
@@ -51,7 +49,6 @@ export function ConversationPicker({
     <Picker
       label={t("share.search")}
       placeholder={t("share.searchPlaceholder")}
-      hint={hint}
       query={query}
       onQuery={setQuery}
       options={options}

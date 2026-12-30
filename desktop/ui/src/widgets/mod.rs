@@ -2,12 +2,17 @@
 //! values; it draws no menu, dialog, scroll edge or movement of its own.
 //!
 //! - **Menus**: [`Popover`] stays inside the window, scrolls when it is
-//!   higher, grows out of the control's corner and fades out. Nothing to
-//!   switch on. Rows: [`menu_item`].
+//!   higher, comes from its control and fades out. Nothing to switch on.
+//!   Rows: [`float::Row`], from edge to edge; groups by [`float::rule`].
 //! - **Dialogs**: [`Modal`] keeps its title and its footer in place and
 //!   scrolls what lies between. Buttons that end a dialog go in the footer
 //!   through [`modal::buttons`], never in the body. A dialog of several
 //!   steps says which one it shows ([`Modal::step`]).
+//!   What it is about goes beside the title ([`Modal::about`]).
+//! - **Choices** in a menu or dialog: [`float::choice`] and [`float::list`]
+//!   for rows with a check mark, [`float::strip`] for a few short values;
+//!   no radio circles, cards or single pills. A search over a list is
+//!   [`TextField::search`].
 //! - **Scrolling**: a plain `egui::ScrollArea` on the page or a sidebar has
 //!   soft edges already; on a card use [`scroll::soft`].
 //! - **Movement**: [`motion`], with the times of [`crate::theme::motion`].
@@ -33,6 +38,7 @@ pub mod crop;
 pub mod empty;
 pub mod external;
 pub mod field;
+pub mod float;
 #[cfg(test)]
 mod gallery;
 pub mod glide;
@@ -58,14 +64,14 @@ pub mod unfold;
 
 pub use avatar::{Avatar, AvatarSize, Presence};
 pub use avatar_frame::{AvatarFrame, framed};
-pub use badge::{Badge, BadgeTone, count_badge, mention_badge};
-pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
+pub use badge::{Badge, BadgeTone, count_badge, count_width, mention_badge};
+pub use button::{Button, ButtonSize, ButtonVariant, IconButton, filled};
 pub use empty::empty;
 pub use field::{FieldOutput, TextField};
 pub use glide::Glide;
 pub use link::Link;
 pub use menu::menu;
-pub use modal::{Modal, ModalOutput, ModalWidth};
+pub use modal::{Modal, ModalOutput, ModalWidth, quick_height};
 pub use popover::{Popover, menu_item};
 pub use separator::{edge_h, edge_v, hairline_h, hairline_v, line, rule_h, rule_v};
 pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};
@@ -200,6 +206,36 @@ fn answered(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
 /// [`eased`] between two fills, each a colour or a gradient.
 pub fn eased_fill(ctx: &egui::Context, id: egui::Id, on: bool, from: Fill, to: Fill) -> Fill {
     from.lerp(to, answered(ctx, id, on))
+}
+
+/// The fill of a row in a list (a channel, a member, a menu's entry): there
+/// under the pointer as [`eased`] says, a bit stronger while it is pressed.
+/// `chosen` stands without the pointer.
+pub fn row_fill(response: &egui::Response, chosen: bool) -> Color32 {
+    row_fill_held(response, chosen, false)
+}
+
+/// [`row_fill`] of a row that is also lit while it is `held`: the pointer is
+/// on one of its buttons, or its menu is open.
+pub fn row_fill_held(response: &egui::Response, chosen: bool, held: bool) -> Color32 {
+    let ctx = &response.ctx;
+    let c = Theme::of(ctx).c;
+    if chosen {
+        return c.selected;
+    }
+    let hover = if response.is_pointer_button_down_on() {
+        lerp(c.hover, c.selected, 0.5)
+    } else {
+        c.hover
+    };
+    let on = held || response.hovered() || response.is_pointer_button_down_on();
+    eased(
+        ctx,
+        response.id.with("row-fill"),
+        on,
+        Color32::TRANSPARENT,
+        hover,
+    )
 }
 
 /// Per-channel lerp including alpha (premultiplied).

@@ -127,6 +127,7 @@ pub(super) fn seat(
         pending: Mutex::default(),
         queued: Mutex::default(),
         consume_lock: tokio::sync::Mutex::new(()),
+        consumer_requests: tokio::sync::Semaphore::new(CONSUMER_REQUESTS),
         codecs: Mutex::new(None),
         states: Mutex::default(),
         closed: AtomicBool::new(false),
@@ -209,7 +210,7 @@ impl Drop for Live {
     }
 }
 
-fn run<F: Future<Output = ()>>(test: F) {
+pub(super) fn run<F: Future<Output = ()>>(test: F) {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -218,7 +219,7 @@ fn run<F: Future<Output = ()>>(test: F) {
         .block_on(test);
 }
 
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(10), "{what}");

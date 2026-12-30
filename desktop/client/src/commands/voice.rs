@@ -18,7 +18,7 @@ impl Client {
 
     /// [`Self::voice_join`] with the flags to take into the channel: the
     /// mute choice (which undeafening returns to) and deafen; `None` keeps
-    /// the current ones. `take_over` ("Hierher holen", GEL-304) has the
+    /// the current ones. `take_over` ("Auf dieses Gerät wechseln", GEL-304) has the
     /// gateway drop the seats of the account's other devices; only this
     /// join frame says so, not the ones a new socket sends again. The same
     /// goes for `ring` ("Anrufen", GEL-322), which rings the others of a
@@ -68,22 +68,13 @@ impl Client {
                     // server (GEL-145): the gateway's echo says them again.
                     let held = s.voice.get(&server).and_then(|r| r.get(&me)).copied();
                     s.apply_sig(&SigFrame {
-                        t: SigKind::J,
-                        s: server,
                         c: Some(channel),
                         u: Some(me),
-                        k: None,
-                        on: None,
                         m: Some(announced),
                         d: Some(current.deafened),
-                        snap: None,
-                        calls: None,
-                        replay: false,
                         sm: held.is_some_and(|o| o.moderator_muted),
                         sd: held.is_some_and(|o| o.moderator_deafened),
-                        w: None,
-                        seat: None,
-                        r: None,
+                        ..SigFrame::new(SigKind::J, server)
                     });
                 }
             });
@@ -283,22 +274,9 @@ impl Client {
                 };
                 if let Some(me) = me {
                     st.apply_sig(&SigFrame {
-                        t: SigKind::L,
-                        s,
                         c: Some(c),
                         u: Some(me),
-                        k: None,
-                        on: None,
-                        m: None,
-                        d: None,
-                        snap: None,
-                        calls: None,
-                        replay: false,
-                        sm: false,
-                        sd: false,
-                        w: None,
-                        seat: None,
-                        r: None,
+                        ..SigFrame::new(SigKind::L, s)
                     });
                 }
             });

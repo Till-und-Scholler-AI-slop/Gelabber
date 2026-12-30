@@ -16,9 +16,9 @@ crate::strings! {
     page_load_failed = "Verzeichnis nicht geladen." | "Directory not loaded.";
     page_list_label = "Server im Verzeichnis" | "Servers in the directory";
     filter_language = "Sprache" | "Language";
-    filter_topic = "Thema" | "Topic";
+    filter_topic = "Kategorie" | "Category";
     filter_all_languages = "Alle Sprachen" | "All languages";
-    filter_all_topics = "Alle Themen" | "All topics";
+    filter_all_topics = "Alle Kategorien" | "All categories";
     search_clear = "Suche löschen" | "Clear search";
     /// The way on from "Deine Anfragen" without one.
     own_empty_discover = "Server entdecken" | "Browse servers";
@@ -29,15 +29,12 @@ crate::strings! {
     topic_study = "Lernen" | "Study";
     topic_community = "Community" | "Community";
     topic_other = "Sonstiges" | "Other";
-    /// What members see of their own server (GEL-168).
-    listed_open = "In Entdecken, Beitritt offen" | "In Discover, open to join";
-    listed_request = "In Entdecken, Beitritt auf Anfrage" | "In Discover, join by request";
     /// The listing behind a server tag (GEL-98).
     card_title = "Server im Verzeichnis" | "Server in the directory";
     card_unavailable = "Dieser Server ist nicht verfügbar." | "This server is not available.";
     card_load_failed = "Eintrag nicht geladen." | "Listing not loaded.";
     actions_join = "Beitreten" | "Join";
-    actions_joining = "Tritt bei…" | "Joining…";
+    actions_joining = "Tritt bei …" | "Joining…";
     actions_request = "Beitritt anfragen" | "Request to join";
     actions_requested = "Angefragt" | "Requested";
     actions_declined = "Nicht angenommen" | "Not accepted";
@@ -48,39 +45,34 @@ crate::strings! {
     request_message = "Nachricht (optional)" | "Message (optional)";
     request_message_required = "Nachricht" | "Message";
     request_submit = "Anfrage senden" | "Send request";
-    request_sending = "Wird gesendet…" | "Sending…";
+    request_sending = "Wird gesendet …" | "Sending…";
     actions_report = "Melden" | "Report";
     actions_withdraw = "Anfrage zurückziehen" | "Withdraw request";
     report_title = "Server melden" | "Report server";
-    report_lead = "Geht an den Betreiber." | "Goes to the operator.";
-    report_lead_message = "Der Betreiber sieht die Nachricht, wie sie jetzt ist."
-        | "The operator sees the message as it is now.";
-    report_lead_account = "Der Betreiber sieht das Profil, wie es jetzt ist."
-        | "The operator sees the profile as it is now.";
-    report_reason = "Grund" | "Reason";
-    report_reason_required = "Bitte einen Grund wählen." | "Please choose a reason.";
+    report_lead_message = "Der Betreiber sieht die Nachricht im jetzigen Stand." | "The operator sees the message as it is now.";
+    report_lead_account = "Der Betreiber sieht das Profil im jetzigen Stand." | "The operator sees the profile as it is now.";
     report_reasons_spam = "Spam" | "Spam";
     report_reasons_harassment = "Belästigung" | "Harassment";
     report_reasons_sexual = "Sexuelle Inhalte" | "Sexual content";
     report_reasons_illegal = "Rechtswidrige Inhalte" | "Illegal content";
     report_reasons_other = "Sonstiges" | "Other";
-    report_details = "Details" | "Details";
-    report_details_hint = "Bei „Sonstiges“ nötig." | "Required for “Other”.";
-    report_details_required = "Bei „Sonstiges“ bitte kurz beschreiben, worum es geht."
-        | "For “Other”, please describe briefly what it is about.";
+    report_details = "Was ist passiert?" | "What happened?";
+    /// While "Sonstiges" is chosen, which says nothing without it.
+    report_details_needed = "Was ist passiert? (nötig)" | "What happened? (required)";
+    report_details_required = "Beschreib kurz, worum es geht." | "Briefly describe what it is about.";
     report_submit = "Melden" | "Report";
-    report_sending = "Wird gesendet…" | "Sending…";
+    report_sending = "Wird gesendet …" | "Sending…";
     report_sent = "Danke, die Meldung ist beim Betreiber."
         | "Thank you, the report has reached the operator.";
+    report_title_account = "Konto melden" | "Report account";
     report_title_message = "Nachricht melden" | "Report message";
     report_thanks = "Danke, der Betreiber sieht es sich an."
         | "Thanks, the operator will look at it.";
-    flag_title = "An Moderation melden" | "Flag to moderators";
-    flag_lead = "Geht an die Moderation, nicht an den Betreiber."
-        | "Goes to the moderators, not the operator.";
+    report_who = "Wer soll das sehen?" | "Who should see this?";
+    report_to_moderators = "Moderation dieses Servers" | "This server’s moderators";
+    report_to_operator = "Betreiber von Gelabber" | "The operator of Gelabber";
     flag_sent = "Danke, die Moderation sieht es sich an."
         | "Thanks, the moderators will look at it.";
-    notices_title = "Hinweise" | "Notices";
     notices_dismiss = "Ausblenden" | "Dismiss";
     /// The account's own request to join was declined (GEL-150).
     decline_notice_title = "Deine Beitrittsanfrage wurde nicht angenommen"
@@ -153,27 +145,11 @@ pub fn own_requested_on(date: &str) -> String {
     }
 }
 
-/// `request.lead`.
-pub fn request_lead(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Anfrage an {name}"),
-        Locale::En => format!("Request to {name}"),
-    }
-}
-
 /// `actions.more`: the row menu's label.
 pub fn actions_more(name: &str) -> String {
     match get() {
         Locale::De => format!("Mehr zu {name}"),
         Locale::En => format!("More about {name}"),
-    }
-}
-
-/// `title.account`: the person `name`.
-pub fn report_title_account(name: &str) -> String {
-    match get() {
-        Locale::De => format!("{name} melden"),
-        Locale::En => format!("Report {name}"),
     }
 }
 
@@ -266,7 +242,6 @@ mod tests {
             "You are now a member of Filmclub."
         );
         assert_eq!(row_members(1_234), "1,234 members");
-        assert_eq!(report_title_account("Jonas"), "Report Jonas");
         assert_eq!(
             notice_message("Jonas"),
             "Your report about the message from Jonas was handled."

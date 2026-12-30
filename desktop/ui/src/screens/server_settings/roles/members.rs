@@ -1,17 +1,17 @@
-use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{Member, Role, ServerDetail, ServerRole};
 use gelabber_i18n::server_settings as texts;
 use uuid::Uuid;
 
 use super::super::hierarchy::{Lock, add_lock, remove_lock};
-use super::picker::{matches, row_x};
+use super::picker::matches;
 use super::{ADD_MAX, Adding, Roles};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{Avatar, Button, ButtonVariant, Checkbox, IconButton, Popover, TextField};
+use crate::widgets::{Avatar, Button, ButtonVariant, IconButton, Popover, TextField, float};
 
 /// The members of `detail` who hold `role`, in the detail's order.
 pub(super) fn shown_holders(detail: &ServerDetail, role: Uuid) -> Vec<&Member> {
@@ -113,7 +113,7 @@ pub(super) fn members_tab(
     let mut adding = r.adding.take().expect("open");
     let shown = Popover::new(("role-add-members", role.id), button.rect)
         .min_width(280.0)
-        .padding(12.0)
+        .padding(0.0)
         .show(ui.ctx(), |ui| add_list(ui, app, detail, &mut adding));
     match shown {
         // Esc or a press outside.
@@ -165,107 +165,68 @@ pub(crate) fn removable_row(ui: &mut Ui, app: &AppCtx, member: &Member, off: Opt
 /// offers (at most [`ADD_MAX`] chosen), and "Hinzufügen" with the count.
 /// True when that was pressed with someone chosen.
 fn add_list(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail, adding: &mut Adding) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
     ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-    let width = ui.available_width();
     let name = texts::roles_members_search();
     let out = TextField::new(("role-add-search", adding.role), &mut adding.query)
         .name(name)
         .placeholder(name)
+        .search()
         .show(ui);
     crate::widgets::popover::autofocus(&out.response);
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     let offered = candidates(detail, adding.role, &adding.query);
     if offered.is_empty() {
-        let b = Block::wrapped(
-            ui,
-            texts::roles_members_none_found(),
-            text::META,
-            c.muted,
-            width - 8.0,
-        );
-        let (er, _) = ui.allocate_exact_size(vec2(width, b.height() + 8.0), Sense::hover());
-        b.paint(ui.painter(), pos2(er.left() + 4.0, er.top() + 4.0));
+        float::intro(ui, texts::roles_members_none_found());
     }
     let full = adding.chosen.len() >= ADD_MAX;
     let mut toggled = None;
-    egui::ScrollArea::vertical()
-        .id_salt(("role-add-list", adding.role))
-        .max_height(8.0 * 36.0)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+    float::list(
+        ui,
+        ("role-add-list", adding.role),
+        8.0 * float::TALL,
+        |ui| {
             for m in offered {
-                let mut on = adding.chosen.contains(&m.user_id);
+                let on = adding.chosen.contains(&m.user_id);
                 let off = full && !on;
-                let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
-                let response = ui.interact(
-                    row,
-                    Id::unique(("gelabber-role-add-row", m.user_id)),
-                    if off { Sense::hover() } else { Sense::click() },
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::CheckBox, !off, on, &m.name)
-                });
-                let mid = row.center().y;
-                let check =
-                    Rect::from_min_size(pos2(row.left() + 4.0, mid - 8.0), vec2(16.0, 16.0));
-                controls::place(ui, UiBuilder::new().max_rect(check), |ui| {
-                    ui.add(Checkbox::new(&mut on).size(16.0).decorative().disabled(off))
-                });
-                let av =
-                    Rect::from_min_size(pos2(check.right() + 12.0, mid - 12.0), vec2(24.0, 24.0));
+                let row = float::Row::new(&m.name)
+                    .tall()
+                    .lead(float::Lead::Own(24.0))
+                    .role(egui::Role::CheckBox)
+                    .checked(on)
+                    .disabled(off);
+                let id = Id::unique(("gelabber-role-add-row", m.user_id));
+                let response = row.show_as(ui, id);
                 Avatar::new(Some(m.user_id), &m.name)
                     .image(m.server_avatar(), app.images)
                     .size(crate::widgets::AvatarSize::Px(24))
-                    .paint(ui, av);
-                let nb = Block::single(ui, &m.name, text::BODY, c.text);
-                let x = av.right() + 10.0;
-                let clip =
-                    Rect::from_min_max(pos2(x, row.top()), pos2(row.right() - 4.0, row.bottom()));
-                nb.paint(
-                    &ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())),
-                    pos2(x, mid - nb.height() / 2.0),
-                );
-                if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-                    crate::widgets::focus_ring(ui.painter(), row, theme.radius.sm, &theme);
-                }
-                if response.hovered() && !off {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
+                    .paint(ui, row.lead_rect(response.rect));
                 if response.clicked() && !off {
                     toggled = Some(m.user_id);
                 }
             }
-        });
+        },
+    );
     if let Some(id) = toggled {
         adding.chosen = toggle_chosen(&adding.chosen, id);
     }
     if full {
-        ui.add_space(6.0);
-        note(ui, ("limit", adding.role), texts::roles_members_limit());
+        float::intro(ui, texts::roles_members_limit());
     }
-    // `.role-picker__divider`: margin 8 0 8.
-    ui.add_space(8.0);
-    let y = ui.cursor().min.y;
-    crate::widgets::rule_h(ui.painter(), c.border, row_x(ui, width), y);
-    ui.add_space(1.0 + 8.0);
+    float::rule(ui);
     let count = adding.chosen.len();
     let label = if count == 0 {
         texts::roles_members_confirm().to_owned()
     } else {
         texts::roles_members_confirm_count(count)
     };
-    ui.add(
-        Button::new(&label)
-            .small()
-            .primary()
-            .fill()
-            .disabled(count == 0),
-    )
-    .clicked()
-        && count > 0
+    ui.add_space(4.0);
+    let margin = egui::Margin::symmetric(12, 0);
+    let add = Button::new(&label).primary().fill().disabled(count == 0);
+    let pressed = egui::Frame::NONE
+        .inner_margin(margin)
+        .show(ui, |ui| ui.add(add));
+    ui.add_space(12.0);
+    pressed.inner.clicked() && count > 0
 }
 
 #[cfg(test)]
@@ -277,9 +238,9 @@ mod tests {
     /// and the picker's search (GEL-88).
     #[test]
     fn adding_offers_members_without_the_role_and_never_the_owner() {
-        let p = Panel::new();
+        let mut p = Panel::new();
         let role = p.role();
-        let p = p.with_kai_and_mia(&[role]);
+        p.join(&[], &[role]);
         let names = |query: &str| -> Vec<String> {
             candidates(&p.detail, role, query)
                 .into_iter()

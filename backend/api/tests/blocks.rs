@@ -3,7 +3,7 @@
 //! The one blocked writes on into an existing DM, unseen by the blocker
 //! (#619).
 
-use crate::common;
+use crate::common::{self, PASSWORD, World, member_row, registered as person};
 
 use std::time::Duration;
 
@@ -17,64 +17,9 @@ use tokio_tungstenite::tungstenite::Message;
 use common::ws::{self, connect, within};
 use common::{Client, Response};
 
-const PASSWORD: &str = "test-pass-123";
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-struct World {
-    ada: Client,
-    bob: Client,
-    server: String,
-    /// The server's text channel.
-    channel: String,
-}
-
 /// Ada and Bob share a server.
 async fn world(state: AppState) -> World {
-    let mut ada = person(&state, "ada@example.com", "Ada").await;
-    let mut bob = person(&state, "bob@example.com", "Bob").await;
-    let server = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let channel = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap().to_owned();
-    let joined = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-    World {
-        ada,
-        bob,
-        server: sid,
-        channel,
-    }
+    common::world(&state).await
 }
 
 async fn block(client: &mut Client, user: &str) -> Response {
@@ -263,20 +208,9 @@ async fn new_ways_in_are_closed_both_ways(pool: PgPool) {
 }
 
 async fn history(client: &mut Client, channel: &str) -> Vec<String> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["content"].as_str().unwrap().to_owned())
-        .collect()
+    let messages = common::history(client, channel).await;
+    let texts = messages.iter().map(|m| m["content"].as_str().unwrap());
+    texts.map(str::to_owned).collect()
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -402,17 +336,8 @@ async fn an_existing_dm_stays_readable_and_closes_for_writing(pool: PgPool) {
 /// The message `id` as `client` reads it in the history of `channel`, or
 /// `Null` when it is not there.
 async fn read(client: &mut Client, channel: &str, id: &str) -> Value {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    messages
         .iter()
         .find(|m| m["id"] == id)
         .cloned()
@@ -1410,21 +1335,6 @@ fn full_card() -> Value {
         "name_font": "light", "name_color": "coral",
         "profile_effect": "stars", "card_frame": "double", "card_tinted": true,
     })
-}
-
-/// The member row of `user` in the server as `client` reads it.
-async fn member_row(client: &mut Client, server: &str, user: &str) -> Value {
-    let res = client
-        .send(Method::GET, &format!("/api/servers/{server}"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| m["user_id"] == user)
-        .unwrap_or_else(|| panic!("{user} listed: {}", res.body))
-        .clone()
 }
 
 /// `user`'s profile card as `client` reads it.

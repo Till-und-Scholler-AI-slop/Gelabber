@@ -1,11 +1,10 @@
-//! How a room's pictures are laid out (web voice/stage.ts) and the stage's
-//! choices for the call (voice/stageView.ts): Raster gives every picture a
-//! tile sized to fill the stage, Fokus one picture over a row of the
-//! others and the people, Kino one picture over the window with small
-//! pictures in its corner. Without pictures the people may sit on seats
-//! around a table (Raum, GEL-205).
+//! One stage for a voice channel, with one place per person: where each
+//! place and each picture goes, and what this device chose for the call.
+//! People fill the stage; a Live, a chosen camera or the whiteboard takes
+//! the wall, and the places become a row in front of it. Without pictures
+//! the people may sit on seats around a table instead (Raum, GEL-205).
 
-use egui::{Context, Id};
+use egui::{Context, Id, Rect, Vec2, pos2, vec2};
 use uuid::Uuid;
 
 /// `StageKind`.
@@ -22,7 +21,14 @@ pub struct PicId {
     pub kind: Kind,
 }
 
-/// A tile's place on the stage, in px from its top left corner.
+/// What hangs on the wall, large.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Front {
+    Picture(PicId),
+    Board,
+}
+
+/// A place in the room view, in px from the stage's top left corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageRect {
     pub x: i32,
@@ -45,31 +51,25 @@ impl StageRect {
     }
 }
 
-/// `GridFit`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GridFit {
-    pub columns: i32,
-    pub rows: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
-/// `TILE_ASPECT`: never narrower than square nor wider than 16:9.
-pub const TILE_ASPECT: (f64, f64) = (1.0, 16.0 / 9.0);
-pub const WIDE: (f64, f64) = (16.0 / 9.0, 16.0 / 9.0);
-pub const STAGE_GAP: f64 = 12.0;
-pub const STRIP_HEIGHT: i32 = 96;
-pub const STRIP_TILE: i32 = 171;
-pub const STRIP_GAP: i32 = 10;
-/// `KINO_THUMB`.
-const KINO_PICTURE: f64 = 160.0;
-const KINO_PERSON: f64 = 90.0;
-const KINO_HEIGHT: f64 = 90.0;
-/// From the stage's bottom to clear of Kino's small pictures.
-pub const KINO_ABOVE_STRIP: f32 = (KINO_BOTTOM + KINO_HEIGHT) as f32 + 8.0;
-const KINO_GAP: f64 = 8.0;
-const KINO_RIGHT: f64 = 16.0;
-const KINO_BOTTOM: f64 = 24.0;
+pub const WIDE: f32 = 16.0 / 9.0;
+/// Nobody at the edge of a camera's picture is cut off: a place is never
+/// narrower than 4:3. A circle has no such limit.
+const PLACE_ASPECT: (f32, f32) = (4.0 / 3.0, WIDE);
+const CIRCLE_ASPECT: (f32, f32) = (1.0, WIDE);
+pub const GAP: f32 = 12.0;
+/// Smaller than this the places keep their size and the stage scrolls.
+const PLACE_MIN: Vec2 = vec2(128.0, 96.0);
+const CIRCLE_MIN: Vec2 = vec2(84.0, 84.0);
+/// The row of places in front of the wall.
+pub const ROW: (f32, f32) = (72.0, 120.0);
+const ROW_SHARE: f32 = 0.2;
+/// The small pictures beside the wall.
+const SMALL: (f32, f32) = (128.0, 240.0);
+const SMALL_SHARE: f32 = 0.2;
+/// Narrower than this the small pictures stand in the row.
+const NARROW: f32 = 640.0;
+/// "Mitglieder anrufen" after the last place.
+pub const PLUS: f32 = 44.0;
 /// Overlaid controls hide after this long without a pointer or key.
 pub const CONTROLS_IDLE: f64 = 3.0;
 /// No picture yet: a spinner after this, then the news that none arrives.
@@ -81,229 +81,551 @@ fn js_round(v: f64) -> i32 {
     (v + 0.5).floor() as i32
 }
 
-/// `rasterOrder`: a pinned picture first, then the Lives, then the cameras.
-pub fn raster_order<T: Clone>(
-    shares: &[T],
-    cameras: &[T],
-    pinned: Option<PicId>,
-    id: impl Fn(&T) -> PicId,
-) -> Vec<T> {
-    let all: Vec<T> = shares.iter().chain(cameras).cloned().collect();
-    match all.iter().position(|t| Some(id(t)) == pinned) {
-        Some(at) => {
-            let mut out = vec![all[at].clone()];
-            out.extend(
-                all.iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != at)
-                    .map(|(_, t)| t.clone()),
-            );
-            out
-        }
-        None => all,
+/// What there is to show on the stage.
+#[derive(Clone, Debug, Default)]
+pub struct Cast {
+    /// Something on the wall, and whether it is the whiteboard, which takes
+    /// all the room there is instead of 16:9.
+    pub wall: Option<bool>,
+    /// Pictures that are not on the wall: Lives, and a whiteboard put back.
+    pub small: usize,
+    /// The people; true where the place holds a camera's picture.
+    pub places: Vec<bool>,
+    /// "Mitglieder anrufen" follows the last place.
+    pub plus: bool,
+    /// "Alle gleich groß": no wall.
+    pub even: bool,
+}
+
+/// Which way the places run on where they have no room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scroll {
+    No,
+    /// The whole stage, this high.
+    Down(f32),
+    /// The row of places, this wide.
+    Along(f32),
+}
+
+/// Where everything goes, in points from the stage's top left corner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub wall: Option<Rect>,
+    pub small: Vec<Rect>,
+    /// How many of `small`, the last ones, stand in the row and scroll with
+    /// it.
+    pub small_in_row: usize,
+    pub places: Vec<Rect>,
+    pub plus: Option<Rect>,
+    /// The places are the row in front of the wall.
+    pub row: Option<Rect>,
+    pub scroll: Scroll,
+}
+
+/// The places as a grid of tiles of one size, as large as they fit, a
+/// short last row in the middle.
+#[derive(Clone, Copy)]
+struct Grid {
+    size: Vec2,
+    columns: usize,
+    rows: usize,
+}
+
+/// Without a picture the places keep together: this large at most.
+const CIRCLES_MAX: Vec2 = vec2(220.0, 200.0);
+
+/// The places of `cameras`, each with a camera or without. Up to half with
+/// one keep the rows they have without, so that a first picture comes up
+/// where its person is; more pictures get the rows that make them large.
+fn people_grid(cameras: &[bool], room: Vec2) -> Grid {
+    let count = cameras.len();
+    let circles = grid(count, room, CIRCLE_ASPECT, CIRCLE_MIN, CIRCLES_MAX);
+    let on = cameras.iter().filter(|camera| **camera).count();
+    if on == 0 {
+        return circles;
     }
+    let area = |grid: &Grid| {
+        let picture = picture_in(grid.size);
+        picture.x * picture.y
+    };
+    let large = grid(count, room, PLACE_ASPECT, PLACE_MIN, Vec2::INFINITY);
+    let wider = in_columns(count, circles.columns, room, CIRCLE_ASPECT);
+    std::iter::once(circles)
+        .chain(wider)
+        .filter(|kept| 2 * on <= count && picture_in(kept.size).x >= PLACE_MIN.x)
+        .find(|kept| area(kept) >= KEPT_ROWS * area(&large))
+        .unwrap_or(large)
 }
 
-/// `focusOf`: the pinned picture, else someone else's Live, the own Live,
-/// someone else's camera, the own camera.
-pub fn focus_of<T: Clone>(
-    shares: &[T],
-    cameras: &[T],
-    pinned: Option<PicId>,
-    me: Option<Uuid>,
-    id: impl Fn(&T) -> PicId,
-) -> Option<T> {
-    let user = |t: &T| id(t).user;
-    shares
-        .iter()
-        .chain(cameras)
-        .find(|t| Some(id(t)) == pinned)
-        .or_else(|| shares.iter().find(|t| Some(user(t)) != me))
-        .or(shares.first())
-        .or_else(|| cameras.iter().find(|t| Some(user(t)) != me))
-        .or(cameras.first())
-        .cloned()
+/// The rows are kept while the pictures have at least this share of the
+/// size other rows would give them.
+const KEPT_ROWS: f32 = 0.5;
+
+/// A camera's picture in a place of `size`: between 4:3 and 16:9.
+fn picture_in(size: Vec2) -> Vec2 {
+    let width = size.x.min(size.y * PLACE_ASPECT.1);
+    vec2(width, size.y.min(width / PLACE_ASPECT.0)).floor()
 }
 
-/// `fitGrid`: of every number of columns, the one whose tiles come out
-/// largest; ties keep the fewer columns.
-pub fn fit_grid(
-    count: usize,
-    width: f64,
-    height: f64,
-    gap: f64,
-    aspect: (f64, f64),
-) -> Option<GridFit> {
-    if count < 1 || width <= 0.0 || height <= 0.0 || width.is_nan() || height.is_nan() {
+/// `count` places in `columns`, as large as `room` allows.
+fn in_columns(count: usize, columns: usize, room: Vec2, aspect: (f32, f32)) -> Option<Grid> {
+    let rows = count.div_ceil(columns);
+    let cell = (room - GAP * vec2(columns as f32 - 1.0, rows as f32 - 1.0))
+        / vec2(columns as f32, rows as f32);
+    if cell.x <= 0.0 || cell.y <= 0.0 {
         return None;
     }
-    let mut best = None;
-    let mut best_area = 0.0;
-    for columns in 1..=count {
-        let rows = count.div_ceil(columns);
-        let cell_w = (width - gap * (columns as f64 - 1.0)) / columns as f64;
-        let cell_h = (height - gap * (rows as f64 - 1.0)) / rows as f64;
-        if cell_w <= 0.0 || cell_h <= 0.0 {
-            continue;
-        }
-        let tile_w = cell_w.min(cell_h * aspect.1);
-        let tile_h = cell_h.min(tile_w / aspect.0);
-        let area = tile_w * tile_h;
-        if area > best_area + 0.5 {
-            best_area = area;
-            best = Some(GridFit {
-                columns: columns as i32,
-                rows: rows as i32,
-                width: tile_w.floor() as i32,
-                height: tile_h.floor() as i32,
-            });
-        }
+    let width = cell.x.min(cell.y * aspect.1);
+    Some(Grid {
+        size: vec2(width, cell.y.min(width / aspect.0)).floor(),
+        columns,
+        rows,
+    })
+}
+
+/// The share of the largest size that is enough for longer rows.
+const ENOUGH: f32 = 0.7;
+
+/// As large as `room` and `most` allow, but rather in longer rows than a
+/// little larger. Circles leave nobody alone in the last row for it.
+fn grid(count: usize, room: Vec2, aspect: (f32, f32), least: Vec2, most: Vec2) -> Grid {
+    let count = count.max(1);
+    let area = |grid: &Grid| grid.size.x * grid.size.y;
+    let fits = (1..=count).filter_map(|columns| {
+        let fit = in_columns(count, columns, room, aspect)?;
+        Some(Grid {
+            size: fit.size.min(most),
+            ..fit
+        })
+    });
+    let fits: Vec<Grid> = fits.collect();
+    let largest = fits.iter().map(area).fold(0.0, f32::max);
+    let circles = most.is_finite();
+    let whole = |grid: &&Grid| {
+        let last = count - (grid.rows - 1) * grid.columns;
+        !circles || 2 * last >= grid.columns
+    };
+    let good = |grid: &&Grid| area(grid) >= ENOUGH * largest;
+    let mut best = fits.iter().rev().filter(good).find(whole).copied();
+    best = best.or_else(|| {
+        fits.iter()
+            .rev()
+            .find(|grid| area(grid) >= largest)
+            .copied()
+    });
+    let mut best = best.unwrap_or(Grid {
+        size: Vec2::ZERO,
+        columns: 1,
+        rows: count,
+    });
+    if best.size.x < least.x || best.size.y < least.y {
+        let columns = (((room.x + GAP) / (least.x + GAP)) as usize).clamp(1, count);
+        let width = ((room.x - GAP * (columns as f32 - 1.0)) / columns as f32).floor();
+        best = Grid {
+            size: vec2(
+                width,
+                (width / aspect.0)
+                    .max(least.y)
+                    .min(room.y.max(least.y))
+                    .floor(),
+            ),
+            columns,
+            rows: count.div_ceil(columns),
+        };
     }
     best
 }
 
-/// `rasterRects`: fitGrid's tiles centred on the stage, a short last row
-/// centred under the others.
-pub fn raster_rects(count: usize, width: i32, height: i32) -> Vec<StageRect> {
-    let gap = STAGE_GAP as i32;
-    let Some(fit) = fit_grid(count, width as f64, height as f64, STAGE_GAP, TILE_ASPECT) else {
-        return Vec::new();
-    };
-    let span = |n: i32, size: i32| n * size + (n - 1) * gap;
-    let top = js_round(f64::from(height - span(fit.rows, fit.height)) / 2.0);
-    (0..count as i32)
-        .map(|index| {
-            let row = index / fit.columns;
-            let column = index - row * fit.columns;
-            let in_row = fit.columns.min(count as i32 - row * fit.columns);
-            let left = js_round(f64::from(width - span(in_row, fit.width)) / 2.0);
-            StageRect::new(
-                left + column * (fit.width + gap),
-                top + row * (fit.height + gap),
-                fit.width,
-                fit.height,
-            )
-        })
-        .collect()
-}
-
-/// `focusRects`: the largest 16:9 picture above a row of `strip_count`
-/// small tiles, both centred.
-pub fn focus_rects(
-    strip_count: usize,
-    width: i32,
-    height: i32,
-) -> Option<(StageRect, Vec<StageRect>)> {
-    let gap = STAGE_GAP as i32;
-    let strip = if strip_count > 0 {
-        STRIP_HEIGHT + gap
+/// `count` tiles in the grid that `fit` finds for the room, and the plus
+/// after the last one, in `area`; the height they take.
+fn tiles(
+    count: usize,
+    area: Rect,
+    plus: bool,
+    fit: impl FnOnce(Vec2) -> Grid,
+) -> (Vec<Rect>, Option<Rect>, f32) {
+    let after = if plus { GAP + PLUS } else { 0.0 };
+    let room = vec2((area.width() - after).max(1.0), area.height());
+    let fit = fit(room);
+    let height = fit.rows as f32 * (fit.size.y + GAP) - GAP;
+    let top = area.top() + ((area.height() - height) / 2.0).max(0.0).round();
+    // The rows are centred without the plus, which then stands beside them;
+    // only full rows make room for it.
+    let width = |tiles: usize| tiles as f32 * (fit.size.x + GAP) - GAP;
+    let full = count > 0 && count.is_multiple_of(fit.columns);
+    let centre = |tiles: usize| ((area.width() - width(tiles)) / 2.0).max(0.0).round();
+    let shift = if full {
+        let end = centre(fit.columns) + width(fit.columns) + after;
+        (end - area.width()).max(0.0)
     } else {
-        0
+        0.0
     };
-    let fit = fit_grid(1, width as f64, f64::from(height - strip), 0.0, WIDE)?;
-    let n = strip_count as i32;
-    let tile = if n == 0 {
-        // JavaScript: floor(x / 0) is Infinity, min(171, ∞) = 171.
-        STRIP_TILE
-    } else {
-        STRIP_TILE.min((f64::from(width - STRIP_GAP * (n - 1)) / f64::from(n)).floor() as i32)
-    }
-    .max(0);
-    let row = n * tile + (n - 1) * STRIP_GAP;
-    let left = js_round(f64::from(width - row) / 2.0);
-    let focus = StageRect::new(
-        js_round(f64::from(width - fit.width) / 2.0),
-        js_round(f64::from(height - strip - fit.height) / 2.0),
-        fit.width,
-        fit.height,
-    );
-    let tiles = (0..n)
+    let mut last = None;
+    let places: Vec<Rect> = (0..count)
         .map(|i| {
-            StageRect::new(
-                left + i * (tile + STRIP_GAP),
-                height - STRIP_HEIGHT,
-                tile,
-                STRIP_HEIGHT,
-            )
-        })
-        .collect();
-    Some((focus, tiles))
-}
-
-/// A small picture in Kino: a camera or Live, or a person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Thumb {
-    Picture,
-    Person,
-}
-
-/// `kinoRects`: the largest 16:9 picture, the others as small pictures
-/// over its bottom right corner, smaller when they would not fit.
-pub fn kino_rects(
-    thumbs: &[Thumb],
-    width: i32,
-    height: i32,
-) -> Option<(StageRect, Vec<StageRect>)> {
-    let fit = fit_grid(1, width as f64, height as f64, 0.0, WIDE)?;
-    let widths: Vec<f64> = thumbs
-        .iter()
-        .map(|t| match t {
-            Thumb::Picture => KINO_PICTURE,
-            Thumb::Person => KINO_PERSON,
-        })
-        .collect();
-    let row = widths.iter().sum::<f64>() + KINO_GAP * (widths.len() as f64 - 1.0);
-    let scale = if row > 0.0 {
-        1.0_f64.min((f64::from(width) - 2.0 * KINO_RIGHT) / row)
-    } else {
-        1.0
-    };
-    let mut x = f64::from(width) - KINO_RIGHT - row * scale;
-    let thumb_h = (KINO_HEIGHT * scale).floor() as i32;
-    let focus = StageRect::new(
-        js_round(f64::from(width - fit.width) / 2.0),
-        js_round(f64::from(height - fit.height) / 2.0),
-        fit.width,
-        fit.height,
-    );
-    let strip = widths
-        .iter()
-        .map(|size| {
-            let rect = StageRect::new(
-                js_round(x),
-                height - KINO_BOTTOM as i32 - thumb_h,
-                (size * scale).floor() as i32,
-                thumb_h,
+            let row = i / fit.columns;
+            let in_row = fit.columns.min(count - row * fit.columns);
+            let left = area.left() + (centre(in_row) - shift).max(0.0);
+            let at = pos2(
+                left + (i % fit.columns) as f32 * (fit.size.x + GAP),
+                top + row as f32 * (fit.size.y + GAP),
             );
-            x += (size + KINO_GAP) * scale;
+            let rect = Rect::from_min_size(at, fit.size);
+            last = Some(rect);
             rect
         })
         .collect();
-    Some((focus, strip))
+    let plus = last.filter(|_| plus).map(|last: Rect| {
+        Rect::from_center_size(
+            pos2(last.right() + GAP + PLUS / 2.0, last.center().y),
+            Vec2::splat(PLUS),
+        )
+    });
+    (places, plus, height)
 }
 
-/// `StageView`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum View {
-    Raster,
-    Fokus,
+/// How high the row is and how wide a person without a picture in it: it
+/// gets lower before its places scroll. Where they do, the last one in
+/// sight is cut in the middle, which says that there are more. `small` of
+/// the small pictures stand in it before the people.
+fn row_size(size: Vec2, cast: &Cast, small: usize) -> (f32, f32) {
+    let places = || std::iter::repeat_n(&true, small).chain(&cast.places);
+    let most = (size.y * ROW_SHARE).clamp(ROW.0, ROW.1).floor();
+    let heights = (ROW.0 as i32..=most as i32).map(|height| height as f32);
+    let fits = |height: &f32| {
+        let widths = places().map(|camera| place_width((*height, CIRCLE_MIN.x), *camera));
+        let plus = if cast.plus { PLUS } else { -GAP };
+        widths.map(|width| width + GAP).sum::<f32>() + plus <= size.x
+    };
+    if let Some(height) = heights.rev().find(fits) {
+        return (height, CIRCLE_MIN.x);
+    }
+    let cut = |row: &(f32, f32)| {
+        let mut x = 0.0;
+        places().any(|camera| {
+            let width = place_width(*row, *camera);
+            let seen = (size.x - x) / width;
+            x += width + GAP;
+            // A circle stands in the middle of its place.
+            let least = if *camera { 0.35 } else { 0.5 };
+            (least..=0.75).contains(&seen)
+        })
+    };
+    // A little higher than its share it may get for that, after its places
+    // got narrower.
+    let heights = ROW.0 as i32..=(most as i32).max(90);
+    let widths = (ROW.0 as i32..=CIRCLE_MIN.x as i32).rev();
+    heights
+        .flat_map(|height| {
+            widths
+                .clone()
+                .map(move |width| (height as f32, width as f32))
+        })
+        .find(cut)
+        .unwrap_or((ROW.0, CIRCLE_MIN.x))
 }
 
-/// `stageViewFor`: Fokus while someone else is live, unless picked.
-pub fn view_for(picked: Option<View>, others_live: bool) -> View {
-    picked.unwrap_or(if others_live {
-        View::Fokus
+/// How wide a place is in a row so high, where a person without a picture
+/// is `row.1` wide or, in a high one, as wide as high.
+fn place_width(row: (f32, f32), camera: bool) -> f32 {
+    if camera {
+        (row.0 * WIDE).max(SMALL.0).floor()
     } else {
-        View::Raster
-    })
+        row.0.max(row.1)
+    }
 }
 
-/// What the header offers (`StageView`): the views of the pictures, or
-/// without pictures Raster and Raum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StageView {
-    Pictures(View),
-    Raum,
+/// Lays `cast` out on a stage of `size`.
+pub fn plan(size: Vec2, cast: &Cast) -> Plan {
+    let size = size.max(vec2(1.0, 1.0)).floor();
+    let area = Rect::from_min_size(egui::Pos2::ZERO, size);
+    if cast.even {
+        // Pictures first, then the people, in one grid.
+        let pictures = usize::from(cast.wall.is_some()) + cast.small;
+        let count = pictures + cast.places.len();
+        let (mut all, plus, height) = tiles(count, area, cast.plus, |room| {
+            grid(count, room, (WIDE, WIDE), PLACE_MIN, Vec2::INFINITY)
+        });
+        let places = all.split_off(pictures);
+        let wall = cast.wall.map(|_| all.remove(0));
+        return Plan {
+            wall,
+            small: all,
+            small_in_row: 0,
+            places,
+            plus,
+            row: None,
+            scroll: if height > size.y {
+                Scroll::Down(height)
+            } else {
+                Scroll::No
+            },
+        };
+    }
+    let narrow = size.x < NARROW;
+    let column = (size.x * SMALL_SHARE).clamp(SMALL.0, SMALL.1).floor();
+    let Some(board) = cast.wall else {
+        // The own Live beside the people, above them where it is narrow.
+        let mut room = area;
+        let mut small = Vec::new();
+        if cast.small > 0 {
+            let width = if narrow {
+                SMALL
+                    .0
+                    .min((size.x - GAP * (cast.small as f32 - 1.0)) / cast.small as f32)
+            } else {
+                column
+            };
+            let one = vec2(width, width / WIDE).floor();
+            for i in 0..cast.small {
+                let i = i as f32;
+                let at = if narrow {
+                    let all = cast.small as f32 * (one.x + GAP) - GAP;
+                    pos2(((size.x - all) / 2.0).round() + i * (one.x + GAP), 0.0)
+                } else {
+                    pos2(size.x - one.x, i * (one.y + GAP))
+                };
+                small.push(Rect::from_min_size(at, one));
+            }
+            if narrow {
+                room.min.y += one.y + GAP;
+            } else {
+                room.max.x -= one.x + GAP;
+            }
+        }
+        let people = |area: Rect| {
+            tiles(cast.places.len(), area, cast.plus, |room| {
+                people_grid(&cast.places, room)
+            })
+        };
+        // Whoever goes live moves nobody where the corner is free.
+        let (mut places, plus, height) = Some(people(area))
+            .filter(|(places, plus, height)| {
+                let mut taken = places.iter().chain(plus);
+                *height <= size.y
+                    && taken.all(|at| small.iter().all(|small| !small.intersects(*at)))
+            })
+            .inspect(|_| room = area)
+            .unwrap_or_else(|| people(room));
+        for (place, _) in places.iter_mut().zip(&cast.places).filter(|(_, on)| **on) {
+            *place = Rect::from_center_size(place.center(), picture_in(place.size()));
+        }
+        let whole = room.top() + height;
+        return Plan {
+            wall: None,
+            small,
+            small_in_row: 0,
+            places,
+            plus,
+            row: None,
+            scroll: if whole > size.y {
+                Scroll::Down(whole)
+            } else {
+                Scroll::No
+            },
+        };
+    };
+
+    let has_row = !cast.places.is_empty() || cast.plus || (narrow && cast.small > 0);
+    let over = |row: (f32, f32)| {
+        let below = if has_row { row.0 + GAP } else { 0.0 };
+        (size.y - below).max(1.0)
+    };
+    // How many small pictures stand beside the wall and how wide, smaller
+    // before one goes into the row.
+    let beside_wall = |above: f32| {
+        if narrow || cast.small == 0 {
+            return (0, column);
+        }
+        let high = |width: f32| (width / WIDE).floor() + GAP;
+        let fits = |width: f32| ((above + GAP) / high(width)) as usize;
+        let mut width = column;
+        if fits(width) < cast.small {
+            width = (((above + GAP) / cast.small as f32 - GAP) * WIDE)
+                .clamp(SMALL.0, column)
+                .floor();
+        }
+        (fits(width).min(cast.small), width)
+    };
+    let mut row = row_size(size, cast, 0);
+    let in_row = cast.small - beside_wall(over(row)).0;
+    if in_row > 0 {
+        row = row_size(size, cast, in_row);
+    }
+    let row_h = row.0;
+    let above = over(row);
+    let (in_column, small_w) = beside_wall(above);
+    let beside = if in_column > 0 { small_w + GAP } else { 0.0 };
+    let room = vec2(size.x - beside, above);
+    let wall = if board {
+        room
+    } else {
+        let width = room.x.min(room.y * WIDE);
+        vec2(width, width / WIDE).floor()
+    };
+    let left = ((size.x - wall.x - beside) / 2.0).round();
+    let top = ((above - wall.y) / 2.0).round();
+    let wall = Rect::from_min_size(pos2(left, top), wall);
+    let one = vec2(small_w, small_w / WIDE).floor();
+    let column_h = in_column as f32 * (one.y + GAP) - GAP;
+    let first = top.min(((above - column_h) / 2.0).max(0.0)).round();
+    let mut small: Vec<Rect> = (0..in_column)
+        .map(|i| {
+            let at = pos2(wall.right() + GAP, first + i as f32 * (one.y + GAP));
+            Rect::from_min_size(at, one)
+        })
+        .collect();
+
+    // The row: what is left of the small pictures, the people, the plus.
+    let y = size.y - row_h;
+    let small_in_row = cast.small - in_column;
+    let widths = std::iter::repeat_n(place_width(row, true), small_in_row)
+        .chain(cast.places.iter().map(|camera| place_width(row, *camera)))
+        .chain(cast.plus.then_some(PLUS));
+    let widths: Vec<f32> = widths.collect();
+    let whole = widths.iter().sum::<f32>() + GAP * (widths.len() as f32 - 1.0).max(0.0);
+    let mut x = ((size.x - whole) / 2.0).max(0.0).round();
+    let mut rects: Vec<Rect> = widths
+        .iter()
+        .map(|width| {
+            let rect = Rect::from_min_size(pos2(x, y), vec2(*width, row_h));
+            x += width + GAP;
+            rect
+        })
+        .collect();
+    let plus = cast.plus.then(|| rects.pop()).flatten();
+    let plus = plus.map(|at| Rect::from_center_size(at.center(), Vec2::splat(PLUS)));
+    let places = rects.split_off(small_in_row);
+    small.extend(rects);
+    Plan {
+        wall: Some(wall),
+        small,
+        small_in_row,
+        places,
+        plus,
+        row: has_row.then(|| Rect::from_min_size(pos2(0.0, y), vec2(size.x, row_h))),
+        scroll: if whole > size.x {
+            Scroll::Along(whole)
+        } else {
+            Scroll::No
+        },
+    }
+}
+
+/// The stage of someone who is alone: their own place, large, and under it
+/// whoever could come.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alone {
+    pub own: Rect,
+    /// As many as fit; none where the own place would get too small.
+    pub guests: Vec<Rect>,
+    pub plus: Option<Rect>,
+    /// The foot, for "Link kopieren".
+    pub link: Option<Rect>,
+}
+
+/// The place of someone who could come: a circle, the name and "Anrufen".
+const GUEST: Vec2 = vec2(104.0, 104.0);
+const LINK: f32 = 32.0;
+/// The own place keeps at least this height before the guests get theirs.
+const OWN_MIN: f32 = 132.0;
+
+/// Lays out [`Alone`] on a stage of `size`, for `guests` people who could
+/// come.
+pub fn alone(size: Vec2, guests: usize, plus: bool, link: bool) -> Alone {
+    let size = size.max(vec2(1.0, 1.0)).floor();
+    let link_h = if link { LINK + GAP } else { 0.0 };
+    let mut room = size.y - link_h;
+    let after = if plus { GAP + PLUS } else { 0.0 };
+    let fit = ((size.x - after + GAP) / (GUEST.x + GAP)).max(0.0) as usize;
+    let count = if room >= OWN_MIN + 2.0 * GAP + GUEST.y {
+        guests.min(fit)
+    } else {
+        0
+    };
+    // The own circle, its guests and the link keep together in the middle.
+    let row = if count > 0 { GUEST.y + 2.0 * GAP } else { 0.0 };
+    let own_h = (room - row).min(240.0);
+    let top = ((room - row - own_h) / 2.0).max(0.0).round();
+    room = top + own_h + row;
+    let wide = size.x - if count == 0 { 2.0 * after } else { 0.0 };
+    let own = Rect::from_min_size(
+        pos2(((size.x - wide.min(320.0)) / 2.0).round(), top),
+        vec2(wide.min(320.0), own_h),
+    );
+    let whole = count as f32 * (GUEST.x + GAP) - GAP + after;
+    let left = ((size.x - whole) / 2.0).round();
+    let guests: Vec<Rect> = (0..count)
+        .map(|i| {
+            let x = left + i as f32 * (GUEST.x + GAP);
+            Rect::from_min_size(pos2(x, own.bottom() + 2.0 * GAP), GUEST)
+        })
+        .collect();
+    let plus = plus.then(|| {
+        let at = match guests.last() {
+            Some(last) => pos2(last.right() + GAP + PLUS / 2.0, circle(*last).center().y),
+            None => {
+                let own = circle(own);
+                pos2(own.right() + 2.0 * GAP + PLUS / 2.0, own.center().y)
+            }
+        };
+        Rect::from_center_size(at, Vec2::splat(PLUS))
+    });
+    let link = link.then(|| {
+        let y = (room + GAP).min(size.y - LINK);
+        Rect::from_min_size(pos2(0.0, y), vec2(size.x, LINK))
+    });
+    Alone {
+        own,
+        guests,
+        plus,
+        link,
+    }
+}
+
+/// The circle of someone at a place of this size, over their name.
+pub fn circle(place: Rect) -> Rect {
+    let name = NAME;
+    let room = (place.height() - name).min(place.width());
+    let diameter = if place.height() <= ROW.1 {
+        room - 8.0
+    } else {
+        room * 0.62
+    };
+    let diameter = diameter.clamp(32.0, 144.0).round();
+    let top = (place.center().y - (diameter + name) / 2.0).round();
+    Rect::from_min_size(
+        pos2((place.center().x - diameter / 2.0).round(), top),
+        Vec2::splat(diameter),
+    )
+}
+
+/// The name under the circle, with the space between them.
+pub const NAME: f32 = 26.0;
+
+/// What hangs on the wall: what was chosen while it is there, else the
+/// first Live of someone else that plays here, else the first of theirs.
+/// Neither the own Live nor a camera goes there by itself.
+pub fn front(
+    chosen: Option<Front>,
+    board: bool,
+    lives: &[(PicId, bool)],
+    cameras: &[PicId],
+    me: Option<Uuid>,
+) -> Option<Front> {
+    let there = |front: &Front| match front {
+        Front::Board => board,
+        Front::Picture(id) => lives.iter().any(|(live, _)| live == id) || cameras.contains(id),
+    };
+    let others = || lives.iter().filter(|(id, _)| Some(id.user) != me);
+    chosen
+        .filter(there)
+        .or_else(|| {
+            others()
+                .find(|(_, plays)| *plays)
+                .map(|(id, _)| Front::Picture(*id))
+        })
+        .or_else(|| others().next().map(|(id, _)| Front::Picture(*id)))
 }
 
 /// `ROOM_ROW`: twelve seats around the table, and behind them a second row
@@ -407,50 +729,24 @@ pub fn seat_avatar(height: f32) -> f32 {
     (js_round(f64::from(height) * 0.42) as f32).clamp(36.0, 64.0)
 }
 
-/// What a key does to Kino (`kinoKey`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KinoKey {
-    Toggle,
-    Leave,
-}
-
-/// `kinoKey`: K turns Kino on and off, Esc leaves it; keys with Strg,
-/// Alt, ⌘ or Umschalt stay the shell's, and so does the push-to-talk key.
-pub fn kino_key(
-    key: egui::Key,
-    modifiers: egui::Modifiers,
-    repeat: bool,
-    kino: bool,
-    ptt: Option<egui::Key>,
-) -> Option<KinoKey> {
-    if modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt || modifiers.shift
-    {
-        return None;
-    }
-    if key == egui::Key::Escape {
-        return kino.then_some(KinoKey::Leave);
-    }
-    if repeat || Some(key) == ptt {
-        return None;
-    }
-    (key == egui::Key::K).then_some(KinoKey::Toggle)
-}
-
-/// The stage's choices for one call (`useStageChoices`): they last for
-/// the call, also when its page is left and opened again.
+/// The stage's choices for one call: they last for the call, also when its
+/// page is left and opened again.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Choices {
     /// `serverId/channelId` of the call the choices belong to.
     pub call: Option<(Uuid, Uuid)>,
-    pub view: Option<View>,
+    /// "Alle gleich groß".
+    pub even: bool,
     /// Raum was picked for the time without pictures (GEL-205). It outlasts
     /// the pictures in between.
     pub room: bool,
-    pub pinned: Option<PicId>,
+    /// What was put on the wall.
+    pub front: Option<Front>,
+    /// The whiteboard is on the stage, on the wall or small beside it.
+    pub board: bool,
     /// The call seen last frame: a call that ends takes its choices along.
     joined: Option<(Uuid, Uuid)>,
-    pub kino: bool,
-    /// Kino's controls stay awake until this time.
+    /// The controls over the full screen stay awake until this time.
     pub awake_until: f64,
 }
 
@@ -466,20 +762,22 @@ fn store(ctx: &Context, choices: Choices) {
     ctx.data_mut(|d| d.insert_temp(choices_id(), choices));
 }
 
+/// The choices of another call than `call` are not its own.
+fn of_call(all: Choices, call: (Uuid, Uuid)) -> Choices {
+    if all.call == Some(call) {
+        return all;
+    }
+    Choices {
+        joined: all.joined,
+        awake_until: all.awake_until,
+        ..Choices::default()
+    }
+}
+
 /// This call's choices (`choicesFor`), after dropping those of a call that
 /// ended or moved since the last frame.
 pub fn choices(ctx: &Context, call: (Uuid, Uuid), joined: Option<(Uuid, Uuid)>) -> Choices {
-    let mut all = sync(ctx, joined);
-    if all.call != Some(call) {
-        // Kino is the page's, not the call's: it stays.
-        all = Choices {
-            joined: all.joined,
-            kino: all.kino,
-            awake_until: all.awake_until,
-            ..Choices::default()
-        };
-    }
-    all
+    of_call(sync(ctx, joined), call)
 }
 
 /// Follows the running call: its end or a move resets the choices.
@@ -495,61 +793,59 @@ pub fn sync(ctx: &Context, joined: Option<(Uuid, Uuid)>) -> Choices {
 
 /// Changes the choices of `call`, after dropping another one's.
 fn change(ctx: &Context, call: (Uuid, Uuid), change: impl FnOnce(&mut Choices)) {
-    let mut all = load(ctx);
-    if all.call != Some(call) {
-        all = Choices {
-            joined: all.joined,
-            kino: all.kino,
-            awake_until: all.awake_until,
-            ..Choices::default()
-        };
-    }
+    let mut all = of_call(load(ctx), call);
     all.call = Some(call);
     change(&mut all);
     store(ctx, all);
 }
 
-/// `chooseView`.
-pub fn choose_view(ctx: &Context, call: (Uuid, Uuid), view: View) {
-    change(ctx, call, |all| all.view = Some(view));
+pub fn set_even(ctx: &Context, call: (Uuid, Uuid), even: bool) {
+    change(ctx, call, |all| all.even = even);
 }
 
-/// `chooseRoom`: Raum or Raster while nobody shows a picture.
+/// `chooseRoom`: Raum while nobody shows a picture.
 pub fn choose_room(ctx: &Context, call: (Uuid, Uuid), room: bool) {
     change(ctx, call, |all| all.room = room);
 }
 
-/// `pinPicture`: pins a picture to the front, which is Fokus; `None` unpins
-/// and keeps the view.
-pub fn pin(ctx: &Context, call: (Uuid, Uuid), id: Option<PicId>) {
+/// Puts something on the wall; `None` takes the choice back.
+pub fn enlarge(ctx: &Context, call: (Uuid, Uuid), front: Option<Front>) {
     change(ctx, call, |all| {
-        all.pinned = id;
-        if id.is_some() {
-            all.view = Some(View::Fokus);
+        all.front = front;
+        if front.is_some() {
+            all.even = false;
         }
     });
 }
 
-/// Kino on or off for the call's page; on wakes the controls.
-pub fn set_kino(ctx: &Context, on: bool) {
-    let mut all = load(ctx);
-    all.kino = on;
-    if on {
-        all.awake_until = ctx.input(|i| i.time) + CONTROLS_IDLE;
-    }
-    store(ctx, all);
+/// Hangs the whiteboard on the wall, or takes it off the stage.
+pub fn show_board(ctx: &Context, call: (Uuid, Uuid), shown: bool) {
+    change(ctx, call, |all| {
+        all.board = shown;
+        if shown {
+            all.front = Some(Front::Board);
+            all.even = false;
+        } else if all.front == Some(Front::Board) {
+            all.front = None;
+        }
+    });
 }
 
-/// Pointer moves, presses and keys keep Kino's controls in sight.
+/// Whether the whiteboard is on the stage of `call`.
+pub fn board_shown(ctx: &Context, call: (Uuid, Uuid)) -> bool {
+    of_call(load(ctx), call).board
+}
+
+/// Pointer moves, presses and keys keep the controls in sight.
 pub fn wake(ctx: &Context) {
     let mut all = load(ctx);
     all.awake_until = ctx.input(|i| i.time) + CONTROLS_IDLE;
     store(ctx, all);
 }
 
-/// Whether Kino runs (the shell hides its parts for it).
-pub fn kino(ctx: &Context) -> bool {
-    load(ctx).kino
+/// How long the controls over the full screen still stay, in seconds.
+pub fn awake_for(ctx: &Context) -> f64 {
+    load(ctx).awake_until - ctx.input(|i| i.time)
 }
 
 /// `PAN_MAX`: how far from the centre a voice plays at the stage's edge
@@ -558,31 +854,23 @@ const PAN_MAX: f64 = 0.6;
 
 /// `panFor`: where the voice of a tile's person plays, from -0.6 (left) to
 /// 0.6 (right): the middle of the tile on the stage's width.
-pub fn pan_for(rect: StageRect, stage_width: i32) -> f64 {
-    if stage_width <= 0 {
+pub fn pan_for(rect: Rect, stage_width: f32) -> f64 {
+    if stage_width <= 0.0 {
         return 0.0;
     }
-    let middle = (f64::from(rect.x) + f64::from(rect.w) / 2.0) / f64::from(stage_width) * 2.0 - 1.0;
+    let middle = f64::from(rect.center().x / stage_width) * 2.0 - 1.0;
     f64::from(js_round(middle.clamp(-1.0, 1.0) * PAN_MAX * 100.0)) / 100.0
 }
 
-/// `PERSON_TILE`: a call without pictures puts its people on the stage,
-/// each in a tile of [`raster_rects`]' size: the avatar a third of the
-/// tile's height, between 36 and 96 pixels; below 180 pixels high a
-/// smaller name and no status line.
-pub const PERSON_AVATAR_MIN: f32 = 36.0;
-pub const PERSON_AVATAR_MAX: f32 = 96.0;
-pub const PERSON_AVATAR_SHARE: f32 = 0.34;
-pub const PERSON_SMALL_BELOW: f32 = 180.0;
-
-/// `personTile`: the avatar's diameter on a people stage tile this high,
-/// and whether the tile is the small one.
-pub fn person_tile(height: f32) -> (f32, bool) {
-    let avatar = js_round(f64::from(height * PERSON_AVATAR_SHARE)) as f32;
-    (
-        avatar.clamp(PERSON_AVATAR_MIN, PERSON_AVATAR_MAX),
-        height < PERSON_SMALL_BELOW,
-    )
+/// Whether a press of `key` toggles full screen: F alone, not the
+/// push-to-talk key, and with Strg, Alt, ⌘ or Umschalt it stays the shell's.
+pub fn fullscreen_key(
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    repeat: bool,
+    ptt: Option<egui::Key>,
+) -> bool {
+    !modifiers.any() && !repeat && Some(key) != ptt && key == egui::Key::F
 }
 
 #[cfg(test)]
@@ -593,153 +881,348 @@ mod tests {
         StageRect::new(x, y, w, h)
     }
 
+    /// The stage at 1280x720, 960x540, 640x480 and 480x360.
+    const SIZES: [Vec2; 4] = [
+        vec2(696.0, 580.0),
+        vec2(600.0, 400.0),
+        vec2(616.0, 340.0),
+        vec2(456.0, 224.0),
+    ];
+
+    fn people(count: usize, cameras: usize) -> Cast {
+        Cast {
+            places: (0..count).map(|i| i < cameras).collect(),
+            plus: true,
+            ..Cast::default()
+        }
+    }
+
+    /// Everything the plan placed, apart from what scrolls out of sight.
+    fn all(plan: &Plan) -> Vec<Rect> {
+        let mut all: Vec<Rect> = plan.wall.into_iter().collect();
+        all.extend(&plan.small);
+        all.extend(&plan.places);
+        all.extend(plan.plus);
+        all
+    }
+
+    /// Whatever is on the stage, nothing overlaps, and nothing leaves the
+    /// stage but along the way it scrolls.
     #[test]
-    fn raster_matches_the_web() {
-        // 1280×800, stage 944×612 / 944×556 (ui-voice.md §3.3).
-        assert_eq!(raster_rects(1, 944, 612), vec![r(0, 0, 944, 612)]);
-        assert_eq!(raster_rects(1, 944, 556), vec![r(0, 0, 944, 556)]);
-        let two = raster_rects(2, 944, 612);
-        assert_eq!((two[0].w, two[0].h, two[0].y), (466, 466, 73));
-        assert_eq!(raster_rects(2, 944, 556)[0].y, 45);
-        let three = raster_rects(3, 944, 612);
-        assert_eq!((three[0].w, three[0].h), (466, 300));
-        assert_eq!((three[2].x, three[2].y), (239, 312));
-        let five = raster_rects(5, 944, 612);
-        assert_eq!((five[0].w, five[0].h), (306, 300));
-        assert_eq!(
-            five.iter().map(|r| r.x).collect::<Vec<_>>(),
-            vec![1, 319, 637, 160, 478]
+    fn nothing_overlaps_or_leaves_the_stage() {
+        for size in SIZES {
+            for count in [1, 2, 5, 8, 25] {
+                for (wall, small, even) in [
+                    (None, 0, false),
+                    (None, 1, false),
+                    (Some(false), 0, false),
+                    (Some(false), 1, false),
+                    (Some(false), 4, false),
+                    (Some(true), 2, false),
+                    (Some(false), 3, true),
+                ] {
+                    let cast = Cast {
+                        wall,
+                        small,
+                        even,
+                        ..people(count, count / 2)
+                    };
+                    let plan = plan(size, &cast);
+                    let rects = all(&plan);
+                    assert_eq!(
+                        rects.len(),
+                        usize::from(wall.is_some()) + small + count + 1,
+                        "{cast:?}"
+                    );
+                    let whole = match plan.scroll {
+                        Scroll::No => size,
+                        Scroll::Down(height) => vec2(size.x, height),
+                        Scroll::Along(width) => vec2(width, size.y),
+                    };
+                    let stage = Rect::from_min_size(egui::Pos2::ZERO, whole).expand(0.5);
+                    for (i, rect) in rects.iter().enumerate() {
+                        assert!(
+                            stage.contains_rect(*rect),
+                            "{rect:?} in {stage:?}: {cast:?}"
+                        );
+                        for other in &rects[i + 1..] {
+                            let common = rect.intersect(*other);
+                            assert!(
+                                common.width() <= 0.5 || common.height() <= 0.5,
+                                "{rect:?} over {other:?} at {size:?}: {cast:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// vo10: a Live is always 16:9 and by far the largest thing there.
+    #[test]
+    fn a_live_is_wide_and_large() {
+        for size in SIZES {
+            for small in [0, 2] {
+                let cast = Cast {
+                    wall: Some(false),
+                    small,
+                    ..people(5, 1)
+                };
+                let plan = plan(size, &cast);
+                let wall = plan.wall.expect("a wall");
+                assert!(
+                    (wall.width() / wall.height() - WIDE).abs() < 0.03,
+                    "{wall:?}"
+                );
+                let largest = plan
+                    .small
+                    .iter()
+                    .chain(&plan.places)
+                    .map(|r| r.area())
+                    .fold(0.0, f32::max);
+                assert!(wall.area() > 2.0 * largest, "{wall:?} at {size:?}");
+                for picture in &plan.small {
+                    assert!((picture.width() / picture.height() - WIDE).abs() < 0.05);
+                    assert!(picture.width() >= 128.0, "{picture:?} at {size:?}");
+                }
+            }
+        }
+    }
+
+    /// vo45: no camera is cut to a strip, and none gets too small to press.
+    #[test]
+    fn cameras_are_between_four_by_three_and_wide() {
+        for size in SIZES {
+            for count in [1, 2, 5, 8, 25] {
+                for place in plan(size, &people(count, count)).places {
+                    let aspect = place.width() / place.height();
+                    assert!((1.3..=1.8).contains(&aspect), "{place:?} at {size:?}");
+                    assert!(place.width() >= 128.0, "{place:?} at {size:?}");
+                }
+            }
+        }
+    }
+
+    /// Two people without a picture sit beside each other, not at the two
+    /// ends of the stage, and the plus does not push them aside.
+    #[test]
+    fn people_without_pictures_keep_together() {
+        let size = SIZES[0];
+        let two = plan(size, &people(2, 0)).places;
+        assert_eq!(two[0].top(), two[1].top());
+        assert!(two[1].left() - two[0].right() <= GAP);
+        let middle = (two[0].left() + two[1].right()) / 2.0;
+        assert!((middle - size.x / 2.0).abs() <= 1.0, "{two:?}");
+    }
+
+    /// The row gets lower before anybody scrolls out of it.
+    #[test]
+    fn eight_people_fit_in_front_of_a_live() {
+        let cast = Cast {
+            wall: Some(false),
+            ..people(6, 1)
+        };
+        assert_eq!(plan(SIZES[0], &cast).scroll, Scroll::No);
+        let cast = Cast {
+            wall: Some(false),
+            ..people(25, 1)
+        };
+        assert!(matches!(plan(SIZES[0], &cast).scroll, Scroll::Along(_)));
+    }
+
+    /// The places are in the same order with a Live on the wall and without.
+    #[test]
+    fn the_places_keep_their_order_in_the_row() {
+        let size = SIZES[0];
+        let cast = Cast {
+            wall: Some(false),
+            ..people(8, 2)
+        };
+        let row = plan(size, &cast).places;
+        assert!(row.windows(2).all(|two| two[0].right() < two[1].left()));
+        let grid = plan(size, &people(8, 2)).places;
+        assert!(
+            grid.windows(2)
+                .all(|two| { two[0].top() < two[1].top() || two[0].right() < two[1].left() })
         );
-        // 1600×900.
-        assert_eq!(raster_rects(1, 1264, 656), vec![r(49, 0, 1166, 656)]);
-        let three = raster_rects(3, 1264, 712);
-        assert_eq!(
-            three,
-            vec![
-                r(4, 0, 622, 350),
-                r(638, 0, 622, 350),
-                r(321, 362, 622, 350)
-            ]
-        );
-        assert!(raster_rects(2, 0, 100).is_empty());
     }
 
     #[test]
-    fn focus_matches_the_web() {
-        let (focus, strip) = focus_rects(0, 944, 612).unwrap();
-        assert_eq!(focus, r(0, 41, 944, 531));
-        assert!(strip.is_empty());
-        let (focus, strip) = focus_rects(1, 944, 612).unwrap();
-        assert_eq!(focus, r(24, 0, 896, 504));
-        assert_eq!(strip, vec![r(387, 516, 171, 96)]);
-        let (_, strip) = focus_rects(3, 944, 612).unwrap();
-        assert_eq!(
-            strip.iter().map(|r| r.x).collect::<Vec<_>>(),
-            vec![206, 387, 568]
-        );
-        let (_, strip) = focus_rects(6, 944, 612).unwrap();
-        assert_eq!((strip[0].x, strip[0].w), (0, 149));
-        let (_, strip) = focus_rects(8, 944, 612).unwrap();
-        assert_eq!((strip[0].x, strip[0].w), (1, 109));
-        let (focus, strip) = focus_rects(1, 1264, 712).unwrap();
-        assert_eq!(focus, r(96, 0, 1073, 604));
-        assert_eq!(strip[0], r(547, 616, 171, 96));
+    fn alone_the_own_place_leads_and_the_rest_fits() {
+        for size in SIZES {
+            for guests in [0, 3, 30] {
+                let alone = alone(size, guests, true, true);
+                let stage = Rect::from_min_size(egui::Pos2::ZERO, size);
+                let mut all = vec![alone.own];
+                all.extend(&alone.guests);
+                all.extend(alone.link);
+                for (i, rect) in all.iter().enumerate() {
+                    assert!(stage.contains_rect(*rect), "{rect:?} at {size:?}");
+                    assert!(
+                        all[i + 1..]
+                            .iter()
+                            .all(|o| !rect.shrink(0.5).intersects(*o))
+                    );
+                }
+                assert!(stage.contains_rect(alone.plus.expect("a plus")));
+                assert!(alone.guests.len() <= guests);
+                let own = circle(alone.own);
+                for guest in &alone.guests {
+                    assert!(circle(*guest).width() < own.width());
+                }
+            }
+        }
+        assert_eq!(alone(SIZES[0], 3, true, true).guests.len(), 3);
     }
 
     #[test]
-    fn kino_matches_the_web() {
-        let (focus, strip) = kino_rects(&[Thumb::Picture], 1280, 744).unwrap();
-        assert_eq!(focus, r(0, 12, 1280, 720));
-        assert_eq!(strip, vec![r(1104, 630, 160, 90)]);
-        let (_, strip) = kino_rects(&[Thumb::Picture, Thumb::Person], 1280, 744).unwrap();
-        assert_eq!(strip, vec![r(1006, 630, 160, 90), r(1174, 630, 90, 90)]);
-        let (focus, strip) = kino_rects(&[Thumb::Picture], 1600, 844).unwrap();
-        assert_eq!(focus, r(50, 0, 1500, 844));
-        assert_eq!(strip[0], r(1424, 730, 160, 90));
-    }
-
-    #[test]
-    fn orders_and_focus() {
-        let a = Uuid::from_u128(1);
-        let b = Uuid::from_u128(2);
-        let id = |p: &PicId| *p;
-        let shares = [PicId {
-            user: a,
+    fn the_wall_takes_what_was_chosen_else_someones_live() {
+        let me = Uuid::from_u128(1);
+        let (jonas, mira) = (Uuid::from_u128(2), Uuid::from_u128(3));
+        let live = |user| PicId {
+            user,
             kind: Kind::Live,
-        }];
-        let cameras = [
-            PicId {
-                user: a,
-                kind: Kind::Camera,
-            },
-            PicId {
-                user: b,
-                kind: Kind::Camera,
-            },
-        ];
-        let pinned = Some(cameras[1]);
+        };
+        let camera = PicId {
+            user: jonas,
+            kind: Kind::Camera,
+        };
+        let lives = [(live(me), true), (live(jonas), false), (live(mira), true)];
+        let of = |chosen, board| front(chosen, board, &lives, &[camera], Some(me));
+        // Mira's plays here already.
+        assert_eq!(of(None, false), Some(Front::Picture(live(mira))));
+        let chosen = Some(Front::Picture(camera));
+        assert_eq!(of(chosen, false), chosen);
+        assert_eq!(of(Some(Front::Board), true), Some(Front::Board));
+        // What was chosen is gone.
         assert_eq!(
-            raster_order(&shares, &cameras, pinned, id),
-            vec![cameras[1], shares[0], cameras[0]]
+            of(Some(Front::Board), false),
+            Some(Front::Picture(live(mira)))
         );
-        // Someone else's Live wins over the own; the own wins over cameras.
-        assert_eq!(
-            focus_of(&shares, &cameras, None, Some(b), id),
-            Some(shares[0])
-        );
-        assert_eq!(
-            focus_of(&shares, &cameras, None, Some(a), id),
-            Some(shares[0])
-        );
-        assert_eq!(focus_of(&[], &cameras, None, Some(a), id), Some(cameras[1]));
-        assert_eq!(focus_of(&shares, &cameras, pinned, Some(a), id), pinned);
-        assert_eq!(view_for(None, true), View::Fokus);
-        assert_eq!(view_for(Some(View::Raster), true), View::Raster);
+        // Neither the own Live nor a camera goes there by itself.
+        assert_eq!(front(None, true, &lives[..1], &[camera], Some(me)), None);
     }
 
+    /// F alone, as the call's other keys.
     #[test]
-    fn kino_keys() {
+    fn f_alone_is_the_full_screens_key() {
         use egui::{Key, Modifiers};
-        let none = Modifiers::NONE;
-        assert_eq!(
-            kino_key(Key::K, none, false, false, None),
-            Some(KinoKey::Toggle)
-        );
-        assert_eq!(
-            kino_key(Key::Escape, none, false, true, None),
-            Some(KinoKey::Leave)
-        );
-        assert_eq!(kino_key(Key::Escape, none, false, false, None), None);
-        assert_eq!(kino_key(Key::K, Modifiers::CTRL, false, false, None), None);
-        assert_eq!(kino_key(Key::K, none, true, false, None), None);
-        assert_eq!(kino_key(Key::K, none, false, false, Some(Key::K)), None);
+        assert!(fullscreen_key(Key::F, Modifiers::NONE, false, None));
+        assert!(!fullscreen_key(Key::F, Modifiers::COMMAND, false, None));
+        assert!(!fullscreen_key(Key::F, Modifiers::NONE, true, None));
+        assert!(!fullscreen_key(
+            Key::F,
+            Modifiers::NONE,
+            false,
+            Some(Key::F)
+        ));
+        assert!(!fullscreen_key(Key::K, Modifiers::NONE, false, None));
     }
 
     #[test]
     fn choices_end_with_the_call() {
         let ctx = Context::default();
         let call = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let now = |joined| choices(&ctx, call, joined);
         sync(&ctx, Some(call));
-        choose_view(&ctx, call, View::Fokus);
-        assert_eq!(choices(&ctx, call, Some(call)).view, Some(View::Fokus));
-        let pic = PicId {
+        set_even(&ctx, call, true);
+        choose_room(&ctx, call, true);
+        assert!(now(Some(call)).even);
+        // Large, a picture is not one of many alike; Raum outlasts it.
+        let front = Front::Picture(PicId {
             user: Uuid::from_u128(3),
             kind: Kind::Camera,
+        });
+        enlarge(&ctx, call, Some(front));
+        let large = now(Some(call));
+        assert_eq!(
+            (large.front, large.even, large.room),
+            (Some(front), false, true)
+        );
+        let other = (Uuid::from_u128(1), Uuid::from_u128(4));
+        assert_eq!(choices(&ctx, other, Some(call)).front, None);
+        assert_eq!(now(None).front, None);
+        assert!(!now(None).room);
+    }
+
+    #[test]
+    fn a_first_camera_leaves_everybody_in_their_place() {
+        let rows = |places: &[bool]| {
+            let cast = Cast {
+                places: places.to_vec(),
+                plus: true,
+                ..Cast::default()
+            };
+            let places = plan(vec2(712.0, 580.0), &cast).places;
+            let row = |at: &Rect| places.iter().filter(|p| p.center().y < at.top()).count();
+            let rows = places.iter().map(row).collect::<Vec<_>>();
+            (rows, places.iter().map(Rect::center).collect::<Vec<_>>())
         };
-        pin(&ctx, call, Some(pic));
-        pin(&ctx, call, None);
-        assert_eq!(choices(&ctx, call, Some(call)).view, Some(View::Fokus));
-        assert_eq!(choices(&ctx, call, None).view, None);
-        // Raum outlasts the pictures in between, and ends with the call.
-        choose_room(&ctx, call, true);
-        pin(&ctx, call, Some(pic));
-        assert!(choices(&ctx, call, Some(call)).room);
-        assert!(!choices(&ctx, call, None).room);
-        // Kino belongs to the page and holds before any view is picked.
+        let sound = rows(&[false; 5]);
+        assert_eq!(sound.0, [0, 0, 0, 3, 3]);
+        assert_eq!(rows(&[false, false, false, true, false]), sound);
+        // With most of them in the picture the pictures get the larger rows.
+        assert_eq!(rows(&[true; 5]).0, [0, 0, 2, 2, 4]);
+    }
+
+    #[test]
+    fn going_live_moves_nobody_where_the_corner_is_free() {
+        let size = vec2(712.0, 580.0);
+        let live = Cast {
+            small: 1,
+            ..people(5, 0)
+        };
+        assert_eq!(plan(size, &live).places, plan(size, &people(5, 0)).places);
+    }
+
+    /// Circles get small before anybody scrolls out of sight.
+    #[test]
+    fn everybody_is_in_sight_without_pictures() {
+        for (size, count) in [(vec2(712.0, 580.0), 25), (vec2(392.0, 228.0), 5)] {
+            assert_eq!(plan(size, &people(count, 0)).scroll, Scroll::No, "{count}");
+        }
+    }
+
+    /// Who is out of sight in the row shows by a place that is cut.
+    #[test]
+    fn a_row_that_scrolls_ends_in_a_cut_place() {
+        for size in SIZES.into_iter().chain([vec2(392.0, 228.0)]) {
+            for (count, cameras, small) in [(25, 0, 0), (25, 1, 0), (25, 25, 0), (5, 2, 2)] {
+                let cast = Cast {
+                    wall: Some(false),
+                    small,
+                    ..people(count, cameras)
+                };
+                let plan = plan(size, &cast);
+                if !matches!(plan.scroll, Scroll::Along(_)) {
+                    assert_eq!(count, 5, "{size:?}");
+                    continue;
+                }
+                let pictures = plan.small[small - plan.small_in_row..].iter();
+                let pictures = pictures.map(|at| (at, true));
+                let places = plan.places.iter().enumerate();
+                let places = places.map(|(i, at)| (at, i < cameras));
+                let cut = pictures.chain(places).any(|(at, picture)| {
+                    let seen = (size.x - at.left()) / at.width();
+                    let least = if picture { 0.25 } else { 0.5 };
+                    (least..=0.75).contains(&seen)
+                });
+                assert!(cut, "{count}, {cameras} cameras, {small} Lives at {size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_whiteboard_leaves_the_wall_with_its_place() {
+        let ctx = Context::default();
+        let call = (Uuid::from_u128(1), Uuid::from_u128(2));
         sync(&ctx, Some(call));
-        set_kino(&ctx, true);
-        assert!(choices(&ctx, call, Some(call)).kino);
-        assert!(kino(&ctx));
+        show_board(&ctx, call, true);
+        assert!(board_shown(&ctx, call));
+        assert_eq!(choices(&ctx, call, Some(call)).front, Some(Front::Board));
+        show_board(&ctx, call, false);
+        assert!(!board_shown(&ctx, call));
+        assert_eq!(choices(&ctx, call, Some(call)).front, None);
     }
 
     #[test]
@@ -792,39 +1275,16 @@ mod tests {
     /// GEL-194: the numbers of web/src/voice/stage.test.ts.
     #[test]
     fn places_match_the_web() {
-        let at = |x, w| pan_for(r(x, 0, w, 100), 1000);
-        assert_eq!(at(450, 100), 0.0);
-        assert_eq!((at(0, 100), at(900, 100)), (-0.54, 0.54));
-        assert_eq!((at(200, 100), at(700, 100)), (-0.3, 0.3));
-        assert_eq!((at(0, 0), at(1000, 0)), (-0.6, 0.6));
-        assert_eq!((at(-5000, 100), at(5000, 100)), (-0.6, 0.6));
-        assert_eq!(pan_for(r(10, 0, 10, 10), 0), 0.0);
-        let grid: Vec<f64> = raster_rects(5, 1200, 600)
-            .into_iter()
-            .map(|rect| pan_for(rect, 1200))
-            .collect();
-        assert_eq!(grid, [-0.4, 0.0, 0.4, -0.2, 0.2]);
-    }
-
-    /// The people stage of the references: 696×648 at 1280×800 with the
-    /// member list open.
-    #[test]
-    fn people_stage_matches_the_web() {
-        let two = raster_rects(2, 696, 648);
-        assert_eq!(two, vec![r(66, 0, 565, 318), r(66, 330, 565, 318)]);
-        assert_eq!(person_tile(318.0), (96.0, false));
-        let four = raster_rects(4, 696, 648);
-        assert!(four.iter().all(|t| (t.w, t.h) == (342, 318)));
-        assert_eq!(four[3], r(354, 330, 342, 318));
-        let many = raster_rects(25, 696, 648);
-        assert!(many.iter().all(|t| (t.w, t.h) == (129, 120)));
-        let mut rows: Vec<i32> = many.iter().map(|t| t.y).collect();
-        rows.dedup();
-        assert_eq!(rows.len(), 5);
-        assert_eq!(person_tile(120.0), (41.0, true));
-        assert_eq!(person_tile(60.0).0, 36.0);
-        assert_eq!(person_tile(179.0), (61.0, true));
-        assert_eq!(person_tile(180.0), (61.0, false));
-        assert_eq!(person_tile(400.0).0, 96.0);
+        let at =
+            |x: f32, w: f32| pan_for(Rect::from_min_size(pos2(x, 0.0), vec2(w, 100.0)), 1000.0);
+        assert_eq!(at(450.0, 100.0), 0.0);
+        assert_eq!((at(0.0, 100.0), at(900.0, 100.0)), (-0.54, 0.54));
+        assert_eq!((at(200.0, 100.0), at(700.0, 100.0)), (-0.3, 0.3));
+        assert_eq!((at(0.0, 0.0), at(1000.0, 0.0)), (-0.6, 0.6));
+        assert_eq!((at(-5000.0, 100.0), at(5000.0, 100.0)), (-0.6, 0.6));
+        assert_eq!(
+            pan_for(Rect::from_min_size(pos2(10.0, 0.0), vec2(10.0, 10.0)), 0.0),
+            0.0
+        );
     }
 }

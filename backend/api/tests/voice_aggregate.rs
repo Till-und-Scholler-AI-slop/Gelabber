@@ -1,4 +1,6 @@
 //! Multi-seat deltas observed through actual Redis Pub/Sub.
+use crate::common;
+use crate::voice_calls::gateway;
 use futures_util::StreamExt;
 use gelabber_api::error::ApiError;
 use gelabber_api::gateway::{
@@ -8,13 +10,6 @@ use gelabber_api::gateway::{
 use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
-fn gateway() -> Gateway {
-    Gateway::new(
-        redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
-        8,
-        Duration::from_secs(10),
-    )
-}
 /// A process whose seats run out after 300 ms: it stands for one that
 /// crashed and stopped refreshing them.
 fn short_lived_gateway() -> Gateway {
@@ -62,11 +57,7 @@ async fn left(sub: &mut redis::aio::PubSub, m: bool, d: bool) {
 /// Redis hands a subscriber the messages in the order it ran their
 /// PUBLISH, and the gateway published before its call returned.
 async fn quiet(sub: &mut redis::aio::PubSub, c: Uuid) {
-    let mut conn = redis::Client::open(std::env::var("REDIS_URL").unwrap())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut conn = common::redis().await;
     let _: i64 = redis::cmd("PUBLISH")
         .arg(format!("gb:v:{c}"))
         .arg("marker")

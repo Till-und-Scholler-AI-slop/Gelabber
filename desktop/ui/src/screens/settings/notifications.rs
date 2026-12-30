@@ -1,37 +1,75 @@
-//! "Benachrichtigungen" (components/MessageAlertSettings.tsx,
-//! NotificationPrivacy.tsx, NotificationPermission.tsx).
+//! "Benachrichtigungen": what the system shows and what plays a sound, per
+//! kind of message in a small table, then what happens in the app itself and
+//! the servers with settings of their own.
 
-use egui::{Role, Sense, Ui};
+use egui::{Rect, Role, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{NotificationPrivacy, OpState, ReactionNotices};
-use gelabber_i18n::{notifications as texts, server_settings};
+use gelabber_i18n::{notifications as texts, server_settings, settings};
 
-use super::controls::{self, Scope};
-use super::{Section, op_pending, prefs, settled};
+use super::controls::{self, Named, RowButton};
+use super::pages::Page;
+use super::{op_pending, prefs, search, settled};
 use crate::app::AppCtx;
 use crate::platform::notify::rules::Kind;
-use crate::text;
-use crate::theme::Theme;
-use crate::widgets::{Button, announce, load_error};
+use crate::text::{self, Block};
+use crate::theme::{Theme, space};
+use crate::widgets::{Button, Switch, load_error, unfold};
 
+/// The account's settings that `PUT /api/notification-privacy` saves, here
+/// and under "Privatsphäre".
 #[derive(Default)]
 pub struct State {
-    /// The account setting whose save failed last: its note shows under it.
+    /// The setting whose save failed last: its note shows under it.
     failed: Option<Part>,
     saving: bool,
     /// The choice for reactions on its way to the server: shown until it
     /// answers.
     reactions: Option<ReactionNotices>,
-    /// The account setting being saved.
+    /// The setting being saved.
     part: Part,
 }
 
-/// The account settings `PUT /api/notification-privacy` saves.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Part {
+pub(super) enum Part {
     Reactions,
     Live,
     #[default]
     HideContent,
+}
+
+impl State {
+    /// Takes the answer to the last save.
+    pub(super) fn poll(&mut self, app: &AppCtx) {
+        if self.saving
+            && let Some(result) = settled(app, "privacy")
+        {
+            self.saving = false;
+            self.reactions = None;
+            self.failed = result.is_err().then_some(self.part);
+        }
+    }
+
+    /// What the server said the settings are, the default until then; and
+    /// whether they can be changed now: each save carries all of them.
+    pub(super) fn stored(&self, app: &AppCtx) -> (NotificationPrivacy, bool) {
+        let known = app.client.with_state(|st| st.notification_privacy);
+        let busy = known.is_none() || self.saving || op_pending(app, "privacy");
+        (known.unwrap_or_default(), busy)
+    }
+
+    pub(super) fn save(&mut self, app: &AppCtx, part: Part, next: NotificationPrivacy) {
+        self.saving = true;
+        self.failed = None;
+        self.part = part;
+        app.client.set_notification_privacy(next);
+    }
+
+    /// Says under `part` that its save failed.
+    pub(super) fn failed_note(&self, ui: &mut Ui, part: Part) {
+        if self.failed == Some(part) {
+            controls::failed(ui, "gelabber-notices-failed", texts::privacy_failed());
+        }
+    }
 }
 
 /// The operation of [`gelabber_client::Client::load_notification_privacy`].
@@ -44,18 +82,66 @@ const REACTIONS: [ReactionNotices; 3] = [
     ReactionNotices::All,
 ];
 
-pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
+/// The page; the address a row on it leads to, once it was pressed.
+pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) -> Option<String> {
     let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let c = &theme.c;
+    s.poll(app);
+    if app
+        .client
+        .with_state(|st| st.notification_privacy.is_none())
+    {
+        unknown(ui, app);
+    }
+    let mut to = None;
     let mut p = prefs::get(&ctx);
     let before = p.clone();
-    controls::section_legend(ui, Section::Messages, texts::alerts_title(), Scope::Device);
+    let info = crate::platform::desktop_info(&ctx);
+    // Without a notification service the switch reads off and cannot be
+    // turned on; the stored choice stays.
+    let service = info.as_ref().is_none_or(|d| d.system_notifications);
+    // Closed without a tray to run in, the app ends and nothing arrives
+    // (GEL-247).
+    let ends = info
+        .as_ref()
+        .is_some_and(|d| d.can_hide_in_tray() && !d.close_to_tray);
+    let name = Named::new(texts::alerts_desktop_app());
+    if service {
+        controls::switch_row(
+            ui,
+            "desktop-notify",
+            name.hint(ends.then(texts::alerts_tray_hint))
+                .tip(texts::alerts_desktop_app_note()),
+            &mut p.desktop_notify,
+            false,
+        );
+    } else {
+        let name = name.hint(texts::alerts_desktop_app_none());
+        controls::switch_row(ui, "desktop-notify", name, &mut false, true);
+    }
+    let shows = service && p.desktop_notify;
+    let id = ui.scope_id().with("tray");
+    unfold(ui, id, shows && ends, |ui| {
+        if controls::page_row(ui, settings::app_close_to_tray(), None) {
+            to = Some(search::href(Page::App, "close-to-tray"));
+        }
+    });
+    kinds(ui, &mut p, shows);
+    let listen = RowButton::new(texts::alerts_sound_listen())
+        .disabled(p.call_sound_volume == 0.0 || p.output_volume == 0.0);
+    if controls::action_row(ui, texts::alerts_sound(), "", None, Some(listen)) {
+        app.call.preview_sound(gelabber_call::Sound::Message);
+    }
+    if controls::page_row(ui, Page::Sounds.label(), None) {
+        to = Some(Page::Sounds.href());
+    }
+    account(ui, app, s);
+
+    controls::group_gap(ui);
+    controls::group_legend(ui, texts::in_app_title());
     controls::switch_row(
         ui,
         "message-toasts",
         texts::alerts_toasts(),
-        None,
         &mut p.message_toasts,
         false,
     );
@@ -63,107 +149,21 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui,
         "voice-chat-preview",
         texts::alerts_voice_chat(),
-        Some(texts::alerts_voice_chat_hint()),
         &mut p.voice_chat_preview,
         false,
     );
-    // The desktop app's notifications come from its window, not a tab.
-    // The system shows the desktop app's notifications: there is no
-    // browser permission to ask for. Without a notification service the
-    // switch reads off and cannot be turned on, as the web's does where the
-    // browser blocks them; the stored choice stays.
-    let service = crate::platform::desktop_info(&ctx).is_none_or(|d| d.system_notifications);
-    if service {
-        controls::switch_row_noted(
-            ui,
-            "desktop-notify",
-            texts::alerts_desktop_app(),
-            &mut p.desktop_notify,
-            false,
-            texts::alerts_desktop_app_note(),
-        );
-        // The kinds it shows (GEL-235), set in under the switch they hang on.
-        let off = !p.desktop_notify;
-        controls::indented(ui, 24.0, |ui| {
-            for kind in Kind::ALL {
-                let mut on = p.notify_kinds.shows(kind);
-                if controls::switch_row(
-                    ui,
-                    ("notify-kind", kind.key()),
-                    kind.label(),
-                    None,
-                    &mut on,
-                    off,
-                ) {
-                    p.notify_kinds.set(kind, on);
-                }
-            }
-        });
-    } else {
-        controls::switch_row_noted(
-            ui,
-            "desktop-notify",
-            texts::alerts_desktop_app(),
-            &mut false,
-            true,
-            texts::alerts_desktop_app_none(),
-        );
-    }
-    // Closed without a tray to run in, the app ends and nothing arrives
-    // (GEL-247); the switch for it is in "App".
-    if crate::platform::desktop_info(&ctx).is_some_and(|d| d.can_hide_in_tray()) {
-        ui.add_space(10.0);
-        let w = ui.available_width();
-        controls::paragraph(ui, texts::alerts_tray_hint(), controls::HINT, c.muted, w);
-        if controls::link_line(
-            ui,
-            "close-to-tray",
-            gelabber_i18n::settings::app_close_to_tray(),
-        ) {
-            app.nav.navigate("/settings/app");
-        }
-        ui.add_space(12.0);
-    }
-    // The cue goes with the popup too (GEL-201), so it does not hang on the
-    // system notifications.
-    // The sound, a way to hear it, and the switch that hangs on it, drawn
-    // under it rather than as its peer (GEL-514).
-    controls::switch_row_open(
+    let silent = !p.sound_kinds.any();
+    controls::switch_row(
         ui,
-        "message-sound",
-        texts::alerts_sound(),
-        Some(texts::alerts_sound_hint()),
-        &mut p.message_sound,
-        false,
+        "open-conversation-sound",
+        texts::alerts_open_sound(),
+        &mut p.open_conversation_sound,
+        silent,
     );
-    let quiet = !p.message_sound || p.call_sound_volume == 0.0 || p.output_volume == 0.0;
-    if controls::row(ui, 0.0, 36.0, |ui| {
-        super::media::button(ui, texts::alerts_sound_listen(), false, quiet)
-    }) {
-        app.call.play_sound(gelabber_call::Sound::Message);
-    }
-    let silent = !p.message_sound;
-    controls::indented(ui, 24.0, |ui| {
-        controls::switch_row_open(
-            ui,
-            "open-conversation-sound",
-            texts::alerts_open_sound(),
-            Some(texts::alerts_open_sound_hint()),
-            &mut p.open_conversation_sound,
-            silent,
-        )
-    });
-    // Volume and the call sounds are under "Audio" (GEL-247).
-    if controls::link_line(ui, "call-sounds", texts::alerts_call_sounds_link()) {
-        app.nav.navigate("/settings/audio");
-    }
-    ui.add_space(12.0);
-    controls::group_end(ui);
     controls::switch_row(
         ui,
         "unread-dot",
-        texts::alerts_unread_dot(),
-        Some(texts::alerts_unread_dot_hint_app()),
+        Named::new(texts::alerts_unread_dot()).hint(texts::alerts_unread_dot_hint_app()),
         &mut p.unread_dot,
         false,
     );
@@ -171,114 +171,109 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui,
         "taskbar-flash",
         texts::alerts_flash(),
-        Some(texts::alerts_flash_hint()),
         &mut p.taskbar_flash,
         false,
     );
     if p != before {
         prefs::update(&ctx, |x| *x = p);
     }
+    servers(ui, app);
+    to
+}
 
-    if s.saving
-        && let Some(result) = settled(app, "privacy")
-    {
-        s.saving = false;
-        s.reactions = None;
-        s.failed = result.is_err().then_some(s.part);
-    }
-    let known = app.client.with_state(|st| st.notification_privacy);
-    // Each PUT carries every setting: none before the server said what the
-    // others are.
-    let busy = known.is_none() || s.saving || op_pending(app, "privacy");
-    // Until the server answered, the default.
-    let stored = known.unwrap_or_default();
+/// How wide a column of the table is.
+const CELL: f32 = 72.0;
 
-    ui.add_space(32.0);
-    if known.is_none() {
-        unknown(ui, app);
+/// The table: per kind whether the system shows it and whether it plays the
+/// message sound. The sound goes with the popup too (GEL-201), so it does
+/// not hang on the system's notifications.
+fn kinds(ui: &mut Ui, p: &mut prefs::Prefs, shows: bool) {
+    let c = Theme::of(ui.ctx()).c;
+    let columns = [texts::column_notice(), texts::column_sound()];
+    let width = ui.available_width();
+    ui.add_space(space::S2);
+    let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    let cell = |row: Rect, i: usize| {
+        let left = row.right() - CELL * (columns.len() - i) as f32;
+        Rect::from_min_size(pos2(left, row.top()), vec2(CELL, row.height()))
+    };
+    for (i, column) in columns.iter().enumerate() {
+        let block = Block::single(ui, column, text::GROUP, c.muted);
+        let at = cell(head, i).center() - block.size() / 2.0;
+        block.paint(ui.painter(), at);
     }
-    controls::section_legend(
-        ui,
-        Section::Reactions,
-        texts::reactions_title(),
-        Scope::Account,
-    );
+    for kind in Kind::ALL {
+        let size = vec2(CELL * columns.len() as f32, 22.0);
+        controls::setting_row(ui, kind.label(), size, |ui| {
+            let row = ui.max_rect();
+            for (i, column) in columns.iter().enumerate() {
+                let (kinds, enabled) = if i == 0 {
+                    (&mut p.notify_kinds, shows)
+                } else {
+                    (&mut p.sound_kinds, true)
+                };
+                let mut on = kinds.shows(kind);
+                let at = Rect::from_center_size(cell(row, i).center(), vec2(38.0, 22.0));
+                let builder = UiBuilder::new().max_rect(at).id_salt((kind.key(), i));
+                let switch = controls::place(ui, builder, |ui| {
+                    ui.add(Switch::new(&mut on).disabled(!enabled))
+                });
+                let name = format!("{}: {column}", kind.label());
+                switch.widget_info(|| egui::WidgetInfo::selected(Role::Switch, enabled, on, &name));
+                if switch.changed() {
+                    kinds.set(kind, on);
+                }
+            }
+        });
+    }
+}
+
+/// What the account decides for all its devices: who is told of reactions
+/// (GEL-231), and of a Live on the servers without a choice of their own
+/// (GEL-235).
+fn account(ui: &mut Ui, app: &AppCtx, s: &mut State) {
+    let (stored, busy) = s.stored(app);
     let labels = [
         texts::reactions_off(),
         texts::reactions_dms(),
         texts::reactions_all(),
     ];
+    let options: Vec<(String, String)> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| (i.to_string(), (*label).to_owned()))
+        .collect();
     let shown = s.reactions.unwrap_or(stored.reactions);
     let current = REACTIONS.iter().position(|r| *r == shown).unwrap_or(1);
-    let chips = |ui: &mut Ui| controls::chips(ui, "reaction-notices", &labels, current, 36.0);
-    if let Some(i) = ui.add_enabled_ui(known.is_some(), chips).inner
+    let mut key = current.to_string();
+    let name = texts::reactions_title();
+    let row = |ui: &mut Ui| controls::select_row(ui, "reaction-notices", name, &options, &mut key);
+    let known = app
+        .client
+        .with_state(|st| st.notification_privacy.is_some());
+    let changed = ui.add_enabled_ui(known, row).inner;
+    if changed
         && !busy
+        && let Some(reactions) = key.parse().ok().and_then(|i: usize| REACTIONS.get(i))
     {
-        s.saving = true;
-        s.failed = None;
-        s.part = Part::Reactions;
-        s.reactions = Some(REACTIONS[i]);
-        app.client.set_notification_privacy(NotificationPrivacy {
-            reactions: REACTIONS[i],
+        s.reactions = Some(*reactions);
+        let next = NotificationPrivacy {
+            reactions: *reactions,
             ..stored
-        });
+        };
+        s.save(app, Part::Reactions, next);
     }
-    failed_note(ui, s, Part::Reactions);
-
-    // Lives announced whatever the message level (GEL-235): this switch
-    // for the servers without a choice of their own, at the level "all".
-    ui.add_space(32.0);
-    controls::section_legend(
-        ui,
-        Section::LiveNotices,
-        texts::live_title(),
-        Scope::Account,
-    );
+    s.failed_note(ui, Part::Reactions);
     let mut live = stored.live_notices;
-    if controls::switch_row(
-        ui,
-        "live-notices",
-        texts::live_notices(),
-        Some(texts::live_notices_hint_account()),
-        &mut live,
-        busy,
-    ) {
-        s.saving = true;
-        s.failed = None;
-        s.part = Part::Live;
-        app.client.set_notification_privacy(NotificationPrivacy {
+    let named = Named::new(texts::live_notices()).tip(texts::live_notices_hint_account());
+    if controls::switch_row(ui, "live-notices", named, &mut live, busy) {
+        let next = NotificationPrivacy {
             live_notices: live,
             ..stored
-        });
+        };
+        s.save(app, Part::Live, next);
     }
-    failed_note(ui, s, Part::Live);
-    servers(ui, app);
-
-    ui.add_space(32.0);
-    controls::section_legend(
-        ui,
-        Section::LockScreen,
-        texts::privacy_title(),
-        Scope::Account,
-    );
-    let mut hide = stored.hide_content;
-    if controls::switch_row(
-        ui,
-        "hide-content",
-        texts::privacy_hide_content(),
-        Some(texts::privacy_hide_content_hint()),
-        &mut hide,
-        busy,
-    ) {
-        s.saving = true;
-        s.failed = None;
-        s.part = Part::HideContent;
-        app.client.set_notification_privacy(NotificationPrivacy {
-            hide_content: hide,
-            ..stored
-        });
-    }
-    failed_note(ui, s, Part::HideContent);
+    s.failed_note(ui, Part::Live);
 }
 
 /// The workspace loaded without the account's settings: reads them once
@@ -301,18 +296,15 @@ fn unknown(ui: &mut Ui, app: &AppCtx) {
     }
 }
 
-/// `ServerNotificationLevels`: the servers with a setting of their own, each
-/// with the way to its dialog, which links back here (GEL-210).
+/// The servers with a setting of their own, each with the way to its dialog,
+/// which links back here (GEL-210).
 fn servers(ui: &mut Ui, app: &AppCtx) {
     use crate::screens::shell::overlays::{notify, open_notifications};
-    ui.add_space(32.0);
-    controls::section_legend(ui, Section::Servers, texts::servers_title(), Scope::Account);
+    controls::group_gap(ui);
+    controls::group_legend(ui, texts::servers_title());
     let rows = app.client.with_state(notify::own_server_settings);
     if rows.is_empty() {
-        let none = texts::servers_none();
-        let rect = controls::hint(ui, none);
-        let shown = ui.interact(rect, ui.scope_id().with("servers-none"), Sense::hover());
-        announce(&shown, Role::Label, none);
+        controls::empty(ui, texts::servers_none());
     }
     let now = app.client.http().server_now();
     for row in &rows {
@@ -321,20 +313,8 @@ fn servers(ui: &mut Ui, app: &AppCtx) {
         if notify::own_setting_row(ui, row, now, change) {
             open_notifications(ui.ctx(), notify::Target::server(row.id, &row.name));
         }
-        ui.add_space(8.0);
+        ui.add_space(space::S2);
     }
-}
-
-/// "Die Einstellung konnte nicht gespeichert werden." under `part` when
-/// its save failed.
-fn failed_note(ui: &mut Ui, s: &State, part: Part) {
-    if s.failed != Some(part) {
-        return;
-    }
-    let danger = Theme::of(ui.ctx()).c.danger;
-    ui.add_space(6.0);
-    let w = ui.available_width();
-    controls::paragraph(ui, texts::privacy_failed(), text::META, danger, w);
 }
 
 #[cfg(test)]
@@ -351,8 +331,10 @@ mod tests {
 
     type Harness = egui_kittest::Harness<'static, Launcher>;
 
-    const SWITCH: &str = "Benachrichtigung, wenn das Gelabber-Fenster nicht im Vordergrund ist";
-    const NONE: &str = "Dein System bietet keinen Benachrichtigungsdienst an. Läuft einer, geht der Schalter nach einem Neustart von Gelabber wieder.";
+    const SWITCH: &str = "Benachrichtigungen vom System";
+    const NONE: &str = "Dein System zeigt keine Benachrichtigungen.";
+
+    const REACTIONS: &str = "Reaktionen auf deine Nachrichten";
 
     /// The switch, whether it is on, whether it can be changed, and its note.
     fn switch(harness: &Harness) -> (Option<Toggled>, bool, Option<String>) {
@@ -375,7 +357,7 @@ mod tests {
         let _config = TempConfig::new("settings-unread-dot-flash");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/notifications");
-        let dot = "Punkt für ungelesene Nachrichten anzeigen";
+        let dot = "Punkt für Ungelesenes";
         let flash = "Taskleiste bei Direktnachrichten blinken lassen";
         let chosen = |harness: &Harness| {
             let p = super::prefs::get(&harness.ctx);
@@ -424,10 +406,10 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/notifications");
         let labels = [
-            "Servernachrichten",
-            "Direktnachrichten",
-            "Freundschafts- und Nachrichtenanfragen",
-            "Anrufe und Live",
+            "Server: Meldung",
+            "Direktnachrichten: Meldung",
+            "Anfragen: Meldung",
+            "Anrufe und Live: Meldung",
         ];
         fn node(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> (Option<Toggled>, bool) {
             let node = h
@@ -550,7 +532,6 @@ mod tests {
         });
         let mut harness = launcher(&api, "/settings/notifications");
         let live = "Live-Hinweise";
-        let hide = gelabber_i18n::notifications::privacy_hide_content();
         fn state(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> (Option<Toggled>, bool) {
             let node = h
                 .get_all_by_role_and_label(Role::Switch, label)
@@ -566,10 +547,11 @@ mod tests {
         });
         wait_until_idle(&mut harness);
         assert!(state(&harness, live).1, "Live notices cannot change yet");
-        assert!(state(&harness, hide).1, "nor can the hidden content");
-        let everywhere = gelabber_i18n::notifications::reactions_all();
-        let chip = harness.get_by_role_and_label(Role::RadioButton, everywhere);
-        assert!(chip.accesskit_node().is_disabled(), "nor the reactions");
+        let reactions = harness.get_by_role_and_label(Role::ComboBox, REACTIONS);
+        assert!(
+            reactions.accesskit_node().is_disabled(),
+            "nor the reactions"
+        );
 
         harness
             .get_by_role_and_label(Role::Button, "Erneut versuchen")
@@ -578,7 +560,7 @@ mod tests {
         up.store(true, Ordering::SeqCst);
         crate::app::testkit::click_role_now(&mut harness, Role::Button, "Erneut versuchen");
         wait_for(&mut harness, "the stored settings", |h| {
-            state(h, hide) == (Some(Toggled::True), false)
+            state(h, live) == (Some(Toggled::True), false)
         });
         harness
             .get_all_by_role_and_label(Role::Switch, live)
@@ -598,50 +580,46 @@ mod tests {
         );
     }
 
-    /// GEL-514: the cue can be heard from its row, and the switch that
-    /// hangs on it is drawn under it, set in.
+    /// GEL-514, GEL-910: the cue can be heard from its row, each kind has a
+    /// sound of its own beside its notice, and the sound of the open
+    /// conversation rests once no kind has one.
     #[test]
-    fn the_cue_can_be_heard_and_the_dependent_switch_is_set_in() {
+    fn the_cue_can_be_heard_and_switched_off_per_kind() {
+        use crate::platform::notify::rules::Kind;
         let _config = TempConfig::new("settings-notify-listen");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/notifications");
-        let sound = "Ton bei neuen Nachrichten";
         let open = "Ton für die geöffnete Unterhaltung";
-        fn row(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<NodeId> {
-            h.query_all_by_role_and_label(Role::Switch, label)
-                .next()
-                .map(id_of)
+        let node = |h: &Harness, label: &str| {
+            let node = h.get_by_role_and_label(Role::Switch, label);
+            let node = node.accesskit_node();
+            (node.toggled(), node.is_disabled())
+        };
+        wait_for(&mut harness, open, |h| {
+            h.query_by_role_and_label(Role::Switch, open).is_some()
+        });
+        assert!(!node(&harness, open).1);
+        let listen = harness.get_by_role_and_label(Role::Button, "Anhören");
+        assert!(!listen.accesskit_node().is_disabled());
+        for kind in Kind::ALL {
+            click_role(
+                &mut harness,
+                Role::Switch,
+                &format!("{}: Ton", kind.label()),
+            );
+            harness.run_steps(3);
+            let p = super::prefs::get(&harness.ctx);
+            assert!(!p.sound_kinds.shows(kind) && p.notify_kinds.shows(kind));
         }
-        wait_for(&mut harness, open, |h| row(h, open).is_some());
-        let left = |h: &Harness, label: &str| {
-            h.get_all_by_role_and_label(Role::Switch, label)
-                .next()
-                .expect(label)
-                .accesskit_node()
-                .bounding_box()
-                .expect("placed")
-                .x0
-        };
-        assert!(
-            left(&harness, open) >= left(&harness, sound) + 23.5,
-            "{} {}",
-            left(&harness, open),
-            left(&harness, sound)
+        assert!(node(&harness, open).1);
+        // The notices have nothing to do with it.
+        assert_eq!(
+            node(&harness, "Direktnachrichten: Meldung"),
+            (Some(Toggled::True), false)
         );
-        let listen = |h: &Harness| {
-            h.get_by_role_and_label(Role::Button, "Anhören")
-                .accesskit_node()
-                .is_disabled()
-        };
-        assert!(!listen(&harness));
-        // Without the sound there is nothing to hear.
-        click_node(&mut harness, sound, |h| row(h, sound));
-        harness.run_steps(3);
-        assert!(!super::prefs::get(&harness.ctx).message_sound);
-        assert!(listen(&harness));
     }
 
-    /// GEL-231: "Reaktionen auf meine Nachrichten" shows the stored choice,
+    /// GEL-231: "Reaktionen auf deine Nachrichten" shows the stored choice,
     /// and a choice is saved with the account's other settings as they were.
     #[test]
     fn the_reactions_choice_is_saved_for_the_account() {
@@ -664,37 +642,24 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, "/settings/notifications");
-        /// The choice the chips show.
-        fn chosen(h: &egui_kittest::Harness<'_, Launcher>) -> Vec<&'static str> {
-            ["Aus", "In Direktnachrichten", "Überall"]
-                .into_iter()
-                .filter(|label| {
-                    h.query_all_by_role_and_label(Role::RadioButton, label)
-                        .any(|n| n.accesskit_node().toggled() == Some(Toggled::True))
-                })
-                .collect()
-        }
+        let chosen = |h: &egui_kittest::Harness<'_, Launcher>| {
+            h.query_by_role_and_label(Role::ComboBox, REACTIONS)
+                .and_then(|n| n.accesskit_node().value())
+        };
         wait_for(&mut harness, "the stored choice", |h| {
-            api.saw("GET /notification-privacy")
-                && h.query_all_by_role_and_label(Role::RadioButton, "Überall")
-                    .next()
-                    .is_some()
+            chosen(h).as_deref() == Some("In Direktnachrichten")
+                && api.saw("GET /notification-privacy")
         });
         wait_until_idle(&mut harness);
-        assert_eq!(chosen(&harness), ["In Direktnachrichten"]);
-        // Further down the page than the window reaches.
-        harness
-            .get_by_role_and_label(Role::RadioButton, "Überall")
-            .scroll_to_me();
-        harness.run_steps(4);
-        click_role(&mut harness, Role::RadioButton, "Überall");
+        click_role(&mut harness, Role::ComboBox, REACTIONS);
+        click_role(&mut harness, Role::ListBoxOption, "Überall");
         wait_for(&mut harness, "the save", |_| !puts.lock().is_empty());
         assert_eq!(
             *puts.lock(),
             [json!({"hide_content": true, "reactions": "all", "live_notices": true})]
         );
         wait_for(&mut harness, "the saved choice", |h| {
-            chosen(h) == ["Überall"]
+            chosen(h).as_deref() == Some("Überall")
         });
     }
 
@@ -721,10 +686,7 @@ mod tests {
             (
                 Some(Toggled::True),
                 false,
-                Some(
-                    "Benachrichtigungen laufen über dein System. Sperrbildschirm und „Nicht stören“ stellst du dort ein."
-                        .into()
-                )
+                Some("„Nicht stören“ stellst du im System ein.".into())
             )
         );
 
@@ -761,7 +723,7 @@ mod tests {
         harness.get_by_label(change).scroll_to_me();
         wait_until_idle(&mut harness);
         click(&mut harness, change);
-        let title = "Benachrichtigungen: Wohnzimmer";
+        let title = "Mitteilungen";
         wait_for_label(&mut harness, title);
 
         // From the server's own page the link leads here.
@@ -788,9 +750,6 @@ mod tests {
         let _config = TempConfig::new("settings-no-server-levels");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/notifications");
-        wait_for_label(
-            &mut harness,
-            "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest.",
-        );
+        wait_for_label(&mut harness, "Noch keine Ausnahmen.");
     }
 }

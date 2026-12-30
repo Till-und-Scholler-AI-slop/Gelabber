@@ -64,7 +64,7 @@ describe("composer", () => {
     const limited = readOnly("Nur Moderation können hier schreiben.");
     expect(limited).toContain("Nur Moderation können hier schreiben.");
     expect(limited).not.toContain("<textarea");
-    expect(readOnly()).toContain("Du kannst in diesem Kanal nicht schreiben.");
+    expect(readOnly()).toContain("Du kannst hier nicht schreiben.");
   });
 
   // GEL-110: a role preview shows the field the role would write in, and
@@ -126,27 +126,13 @@ describe("composer", () => {
     expect(html).toMatch(/<label[^>]*>Nachricht an Lobby<\/label>/);
   });
 
-  // GEL-219: a switched-off GIF button says why instead of vanishing.
-  it("shows the GIF button off, with the reason, where the instance switched GIFs off", () => {
-    const button = (html: string) =>
-      html.match(/<button[^>]*aria-label="GIF senden"[^>]*>/)?.[0];
-    expect(button(markup({ channelName: "allgemein", mention: "#" }))).toBe(
-      undefined,
-    );
+  it("shows the GIF button where the instance has GIFs", () => {
+    const html = () => markup({ channelName: "allgemein", mention: "#" });
+    expect(html()).not.toContain('aria-label="GIF senden"');
     gifs.status = { enabled: false };
-    const off = button(markup({ channelName: "allgemein", mention: "#" }));
-    expect(off).toContain(
-      'title="GIFs sind auf dieser Instanz ausgeschaltet."',
-    );
-    expect(off).toContain('aria-disabled="true"');
-    expect(off).toContain(
-      'aria-description="GIFs sind auf dieser Instanz ausgeschaltet."',
-    );
-    expect(off).not.toContain(" disabled=");
+    expect(html()).not.toContain('aria-label="GIF senden"');
     gifs.status = { enabled: true };
-    const on = button(markup({ channelName: "allgemein", mention: "#" }));
-    expect(on).toContain('title="GIF senden"');
-    expect(on).not.toContain("aria-disabled");
+    expect(html()).toContain('aria-label="GIF senden"');
   });
 
   it("names the channel in a text channel's field", () => {

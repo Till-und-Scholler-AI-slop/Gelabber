@@ -3,7 +3,7 @@
 //! in these tests: they age what Redis knows of the member's activity, and
 //! run the sweep by hand.
 
-use crate::common;
+use crate::common::{self, ticket_claim};
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -15,11 +15,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::voice_moderation::{
-    Team, audit, join, register, sig, team, ticket, voice, voice_channel,
-};
+use crate::voice_moderation::{Team, audit, join, register, sig, team, voice, voice_channel};
+use common::Client;
 use common::ws::{Ws, connect, send, until, within};
-use common::{Client, redis_url};
 
 const FIVE_MINUTES: i64 = 300;
 
@@ -64,11 +62,7 @@ async fn reporting(addr: SocketAddr, client: &Client, sid: Uuid, room: Uuid) -> 
 
 /// The account's last activity was `seconds` ago.
 async fn idle_for(client: &Client, seconds: i64) {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let (now, _): (i64, i64) = redis::cmd("TIME").query_async(&mut redis).await.unwrap();
     let _: () = redis::cmd("SET")
         .arg(format!("gb:voice:active:{}", client.user_id()))
@@ -122,7 +116,7 @@ async fn an_idle_member_is_moved_and_cannot_speak_there(pool: PgPool) {
     // Neither the microphone nor an unmute, for the owner either.
     join(&mut ada_ws, &ada, sid, pause).await;
     for (client, ws) in [(&mut bob, &mut bob_ws), (&mut ada, &mut ada_ws)] {
-        assert_eq!(ticket(client, pause).await["a"], false);
+        assert_eq!(ticket_claim(client, pause).await["a"], false);
         send(
             ws,
             json!({"op": "sig", "t": "p", "s": sid, "c": pause, "k": "a"}),
@@ -140,7 +134,7 @@ async fn an_idle_member_is_moved_and_cannot_speak_there(pool: PgPool) {
     assert_eq!(state_of_bob["on"], true, "{state_of_bob}");
 
     // It ends with the channel, and the log has the setting, not the move.
-    assert_eq!(ticket(&mut bob, lounge).await["a"], true);
+    assert_eq!(ticket_claim(&mut bob, lounge).await["a"], true);
     let actions: Vec<String> = audit(&mut ada, sid)
         .await
         .into_iter()
@@ -251,11 +245,7 @@ async fn who_is_live_or_may_not_join_stays(pool: PgPool) {
 
 /// As ten seconds after the sweep that decided on `client`.
 async fn claim_ended(client: &Client, sid: Uuid) {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let _: () = redis::cmd("DEL")
         .arg(format!("gb:voice:afk:{sid}:{}", client.user_id()))
         .query_async(&mut redis)
@@ -301,7 +291,7 @@ async fn a_channel_made_the_afk_channel_falls_silent(pool: PgPool) {
     let (addr, _state) = common::serve_ws(pool).await;
     let mut bob_ws = reporting(addr, &bob, sid, lounge).await;
     let mut ws = reporting(addr, &ada, sid, lounge).await;
-    assert_eq!(ticket(&mut ada, lounge).await["a"], true);
+    assert_eq!(ticket_claim(&mut ada, lounge).await["a"], true);
     send(
         &mut ws,
         json!({"op": "sig", "t": "p", "s": sid, "c": lounge, "k": "a"}),
@@ -310,7 +300,7 @@ async fn a_channel_made_the_afk_channel_falls_silent(pool: PgPool) {
     until(&mut bob_ws, sig("p", ada.user_id())).await;
     set_afk(&mut ada, sid, lounge).await;
     until(&mut bob_ws, sig("l", ada.user_id())).await;
-    assert_eq!(ticket(&mut ada, lounge).await["a"], false);
+    assert_eq!(ticket_claim(&mut ada, lounge).await["a"], false);
 }
 
 /// The AFK channel does not keep a member online, and the join the client

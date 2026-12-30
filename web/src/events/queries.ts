@@ -20,8 +20,14 @@ import {
 import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import { useMinute } from "../lib/useMinute.ts";
+import { can } from "../servers/permissions.ts";
+import { previewing } from "../servers/preview.ts";
+import type { ServerDetail } from "../servers/types.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import { listEvents, setGoing, type ServerEvent } from "./api.ts";
+import { voiceChannels } from "./channels.ts";
+import { endOf } from "./times.ts";
 
 export const eventsKey = (stamp: ScopeStamp, serverId: string) =>
   ["user", stamp.userId, stamp.generation, "events", serverId] as const;
@@ -108,4 +114,18 @@ export function useSetGoing(serverId: string) {
     },
     retry: false,
   });
+}
+
+/** Whether the overview offers to plan an event: nobody planned one, and the
+ * reader may. With one planned, the list has the button. */
+export function useMayPlanEvent(server: ServerDetail): boolean {
+  const { data } = useServerEvents(server.id);
+  const now = useMinute(Boolean(data?.length), data?.map(endOf));
+  return (
+    data !== undefined &&
+    can(server, "manage_channels") &&
+    !previewing(server.id) &&
+    voiceChannels(server).length > 0 &&
+    !data.some((event) => endOf(event) > now.getTime())
+  );
 }

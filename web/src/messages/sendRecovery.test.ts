@@ -165,7 +165,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     });
     await expect(
       sendMessageAttempt("c", author, { content: "", attemptId: failed.id }),
-    ).rejects.toThrow("läuft bereits");
+    ).rejects.toThrow("Wird schon gesendet.");
     bind.resolve(
       json(200, {
         ...row("server"),
@@ -334,7 +334,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
         status: "failed",
         stage: "presign",
         // The answer names no limit, so the text invents none (GEL-614).
-        error: "Die Datei ist größer, als dieser Server erlaubt.",
+        error: "Die Datei ist größer als erlaubt.",
         retry: false,
       },
     ]);
@@ -358,7 +358,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     const failed = attempts()[0]!;
     expect(failed).toMatchObject({
       status: "failed",
-      error: "Nachricht speichern fehlgeschlagen.",
+      error: "Nachricht nicht gespeichert.",
       retry: true,
     });
     await sendMessageAttempt("c", author, {
@@ -873,7 +873,7 @@ describe("mention limits (GEL-154)", () => {
       if (key.startsWith("PUT")) return new Response(null, { status: 200 });
       return json(422, {
         error: "too_many_mentions",
-        message: "This server allows at most 20 mentions per message.",
+        message: "At most 20 mentions per message.",
         limit: 20,
       });
     });
@@ -890,7 +890,7 @@ describe("mention limits (GEL-154)", () => {
         files,
         status: "failed",
         retry: false,
-        error: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.",
+        error: "Höchstens 20 Erwähnungen pro Nachricht.",
       },
     ]);
   });
@@ -907,7 +907,7 @@ describe("mention limits (GEL-154)", () => {
     ).mutate({ content: "@everyone Hallo" });
 
     expect(toasts()).toEqual([
-      "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+      "Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
     ]);
   });
 
@@ -926,7 +926,7 @@ describe("mention limits (GEL-154)", () => {
     });
 
     expect(toasts()).toEqual([
-      "Nur die ersten 100 Erwähnungen wurden gesendet. @everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+      "Nur die ersten 100 Erwähnungen wurden gesendet. Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
     ]);
   });
 });

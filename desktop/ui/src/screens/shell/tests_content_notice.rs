@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_last, click_role, launcher, press_at, wait_for,
-    wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role, gone, launcher, press_at,
+    wait_for, wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -24,7 +24,7 @@ const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
 const MIA: &str = "00000000-0000-4000-8000-00000000007d";
 const SPOILER: &str = "Dieser Kanal enthält Spoiler";
-const ADULT: &str = "Diese Inhalte sind nur für Erwachsene";
+const ADULT: &str = "Nur für Erwachsene";
 const SHOW: &str = "Kanal anzeigen";
 const OF_AGE: &str = "Ich bin 18 oder älter";
 const HIDDEN: &str = "Wird erst angezeigt, wenn du den Kanal öffnest.";
@@ -224,10 +224,6 @@ fn channel(id: &str) -> String {
     format!("/s/{HOME}/c/{id}")
 }
 
-fn gone(h: &mut Harness, label: &'static str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
-}
-
 fn has_button(h: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> bool {
     h.query_by_role_and_label(Role::Button, label).is_some()
 }
@@ -240,7 +236,7 @@ fn a_spoiler_channel_opens_after_its_notice() {
     let (mut h, api, held) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(ALLGEMEIN));
     wait_for_label(&mut h, SPOILER);
     wait_until_idle(&mut h);
-    assert!(painted(&h, "#allgemein"));
+    assert!(painted(&h, "allgemein"));
     assert!(!has_button(&h, "Zurück"));
     let messages = format!("GET /channels/{ALLGEMEIN}/messages");
     assert!(!api.saw(&messages));
@@ -255,6 +251,34 @@ fn a_spoiler_channel_opens_after_its_notice() {
             json!({"content_warning": "spoiler"})
         )
     );
+}
+
+/// The notice stands in the middle of what is left of the page, whole and
+/// with its buttons in reach, however small the window.
+#[test]
+fn the_notice_fits_the_smallest_window() {
+    let _config = TempConfig::new("notice-small");
+    let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "adult"), &channel(ALLGEMEIN));
+    for size in [
+        (1280.0, 720.0),
+        (640.0, 480.0),
+        (480.0, 360.0),
+        (320.0, 300.0),
+    ] {
+        h.set_size(egui::vec2(size.0, size.1));
+        wait_until_idle(&mut h);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+        let title = h.get_by_label(ADULT).rect();
+        let confirm = h.get_by_role_and_label(Role::Button, OF_AGE).rect();
+        let back = h.get_by_role_and_label(Role::Button, "Zurück").rect();
+        for rect in [title, confirm, back] {
+            assert!(window.contains_rect(rect), "{size:?}: {rect:?}");
+        }
+        assert!(!confirm.intersects(back), "{size:?}");
+        assert!(title.bottom() < confirm.top(), "{size:?}");
+    }
+    click_role(&mut h, Role::Button, "Zurück");
+    wait_for_path(&mut h, &format!("/s/{HOME}"));
 }
 
 /// "Zurück" confirms nothing and leads out of what the notice stands before.
@@ -402,8 +426,10 @@ fn a_saved_message_says_only_where_it_is() {
     let _config = TempConfig::new("notice-saved");
     let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(MUSIK));
     wait_until_idle(&mut h);
-    click_last(&mut h, Role::Button, "Gespeichert");
-    wait_for_label(&mut h, HIDDEN);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
+    wait_for_label(&mut h, "Gespeichert");
+    click_role(&mut h, Role::Tab, "Gespeichert");
+    wait_for_painted(&mut h, HIDDEN);
     assert!(!painted(&h, SECRET) && !painted(&h, "Mia"));
 }
 
@@ -413,8 +439,11 @@ fn a_search_hit_says_only_where_it_is() {
     let _config = TempConfig::new("notice-hit");
     let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(MUSIK));
     wait_until_idle(&mut h);
-    h.get_by_role_and_label(Role::TextInput, "Suchen").focus();
-    h.step();
+    click(&mut h, "Suche");
+    wait_for(&mut h, "the field", |h| {
+        h.query_by_role_and_label(Role::TextInput, "Suchen")
+            .is_some()
+    });
     h.get_by_role_and_label(Role::TextInput, "Suchen")
         .type_text("Gärtner");
     let hit = |h: &egui_kittest::Harness<'_, crate::Launcher>| {

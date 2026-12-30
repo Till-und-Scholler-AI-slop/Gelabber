@@ -244,17 +244,12 @@ fn a_live_without_a_picture_is_asked_once() {
     answer(&client, live, Instant::now());
     announced(&client, Some(1));
     let live = ask(&client);
-    let none = Err(ApiError::Api {
-        status: 404,
-        code: "not_found".into(),
-        message: "not found".into(),
-        fields: serde_json::Value::Null,
-        retry_after: None,
-        request_id: None,
-        scope: None,
-        limit: None,
-        measure: None,
-    });
+    let none = Err(ApiError::api(
+        404,
+        "not_found",
+        "not found",
+        serde_json::Value::Null,
+    ));
     let key = (SERVER, LOUNGE, ADA);
     client.write(|s| s.live_preview_answered(key, live, none, Instant::now()));
     assert!(!held(&client) && !due(&client));

@@ -24,6 +24,7 @@ import {
   resumeFrame,
   topicKey,
 } from "./protocol.ts";
+import { dropEarlyReads } from "../api/earlyReads.ts";
 import { reportServerVersion } from "../serverVersion.ts";
 
 /**
@@ -75,11 +76,9 @@ const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
-/** The gateway's address. It says that this client knows server events
- * (GEL-280) and forums (GEL-272): without that a v0.32 server sends
- * none (remove in v0.34). */
+/** The gateway's address. */
 export function gatewayUrl(): string {
-  const path = "/ws?knows=events,forums";
+  const path = "/ws";
   if (typeof location === "undefined") {
     return path;
   }
@@ -133,6 +132,8 @@ export class Gateway {
   private idle = false;
   /** Input or speech was reported while no socket took it (GEL-198). */
   private activityUnsent = false;
+  /** Sockets that opened since the page loaded. */
+  private connections = 0;
   /** A refused handshake was reported since the last socket that opened. */
   private refusedReported = false;
   private refusedListeners = new Set<() => void>();
@@ -238,6 +239,15 @@ export class Gateway {
     );
     this.cursors.delete(key);
     this.gaps.delete(key);
+  }
+
+  /** Whether every event of a topic from its cursor on comes here: the server
+   * confirmed it and no gap is open. */
+  follows(topic: Topic): boolean {
+    const key = topicKey(topic);
+    return (
+      this.desired.has(key) && this.cursors.has(key) && !this.gaps.has(key)
+    );
   }
 
   /** Private discovery is verified by REST before joining the topic union. */
@@ -572,6 +582,7 @@ export class Gateway {
         detach();
         return;
       }
+      dropEarlyReads();
       this.refusedReported = false;
       this.openedAt = this.opts.now();
       this.lastServerAt = this.openedAt;
@@ -653,7 +664,13 @@ export class Gateway {
     this.detachLiveSocket = detach;
   }
 
+  /** Whether an earlier socket was lost, and events with it. */
+  get reconnected(): boolean {
+    return this.connections > 1;
+  }
+
   private connected(): void {
+    this.connections++;
     this.setStatus("open");
     for (const listener of this.readyListeners) {
       listener();

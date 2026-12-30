@@ -49,15 +49,33 @@ export type MentionRole = {
   holders: readonly string[];
 };
 
+/** People a name or a token can mean. `partial`: more of them are still on
+ * their way (`useOpenServer`), so who is not in it is not unknown. */
+export type MentionMembers = readonly MentionMember[] & {
+  readonly partial?: boolean;
+  /** Their list failed to come: what is typed goes out without it. */
+  readonly overdue?: boolean;
+};
+
 /** A server's members for mentions, with their pictures there. */
-export const mentionMembers = (members: readonly Member[]): MentionMember[] =>
-  members.map((member) => ({
+export const mentionMembers = (
+  members: readonly Member[],
+  partial = false,
+  overdue = false,
+): MentionMembers => {
+  const list = members.map((member) => ({
     id: member.user_id,
     name: member.name,
     username: member.username,
     avatar_url: memberPicture(member),
     bot: member.bot,
   }));
+  return partial ? Object.assign(list, { partial, overdue }) : list;
+};
+
+/** In place of the name of someone who is not in `members`. */
+export const unnamed = (members: MentionMembers): string =>
+  members.partial ? "…" : translate(chat, "mention.unknown");
 
 /** The server's roles for mentions. */
 export function mentionRoles(
@@ -324,7 +342,7 @@ export function readableEmoji(
  * server's own emoji as `readableEmoji` does. */
 export function readableMentions(
   content: string,
-  members: readonly MentionMember[],
+  members: MentionMembers,
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
   emoji: readonly ServerEmoji[] = [],
@@ -335,7 +353,7 @@ export function readableMentions(
       const name = tokenName(kind, id, members, roles, channels);
       if (name) return name;
       if (kind === "#") return translate(chat, "channel.unknown");
-      return `@${translate(chat, kind === "@&" ? "mention.unknownRole" : "mention.unknown")}`;
+      return `@${kind === "@&" ? translate(chat, "mention.unknownRole") : unnamed(members)}`;
     });
 }
 

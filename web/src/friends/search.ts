@@ -1,24 +1,14 @@
-// `/d/friends?tab=…&code=…`: the open tab lives in the address, so a link
-// (the empty DM list, "Neue Nachricht") can open "Hinzufügen" (GEL-261),
-// and a friend link fills in its code there (GEL-285).
+// `/d/friends?tab=add&code=…`: a link (the empty DM list, "Neue Nachricht")
+// can open "Freund hinzufügen" (GEL-261), and a friend link fills in its
+// code there (GEL-285).
 
 import { parseFriendCode, type FriendCode } from "./code.ts";
 
-export type FriendsTab = "online" | "all" | "pending" | "add";
-
-/** No tab: the page picks "Online" or "Alle" once the list is in. */
 export type FriendsSearch = {
-  tab?: FriendsTab | undefined;
-  /** For the field on "Hinzufügen"; nothing is sent until asked. */
+  tab?: "add" | undefined;
+  /** For the field of the dialog; nothing is sent until asked. */
   code?: FriendCode | undefined;
 };
-
-const TABS: readonly unknown[] = [
-  "online",
-  "all",
-  "pending",
-  "add",
-] satisfies FriendsTab[];
 
 export function validateFriendsSearch(
   search: Record<string, unknown>,
@@ -30,7 +20,7 @@ export function validateFriendsSearch(
       : null;
   // Set even when unknown: the router keeps the raw value otherwise.
   return {
-    tab: TABS.includes(search.tab) ? (search.tab as FriendsTab) : undefined,
+    tab: search.tab === "add" ? "add" : undefined,
     code: code ?? undefined,
   };
 }

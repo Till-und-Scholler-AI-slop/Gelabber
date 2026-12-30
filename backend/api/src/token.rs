@@ -59,8 +59,8 @@ mod tests {
 
     #[test]
     fn hash_is_deterministic_sha256() {
-        assert_eq!(hash("abc").len(), 32);
-        assert_eq!(hash("abc"), hash("abc"));
-        assert_ne!(hash("abc"), hash("abd"));
+        // The SHA-256 example of FIPS 180-2 for "abc".
+        let known = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(hex(&hash("abc")), known);
     }
 }

@@ -20,14 +20,15 @@ import {
   type MessageNotification,
 } from "../pwa/notifications.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
+import type { PushKind } from "../voice/settings.ts";
 import { useVoice } from "../voice/session.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 
 /** The cue of a notice; silent on a phone and while deafened. */
-export function noticeCue(userId: string): void {
+export function noticeCue(userId: string, kind: PushKind | null): void {
   if (useInstallation.getState().mobile || useVoice.getState().deafened) return;
-  void oneCue(userId, playMessageSound);
+  void oneCue(userId, () => playMessageSound(kind));
 }
 
 /** The system notification of a notice. A desktop shows it silently, so the
@@ -35,9 +36,11 @@ export function noticeCue(userId: string): void {
 export function showNoticeNotification(
   notification: MessageNotification,
   open: () => void,
+  kind: PushKind | null,
 ): void {
   void showMessageNotification(notification, open).then((shown) => {
-    if (shown === "worker" || shown === "page") noticeCue(notification.user);
+    if (shown === "worker" || shown === "page")
+      noticeCue(notification.user, kind);
   });
 }
 

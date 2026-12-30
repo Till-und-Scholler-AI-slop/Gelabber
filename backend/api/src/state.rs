@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -13,7 +13,7 @@ use gelabber_shared::ice::{self, IceServer};
 
 use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
-use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
+use crate::gateway::{ConnTable, EventLog, Gateway};
 use crate::gifs::Gifs;
 use crate::limits::{Limiter, Limits};
 use crate::metrics::HttpMetrics;
@@ -31,7 +31,7 @@ pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 /// reports the live state instead.
 #[derive(Clone)]
 pub struct AppState {
-    /// Connection pool for domain queries (later issues).
+    /// Connection pool for domain queries.
     pub db: PgPool,
     /// The gateway's per-socket session and access checks (every frame in
     /// but heartbeats and cursors, every delivered batch, the timers). A pool
@@ -57,8 +57,6 @@ pub struct AppState {
     pub connections: ConnTable,
     /// Sequenced chat log (`publish` / `catch_up_epoch`).
     pub events: EventLog,
-    /// Voice roster: seats and publications.
-    pub voice: VoiceRoster,
     pub ws_heartbeat: Duration,
     pub ws_dead: Duration,
     pub ws_idle: Duration,
@@ -126,6 +124,8 @@ pub struct AppState {
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
     /// The sweeper of old server audit entries (`servers::audit`).
     pub(crate) audit_worker_started: Arc<AtomicBool>,
+    /// The message deletions of bans (`servers::ban_deletion`).
+    pub(crate) ban_deletion_worker_started: Arc<AtomicBool>,
     /// The operators' report mails (`operator::report_mail`).
     pub(crate) report_mail_worker_started: Arc<AtomicBool>,
     /// The end of operator measures (`operator::measure`).
@@ -152,6 +152,9 @@ pub struct AppState {
     /// How long an access change waits for Redis to say who is in voice
     /// ([`crate::servers::access::VOICE_LOOKUP_WAIT`]).
     pub voice_lookup_wait: Duration,
+    /// How long a ban's answer waits for the deletion of the messages
+    /// (`servers::ban_deletion::ANSWER_WAIT`).
+    pub ban_deletion_wait: Duration,
     /// Which background workers `app()` starts and how often each looks for
     /// work on its own.
     pub workers: Workers,
@@ -195,6 +198,9 @@ pub struct Workers {
     /// Removal of server audit entries older than 90 days
     /// (`servers::audit`).
     pub audit_sweep: Option<Duration>,
+    /// Message deletions of bans that a restart or an error left behind
+    /// (`servers::ban_deletion`).
+    pub ban_deletions: Option<Duration>,
     /// The trailing report mails to operators (`operator::report_mail`).
     pub report_mail: Option<Duration>,
     /// The end of blocks, delistings and disablings whose end date passed
@@ -238,6 +244,7 @@ impl Workers {
             last_call: None,
             feedback_sweep: None,
             audit_sweep: None,
+            ban_deletions: None,
             report_mail: None,
             measure_expiry: None,
             scheduled_messages: None,
@@ -267,6 +274,7 @@ impl Default for Workers {
             last_call: Some(crate::push::last_call::SWEEP_EVERY),
             feedback_sweep: Some(crate::feedback::public::SWEEP_EVERY),
             audit_sweep: Some(crate::servers::audit::SWEEP_EVERY),
+            ban_deletions: Some(crate::servers::ban_deletion::TICK),
             report_mail: Some(crate::operator::report_mail::SWEEP_EVERY),
             measure_expiry: Some(crate::operator::measure::SWEEP_EVERY),
             scheduled_messages: Some(crate::messages::scheduled::TICK),
@@ -299,6 +307,7 @@ pub enum Worker {
     LastCall,
     FeedbackSweep,
     AuditSweep,
+    BanDeletions,
     ReportMail,
     MeasureExpiry,
     ScheduledMessages,
@@ -443,7 +452,6 @@ impl AppState {
             session_idle: config.session_idle,
             connections: gateway.connections.clone(),
             events: gateway.events.clone(),
-            voice: gateway.voice.clone(),
             gateway,
             ws_heartbeat: config.ws_heartbeat,
             ws_dead: config.ws_dead,
@@ -487,6 +495,7 @@ impl AppState {
             retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
             audit_worker_started: Arc::new(AtomicBool::new(false)),
+            ban_deletion_worker_started: Arc::new(AtomicBool::new(false)),
             report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             server_tag_worker_started: Arc::new(AtomicBool::new(false)),
@@ -502,6 +511,7 @@ impl AppState {
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
             voice_lookup_wait: crate::servers::access::VOICE_LOOKUP_WAIT,
+            ban_deletion_wait: crate::servers::ban_deletion::ANSWER_WAIT,
             workers: Workers::default(),
             worker_passes: Arc::default(),
         })
@@ -511,6 +521,34 @@ impl AppState {
     /// once at boot, before the listener accepts traffic.
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
         crate::migrations::run(&self.db).await
+    }
+
+    /// Starts a background worker once per process: `pass` runs `every`
+    /// after the start and then after each pass, until the pool closes.
+    pub(crate) fn start_worker<F>(
+        &self,
+        every: Option<Duration>,
+        started: &AtomicBool,
+        pass: impl Fn(Self) -> F + Send + 'static,
+    ) where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let Some(every) = every else {
+            return;
+        };
+        if started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let state = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                if state.db.is_closed() {
+                    break;
+                }
+                pass(state.clone()).await;
+            }
+        });
     }
 
     /// Ticket ICE list. Static username/password unless `TURN_AUTH_SECRET`

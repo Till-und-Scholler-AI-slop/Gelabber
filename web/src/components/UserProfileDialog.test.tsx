@@ -18,6 +18,13 @@ import { fakeUser } from "../auth/user.testing.ts";
 // Server rendering reads a store's initial state, so the signed-in user
 // comes from here.
 const session = vi.hoisted(() => ({ user: null as User | null }));
+/** "Mehr" with its entries, as when it is open. */
+vi.mock("./RowMenu.tsx", () => ({
+  RowMenu: ({ entries }: { entries: { label?: string }[] }) =>
+    entries.map(({ label }) =>
+      label ? <button key={label}>{label}</button> : null,
+    ),
+}));
 vi.mock("../auth/store.ts", async (importOriginal) => {
   const real = await importOriginal<typeof import("../auth/store.ts")>();
   const useSession = Object.assign(
@@ -178,14 +185,13 @@ describe("DM peer profile dialog", () => {
   });
 
   // GEL-324: the profile column beside a direct message shows the same
-  // body; its header button closes it, not a "Schließen" of its own.
+  // body; no "Schließen" in either.
   it("shares its body with the profile column, which has no Schließen", () => {
     const actions = (html: string) =>
       [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
     const dialog = render(card(PEER, { bio: "Baut Brücken." }));
     const column = render(card(PEER, { bio: "Baut Brücken." }), [], true);
-    expect(actions(dialog).at(-1)).toBe("Schließen");
-    expect(actions(column)).toEqual(actions(dialog).slice(0, -1));
+    expect(actions(column)).toEqual(actions(dialog));
     for (const html of [dialog, column]) {
       expect(html).toContain(
         '<h3><span class="styled-name"><span class="styled-name__text">Bob</span></span></h3>',

@@ -876,13 +876,7 @@ pub fn show_in_app(ctx: &egui::Context) {
         .show(
             ctx,
             |ui| {
-                let reason = crate::screens::settings::controls::hint(ui, no_dialog());
-                let reason = ui.interact(
-                    reason,
-                    egui::Id::unique("gelabber-file-picker-reason"),
-                    egui::Sense::hover(),
-                );
-                crate::widgets::announce(&reason, egui::Role::Label, no_dialog());
+                crate::screens::settings::controls::hint(ui, no_dialog());
                 ui.add_space(12.0);
                 let mut act = folder_row(ui, &folder);
                 ui.add_space(8.0);
@@ -1009,13 +1003,7 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
     if let Some(note) = note {
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(inner.shrink2(egui::vec2(12.0, 10.0))));
-        let shown = crate::screens::settings::controls::hint(&mut child, note);
-        let shown = child.interact(
-            shown,
-            egui::Id::unique("gelabber-file-picker-note"),
-            egui::Sense::hover(),
-        );
-        crate::widgets::announce(&shown, egui::Role::Label, note);
+        crate::screens::settings::controls::hint(&mut child, note);
         return None;
     }
     let Listing::Read(entries) = listing else {
@@ -1191,8 +1179,7 @@ mod tests {
     fn without_choosers_the_window_asks() {
         #[cfg(target_os = "linux")]
         {
-            let Some((_daemon, address)) = crate::platform::testing::private_bus("files-none")
-            else {
+            let Some((_daemon, address)) = gelabber_testing::private_bus("files-none") else {
                 return gelabber_testing::missing("dbus-daemon");
             };
             let choosers = Choosers {
@@ -1301,7 +1288,7 @@ mod tests {
         crate::app::testkit::eventually("the choice", || slot.lock().is_some());
         assert_eq!(slot.lock().take(), Some(None));
         let _ = std::fs::remove_dir_all(&dir);
-        let said = Notice::Failed("Diese Datei lässt sich nicht öffnen.".into());
+        let said = Notice::Failed("Datei nicht geöffnet.".into());
         assert_eq!(take_notices(&ctx), [said]);
     }
 
@@ -1439,7 +1426,7 @@ mod tests {
                 zbus::zvariant::ObjectPath::try_from(path).unwrap().into()
             }
         }
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("files-portal") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("files-portal") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let _service = zbus::blocking::connection::Builder::address(address.as_str())
@@ -1544,10 +1531,7 @@ mod tests {
         shown(&mut harness, "zettel.txt");
         harness.get_by_label("zettel.txt").click();
         harness.run_steps(2);
-        let field = harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap();
+        let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad");
         assert_eq!(
             field.accesskit_node().value().as_deref(),
             Some(dir.join("zettel.txt").display().to_string().as_str())
@@ -1565,7 +1549,7 @@ mod tests {
     /// with a double click.
     #[test]
     fn a_typed_folder_is_entered_and_a_double_click_opens() {
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let dir = temp("browse-typed");
         std::fs::create_dir_all(dir.join("Fotos")).unwrap();
         std::fs::write(dir.join("Fotos").join("urlaub.png"), b"png").unwrap();
@@ -1597,15 +1581,11 @@ mod tests {
             });
         shown(&mut harness, "Fotos");
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .focus();
         harness.step();
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .type_text(dir.join("Fotos").to_str().unwrap());
         harness.step();
         harness.get_by_label("Öffnen").click();
@@ -1626,7 +1606,7 @@ mod tests {
     /// The in-app field: it appears, takes a path and fills the slot.
     #[test]
     fn the_window_asks_for_a_path() {
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let file = std::env::temp_dir().join(format!("gelabber-pick-{}.png", std::process::id()));
         std::fs::write(&file, b"png").unwrap();
         let slot: Picked = Arc::default();
@@ -1649,16 +1629,11 @@ mod tests {
             harness.step();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let field = harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap();
+        let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad");
         field.focus();
         harness.step();
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .type_text(file.to_str().unwrap());
         harness.step();
         harness.get_by_label("Öffnen").click();

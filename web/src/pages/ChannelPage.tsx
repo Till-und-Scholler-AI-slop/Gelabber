@@ -10,10 +10,11 @@ import { ContentNotice } from "../components/ContentNotice.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { ChannelTopicLine } from "../components/ChannelTopic.tsx";
-import { DetailsTitle } from "../components/DetailsTitle.tsx";
+import { ConversationName } from "../components/ConversationName.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { InServer } from "../people/InServer.tsx";
+import { RingButton } from "../voice/RingButton.tsx";
 import { VoiceChatFrame } from "../components/VoiceChat.tsx";
 import { useVoiceChatLink } from "../components/useVoiceChatLink.ts";
 import { MainSkeleton, SkeletonRows } from "../components/ui/Skeleton.tsx";
@@ -23,15 +24,17 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { useRingLink } from "../voice/useRingLink.ts";
+import { isUuid } from "../lib/uuid.ts";
 import { useSearchRequest } from "../messages/searchRequest.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
+import { usePreloadMessages } from "../messages/queries.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { contentNotice } from "../servers/contentWarning.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
-import { isPendingId, useServer } from "../servers/queries.ts";
+import { isPendingId, useOpenServer } from "../servers/queries.ts";
 import { channelOrder } from "../servers/rows.ts";
+import { membersWhoSee } from "../servers/roles.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
-import { WhiteboardLink } from "../whiteboard/WhiteboardLink.tsx";
 import { TextChat } from "./TextChat.tsx";
 import { usePost } from "../forums/queries.ts";
 import { ForumPage } from "../forums/ForumPage.tsx";
@@ -45,7 +48,15 @@ export function ChannelPage() {
   const { serverId, channelId } = useParams({
     from: "/workspace/s/$serverId/c/$channelId",
   });
-  const { data: server, error, isFetching, refetch } = useServer(serverId);
+  const {
+    data: server,
+    error,
+    isFetching,
+    refetch,
+  } = useOpenServer(serverId, channelId);
+  // The messages load beside the server, not after it; the pane then finds
+  // them. The address may name a channel without any, which costs one read.
+  usePreloadMessages(channelId, !server && !error && isUuid(channelId));
   const t = useT(servers);
   const tr = useT(rolesCatalog);
   const userId = useUserId();
@@ -93,11 +104,22 @@ export function ChannelPage() {
   if (!server) return <MainSkeleton kind="chat" />;
   if (contentWarning)
     return <ContentNotice server={server} notice={contentWarning} />;
+  // Its people are not there yet for a forum, a post or a voice room.
+  if (server.members_left_out && channel?.kind !== "text")
+    return <MainSkeleton kind="chat" />;
   const inServer = (page: ReactNode, of: Channel) => (
     <InServer server={server}>
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {page}
-        <MemberPanel server={server} channel={of} />
+        <MemberPanel
+          server={server}
+          channel={of}
+          action={
+            of.kind === "voice" ? (
+              <RingButton serverId={server.id} channelId={of.id} />
+            ) : null
+          }
+        />
       </div>
     </InServer>
   );
@@ -150,7 +172,7 @@ export function ChannelPage() {
       <span className="lr-channel-title-name">
         <ChannelIcon kind={channel.kind} size={18} />
         <h1>
-          <DetailsTitle name={channel.name} />
+          <ConversationName name={channel.name} />
         </h1>
         {channel.limited ? (
           <span
@@ -164,7 +186,7 @@ export function ChannelPage() {
       </span>
     </div>
   );
-  const pill = <LiveHint server={server} variant="pill" />;
+  const liveHint = <LiveHint server={server} />;
   // The room's header holds the call's facts: a voice channel's topic is in
   // its chat's header.
   const topic = channel.topic ? (
@@ -178,7 +200,6 @@ export function ChannelPage() {
     <>
       {name}
       {topic}
-      {pill}
     </>
   );
 
@@ -190,7 +211,7 @@ export function ChannelPage() {
         channel={channel}
         name={name}
         topic={topic}
-        pill={pill}
+        liveHint={liveHint}
       />
     ) : (
       <ChatColumn>
@@ -200,14 +221,14 @@ export function ChannelPage() {
             server={server}
             forum={channel}
             title={title}
-            notice={<LiveHint server={server} />}
+            notice={liveHint}
           />
         ) : (
           <TextChat
             server={server}
             channel={channel}
             title={title}
-            notice={<LiveHint server={server} />}
+            notice={liveHint}
             actions={<MemberPanelToggle />}
           />
         )}
@@ -241,13 +262,13 @@ function VoiceChannel({
   channel,
   name,
   topic,
-  pill,
+  liveHint,
 }: {
   server: ServerDetail;
   channel: Channel;
   name: ReactNode;
   topic: ReactNode;
-  pill: ReactNode;
+  liveHint: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
   useRingLink(server.id, channel.id, channel.name);
@@ -265,9 +286,15 @@ function VoiceChannel({
       stage={(toggle) => {
         const actions = (
           <>
-            <WhiteboardLink server={server} from={channel.id} />
             {toggle}
-            <MemberPanelToggle />
+            <MemberPanelToggle
+              count={
+                (channel.limited
+                  ? membersWhoSee(server, channel)
+                  : server.members
+                ).length
+              }
+            />
           </>
         );
         // The voice room's page before the room draws it: the plain header
@@ -276,22 +303,22 @@ function VoiceChannel({
           <>
             <header className="lr-channel-header">
               {name}
-              {pill}
               <span className="lr-channel-header-spacer" />
               {actions}
             </header>
+            {liveHint}
             <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
           </>
         );
         return (
-          // The room draws the header: in the call it holds the room's
-          // facts, its view and Kino.
+          // The room draws the header: in the call it holds the duration
+          // and "Ansicht".
           <VoiceRoomPart.Component
             server={server}
             channelId={channel.id}
             channelName={channel.name}
             title={name}
-            hint={pill}
+            hint={liveHint}
             actions={actions}
             fallback={voiceFrame(<SkeletonRows count={3} avatars />)}
             failedFrame={voiceFrame}

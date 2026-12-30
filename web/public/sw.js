@@ -5,7 +5,7 @@
 const CACHE_PREFIX = "gelabber-pwa-offline-";
 // Raise with every change to offline.html: nothing else replaces the cached
 // copy. src/pwa/worker.test.mjs fails when the page changes without it.
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
 const OFFLINE_URL = "/offline.html";
 // Pages of the app itself. API, gateway/media traffic, attachment downloads
 // and static files never match.
@@ -192,9 +192,6 @@ async function markRead(data) {
     headers: {
       "Content-Type": "application/json",
       "X-CSRF-Token": token,
-      // The conversation may be a post, which a v0.32 server does not find
-      // without this; remove in v0.34.
-      "X-Gelabber-Knows": "forums",
     },
     body: JSON.stringify({ message_id: data.message }),
   });

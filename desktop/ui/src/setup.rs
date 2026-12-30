@@ -282,24 +282,15 @@ impl Launcher {
         client: Client,
         route: Option<String>,
     ) -> Self {
-        crate::fonts::install(&cc.egui_ctx);
         let origin = client.http().base().origin().ascii_serialization();
-        Self {
-            stage: Stage::App {
-                app: Box::new(GelabberApp::with_context(&cc.egui_ctx, client, route)),
-                origin,
-                probe: None,
-                asking: false,
-            },
-            hosted: Hosted::GELABBER,
-            remember: Box::new(|_| {}),
-            prepare: None,
-            setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
-            toasts: Default::default(),
-            ctx: cc.egui_ctx.clone(),
-            link_switch: None,
-            link_page: None,
-        }
+        let mut launcher = Self::with_prepare(cc, None, Box::new(|_| {}), None);
+        launcher.stage = Stage::App {
+            app: Box::new(GelabberApp::with_context(&cc.egui_ctx, client, route)),
+            origin,
+            probe: None,
+            asking: false,
+        };
+        launcher
     }
 
     /// The setup screen as `?server=` (`current`) and `?error=` open it;
@@ -311,18 +302,10 @@ impl Launcher {
         error: Option<Failure>,
         remember: Remember,
     ) -> Self {
-        crate::fonts::install(&cc.egui_ctx);
-        Self {
-            stage: Stage::Setup(Setup::new(current, error)),
-            hosted,
-            remember,
-            prepare: None,
-            setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
-            toasts: Default::default(),
-            ctx: cc.egui_ctx.clone(),
-            link_switch: None,
-            link_page: None,
-        }
+        let mut launcher = Self::with_prepare(cc, None, remember, None);
+        launcher.stage = Stage::Setup(Setup::new(current, error));
+        launcher.hosted = hosted;
+        launcher
     }
 
     /// The running app, once an instance was chosen.
@@ -915,7 +898,8 @@ impl eframe::App for Launcher {
         if !matches!(self.stage, Stage::App { .. }) {
             self.toasts.take_queued(&ctx);
             // Its toasts carry no action to follow.
-            let _ = self.toasts.show(ui, true);
+            let _ = self.toasts.show(ui);
+            crate::notices::finish(&ctx);
         }
     }
 
@@ -1260,7 +1244,7 @@ mod tests {
         redirect_allowed, request_failure, server_origin,
     };
     use crate::app::testkit::{
-        FakeApi, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
+        FakeApi, Reply, choose, click_role, launcher, wait_for, wait_for_label, wait_for_path,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::type_into;
@@ -1416,7 +1400,7 @@ mod tests {
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
         crate::app::testkit::open_account(&mut harness, "Lena");
-        click_role(&mut harness, Role::MenuItem, "Adresse wechseln …");
+        choose(&mut harness, &["Konto wechseln", "Adresse wechseln …"]);
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
         let back = format!("Zurück zu {}", host(&api));
         wait_for_label(&mut harness, &back);
@@ -1426,7 +1410,7 @@ mod tests {
         let asked = api.seen.lock().len();
         click_role(&mut harness, Role::Button, &back);
         wait_for(&mut harness, "the app", |h| !h.state().in_setup());
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         assert!(
             api.seen.lock()[asked..]
                 .iter()
@@ -1506,7 +1490,7 @@ mod tests {
         let mut harness = start_with(format!("http://127.0.0.1:{port}"));
         wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
         let _failing = crate::platform::open_testing::Recording::failing();
-        let toast = "Der Browser ließ sich nicht öffnen.";
+        let toast = "Browser nicht geöffnet.";
         crate::platform::open_link(&harness.ctx, "https://example.com/release");
         wait_for(&mut harness, "the toast on the retry page", |h| {
             h.query_by_label_contains(toast).is_some()
@@ -1567,7 +1551,7 @@ mod tests {
         });
         let question = "Anruf verlassen und Adresse wechseln?";
         crate::app::testkit::open_account(&mut harness, "Lena");
-        click_role(&mut harness, Role::MenuItem, "Adresse wechseln …");
+        choose(&mut harness, &["Konto wechseln", "Adresse wechseln …"]);
         wait_for_label(&mut harness, question);
         assert!(
             !harness.state().in_setup(),
@@ -1598,7 +1582,7 @@ mod tests {
         let _config = TempConfig::new("setup-link-here");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         let ctx = harness.ctx.clone();
         let link = format!("gelabber://{}/settings/appearance", host(&api));
         harness.state_mut().open_link(&ctx, &link);
@@ -1620,7 +1604,7 @@ mod tests {
         let _config = TempConfig::new("setup-link-other");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         let ctx = harness.ctx.clone();
         let port = free_port();
         let link = format!("gelabber://127.0.0.1:{port}/settings/appearance");
@@ -1835,7 +1819,7 @@ mod tests {
         );
         harness.run();
         harness.get_by_label("Update wird geladen … 40 %");
-        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert…");
+        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert …");
         assert!(busy.accesskit_node().is_disabled());
     }
 

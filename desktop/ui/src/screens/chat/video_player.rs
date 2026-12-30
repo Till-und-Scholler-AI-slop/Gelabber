@@ -27,6 +27,7 @@ use crate::screens::settings::prefs;
 use crate::screens::voice::video::{self as pictures, Fit};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
+use crate::widgets::float::Row;
 use crate::widgets::popover::{self, Popover};
 
 /// `.lr-attachment-media`: at most 420 wide, its video at most 240 high.
@@ -34,9 +35,9 @@ const MOST_WIDTH: f32 = 420.0;
 const MOST_HEIGHT: f32 = 240.0;
 /// The figure's gap over its caption, a line of 12px text.
 const CAPTION_GAP: f32 = 4.0;
-const CAPTION: TextStyle = crate::text::META;
+const CAPTION: TextStyle = text::META;
 const CAPTION_NAME: TextStyle = CAPTION.weight(600.0);
-const TIME: TextStyle = crate::text::META;
+const TIME: TextStyle = text::META;
 /// The bar of controls over the bottom of the picture.
 const BAR: f32 = 40.0;
 const BUTTON: f32 = 30.0;
@@ -481,11 +482,6 @@ fn stage(ui: &mut Ui, video: &Video, rect: Rect, id: egui::Id, full: bool) {
     }
     if area.has_focus() {
         list_keys::takes_sideways(&ctx, area_id);
-        let sideways = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(area_id, sideways));
         let (back, on) = ui.input(|i| {
             (
                 i.num_presses(egui::Key::ArrowLeft) as u64,
@@ -694,11 +690,6 @@ fn volume_slider(ui: &Ui, rect: Rect, id: egui::Id, volume: f32) -> Option<f32> 
     }
     if response.has_focus() {
         list_keys::takes_sideways(ui.ctx(), id);
-        let sideways = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(id, sideways));
         let (down, up) = ui.input(|i| {
             (
                 i.num_presses(egui::Key::ArrowLeft),
@@ -786,39 +777,10 @@ fn speed_button(ui: &Ui, video: &Video, rect: Rect, text: &Block, id: egui::Id) 
 /// One speed in the menu, checked where it is the one; whether it was
 /// chosen.
 fn speed_item(ui: &mut Ui, speed: f32, checked: bool) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let label = texts::attachment_speed_value(speed);
-    let width = ui.available_width().max(104.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, checked, &label)
-    });
+    let response = Row::new(&label).checked(checked).show(ui);
     if checked {
         popover::autofocus(&response);
-    }
-    popover::focus_first(&response);
-    let fill = if response.hovered() {
-        c.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter()
-        .rect_filled(rect, corner(theme.radius.sm), fill);
-    if checked {
-        let at = pos2(rect.left() + 8.0, rect.center().y - 8.0);
-        icons::paint(ui.painter(), Icon::Check, at, 16.0, c.text);
-    }
-    let block = Block::single(ui, &label, text::UI, c.text);
-    block.paint(
-        ui.painter(),
-        pos2(rect.left() + 32.0, rect.center().y - block.height() / 2.0),
-    );
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     response.clicked()
 }

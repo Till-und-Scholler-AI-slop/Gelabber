@@ -1,23 +1,32 @@
-//! The inbox (GEL-221): the account's recent mentions across servers and
-//! DMs from `GET /me/mentions`, and its unread conversations from the
-//! read state, each opening where it points. The web client offers the
-//! same panel.
+//! The inbox (GEL-221): all that is the account's own over every server and
+//! DM, in four tabs of one window. Its recent mentions (`GET /me/mentions`),
+//! its unread conversations, what it saved for later (saved.rs) and what
+//! it scheduled (scheduled.rs). Every row leads where it points.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
-use gelabber_client::{AuthorKind, ChannelKind, InboxMention, ReadTarget, State, Timestamp};
-use gelabber_i18n::{common as common_texts, forums, notifications, shell};
+use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2, vec2};
+use gelabber_client::{
+    ChannelKind, InboxMention, Message, ReadTarget, ServerEmoji, State, Timestamp,
+};
+use gelabber_i18n::{chat as chat_texts, forums, notifications, shell};
 use uuid::Uuid;
 
+use super::{saved, scheduled};
 use crate::app::AppCtx;
-use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::screens::chat::{mentions, poll, time};
+use crate::platform::notify::rules;
+use crate::screens::chat::content::{self, RoleTag};
+use crate::screens::chat::lookup;
+use crate::screens::chat::mentions::{self, Channels};
+use crate::screens::chat::own_emoji::OwnEmoji;
+use crate::screens::chat::small_row::{self, Look, Pressed, Reading, Rows, Stop};
+use crate::screens::settings::prefs;
 use crate::screens::shell::{channel_sidebar, common};
 use crate::text::{self, Block};
-use crate::theme::Theme;
-use crate::widgets::{Avatar, AvatarSize, Button, IconButton, Modal, ModalWidth, mention_badge};
+use crate::theme::{Theme, control, space};
+use crate::widgets::tabs::tabs;
+use crate::widgets::{Avatar, AvatarSize, Button, Modal, ModalWidth, mention_badge, scroll};
 
 /// What the open inbox shows: its tab, and on "Ungelesen" the one server
 /// it is filtered to, if any.
@@ -25,14 +34,50 @@ use crate::widgets::{Avatar, AvatarSize, Button, IconButton, Modal, ModalWidth, 
 pub enum InboxView {
     Mentions,
     Unread { server: Option<Uuid> },
+    Saved,
+    Scheduled,
+}
+
+impl InboxView {
+    /// In the order of the tabs.
+    const ALL: [Self; 4] = [
+        Self::Mentions,
+        Self::Unread { server: None },
+        Self::Saved,
+        Self::Scheduled,
+    ];
+
+    fn tab(self) -> usize {
+        match self {
+            Self::Mentions => 0,
+            Self::Unread { .. } => 1,
+            Self::Saved => 2,
+            Self::Scheduled => 3,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Mentions => shell::inbox_tab_mentions(),
+            Self::Unread { .. } => shell::inbox_tab_unread(),
+            Self::Saved => chat_texts::bookmarks_title(),
+            Self::Scheduled => shell::inbox_tab_scheduled(),
+        }
+    }
 }
 
 pub struct Inbox {
     pub view: InboxView,
-    /// The mentions were asked for since it opened.
+    /// What its tab shows was asked for since it opened.
     fetched: bool,
-    /// The details of servers with unread channels were asked for.
-    details_asked: bool,
+    /// The servers asked for, whose members and channels the rows name.
+    servers: HashSet<Uuid>,
+    saved: saved::Tab,
+    scheduled: scheduled::Tab,
+    /// The rows as last drawn, and the one the arrows are on.
+    order: Vec<Stop>,
+    at: Option<Uuid>,
+    follow: bool,
 }
 
 impl Inbox {
@@ -40,7 +85,36 @@ impl Inbox {
         Self {
             view,
             fetched: false,
-            details_asked: false,
+            servers: HashSet::new(),
+            saved: saved::Tab::default(),
+            scheduled: scheduled::Tab::default(),
+            order: Vec::new(),
+            at: None,
+            follow: false,
+        }
+    }
+
+    /// Asks for what the tab shows, and forgets the last one's rows.
+    fn settle(&mut self, app: &AppCtx) {
+        if std::mem::replace(&mut self.fetched, true) {
+            return;
+        }
+        (self.order, self.at) = (Vec::new(), None);
+        match self.view {
+            InboxView::Mentions => app.client.load_mentions(),
+            InboxView::Unread { .. } => {}
+            InboxView::Saved => app.client.open_saved(),
+            InboxView::Scheduled => self.scheduled.open(app),
+        }
+    }
+
+    /// Reads the servers whose names are missing, each once.
+    fn name(&mut self, app: &AppCtx, servers: impl IntoIterator<Item = Uuid>) {
+        for server in servers {
+            let missing = app.client.with_state(|s| s.detail(server).is_none());
+            if missing && self.servers.insert(server) {
+                app.client.refresh_server(server);
+            }
         }
     }
 }
@@ -183,114 +257,185 @@ fn unread_path(row: &UnreadRow) -> String {
     }
 }
 
+// -------------------------------------------------------------- messages
+
+/// A message in one of the lists.
+pub(super) struct Entry {
+    pub message: Message,
+    server: Option<Uuid>,
+    place: String,
+    /// Behind a content notice not confirmed yet (GEL-264).
+    hidden: bool,
+    pub path: String,
+}
+
+/// Where a message of the lists is.
+pub(super) struct Spot<'a> {
+    pub server: Option<(Uuid, &'a str)>,
+    pub kind: ChannelKind,
+    pub channel: &'a str,
+    /// The forum a post is in.
+    pub forum: Option<(Uuid, &'a str)>,
+}
+
+impl Entry {
+    pub fn new(s: &State, message: &Message, spot: &Spot, path: String) -> Self {
+        let server = spot.server.map(|(id, _)| id);
+        let listed = spot.forum.map_or(message.channel_id, |(id, _)| id);
+        let hidden = server.is_some_and(|server| s.content_hidden(server, listed));
+        let place = match spot.server {
+            Some((_, server)) => {
+                let name = match (spot.forum, spot.kind) {
+                    (Some((_, forum)), _) => {
+                        forums::place(forum, if hidden { "" } else { spot.channel })
+                    }
+                    (_, ChannelKind::Voice) => chat_texts::toast_voice_chat(spot.channel),
+                    _ => format!("#{}", spot.channel),
+                };
+                format!("{name}, {server}")
+            }
+            None => match (s.group(message.channel_id), spot.channel) {
+                (Some(group), _) => s.group_label(group),
+                (None, name) if spot.kind == ChannelKind::Group && !name.is_empty() => {
+                    name.to_owned()
+                }
+                (None, _) if spot.kind == ChannelKind::Group => {
+                    chat_texts::schedule_group().to_owned()
+                }
+                _ => shell::switcher_dm_detail().to_owned(),
+            },
+        };
+        Self {
+            message: message.clone(),
+            server,
+            place,
+            hidden,
+            path,
+        }
+    }
+}
+
+/// Whom and what the messages of one place name.
+#[derive(Default)]
+struct People {
+    names: HashMap<String, String>,
+    roles: HashMap<Uuid, RoleTag>,
+    emoji: Vec<ServerEmoji>,
+}
+
+impl People {
+    fn of(s: &State, server: Option<Uuid>, channel: Uuid) -> Self {
+        let mut people = Self::default();
+        if let Some(detail) = server.and_then(|id| s.detail(id)) {
+            people.names = mentions::server_names(detail);
+            people.roles = content::role_tags(detail);
+            people.emoji = detail.emoji.clone();
+        }
+        let me = s.me().map(|me| (me.id, me.name.clone()));
+        let there = s.conversation_people(channel).unwrap_or_default();
+        for (id, name) in there.into_iter().chain(me) {
+            people.names.entry(id.to_string()).or_insert(name);
+        }
+        people
+    }
+}
+
+/// What the lists' messages name, read once a frame.
+pub(super) struct Names {
+    /// By server, or by the DM.
+    people: HashMap<Uuid, People>,
+    channels: Channels,
+    me: Uuid,
+}
+
+impl Names {
+    pub fn of<'a>(s: &State, entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+        let mut people = HashMap::new();
+        for entry in entries {
+            let channel = entry.message.channel_id;
+            people
+                .entry(entry.server.unwrap_or(channel))
+                .or_insert_with(|| People::of(s, entry.server, channel));
+        }
+        Self {
+            people,
+            channels: mentions::known_channels(s),
+            me: s.me().map(|me| me.id).unwrap_or_default(),
+        }
+    }
+
+    /// Draws `entry` as a row; `look` for what goes with it.
+    pub fn row(
+        &self,
+        ui: &mut Ui,
+        app: &AppCtx,
+        rows: &mut Rows,
+        entry: &Entry,
+        look: Look,
+    ) -> Pressed {
+        let key = entry.server.unwrap_or(entry.message.channel_id);
+        let Some(people) = self.people.get(&key) else {
+            return Pressed::default();
+        };
+        let reading = Reading {
+            names: &people.names,
+            roles: &people.roles,
+            channels: &self.channels,
+            own: Some(OwnEmoji {
+                list: &people.emoji,
+                images: app.images,
+            }),
+            me: self.me,
+            now: app.client.http().server_now(),
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(false),
+            images: app.images,
+            call: app.call,
+            http: app.client.http(),
+        };
+        let look = Look {
+            place: Some(&entry.place),
+            hidden: entry.hidden,
+            ..look
+        };
+        let pressed = small_row::show(ui, rows, &entry.message, &reading, &look);
+        // A picture here leads to its message, as the rest of the row.
+        if pressed.media.is_some() {
+            rows.pressed = Some(Stop {
+                list: Uuid::nil(),
+                channel: entry.message.channel_id,
+                message: entry.message.id,
+            });
+        }
+        pressed
+    }
+}
+
 // -------------------------------------------------------------- mentions
 
 /// Where a mention opens: its conversation at the message (`?m=`), a
 /// voice channel's with its chat open.
 pub(crate) fn mention_path(m: &InboxMention) -> String {
-    let (channel, id) = (m.message.channel_id, m.message.id);
-    match (m.channel_kind, m.server_id) {
-        (ChannelKind::Voice, Some(server)) => {
-            format!("/s/{server}/c/{channel}?m={id}#chat")
-        }
-        (_, Some(server)) => format!("/s/{server}/c/{channel}?m={id}"),
-        _ => format!("/d/{channel}?m={id}"),
-    }
+    rules::message_path(
+        m.server_id,
+        m.message.channel_id,
+        m.message.id,
+        m.channel_kind == ChannelKind::Voice,
+    )
 }
 
-struct Writer {
-    id: Uuid,
-    name: String,
-    kind: AuthorKind,
-    avatar: Option<String>,
-}
-
-struct MentionRow {
-    path: String,
-    /// None before a content notice not confirmed yet (GEL-264).
-    author: Option<Writer>,
-    place: String,
-    when: String,
-    text: String,
-}
-
-/// The loaded mentions as rows, whoever the account blocks left out.
-fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
-    let me = s.me().map(|m| (m.id, m.name.clone()));
-    let channels = mentions::known_channels(s);
-    s.mentions
-        .entries
-        .iter()
+/// The loaded mentions, whoever the account blocks left out.
+fn mention_entries(s: &State) -> Vec<Entry> {
+    let listed = s.mentions.entries.iter();
+    listed
         .filter(|m| !s.blocks_user(m.message.author.id))
         .map(|m| {
-            let message = &m.message;
-            let listed = m.forum_id.unwrap_or(message.channel_id);
-            // Behind a content notice not confirmed yet (GEL-264): only
-            // where it is.
-            let hidden = m
-                .server_id
-                .is_some_and(|server| s.content_hidden(server, listed));
-            let dm = s.conversation_face(message.channel_id);
-            let place = match (m.server_name.as_deref(), m.channel_kind) {
-                (Some(server), ChannelKind::Voice) => format!(
-                    "{server} · {}",
-                    gelabber_i18n::chat::toast_voice_chat(m.channel_name())
-                ),
-                (Some(server), _) => match &m.forum_name {
-                    Some(forum) if hidden => format!("{server} · {forum}"),
-                    Some(forum) => {
-                        format!("{server} · {}", forums::place(forum, m.channel_name()))
-                    }
-                    None => format!("{server} · #{}", m.channel_name()),
-                },
-                (None, _) => format!(
-                    "{} · {}",
-                    shell::switcher_dm_detail(),
-                    dm.as_ref()
-                        .map_or(message.author.name.as_str(), |(name, _)| name.as_str())
-                ),
+            let spot = Spot {
+                server: m.server_id.zip(m.server_name.as_deref()),
+                kind: m.channel_kind,
+                channel: m.channel_name(),
+                forum: m.forum_id.zip(m.forum_name.as_deref()),
             };
-            let mut names: HashMap<String, String> = m
-                .server_id
-                .and_then(|server| s.detail(server))
-                .map(mentions::server_names)
-                .unwrap_or_default();
-            if let Some((id, name)) = &me {
-                names.entry(id.to_string()).or_insert_with(|| name.clone());
-            }
-            for (id, name) in s
-                .conversation_people(message.channel_id)
-                .unwrap_or_default()
-            {
-                names.insert(id.to_string(), name);
-            }
-            if hidden {
-                return MentionRow {
-                    path: mention_path(m),
-                    author: None,
-                    place,
-                    when: time::format_when(message.created_at, now),
-                    text: gelabber_i18n::servers::content_notice_hidden().to_owned(),
-                };
-            }
-            let readable = poll::one_line(message, &names, &channels);
-            let text = crate::platform::notify::rules::preview_text(
-                &readable,
-                &message.attachments,
-                message.gif.is_some(),
-            );
-            MentionRow {
-                path: mention_path(m),
-                author: Some(Writer {
-                    id: message.author.id,
-                    name: message.author.name.clone(),
-                    kind: message.author.kind(),
-                    avatar: message.author.avatar_url.clone(),
-                }),
-                place,
-                when: time::format_when(message.created_at, now),
-                text,
-            }
+            Entry::new(s, &m.message, &spot, mention_path(m))
         })
         .collect()
 }
@@ -299,38 +444,45 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
 
 /// How far above the list's end the next page is asked for.
 const MORE_AHEAD: f32 = 240.0;
+/// The tabs and the list under them, as long as the window has the room:
+/// the same for every tab.
+const TALLEST: f32 = 460.0;
+/// The window's title and edges, and what stays free around it.
+const AROUND: f32 = 126.0;
 
-enum Act {
+pub(super) enum Act {
     Open(String),
     MarkRead(Uuid),
     MarkAll(Option<(Uuid, String)>),
-    Tab(InboxView),
+    View(InboxView),
     Retry,
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
     let ctx = ui.ctx().clone();
-    let view = inbox.view;
-    if !inbox.fetched {
-        inbox.fetched = true;
-        app.client.load_mentions();
-    }
-    let now = app.client.http().server_now();
+    inbox.settle(app);
+    let asking = inbox.saved.asking() || inbox.scheduled.asking();
+    let dirty = inbox.scheduled.dirty();
+    // An open editor's Esc is its own: the inbox would close with it.
+    let held = inbox.scheduled.take_escape(&ctx);
     let mut act = None;
-    let title = shell::inbox_title();
-    let output = Modal::new("inbox", title).width(ModalWidth::Wide).show(
-        &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            tabs(ui, view, &mut act);
-            ui.add_space(16.0);
-            match view {
-                InboxView::Mentions => mentions_tab(ui, app, now, &mut act),
-                InboxView::Unread { server } => unread_tab(ui, app, inbox, server, now, &mut act),
-            }
-        },
-        None,
-    );
+    let output = Modal::new("inbox", shell::inbox_title())
+        .width(ModalWidth::Large)
+        .tabs()
+        .dirty(dirty)
+        .covered(asking)
+        .show(
+            &ctx,
+            |ui| {
+                if let Some(escape) = held {
+                    ui.input_mut(|i| i.events.push(escape));
+                }
+                body(ui, app, inbox, &mut act);
+            },
+            None,
+        );
+    inbox.saved.ask(ui, app);
+    inbox.scheduled.ask(ui, app);
     match act {
         Some(Act::Open(path)) => {
             app.nav.navigate(&path);
@@ -342,10 +494,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
             ReadTarget::Server(server),
             notifications::done_marked_read(&name),
         ),
-        Some(Act::Tab(view)) => {
-            if view == InboxView::Mentions && inbox.view != view {
-                app.client.load_mentions();
-            }
+        Some(Act::View(view)) => {
+            inbox.fetched = inbox.view.tab() == view.tab();
             inbox.view = view;
         }
         Some(Act::Retry) => {
@@ -361,166 +511,131 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
     !output.close_requested
 }
 
-/// "Erwähnungen · Ungelesen".
-fn tabs(ui: &mut Ui, view: InboxView, act: &mut Option<Act>) {
-    super::row(ui, 32.0, 8.0, |ui| {
-        let unread = match view {
-            InboxView::Unread { .. } => view,
-            InboxView::Mentions => InboxView::Unread { server: None },
-        };
-        for (value, label) in [
-            (InboxView::Mentions, shell::inbox_tab_mentions()),
-            (unread, shell::inbox_tab_unread()),
-        ] {
-            let on = std::mem::discriminant(&value) == std::mem::discriminant(&view);
-            let button = Button::new(label).small();
-            let button = if on { button.primary() } else { button.ghost() };
-            if ui.add(button).clicked() && !on {
-                *act = Some(Act::Tab(value));
+/// The tabs, and the chosen one's list in the rest of the height.
+fn body(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox, act: &mut Option<Act>) {
+    ui.spacing_mut().item_spacing = Vec2::ZERO;
+    let height = (ui.ctx().content_rect().height() - AROUND).min(TALLEST);
+    let size = vec2(ui.available_width(), height);
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    let mut top = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    let labels = InboxView::ALL.map(InboxView::label);
+    let tab = inbox.view.tab();
+    if let Some(chosen) = tabs(&mut top, "inbox", &labels, tab).filter(|n| *n != tab) {
+        *act = Some(Act::View(InboxView::ALL[chosen]));
+    }
+    // The rows' own padding stands out, so that they line up with the title.
+    let list = area
+        .with_min_y(area.top() + control::MD + 1.0)
+        .expand2(vec2(space::S3, 0.0));
+    let id = Id::unique(("gelabber-inbox", tab));
+    keys(ui, id, inbox);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    let scrolled = egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .max_height(list.height());
+    let elevated = Theme::of(ui.ctx()).c.elevated;
+    scroll::soft(&mut child, scrolled, elevated, 0.0, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.add_space(space::S2);
+        let follow = std::mem::take(&mut inbox.follow);
+        let mut rows = Rows::new(id, Uuid::nil(), inbox.at, follow).on(elevated);
+        match inbox.view {
+            InboxView::Mentions => mentions_tab(ui, app, inbox, &mut rows, act),
+            InboxView::Unread { server } => unread_tab(ui, app, inbox, server, &mut rows, act),
+            InboxView::Saved => {
+                let wanted = inbox.saved.show(ui, app, &mut rows, act);
+                inbox.name(app, wanted);
             }
+            InboxView::Scheduled => inbox.scheduled.show(ui, app, &mut rows, act),
         }
+        ui.add_space(space::S2);
+        inbox.order = rows.order;
     });
 }
 
-/// A muted line where a list is empty or loads.
-fn note(ui: &mut Ui, words: &str) {
-    let c = Theme::of(ui.ctx()).c;
-    let width = ui.available_width();
-    let block = Block::wrapped(ui, words, text::BODY, c.muted, width);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
-    block.paint(ui.painter(), rect.min);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
+/// The arrows go from row to row.
+fn keys(ui: &Ui, list: Id, inbox: &mut Inbox) {
+    let Some(focused) = ui.memory(|m| m.focused()) else {
+        return;
+    };
+    let order = &inbox.order;
+    let row = |stop: &Stop| Rows::id(list, stop.message) == focused;
+    let Some(at) = order.iter().position(row) else {
+        inbox.at = None;
+        return;
+    };
+    let take = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+    let next = match (take(Key::ArrowDown), take(Key::ArrowUp)) {
+        (true, _) => (at + 1).min(order.len() - 1),
+        (_, true) => at.saturating_sub(1),
+        _ => return,
+    };
+    let message = order[next].message;
+    (inbox.at, inbox.follow) = (Some(message), true);
+    ui.memory_mut(|m| m.request_focus(Rows::id(list, message)));
+    crate::widgets::set_keyboard_focus(ui.ctx(), true);
 }
 
-fn mentions_tab(ui: &mut Ui, app: &mut AppCtx, now: Timestamp, act: &mut Option<Act>) {
-    let (rows, loaded, loading, failed, has_more) = app.client.with_state(|s| {
-        (
-            mention_rows(s, now),
-            s.mentions.loaded,
-            s.mentions.loading,
-            s.mentions.failed,
-            s.mentions.has_more,
-        )
-    });
+fn mentions_tab(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    inbox: &mut Inbox,
+    rows: &mut Rows,
+    act: &mut Option<Act>,
+) {
     use gelabber_client::store::MentionRead;
+    let (entries, names, loaded, loading, failed, has_more) = app.client.with_state(|s| {
+        let entries = mention_entries(s);
+        let names = Names::of(s, &entries);
+        let m = &s.mentions;
+        (entries, names, m.loaded, m.loading, m.failed, m.has_more)
+    });
     if failed == Some(MentionRead::First) || (!loaded && failed.is_some()) {
-        note(ui, shell::inbox_mentions_failed());
-        ui.add_space(12.0);
-        if ui
-            .add(Button::new(common_texts::try_again()).small())
-            .clicked()
-        {
+        if lookup::reload(ui, shell::inbox_mentions_failed()) {
             *act = Some(Act::Retry);
         }
         return;
     }
     if !loaded {
-        note(ui, common_texts::loading());
+        lookup::loading(ui, Id::unique("inbox-mentions"));
         return;
     }
-    if rows.is_empty() && !has_more {
-        note(ui, shell::inbox_mentions_empty());
+    if entries.is_empty() && !has_more {
+        lookup::note(ui, shell::inbox_mentions_empty());
         return;
     }
-    let mut last_top = None;
-    for row in &rows {
-        last_top = Some(mention_row(ui, app, row, act));
+    inbox.name(app, entries.iter().filter_map(|entry| entry.server));
+    for entry in &entries {
+        names.row(ui, app, rows, entry, Look::default());
     }
-    match failed {
-        Some(_) => {
-            ui.add_space(12.0);
-            note(ui, shell::inbox_mentions_failed());
-            ui.add_space(8.0);
-            if ui
-                .add(Button::new(common_texts::try_again()).small())
-                .clicked()
-            {
-                *act = Some(Act::Retry);
-            }
+    open_pressed(rows, &entries, act);
+    if failed.is_some() {
+        if lookup::reload(ui, shell::inbox_mentions_failed()) {
+            *act = Some(Act::Retry);
         }
-        None if loading == Some(MentionRead::Older) => {
-            ui.add_space(12.0);
-            note(ui, common_texts::loading());
-        }
-        None => {
-            // Near the end, the next page.
-            let near = last_top.is_none_or(|top| top < ui.clip_rect().bottom() + MORE_AHEAD);
-            if near && has_more && loading.is_none() {
-                app.client.load_older_mentions();
-            }
-        }
+    } else if loading == Some(MentionRead::Older) {
+        lookup::loading(ui, Id::unique("inbox-older"));
+    } else if has_more
+        && loading.is_none()
+        && ui.cursor().top() < ui.clip_rect().bottom() + MORE_AHEAD
+    {
+        // Near the end, the next page.
+        app.client.load_older_mentions();
     }
 }
 
-/// Message lines shown at most.
-const TEXT_ROWS: usize = 3;
-
-/// One mention: avatar, author and time, where it was written, and a few
-/// lines of the message. Returns its top.
-fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act>) -> f32 {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let width = ui.available_width();
-    let writer = row.author.as_ref();
-    let left = 12.0 + writer.map_or(0.0, |_| 36.0 + 12.0);
-    let inner = width - left - 12.0;
-    let head = writer.map_or(&row.place, |writer| &writer.name);
-    let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
-    let bot = writer.and_then(|writer| BotLabel::of(ui, writer.kind));
-    let author_w = author.width() + bot_label::width(bot.as_ref());
-    let when = common::line(ui, &row.when, text::META, c.muted, inner - author_w - 8.0);
-    let place = writer.map(|_| common::line(ui, &row.place, text::META, c.muted, inner));
-    let place_h = place.as_ref().map_or(0.0, |place| 2.0 + place.height());
-    let mut job = text::job(&row.text, text::BODY, c.text, Some(inner));
-    job.wrap.max_rows = TEXT_ROWS;
-    let body = Block::new(ui, job, text::BODY);
-    let h = 10.0 + author.height() + place_h + 4.0 + body.height() + 10.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
-    let label = match writer {
-        Some(writer) => {
-            let who = bot_label::spoken(&writer.name, writer.kind);
-            format!("{who}, {}, {}: {}", row.when, row.place, row.text)
-        }
-        None => format!("{}, {}: {}", row.place, row.when, row.text),
-    };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        if response.hovered() {
-            common::fill(painter, rect, theme.radius.sm, c.hover);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        common::focus_visible(ui, &response, rect, theme.radius.sm);
-        if let Some(writer) = writer {
-            Avatar::new(Some(writer.id), &writer.name)
-                .image(writer.avatar.as_deref(), app.images)
-                .size(AvatarSize::Md)
-                .paint(
-                    ui,
-                    Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(36.0)),
-                );
-        }
-        let x = rect.left() + left;
-        let mut y = rect.top() + 10.0;
-        author.paint(painter, pos2(x, y));
-        if let Some(bot) = &bot {
-            bot.paint(ui, pos2(x + author.width(), y + author.height() / 2.0));
-        }
-        when.paint(
-            painter,
-            pos2(x + author_w + 8.0, y + author.height() - when.height()),
-        );
-        y += author.height();
-        if let Some(place) = &place {
-            place.paint(painter, pos2(x, y + 2.0));
-        }
-        y += place_h + 4.0;
-        body.paint(painter, pos2(x, y));
+/// Goes to the message whose row was pressed.
+pub(super) fn open_pressed<'a>(
+    rows: &Rows,
+    entries: impl IntoIterator<Item = &'a Entry>,
+    act: &mut Option<Act>,
+) {
+    if let Some(stop) = rows.pressed
+        && let Some(entry) = entries.into_iter().find(|e| e.message.id == stop.message)
+    {
+        *act = Some(Act::Open(entry.path.clone()));
     }
-    if response.clicked() {
-        *act = Some(Act::Open(row.path.clone()));
-    }
-    rect.top()
 }
 
 fn unread_tab(
@@ -528,168 +643,176 @@ fn unread_tab(
     app: &mut AppCtx,
     inbox: &mut Inbox,
     server: Option<Uuid>,
-    now: Timestamp,
+    rows: &mut Rows,
     act: &mut Option<Act>,
 ) {
-    let theme = Theme::of(ui.ctx());
-    let (groups, missing, filter, any) = app.client.with_state(|s| {
+    let c = Theme::of(ui.ctx()).c;
+    let now = app.client.http().server_now();
+    let (groups, missing, filter) = app.client.with_state(|s| {
         let (groups, missing) = unread_groups(s, now, server);
         let filter = server.map(|id| {
             let name = s.server(id).map(|v| v.name.clone()).unwrap_or_default();
             (id, name)
         });
-        let any = s
-            .read
-            .values()
-            .any(|r| r.unread_count > 0 && server.is_none_or(|id| r.server_id == Some(id)));
-        (groups, missing, filter, any)
+        (groups, missing, filter)
     });
-    if !inbox.details_asked {
-        inbox.details_asked = true;
-        for id in missing {
-            app.client.refresh_server(id);
-        }
+    inbox.name(app, missing);
+    if filter.is_some() || !groups.is_empty() {
+        unread_bar(ui, filter, !groups.is_empty(), act);
     }
-    // The filter's chip on the left, "Alles als gelesen markieren" on the
-    // right.
-    let width = ui.available_width();
-    let (bar, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
-    if let Some((_, name)) = &filter {
-        let words = shell::inbox_only(name);
-        let block = common::line(ui, &words, text::UI, theme.c.text, width * 0.5);
-        let chip = Rect::from_min_size(bar.min, vec2(12.0 + block.width() + 4.0 + 28.0, 32.0));
-        common::fill(ui.painter(), chip, theme.radius.sm, theme.c.surface);
-        common::paint_mid(ui.painter(), &block, chip.left() + 12.0, chip.center().y);
-        let chip_label = ui.interact(
-            chip,
-            egui::Id::unique("gelabber-inbox-filter"),
-            Sense::hover(),
-        );
-        chip_label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &words));
-        let close = Rect::from_min_size(
-            pos2(chip.right() - 30.0, chip.top() + 2.0),
-            Vec2::splat(28.0),
-        );
-        if ui
-            .add(
-                IconButton::new(Icon::Close, shell::inbox_remove_filter())
-                    .size(28.0)
-                    .icon_size(14.0)
-                    .at(close),
-            )
-            .clicked()
-        {
-            *act = Some(Act::Tab(InboxView::Unread { server: None }));
-        }
-    }
-    let all = Button::new(shell::mark_everything_read())
-        .small()
-        .ghost()
-        .disabled(!any);
-    let all_w = all.natural_width(ui);
-    let at = Rect::from_min_size(pos2(bar.right() - all_w, bar.top()), vec2(all_w, 32.0));
-    if ui.put(at, all).clicked() {
-        *act = Some(Act::MarkAll(filter.clone()));
-    }
-    ui.add_space(12.0);
     if groups.is_empty() {
-        note(ui, shell::inbox_unread_empty());
+        lookup::note(ui, shell::inbox_unread_empty());
         return;
     }
-    for (i, group) in groups.iter().enumerate() {
-        if i > 0 {
-            ui.add_space(16.0);
+    let width = ui.available_width();
+    for group in &groups {
+        // The one server the list is filtered to is named above it.
+        if server.is_none() {
+            let heading = match &group.server {
+                Some((_, name)) => name.as_str(),
+                None => shell::rail_dms(),
+            };
+            let style = text::GROUP;
+            let block = common::line(ui, heading, style, c.muted, width - 2.0 * space::S3);
+            let size = vec2(width, block.height() + space::S3 + space::S1);
+            let (head, response) = ui.allocate_exact_size(size, Sense::hover());
+            block.paint(ui.painter(), head.min + vec2(space::S3, space::S3));
+            crate::widgets::announce(&response, egui::Role::Heading, heading);
         }
-        let heading = match &group.server {
-            Some((_, name)) => name.as_str(),
-            None => shell::rail_dms(),
-        };
-        let block = Block::single(ui, &heading.to_uppercase(), text::CAPS, theme.c.muted);
-        let (head, response) =
-            ui.allocate_exact_size(vec2(width, block.height() + 6.0), Sense::hover());
-        block.paint(ui.painter(), head.min);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, heading));
         for row in &group.rows {
-            unread_row(ui, app, row, act);
+            unread_row(ui, app, row, rows, act);
         }
+    }
+    if let Some(stop) = rows.pressed
+        && let Some(row) = groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .find(|r| r.channel == stop.channel)
+    {
+        *act = Some(Act::Open(unread_path(row)));
     }
 }
 
-/// One unread conversation: its picture or sign, name and count, the
-/// mentions' badge and "Als gelesen markieren".
-fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>) {
+/// The server the list is filtered to, which goes with a press, and "Alles
+/// als gelesen markieren" while something is unread.
+fn unread_bar(ui: &mut Ui, filter: Option<(Uuid, String)>, any: bool, act: &mut Option<Act>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let width = ui.available_width();
-    let h = 52.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
-    let name = row.name_label();
-    let mark_name = shell::inbox_mark_read(&name);
-    let mark = Button::new(shell::row_menu_mark_read())
-        .name(&mark_name)
-        .small()
-        .ghost();
-    let mark_w = mark.natural_width(ui);
-    let mark_rect = Rect::from_min_size(
-        pos2(rect.right() - mark_w, rect.center().y - 16.0),
-        vec2(mark_w, 32.0),
+    let size = vec2(ui.available_width(), control::SM);
+    let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
+    let mut right = bar.right() - space::S1;
+    if any {
+        let all = Button::new(shell::mark_everything_read()).small().ghost();
+        let width = all.natural_width(ui);
+        let min = pos2(right - width, bar.top());
+        if ui
+            .put(Rect::from_min_size(min, vec2(width, control::SM)), all)
+            .clicked()
+        {
+            *act = Some(Act::MarkAll(filter.clone()));
+        }
+        right = min.x - space::S2;
+    }
+    let Some((_, name)) = &filter else {
+        return;
+    };
+    let words = shell::inbox_only(name);
+    let left = bar.left() + space::S3;
+    let block = common::line(ui, &words, text::UI, c.text, right - left - 40.0);
+    let chip = Rect::from_min_size(
+        pos2(left, bar.top() + 2.0),
+        vec2(space::S2 + block.width() + 24.0, control::XS),
     );
-    let mut right = mark_rect.left() - 8.0;
+    let response = ui
+        .interact(chip, Id::unique("gelabber-inbox-filter"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let label = format!("{words}, {}", shell::inbox_remove_filter());
+    crate::widgets::announce(&response, egui::Role::Button, &label);
+    let ground = if response.hovered() {
+        c.hover
+    } else {
+        c.selected
+    };
+    common::fill(ui.painter(), chip, theme.radius.sm, ground);
+    common::focus_visible(ui, &response, chip, theme.radius.sm);
+    common::paint_mid(
+        ui.painter(),
+        &block,
+        chip.left() + space::S2,
+        chip.center().y,
+    );
+    let cross = Rect::from_center_size(
+        pos2(chip.right() - 13.0, chip.center().y),
+        Vec2::splat(14.0),
+    );
+    icons::paint_centered(ui.painter(), Icon::Close, cross, 14.0, c.muted);
+    if response.clicked() {
+        *act = Some(Act::View(InboxView::Unread { server: None }));
+    }
+}
+
+/// One unread conversation: its picture or sign, its name and how much of
+/// it is new.
+fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, rows: &mut Rows, act: &mut Option<Act>) {
+    const SIGN: f32 = 24.0;
+    let c = Theme::of(ui.ctx()).c;
+    let name = row.name_label();
     let count = shell::inbox_unread_count(row.unread.max(0) as u64);
     let label = if row.mentions > 0 {
-        format!(
-            "{name}, {count}, {}",
-            shell::rail_mentions(row.mentions as u64)
-        )
+        let mentions = shell::rail_mentions(row.mentions as u64);
+        format!("{name}, {count}, {mentions}")
     } else {
         format!("{name}, {count}")
     };
-    let open_rect = Rect::from_min_max(rect.min, pos2(right, rect.max.y));
-    let response = ui.interact(
-        open_rect,
-        egui::Id::unique(("gelabber-inbox-unread", row.channel)),
-        Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let stop = Stop {
+        list: Uuid::nil(),
+        channel: row.channel,
+        message: row.channel,
+    };
+    let Some(plate) = small_row::plate(ui, rows, stop, SIGN, &label) else {
+        return;
+    };
+    let at = plate.at;
     let painter = ui.painter().clone();
-    if response.hovered() {
-        common::fill(&painter, rect, theme.radius.sm, c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    common::focus_visible(ui, &response, open_rect, theme.radius.sm);
-    let sign = Rect::from_min_size(
-        pos2(rect.left() + 12.0, rect.center().y - 16.0),
-        Vec2::splat(32.0),
-    );
-    match row.place {
-        Place::Dm => Avatar::new(row.person, &row.name)
+    let sign = Rect::from_min_size(at.min, Vec2::splat(SIGN));
+    let icon = match row.place {
+        Place::Dm => None,
+        Place::Text(_) => Some(Icon::Hash),
+        Place::Voice(_) => Some(Icon::Speaker),
+        Place::Post(_) => Some(Icon::Forum),
+    };
+    match icon {
+        Some(icon) => icons::paint_centered(&painter, icon, sign, icons::SM, c.muted),
+        None => Avatar::new(row.person, &row.name)
             .image(row.avatar.as_deref(), app.images)
             .size(AvatarSize::Sm)
             .paint(ui, sign),
-        Place::Text(_) => icons::paint_centered(&painter, Icon::Hash, sign, 18.0, c.muted),
-        Place::Voice(_) => icons::paint_centered(&painter, Icon::Speaker, sign, 18.0, c.muted),
-        Place::Post(_) => icons::paint_centered(&painter, Icon::Forum, sign, 18.0, c.muted),
     }
+    let mid = at.center().y;
+    let mut right = at.right();
     if row.mentions > 0 {
-        let badge = mention_badge(
-            &painter,
-            ui,
-            pos2(right, rect.center().y + 9.0),
-            row.mentions.min(u32::MAX as i64) as u32,
-            None,
-        );
-        right = badge.left() - 8.0;
+        let shown = row.mentions.min(u32::MAX as i64) as u32;
+        right = mention_badge(&painter, ui, pos2(right, mid + 9.0), shown, None).left();
+    } else {
+        let shown = if row.unread > 99 {
+            "99+".to_owned()
+        } else {
+            row.unread.to_string()
+        };
+        let block = Block::single(ui, &shown, text::META, c.muted);
+        right -= block.width();
+        common::paint_mid(&painter, &block, right, mid);
     }
-    let x = sign.right() + 12.0;
-    let title = common::line(ui, &name, text::UI.weight(600.0), c.text, right - x);
-    let detail = common::line(ui, &count, text::META, c.muted, right - x);
-    common::paint_mid(&painter, &title, x, rect.center().y - 9.0);
-    common::paint_mid(&painter, &detail, x, rect.center().y + 10.0);
-    if ui.put(mark_rect, mark).clicked() {
+    let x = sign.right() + space::S2;
+    // The sign before a channel's name is its "#".
+    let title = common::line(ui, &row.name, text::UI, c.text, right - space::S2 - x);
+    common::paint_mid(&painter, &title, x, mid);
+    let mark = shell::inbox_mark_read(&name);
+    if plate
+        .actions(ui, rows, &[(Icon::CheckCheck, &mark)], false)
+        .is_some()
+    {
         *act = Some(Act::MarkRead(row.channel));
-    }
-    if response.clicked() {
-        *act = Some(Act::Open(unread_path(row)));
     }
 }
 
@@ -715,6 +838,7 @@ mod tests {
         wait_for_label, wait_for_path, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::chat::small_row::testing;
 
     type Harness<'a> = egui_kittest::Harness<'a, crate::Launcher>;
 
@@ -761,19 +885,30 @@ mod tests {
     /// Wohnzimmer with a fifth chat, #kino; Jonas's DM; the mentions in
     /// two pages; Mia is blocked.
     fn api() -> FakeApi {
+        api_with(0)
+    }
+
+    /// With `more` unread channels beyond the usual five.
+    fn api_with(more: usize) -> FakeApi {
+        let extra = |n: usize| format!("00000000-0000-4000-8000-0000000009{n:02}");
         FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([jonas_dm()]))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([
                 {"id": MIA, "name": "Mia", "avatar_url": null, "created_at": "2026-01-01T00:00:00Z"}
             ]))),
-            ("GET", "/messages/unread") => Some(Reply::json(json!([
-                read_row(JONAS_DM, None, 2, 0),
-                read_row(ALLGEMEIN, Some(HOME), 3, 1),
-                read_row(SPIELE, Some(HOME), 4, 0),
-                read_row(MUSIK, Some(HOME), 5, 0),
-                read_row(VOICE, Some(HOME), 1, 0),
-                read_row(KINO, Some(HOME), 6, 0),
-            ]))),
+            ("GET", "/messages/unread") => {
+                let mut rows = json!([
+                    read_row(JONAS_DM, None, 2, 0),
+                    read_row(ALLGEMEIN, Some(HOME), 3, 1),
+                    read_row(SPIELE, Some(HOME), 4, 0),
+                    read_row(MUSIK, Some(HOME), 5, 0),
+                    read_row(VOICE, Some(HOME), 1, 0),
+                    read_row(KINO, Some(HOME), 6, 0),
+                ]);
+                let list = rows.as_array_mut()?;
+                list.extend((0..more).map(|n| read_row(&extra(n), Some(HOME), 1, 0)));
+                Some(Reply::json(rows))
+            }
             ("GET", "/notification-settings") => Some(Reply::json(json!([]))),
             ("GET", "/me/mentions") => {
                 let q = query();
@@ -797,6 +932,13 @@ mod tests {
                     "name": "kino", "kind": "text", "created_at": "2026-01-01T00:00:00Z",
                     "limited": false, "role_ids": []
                 }));
+                for n in 0..more {
+                    reply.body["channels"].as_array_mut()?.push(json!({
+                        "id": extra(n), "server_id": HOME, "category_id": null,
+                        "name": format!("extra-{n}"), "kind": "text",
+                        "created_at": "2026-01-01T00:00:00Z", "limited": false, "role_ids": []
+                    }));
+                }
                 Some(reply)
             }
             _ => workspace(method, path),
@@ -850,9 +992,13 @@ mod tests {
             .filter_map(|n| n.accesskit_node().label())
             .filter(|l| l.contains("@Lena Nachricht"))
             .collect();
-        assert_eq!(rows.len(), 2, "{rows:?}");
-        assert!(rows[0].starts_with("Jonas,") && rows[0].contains("Wohnzimmer · #allgemein"));
-        assert!(rows[1].contains("Direktnachricht · Jonas"), "{rows:?}");
+        assert_eq!(
+            rows,
+            [
+                "Zur Nachricht von Jonas in #allgemein, Wohnzimmer: @Lena Nachricht 9",
+                "Zur Nachricht von Jonas in Direktnachricht: @Lena Nachricht 3"
+            ]
+        );
         assert!(mention_label(&h, "Nachricht 8").is_none(), "Mia is blocked");
 
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
@@ -867,6 +1013,37 @@ mod tests {
         });
     }
 
+    /// The tab one is on says so, and has not the accent's fill of a button
+    /// to press.
+    #[test]
+    fn the_chosen_tab_is_no_button_to_press() {
+        let _config = TempConfig::new("inbox-tab-fill");
+        let api = api();
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "Posteingang");
+        click_role(&mut h, Role::Button, "Posteingang");
+        wait_for_label(&mut h, "Erwähnungen");
+        h.run_steps(4);
+        let tab = h.get_by_role_and_label(Role::Tab, "Erwähnungen");
+        let on = Some(egui::accesskit::Toggled::True);
+        assert_eq!(tab.accesskit_node().toggled(), on);
+        let tab = tab.rect();
+        let fills: Vec<egui::Color32> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if (r.rect.center() - tab.center()).length() < 1.0 => {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .collect();
+        // The colours of what floats, as a menu draws its rows.
+        let c = crate::theme::on_page(&h.ctx, || Theme::of(&h.ctx).c);
+        assert!(!fills.contains(&c.accent), "{fills:?}");
+    }
+
     /// A mention opens its conversation at the message, which the chat
     /// then looks up, and the inbox closes.
     #[test]
@@ -879,12 +1056,7 @@ mod tests {
         wait_for(&mut h, "the mention", |h| {
             mention_label(h, "Nachricht 9").is_some()
         });
-        let label = mention_label(&h, "Nachricht 9").expect("the row");
-        assert!(
-            label.ends_with("Wohnzimmer · #allgemein: @Lena Nachricht 9"),
-            "{label}"
-        );
-        click_role(&mut h, Role::Button, &label);
+        testing::press(&mut h, "Nachricht 9");
         wait_for_path(&mut h, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         let message = "00000000-0000-4000-8000-000000000009";
         wait_for(&mut h, "the message looked up", |_| {
@@ -920,7 +1092,7 @@ mod tests {
                 .is_some()
         );
         assert!(in_inbox(&h, "Jonas, 2 ungelesene Nachrichten").is_some());
-        click(&mut h, "#spiele als gelesen markieren");
+        testing::act(&mut h, "#spiele, 4", "#spiele als gelesen markieren");
         wait_for(&mut h, "the mark", |_| {
             api.saw(&format!("PUT /channels/{SPIELE}/read"))
         });
@@ -936,11 +1108,11 @@ mod tests {
     #[test]
     fn more_channels_open_the_unread_of_their_server() {
         let _config = TempConfig::new("inbox-more-channels");
-        let api = api();
+        let api = api_with(2);
         let mut h = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut h, "1 weiterer Kanal");
         click(&mut h, "1 weiterer Kanal");
-        wait_for_label(&mut h, "Nur Wohnzimmer");
+        wait_for_label(&mut h, "Nur Wohnzimmer, Filter entfernen");
         wait_for_label(&mut h, "#kino, 6 ungelesene Nachrichten");
         assert!(in_inbox(&h, "Jonas, 2 ungelesene Nachrichten").is_none());
         click_role(&mut h, Role::Button, "Alles als gelesen markieren");
@@ -948,11 +1120,11 @@ mod tests {
             api.saw(&format!("PUT /servers/{HOME}/read"))
         });
         assert!(!api.saw("PUT /messages/read-all"));
-        click(&mut h, "Filter entfernen");
+        click(&mut h, "Nur Wohnzimmer, Filter entfernen");
         wait_for(&mut h, "the DMs back", |h| {
             in_inbox(h, "Jonas, 2 ungelesene Nachrichten").is_some()
         });
-        assert!(h.query_by_label("Nur Wohnzimmer").is_none());
+        assert!(h.query_by_label_contains("Nur Wohnzimmer").is_none());
     }
 
     /// A group's heading and its rows' names, unread and mentions.
@@ -969,6 +1141,34 @@ mod tests {
         }
         s.apply_read_states(serde_json::from_value(value["read"].clone()).unwrap());
         s
+    }
+
+    /// The four lists share one window whose size never changes: from tab to
+    /// tab nothing moves, also in the smallest window, which holds it whole.
+    #[test]
+    fn the_tabs_change_nothing_around_them() {
+        let _config = TempConfig::new("inbox-tabs");
+        let api = api();
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "Posteingang");
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(480.0, 360.0)] {
+            h.set_size(size);
+            open_inbox(&h, InboxView::Mentions);
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let mut before = None;
+            for tab in ["Erwähnungen", "Ungelesen", "Gespeichert", "Geplant"] {
+                click_role(&mut h, Role::Tab, tab);
+                crate::app::testkit::wait_until_idle(&mut h);
+                let close = h.get_by_role_and_label(Role::Button, "Schließen").rect();
+                let tab = h.get_by_role_and_label(Role::Tab, tab).rect();
+                assert!(window.contains_rect(close) && window.contains_rect(tab));
+                assert_eq!(*before.get_or_insert(close), close);
+            }
+        }
+    }
+
+    fn open_inbox(h: &Harness<'_>, view: InboxView) {
+        super::super::open_inbox(&h.ctx, view);
     }
 
     /// The grouping: DMs first, servers in the rail's order and their

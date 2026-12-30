@@ -138,7 +138,7 @@ it("asks for one person's and one kind's entries", async () => {
     .poll(() => asked.at(-1))
     .toBe("/api/servers/s1/audit?actor=ada&kind=role");
   await expect
-    .element(page.getByText("Keine Einträge für diese Auswahl."))
+    .element(page.getByText("Keine Einträge für diese Filter."))
     .toBeVisible();
 
   await page.getByRole("combobox", { name: "Person" }).selectOptions("Alle");
@@ -149,9 +149,7 @@ it("says when the log could not load, and tries again", async () => {
   let fail = true;
   answer = () => (fail ? 500 : { entries: [], next: null });
   await show();
-  await expect
-    .element(page.getByText("Das Audit-Log konnte nicht geladen werden."))
-    .toBeVisible();
+  await expect.element(page.getByText("Verlauf nicht geladen.")).toBeVisible();
 
   fail = false;
   await page.getByRole("button", { name: "Erneut versuchen" }).click();

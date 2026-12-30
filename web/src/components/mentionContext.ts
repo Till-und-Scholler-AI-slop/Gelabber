@@ -6,12 +6,13 @@ import type { ChannelOption } from "../messages/channelLinks.ts";
 import {
   namedIn,
   type MentionMember,
+  type MentionMembers,
   type MentionRole,
   type Named,
 } from "../messages/mentions.ts";
 
 type Mentions = {
-  members: readonly MentionMember[];
+  members: MentionMembers;
   /** Who the `@…` suggestions offer: `members`, or in a channel limited
    * to roles only those who can read it. */
   mentionable: readonly MentionMember[];

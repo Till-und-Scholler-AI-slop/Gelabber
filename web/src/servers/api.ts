@@ -72,8 +72,22 @@ export const listServers = (signal?: AbortSignal) =>
     wholeRows(rows, isServer, "server"),
   );
 
-export const getServer = (id: string, signal?: AbortSignal) =>
-  api<unknown>(`/servers/${id}`, { signal }).then(wholeDetail);
+export const getServer = (
+  id: string,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+) => api<unknown>(`/servers/${id}`, { signal, timeoutMs }).then(wholeDetail);
+
+/** The same, but a very large server lists only the members the channel
+ * names, marked `members_left_out`. A server before v0.34 lists all. */
+export const getServerFor = (
+  id: string,
+  channelId: string,
+  signal?: AbortSignal,
+) =>
+  api<unknown>(`/servers/${id}?people_of=${channelId}`, { signal }).then(
+    wholeDetail,
+  );
 
 /** `template` is a starter layout's id or a template link's code. */
 export const createServer = (name: string, template: string) =>

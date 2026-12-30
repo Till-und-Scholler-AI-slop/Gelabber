@@ -7,9 +7,10 @@ use uuid::Uuid;
 
 use super::dates::{expiry, medium_date};
 use super::rows::{list_top, more_menu, row_frame_of};
-use super::{Load, State, hint, roles};
+use super::{Load, State, roles};
 use crate::app::AppCtx;
 use crate::icons::Icon;
+use crate::screens::settings::controls::hint;
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::shell::dialogs::{self, InviteState};
 use crate::task::{Pending, poll};
@@ -292,7 +293,9 @@ fn link(
     }
     let label = texts::more_actions_for(&invite.creator_name);
     let picks = [(texts::invites_revoke(), Pick::Revoke)];
-    if let Some(Pick::Revoke) = more_menu(ui, ("invite", &invite.code), more, &label, &picks) {
+    if let Some(Pick::Revoke) =
+        more_menu(ui, ("invite", &invite.code), more, &label, &picks, |_| true)
+    {
         controls::ask(
             ui.ctx(),
             Confirm::danger(

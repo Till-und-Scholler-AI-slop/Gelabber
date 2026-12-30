@@ -1,4 +1,4 @@
-// "Erste Schritte" on the owner's overview (GEL-115).
+// A new server's overview while its owner is alone there (GEL-115, GEL-919).
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -7,41 +7,43 @@ import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/session.ts";
 import { useKeptSteps } from "../servers/firstSteps.ts";
-import type { Channel, Member, ServerDetail } from "../servers/types.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
 import { FirstSteps } from "./FirstSteps.tsx";
 import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
-const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+const calls = vi.hoisted(() => ({ navigate: vi.fn(), join: vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => calls.navigate,
+  useRouterState: () => false,
+}));
+vi.mock("../servers/api.ts", async (original) => ({
+  ...(await original<typeof import("../servers/api.ts")>()),
+  listOwnInvites: () => Promise.resolve([]),
+  createInvite: () => new Promise(() => {}),
+}));
+vi.mock("../voice/joinChannel.ts", async (original) => ({
+  ...(await original<typeof import("../voice/joinChannel.ts")>()),
+  joinCall: calls.join,
+}));
 
 const DAY = 24 * 60 * 60 * 1000;
 const created_at = new Date(Date.now() - DAY).toISOString();
-/** The API makes the first channels a moment after their server. */
-const moment = (ms: number) =>
-  new Date(Date.parse(created_at) + ms).toISOString();
-const channel = (id: string, created: string): Channel =>
-  fakeChannel(id, { created_at: created });
 const NEW = fakeServerDetail({
   id: "s1",
   name: "Werkstatt",
   owner_id: "u1",
-  icon_url: null,
   created_at,
   role: "owner",
-  permissions: ["manage_channels", "manage_server", "create_invites"],
-  channels: [channel("allgemein", moment(3)), channel("Wohnzimmer", moment(5))],
+  permissions: ["manage_channels", "create_invites", "join_voice"],
+  channels: [
+    fakeChannel("allgemein", { created_at }),
+    fakeChannel("v1", { created_at, kind: "voice", name: "Wohnzimmer" }),
+  ],
   members: [{ user_id: "u1", name: "Ada" } as Member],
 });
-const DONE: ServerDetail = {
-  ...NEW,
-  icon_url: "/api/server-icons/1",
-  welcome: { text: "Hallo", updated_at: created_at },
-  channels: [...NEW.channels, channel("spiele", moment(5000))],
-  members: [...NEW.members, { user_id: "u2", name: "Bea" } as Member],
-};
 
 beforeEach(() => {
-  navigate.mockReset();
+  vi.clearAllMocks();
   useKeptSteps.setState({ byUser: {} });
   useSession.setState({
     status: "authenticated",
@@ -49,8 +51,7 @@ beforeEach(() => {
   });
 });
 
-const list = page.getByRole("region", { name: "Erste Schritte" });
-const step = (name: string | RegExp) => list.getByRole("button", { name });
+const steps = page.getByRole("region", { name: "Erste Schritte" });
 
 async function open(server: ServerDetail) {
   const wrap = (shown: ServerDetail) => (
@@ -62,77 +63,46 @@ async function open(server: ServerDetail) {
   return (next: ServerDetail) => screen.rerender(wrap(next));
 }
 
-it("leads from each step to where it is done", async () => {
-  // Room for the whole channel dialog.
-  await page.viewport(1000, 1600);
+it("leads into the first voice channel and has the link for the others", async () => {
   await open(NEW);
-  await step("Serverbild festlegen").click();
-  expect(navigate).toHaveBeenLastCalledWith({
-    to: "/s/$serverId/settings",
-    params: { serverId: "s1" },
-    hash: "server-settings-allgemein",
+  await steps.getByRole("button", { name: "Wohnzimmer betreten" }).click();
+  expect(calls.join).toHaveBeenCalledExactlyOnceWith({
+    serverId: "s1",
+    channelId: "v1",
+    channelName: "Wohnzimmer",
   });
-  navigate.mockClear();
-  await step("Willkommenstext hinzufügen").click();
-  expect(navigate).toHaveBeenLastCalledWith({
-    to: "/s/$serverId/settings",
-    params: { serverId: "s1" },
-    hash: "server-settings-allgemein",
+  expect(calls.navigate).toHaveBeenCalledExactlyOnceWith({
+    to: "/s/$serverId/c/$channelId",
+    params: { serverId: "s1", channelId: "v1" },
   });
-  await step("Einstellungen öffnen").click();
-  expect(navigate).toHaveBeenLastCalledWith({
-    to: "/s/$serverId/settings",
-    params: { serverId: "s1" },
-    hash: undefined,
-  });
-  await step("Kanal erstellen").click();
-  const dialog = page.getByRole("dialog", { name: "Kanal erstellen" });
-  await expect.element(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Abbrechen" }).click();
-  await step("Leute einladen").click();
   await expect
-    .element(page.getByRole("dialog", { name: /einladen/i }))
+    .element(steps.getByRole("textbox", { name: "Einladungslink" }))
     .toBeVisible();
 });
 
-it("ticks what is done, and goes once everything is", async () => {
-  const show = await open(NEW);
-  await expect.element(step("Leute einladen")).toBeVisible();
-  await expect.element(step(/Erledigt/)).not.toBeInTheDocument();
-  await show(DONE);
-  for (const name of [
-    "Leute einladen Erledigt",
-    "Serverbild festlegen Erledigt",
-    "Willkommenstext hinzufügen Erledigt",
-    "Kanal erstellen Erledigt",
-  ])
-    await expect.element(step(name)).toBeVisible();
-  await expect
-    .element(step("Einstellungen öffnen Erledigt"))
-    .not.toBeInTheDocument();
-
-  useKeptSteps.getState().keep("u1", "s1", { openedSettings: true });
-  await expect.element(list).not.toBeInTheDocument();
-});
-
-it("stays away once the owner hid it", async () => {
-  const show = await open(NEW);
-  await list.getByRole("button", { name: "Ausblenden" }).click();
-  await expect.element(list).not.toBeInTheDocument();
-  // Kept on the device for this server alone.
-  expect(localStorage.getItem("gelabber.first-steps")).toContain("s1");
-  await show({ ...NEW, id: "s2" });
-  await expect.element(list).toBeVisible();
-});
-
-it("is for the owner of a server younger than 30 days", async () => {
+it("is for the owner of a new server, until someone joins", async () => {
   const show = await open({ ...NEW, role: "member" });
-  await expect.element(list).not.toBeInTheDocument();
+  await expect.element(steps).not.toBeInTheDocument();
+  await show(NEW);
+  await expect.element(steps).toBeVisible();
+  await show({
+    ...NEW,
+    members: [...NEW.members, { user_id: "u2", name: "Bea" } as Member],
+  });
+  await expect.element(steps).not.toBeInTheDocument();
   await show({
     ...NEW,
     created_at: new Date(Date.now() - 31 * DAY).toISOString(),
   });
-  await expect.element(list).not.toBeInTheDocument();
-  await show(NEW);
-  await expect.element(list).toBeVisible();
+  await expect.element(steps).not.toBeInTheDocument();
+});
+
+it("stays away once the owner hid it", async () => {
+  const show = await open(NEW);
+  await steps.getByRole("button", { name: "Ausblenden" }).click();
+  await expect.element(steps).not.toBeInTheDocument();
+  // Kept on the device for this server alone.
+  expect(localStorage.getItem("gelabber.first-steps")).toContain("s1");
+  await show({ ...NEW, id: "s2" });
+  await expect.element(steps).toBeVisible();
 });

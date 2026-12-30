@@ -60,7 +60,7 @@ fn a_ban_shows_in_the_ban_list() {
     click_role(&mut harness, A11y::Button, "Sperren");
     wait_for_label(&mut harness, "Jonas sperren?");
     controls::answer_for_test(&harness.ctx, &format!("ban:{JONAS}"), true);
-    wait_for_label(&mut harness, "Jonas wurde gesperrt");
+    wait_for_label(&mut harness, "Jonas gesperrt");
     click_role(&mut harness, A11y::Link, "Gesperrt");
     wait_for_label(
         &mut harness,
@@ -114,9 +114,9 @@ fn a_kick_is_announced() {
     );
     wait_for_label(&mut harness, "Jonas vom Server entfernen?");
     controls::answer_for_test(&harness.ctx, &format!("kick:{JONAS}"), true);
-    wait_for_label(&mut harness, "Jonas wurde entfernt");
+    wait_for_label(&mut harness, "Jonas entfernt");
     let live = harness
-        .query_by_label("Jonas wurde entfernt")
+        .query_by_label("Jonas entfernt")
         .unwrap()
         .accesskit_node()
         .live();
@@ -222,15 +222,8 @@ fn a_ban_sends_the_reason_typed_and_the_messages_chosen() {
         .expect("the reason")
         .type_text("Spam");
     harness.run_steps(2);
-    click(&mut harness, "Nachrichten löschen");
-    click_role(&mut harness, A11y::ListBoxOption, "Letzte 24 Stunden");
+    click_role(&mut harness, A11y::RadioButton, "Letzte 24 Stunden");
     harness.run_steps(2);
-    assert!(
-        harness
-            .query_by_role_and_label(A11y::ListBoxOption, "Keine")
-            .is_none(),
-        "the list closed"
-    );
     click_role(&mut harness, A11y::Button, "Sperren");
     wait_for(&mut harness, "the ban", |_| !sent.lock().is_empty());
     let body: serde_json::Value = serde_json::from_str(&sent.lock()[0]).unwrap();
@@ -258,12 +251,6 @@ fn a_timeout_is_given_and_lifted_from_the_menu() {
     let api = FakeApi::start(true, move |method, path, body| {
         let timeout = format!("/servers/{HOME}/members/{JONAS}/timeout");
         match (method, path) {
-            ("GET", "/auth/session") => {
-                return Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             ("PUT", p) if p == timeout => {
                 log.lock().push((method.to_owned(), body.to_owned()));
                 let at = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
@@ -292,7 +279,7 @@ fn a_timeout_is_given_and_lifted_from_the_menu() {
     assert!(harness.query_by_label("Auszeit aufheben").is_none());
     click_role(&mut harness, A11y::Button, "Auszeit …");
     wait_for_label(&mut harness, "Auszeit für Jonas");
-    click_role(&mut harness, A11y::RadioButton, "1 Stunde");
+    click_role(&mut harness, A11y::RadioButton, "1 Std.");
     click_role(&mut harness, A11y::Button, "Auszeit geben");
     wait_for(&mut harness, "the timeout", |_| !sent.lock().is_empty());
     assert_eq!(sent.lock()[0].0, "PUT");

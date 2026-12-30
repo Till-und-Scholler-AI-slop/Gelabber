@@ -12,10 +12,10 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::links::Outside;
 use crate::route::Route;
-use crate::screens::settings::{controls, prefs};
+use crate::screens::settings::prefs;
 use crate::text;
 use crate::theme::{Theme, control, space};
-use crate::widgets::{Button, Checkbox, Modal, TextField};
+use crate::widgets::{Button, Checkbox, Modal, TextField, float};
 
 /// What a kick or ban question asks besides "yes": the reason, for the
 /// audit log (GEL-140) and the ban list, and for a ban how far back the
@@ -325,7 +325,6 @@ pub fn open_link(ctx: &egui::Context, base: &Url, href: &str) {
 /// host took away from the dialog underneath.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bool {
     let ctx = ui.ctx().clone();
-    let mut escape = escape;
     let mut link_body;
     let mut moderation_body;
     let mut timeout_body;
@@ -337,7 +336,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
             Some(&mut link_body)
         }
         ConfirmAction::Kick { moderation, .. } | ConfirmAction::Ban { moderation, .. } => {
-            escape = escape_past_select(&ctx, moderation, escape);
             let id = q.title.clone();
             moderation_body = move |ui: &mut Ui| moderation_fields(ui, &id, moderation);
             Some(&mut moderation_body)
@@ -456,17 +454,9 @@ pub(crate) fn check_row(
 /// The pause's lengths, and whether new direct
 /// messages pause too (GEL-157).
 fn pause_fields(ui: &mut Ui, pause: &mut PauseJoins) {
-    let theme = Theme::of(ui.ctx());
-    ui.add_space(16.0);
-    let label = text::Block::single(
-        ui,
-        servers::pause_joins_duration(),
-        text::UI.weight(600.0),
-        theme.c.text,
-    );
-    let shown = text::show(ui, &label);
-    crate::widgets::announce(&shown, egui::Role::Label, servers::pause_joins_duration());
-    ui.add_space(8.0);
+    ui.add_space(space::S4);
+    float::section(ui, servers::pause_joins_duration());
+    ui.add_space(space::S1_5);
     let names = PauseJoins::HOURS.map(|hours| match hours {
         Some(1) => servers::pause_joins_1h(),
         Some(6) => servers::pause_joins_6h(),
@@ -474,9 +464,7 @@ fn pause_fields(ui: &mut Ui, pause: &mut PauseJoins) {
         None => servers::pause_joins_until_resumed(),
     });
     let at = PauseJoins::HOURS.iter().position(|h| *h == pause.hours);
-    if let Some(i) =
-        controls::chips_wrapped(ui, "pause-joins", &names, at.unwrap_or(0), control::SM)
-    {
+    if let Some(i) = float::strip(ui, "pause-joins", &names, at) {
         pause.hours = PauseJoins::HOURS[i];
     }
     ui.add_space(16.0);
@@ -513,7 +501,6 @@ pub fn moderation_dialog(
     moderation: &mut Moderation,
     escape: bool,
 ) -> Option<bool> {
-    let escape = escape_past_select(ctx, moderation, escape);
     let mut body = |ui: &mut Ui| moderation_fields(ui, title, moderation);
     ask(
         ctx,
@@ -530,23 +517,11 @@ pub fn moderation_dialog(
 
 /// The timeout's lengths.
 fn durations(ui: &mut Ui, seconds: &mut u32) {
-    let theme = Theme::of(ui.ctx());
-    let label = text::Block::single(
-        ui,
-        members::moderation_timeout_duration(),
-        text::UI.weight(600.0),
-        theme.c.text,
-    );
-    let shown = text::show(ui, &label);
-    crate::widgets::announce(
-        &shown,
-        egui::Role::Label,
-        members::moderation_timeout_duration(),
-    );
-    ui.add_space(8.0);
+    float::section(ui, members::moderation_timeout_duration());
+    ui.add_space(space::S1_5);
     let names = Timeout::SECONDS.map(duration_label);
     let at = Timeout::SECONDS.iter().position(|s| s == seconds);
-    if let Some(i) = controls::chips_wrapped(ui, "timeout", &names, at.unwrap_or(0), control::SM) {
+    if let Some(i) = float::strip(ui, "timeout", &names, at) {
         *seconds = Timeout::SECONDS[i];
     }
 }
@@ -565,9 +540,6 @@ fn duration_label(seconds: u32) -> &'static str {
 /// The longest reason the server takes (`REASON_MAX`, GEL-140).
 pub const REASON_MAX: usize = 500;
 
-/// The `Select` of how far back a ban deletes messages.
-const DELETE_SELECT: &str = "ban-delete-messages";
-
 /// Under the question's message: a ban's "Nachrichten löschen", then the
 /// optional reason.
 fn moderation_fields(ui: &mut Ui, title: &str, moderation: &mut Moderation) {
@@ -581,30 +553,16 @@ fn moderation_fields(ui: &mut Ui, title: &str, moderation: &mut Moderation) {
         .show(ui);
 }
 
-/// "Nachrichten löschen" over its `Select` (GEL-118).
+/// "Nachrichten löschen": how far back (GEL-118).
 fn delete_field(ui: &mut Ui, delete: &mut DeleteMessages) {
-    let c = Theme::of(ui.ctx()).c;
-    let label = members::moderation_delete_messages();
-    ui.add_space(16.0);
-    text::label(ui, label, text::UI, c.text);
+    ui.add_space(space::S4);
+    float::section(ui, members::moderation_delete_messages());
     ui.add_space(space::S1_5);
-    let options: Vec<(String, String)> = DeleteMessages::ALL
-        .into_iter()
-        .map(|d| (d.seconds().to_string(), delete_label(d).to_owned()))
-        .collect();
-    let mut value = delete.seconds().to_string();
-    // The select's own response is not handed out; its id is the next
-    // automatic one.
-    let select_id = ui.next_auto_id();
-    if controls::select(ui, DELETE_SELECT, &options, &mut value)
-        && let Some(chosen) = DeleteMessages::ALL
-            .into_iter()
-            .find(|d| d.seconds().to_string() == value)
-    {
-        *delete = chosen;
+    let names = DeleteMessages::ALL.map(delete_label);
+    let at = DeleteMessages::ALL.iter().position(|d| d == delete);
+    if let Some(i) = float::strip(ui, "ban-delete-messages", &names, at) {
+        *delete = DeleteMessages::ALL[i];
     }
-    ui.ctx()
-        .accesskit_node_builder(select_id, |node| node.set_label(label));
 }
 
 fn delete_label(delete: DeleteMessages) -> &'static str {
@@ -614,23 +572,6 @@ fn delete_label(delete: DeleteMessages) -> &'static str {
         DeleteMessages::LastDay => members::moderation_delete_day(),
         DeleteMessages::LastWeek => members::moderation_delete_week(),
     }
-}
-
-/// An open "Nachrichten löschen" list takes Esc before the question, like
-/// the web's native select; whether Esc still closes the question.
-/// `escape` is an Esc the host already took.
-fn escape_past_select(ctx: &egui::Context, moderation: &Moderation, escape: bool) -> bool {
-    if moderation.delete.is_none() {
-        return escape;
-    }
-    if controls::select_takes_escape(ctx, DELETE_SELECT) {
-        return false;
-    }
-    if escape && controls::select_open(ctx, DELETE_SELECT) {
-        controls::close_select(ctx, DELETE_SELECT);
-        return false;
-    }
-    escape
 }
 
 /// The answer to a question with two ways to go on (`ConfirmAnswer`).
@@ -669,12 +610,15 @@ fn ask(
     let theme = Theme::of(ctx);
     let first = crate::widgets::field::mounted(ctx, egui::Id::unique(("gelabber-confirm", title)));
     let mut answer = None;
-    let output = Modal::new(("confirm", title), title).show(
+    let modal = Modal::new(("confirm", title), title).empty(message.is_none() && body.is_none());
+    let output = modal.show(
         ctx,
         |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(m) = message {
                 let w = ui.available_width();
-                let block = text::Block::wrapped(ui, m, text::BODY, theme.c.muted, w);
+                let style = text::UI.weight(400.0).line_height(1.5);
+                let block = text::Block::wrapped(ui, m, style, theme.c.muted, w);
                 let shown = text::show(ui, &block);
                 crate::widgets::announce(&shown, egui::Role::Label, m);
             }
@@ -684,28 +628,22 @@ fn ask(
         },
         Some(&mut |ui: &mut Ui| {
             // "Abbrechen" first in the Tab order, the pair at the right end.
-            let width = |label: &str, style: text::TextStyle| {
-                text::Block::single(ui, label, style, theme.c.text).width() + 34.0
-            };
-            let total = width(common::cancel(), text::UI)
-                + alternate.map_or(0.0, |a| 8.0 + width(a, text::UI))
-                + 8.0
-                + width(label, text::UI.weight(600.0));
+            let no = Button::new(common::cancel()).ghost();
+            let other = alternate.map(Button::new);
+            let yes = Button::new(label);
+            let yes = if neutral { yes.primary() } else { yes.danger() };
+            let gap = space::S2;
+            let total = no.natural_width(ui)
+                + other.as_ref().map_or(0.0, |o| gap + o.natural_width(ui))
+                + gap
+                + yes.natural_width(ui);
             let (no, other, yes) = ui
                 .allocate_ui_with_layout(
-                    egui::vec2(total, 36.0),
+                    egui::vec2(total, control::FLOAT),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let no = ui.add(Button::new(common::cancel()).ghost());
-                        let other = alternate.map(|a| ui.add(Button::new(a)));
-                        let confirm = Button::new(label);
-                        let confirm = if neutral {
-                            confirm.primary()
-                        } else {
-                            confirm.danger()
-                        };
-                        (no, other, ui.add(confirm))
+                        ui.spacing_mut().item_spacing.x = gap;
+                        (ui.add(no), other.map(|o| ui.add(o)), ui.add(yes))
                     },
                 )
                 .inner;

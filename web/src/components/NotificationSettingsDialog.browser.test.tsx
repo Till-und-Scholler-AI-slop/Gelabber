@@ -76,6 +76,7 @@ describe("a server's notification dialog", () => {
       />,
     );
 
+    await page.getByText("Mehr", { exact: true }).click();
     await page
       .getByRole("switch", { name: /^@everyone und @here ignorieren/ })
       .click();

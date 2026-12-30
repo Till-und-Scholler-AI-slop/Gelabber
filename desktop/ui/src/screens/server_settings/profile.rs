@@ -15,9 +15,9 @@ use super::{Load, State, description};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::rules::{Failure, FormErrors, field_message};
-use crate::screens::settings::color_field::{self, Picked};
+use crate::screens::settings::color_field::Panel;
 use crate::screens::settings::controls;
-use crate::screens::settings::themes::{hex_of, parse_hex};
+use crate::screens::settings::themes::parse_hex;
 use crate::screens::shell::status_editor::{self, EmojiButton};
 use crate::task::{Pending, poll};
 use crate::text;
@@ -307,9 +307,7 @@ struct Accent {
     shown: Option<String>,
     save: Load<Server>,
     open: bool,
-    picked: Picked,
-    /// The text of the hex field while it is typed in.
-    typed: Option<String>,
+    panel: Panel,
 }
 
 fn hex(color: RoleColor) -> String {
@@ -389,20 +387,21 @@ impl Accent {
         let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
         if let Some(color) = super::roles::swatches(ui, id, &colors, current, false, none) {
             now = hex(color);
-            self.typed = None;
+            self.panel = Panel::default();
         }
         let anchor = own_swatch(ui, area, colors.len(), current.is_none(), &now);
         if anchor.clicked() {
             self.open = !self.open;
-            self.picked = Picked::default();
-            self.typed = None;
+            self.panel = Panel::default();
         }
         if self.open {
-            let popover = Popover::new("server-accent-picker", anchor.rect);
-            let shown = popover.show(ui.ctx(), |ui| self.picker(ui, &mut now));
+            let popover = Popover::new("server-accent-picker", anchor.rect).padding(12.0);
+            let shown = popover.show(ui.ctx(), |ui| {
+                let unset = Theme::of(ui.ctx()).c.accent;
+                self.panel.show(ui, texts::accent_label(), &mut now, unset);
+            });
             if shown.is_none() {
                 self.open = false;
-                self.typed = None;
             }
         }
         if now != before {
@@ -421,32 +420,6 @@ impl Accent {
             }));
         } else if now == saved && self.save.is_none() {
             self.shown = None;
-        }
-    }
-
-    fn picker(&mut self, ui: &mut Ui, now: &mut String) {
-        let mut color = parse_hex(now).unwrap_or(Theme::of(ui.ctx()).c.accent);
-        if color_field::picker(ui, &mut color, &mut self.picked) {
-            *now = hex_of(color);
-            self.typed = None;
-        }
-        ui.add_space(space::S3);
-        let mut text = self.typed.clone().unwrap_or_else(|| hex_of(color));
-        let name = gelabber_i18n::themes::color_hex_label(texts::accent_label());
-        let invalid = parse_hex(&text).is_none();
-        let field = TextField::new(("server-accent", "hex"), &mut text)
-            .name(&name)
-            .invalid(invalid)
-            .char_limit(7)
-            .show(ui);
-        if field.response.changed() {
-            if parse_hex(&text).is_some() {
-                *now = text.to_lowercase();
-            }
-            self.typed = Some(text);
-        }
-        if field.response.lost_focus() {
-            self.typed = None;
         }
     }
 }

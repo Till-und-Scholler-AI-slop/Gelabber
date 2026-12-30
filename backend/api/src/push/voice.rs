@@ -36,14 +36,13 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use futures_util::StreamExt;
 use sqlx::FromRow;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::{
-    APPLE_ENDPOINT, Extras, Held, Kind, MAX_RECIPIENTS, Payload, Push, Recalling, Target,
-    close_shown, keep_receipts, navigate, own_targets, send, settle, shown_person,
+    APPLE_ENDPOINT, Extras, Held, Kind, MAX_RECIPIENTS, Payload, Push, Recalling, Target, Urgency,
+    close_shown, in_background, keep_receipts, navigate, own_targets, send_all, shown_person,
 };
 use crate::{
     auth::user::User,
@@ -108,21 +107,16 @@ pub fn live(state: &AppState, who: &User, server: Uuid, channel: Uuid) {
 }
 
 fn announce(state: &AppState, who: &User, server: Uuid, channel: Uuid, occasion: Occasion) {
-    let Some(push) = state.push.clone() else {
-        return;
-    };
-    let Ok(slot) = push.channel_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let state = state.clone();
     let (who, name) = (who.id, who.name.clone());
-    tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, who, &name, server, channel, occasion).await {
-            debug!(error = err.code(), ?occasion, "voice push not sent");
-        }
-        drop(slot);
-    });
+    in_background(
+        state,
+        |push| &push.channel_deliveries,
+        |state, push| async move {
+            if let Err(err) = deliver(&state, &push, who, &name, server, channel, occasion).await {
+                debug!(error = err.code(), ?occasion, "voice push not sent");
+            }
+        },
+    );
 }
 
 /// The voice channel a push is about and its server's name.
@@ -247,58 +241,47 @@ async fn deliver(
     let message = Uuid::new_v4();
     let at = Utc::now();
     let (urgency, ttl) = match occasion {
-        Occasion::Live => ("normal", LIVE_TTL.as_secs()),
-        Occasion::Started => ("high", STARTED_COOLDOWN.as_secs()),
+        Occasion::Live => (Urgency::Normal, LIVE_TTL.as_secs()),
+        Occasion::Started => (Urgency::High, STARTED_COOLDOWN.as_secs()),
     };
-    let results = futures_util::stream::iter(
-        targets
-            .into_iter()
-            .filter(|target| !busy.contains(&target.user_id))
-            .filter_map(|target| {
-                let locale = target.locale;
-                let (title, body) = match (target.hide_content, occasion) {
-                    (true, Occasion::Live) => (i18n::is_live(locale, name), String::new()),
-                    (true, Occasion::Started) => {
-                        (i18n::in_a_voice_channel(locale, name), String::new())
-                    }
-                    (false, Occasion::Live) => (
-                        format!("{name} · {server_name}"),
-                        i18n::live_in(locale, name, voice.shown(locale)),
-                    ),
-                    (false, Occasion::Started) => (
-                        format!("{name} · {server_name}"),
-                        i18n::in_voice(locale, name, voice.shown(locale)),
-                    ),
-                };
-                let payload = Payload {
-                    title: &title,
-                    body: &body,
-                    path,
-                    user: target.user_id,
-                    channel,
-                    message,
-                    at,
-                    recall: None,
-                };
-                match payload.encode(link, locale) {
-                    Ok(raw) => Some((target, raw)),
-                    Err(err) => {
-                        warn!(error = %err, "push payload not encoded");
-                        None
-                    }
+    let pushes = targets
+        .into_iter()
+        .filter(|target| !busy.contains(&target.user_id))
+        .filter_map(|target| {
+            let locale = target.locale;
+            let (title, body) = match (target.hide_content, occasion) {
+                (true, Occasion::Live) => (i18n::is_live(locale, name), String::new()),
+                (true, Occasion::Started) => {
+                    (i18n::in_a_voice_channel(locale, name), String::new())
                 }
-            })
-            .map(|(target, raw)| async move {
-                (
-                    send(push, &target, &raw, urgency, message, ttl).await,
-                    target.endpoint,
-                )
-            }),
-    )
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await.len();
+                (false, Occasion::Live) => (
+                    format!("{name} · {server_name}"),
+                    i18n::live_in(locale, name, voice.shown(locale)),
+                ),
+                (false, Occasion::Started) => (
+                    format!("{name} · {server_name}"),
+                    i18n::in_voice(locale, name, voice.shown(locale)),
+                ),
+            };
+            let payload = Payload {
+                title: &title,
+                body: &body,
+                path,
+                user: target.user_id,
+                channel,
+                message,
+                at,
+                recall: None,
+            };
+            match payload.encode(link, locale) {
+                Ok(raw) => Some((target, raw, urgency, message)),
+                Err(err) => {
+                    warn!(error = %err, "push payload not encoded");
+                    None
+                }
+            }
+        });
+    let sent = send_all(state, push, ttl, pushes).await.len();
     debug!(channel_id = %channel, ?occasion, sent, "voice push delivered");
     Ok(())
 }
@@ -408,22 +391,18 @@ pub fn call(state: &AppState, from: &Author, to: Uuid, channel: Uuid, ring: (Uui
 }
 
 fn send_ring(state: &AppState, from: &Author, to: Uuid, place: Place, ring: (Uuid, DateTime<Utc>)) {
-    let Some(push) = state.push.clone() else {
-        return;
-    };
     // Meant for one person, as a direct message: a burst of Lives does not
     // crowd it out.
-    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let (state, from) = (state.clone(), from.clone());
-    tokio::spawn(async move {
-        if let Err(err) = deliver_ring(&state, &push, &from, to, place, ring).await {
-            debug!(error = err.code(), "ring push not sent");
-        }
-        drop(slot);
-    });
+    let from = from.clone();
+    in_background(
+        state,
+        |push| &push.dm_deliveries,
+        |state, push| async move {
+            if let Err(err) = deliver_ring(&state, &push, &from, to, place, ring).await {
+                debug!(error = err.code(), "ring push not sent");
+            }
+        },
+    );
 }
 
 async fn deliver_ring(
@@ -457,7 +436,7 @@ async fn deliver_ring(
     let path = format!("{}#ring", place.path());
     let link = navigate(state, &path);
     let (link, path) = (link.as_str(), path.as_str());
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let (title, body) = called.texts(locale, name, target.hide_content);
         let payload = Payload {
@@ -475,23 +454,14 @@ async fn deliver_ring(
             ..Extras::default()
         };
         match payload.encode_with(link, locale, &extras) {
-            Ok(raw) => Some((target, raw)),
+            Ok(raw) => Some((target, raw, Urgency::High, ring)),
             Err(err) => {
                 warn!(error = %err, "push payload not encoded");
                 None
             }
         }
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "high", ring, place.ttl().as_secs()).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await;
+    });
+    let sent = send_all(state, push, place.ttl().as_secs(), pushes).await;
     if !sent.is_empty() {
         keep_receipts(state, push, ring, channel, &sent).await;
     }

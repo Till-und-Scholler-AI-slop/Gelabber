@@ -23,8 +23,8 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
-    Button, Checkbox, FormError, IconButton, Link, Modal, focus_ring, keyboard_focus,
-    modal::ModalWidth,
+    Button, Checkbox, FormError, IconButton, Link, Modal, filled, float, focus_ring,
+    keyboard_focus, modal::ModalWidth,
 };
 
 /// From this many characters the dialog counts down (`COUNTER_FROM`).
@@ -392,14 +392,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
     }
 }
 
-/// "Senden": a text is required; the image goes up first, then the entry
+/// "Senden", once there is a text: the image goes up first, then the entry
 /// is created.
 fn send(app: &AppCtx, d: &mut Dialog, offers: bool) {
-    if d.draft.text.trim().is_empty() {
-        d.errors
-            .set_fields(vec![("text", texts::text_required().to_owned())]);
-        return;
-    }
     d.errors = FormErrors::default();
     let http = app.client.http().clone();
     let mut body = NewFeedback {
@@ -431,14 +426,6 @@ enum Action {
     Diagnose,
     /// "Ansehen" in the unread line: Einstellungen → Feedback.
     View,
-}
-
-fn label(ui: &mut Ui, s: &str) {
-    let theme = Theme::of(ui.ctx());
-    let width = ui.available_width();
-    let block = Block::single(ui, s, text::UI, theme.c.text);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
-    block.paint(ui.painter(), rect.min);
 }
 
 /// A line of meta text (`.ui-hint`, `.ui-field-error`).
@@ -512,7 +499,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
     // "Worum geht es?" and the chips, 8px apart.
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S2;
-        label(ui, texts::kind_label());
+        crate::widgets::field::label(ui, texts::kind_label());
         let labels = FeedbackKind::ALL.map(kind_label);
         let selected = FeedbackKind::ALL
             .iter()
@@ -529,7 +516,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
     let text_error = d.errors.field("text").map(str::to_owned);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S1_5;
-        label(ui, texts::text_label());
+        crate::widgets::field::label(ui, texts::text_label());
         let placeholder = match d.draft.kind() {
             FeedbackKind::Idea => texts::text_placeholder_idea(),
             FeedbackKind::Problem => texts::text_placeholder_problem(),
@@ -625,6 +612,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
             .add(
                 Button::new(texts::submit())
                     .primary()
+                    .needs(filled(&[&d.draft.text]))
                     .pending(pending.then_some(texts::sending())),
             )
             .clicked()
@@ -748,7 +736,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let context = FeedbackContext::desktop(&d.path);
-    let system = crate::screens::settings::security::os_name(context.os)
+    let system = crate::screens::settings::devices::os_name(context.os)
         .unwrap_or(texts::context_unknown_system());
     let snapshot = d.draft.snapshot(offers);
     let mut rows: Vec<(&str, &str)> = vec![
@@ -765,9 +753,15 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
         rows.push((texts::context_diagnostics(), &snapshot.size));
     }
     let width = ui.available_width();
-    let inner_w = width - 2.0 - 24.0;
-    let summary = Block::single(ui, texts::context_title(), text::UI, c.text);
+    let inner_w = width;
     let open = d.details_open;
+    let title = float::Row::new(texts::context_title()).tall().fold(open);
+    if title.show(ui).clicked() {
+        d.details_open = !open;
+    }
+    if !open {
+        return;
+    }
     // The rows: `dt` as wide as the widest, 12px, `dd`; 4px between rows.
     let dts: Vec<Block> = rows
         .iter()
@@ -809,77 +803,50 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
         .map(|(dt, dd)| dt.height().max(dd.height()))
         .sum::<f32>()
         + space::S1 * (rows.len() - 1) as f32;
-    let body_h = if open {
-        space::S2 + rows_h + content_h + space::S2 + nothing.height()
-    } else {
-        0.0
-    };
-    let height = 1.0 + space::S2 + summary.height() + body_h + space::S2 + 1.0;
+    let height = rows_h + content_h + space::S2 + nothing.height();
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter().clone();
-    painter.rect_stroke(
-        rect,
-        corner(theme.radius.sm),
-        crate::widgets::line(ui.ctx(), c.border),
-        StrokeKind::Inside,
+    let left = rect.left();
+    let mut y = rect.top();
+    for (i, ((dt, dd), (term, value))) in dts.iter().zip(&dds).zip(rows).enumerate() {
+        let at = pos2(left + dt_w + space::S3, y);
+        dt.paint(&painter, pos2(left, y));
+        dd.paint(&painter, at);
+        // The `<dl>` is read out: each term and its value.
+        for (j, (block, s, min)) in [(dt, term, pos2(left, y)), (dd, value, at)]
+            .into_iter()
+            .enumerate()
+        {
+            let id = egui::Id::unique(("feedback-sent-along-row", i, j));
+            let node = ui.interact(Rect::from_min_size(min, block.size()), id, Sense::hover());
+            crate::widgets::announce(&node, egui::Role::Label, s);
+        }
+        y += dt.height().max(dd.height()) + space::S1;
+    }
+    if let Some(snapshot) = snapshot {
+        let at = pos2(left + dt_w + space::S3, y);
+        let id = "feedback-diagnostics-content";
+        if disclosure(ui, id, at, &show, texts::diagnostics_show(), content_open) {
+            d.content_open = !content_open;
+        }
+        if content_open {
+            let min = pos2(at.x, y + show.height() + space::S1);
+            json(
+                ui,
+                Rect::from_min_size(min, vec2(dd_w, json_h)),
+                &snapshot.lines,
+            );
+        }
+        y += content_h;
+    }
+    y += space::S2 - space::S1;
+    nothing.paint(&painter, pos2(left, y));
+    let node = ui.interact(
+        Rect::from_min_size(pos2(left, y), nothing.size()),
+        egui::Id::unique("feedback-sent-along-end"),
+        Sense::hover(),
     );
-    let left = rect.left() + 1.0 + space::S3;
-    let mut y = rect.top() + 1.0 + space::S2;
-    // The summary: the disclosure triangle, then the title.
-    let id = "feedback-sent-along";
-    if disclosure(
-        ui,
-        id,
-        pos2(left, y),
-        &summary,
-        texts::context_title(),
-        open,
-    ) {
-        d.details_open = !open;
-    }
-    y += summary.height();
-    if open {
-        y += space::S2;
-        for (i, ((dt, dd), (term, value))) in dts.iter().zip(&dds).zip(rows).enumerate() {
-            let at = pos2(left + dt_w + space::S3, y);
-            dt.paint(&painter, pos2(left, y));
-            dd.paint(&painter, at);
-            // The `<dl>` is read out: each term and its value.
-            for (j, (block, s, min)) in [(dt, term, pos2(left, y)), (dd, value, at)]
-                .into_iter()
-                .enumerate()
-            {
-                let id = egui::Id::unique(("feedback-sent-along-row", i, j));
-                let node = ui.interact(Rect::from_min_size(min, block.size()), id, Sense::hover());
-                crate::widgets::announce(&node, egui::Role::Label, s);
-            }
-            y += dt.height().max(dd.height()) + space::S1;
-        }
-        if let Some(snapshot) = snapshot {
-            let at = pos2(left + dt_w + space::S3, y);
-            let id = "feedback-diagnostics-content";
-            if disclosure(ui, id, at, &show, texts::diagnostics_show(), content_open) {
-                d.content_open = !content_open;
-            }
-            if content_open {
-                let min = pos2(at.x, y + show.height() + space::S1);
-                json(
-                    ui,
-                    Rect::from_min_size(min, vec2(dd_w, json_h)),
-                    &snapshot.lines,
-                );
-            }
-            y += content_h;
-        }
-        y += space::S2 - space::S1;
-        nothing.paint(&painter, pos2(left, y));
-        let node = ui.interact(
-            Rect::from_min_size(pos2(left, y), nothing.size()),
-            egui::Id::unique("feedback-sent-along-end"),
-            Sense::hover(),
-        );
-        crate::widgets::announce(&node, egui::Role::Label, texts::context_nothing_else());
-    }
+    crate::widgets::announce(&node, egui::Role::Label, texts::context_nothing_else());
 }
 
 fn disclosure(ui: &Ui, id: &str, min: Pos2, title: &Block, name: &str, open: bool) -> bool {

@@ -35,6 +35,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::avatars::store_internal;
 use crate::csrf::CSRF_HEADER;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
@@ -473,17 +474,23 @@ async fn download(
         }
         Err(StoreError::NotFound) => Err(ApiError::NotFound),
         Err(StoreError::RangeNotSatisfiable) => {
-            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
             // The original's length; a thumbnail's is not in the row.
-            if !thumbnail
-                && let Ok(value) = HeaderValue::from_str(&format!("bytes */{}", row.size_bytes))
-            {
-                response.headers_mut().insert(CONTENT_RANGE, value);
-            }
-            Ok(response)
+            let size = (!thumbnail).then_some(row.size_bytes);
+            Ok(range_not_satisfiable(size))
         }
         Err(err) => Err(store_internal(err)),
     }
+}
+
+/// `416` for a range outside the object, with its `size` when known.
+pub(crate) fn range_not_satisfiable(size: Option<i64>) -> Response {
+    let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    if let Some(size) = size
+        && let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}"))
+    {
+        response.headers_mut().insert(CONTENT_RANGE, value);
+    }
+    response
 }
 
 /// The bytes through the API (proxy delivery, memory store), with the
@@ -1035,7 +1042,7 @@ pub async fn describe(
         )
         .bind(id)
         .bind(message_id)
-        .bind(PICTURE_TYPES)
+        .bind(&validate::IMAGE_TYPES[..])
         .fetch_optional(&mut **tx)
         .await?;
         let Some(before) = before else {
@@ -1080,17 +1087,6 @@ pub async fn mark_spoilers(
     .await?
     .rows_affected();
     Ok(changed > 0)
-}
-
-/// The types shown as pictures ([`validate::is_image`]): only they take an
-/// alt text.
-pub(crate) const PICTURE_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
-
-pub(crate) fn store_internal(err: StoreError) -> ApiError {
-    match err {
-        StoreError::Unconfigured => ApiError::Internal("object store is not configured".into()),
-        other => ApiError::Internal(format!("object store: {other}")),
-    }
 }
 
 #[cfg(test)]

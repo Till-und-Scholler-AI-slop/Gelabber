@@ -1432,6 +1432,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chrono",
+ "crc32fast",
  "encoding_rs",
  "futures-util",
  "gelabber-api",
@@ -1441,6 +1442,7 @@ dependencies = [
  "jiff 1.1.1",
  "lettre",
  "p256",
+ "percent-encoding",
  "rand 0.10.5",
  "redis",
  "reqwest",
@@ -1479,7 +1481,6 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 
@@ -1494,6 +1495,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.11.0",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

@@ -1,97 +1,36 @@
-//! `MemberProfileDialog` and `UserProfileDialog` (components/*.tsx,
-//! overview.css `.member-profile`): the profile card, a member's server
-//! details with their roles and when the account was made, for managers
-//! "Rollen bearbeiten" with the role picker of Server settings ›
-//! Mitglieder (GEL-88), "Nachricht senden" or "Profil bearbeiten", and for
-//! moderators the collapsed "Moderation" with kick and ban
-//! (MemberActions.tsx, memberActions.css), both asked first.
+//! Someone's whole profile beside the page, and what it and the card at the
+//! click ([`super::person_card`]) know of them.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
-use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::badges::BadgeFacts;
 use gelabber_client::store::PersonCall;
 use gelabber_client::{
-    Member, NameStyle, OpState, Permission, PublicProfile, Role, RoleColor, ServerProfile,
+    Member, NameStyle, OpState, PublicProfile, Role, RoleColor, ServerDetail, ServerProfile,
     Timestamp, profile_op, status_line,
 };
-use gelabber_i18n::{intl, members};
+use gelabber_i18n::members;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
-use super::confirm::Question;
+use super::person_card::{self, Who};
 use super::shared::{Picked, Shared};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::screens::layout;
+use crate::screens::server_settings::medium_date;
 use crate::screens::server_settings::roles::{self, Roles};
-use crate::screens::server_settings::transfer;
 use crate::screens::settings::badges;
 use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_stored_avatar;
-use crate::screens::shell::{common, member_messages};
-use crate::screens::voice::entry::{self, Entry};
-use crate::screens::voice::{hint, session, volume};
-use crate::text::{self, Block, TextStyle};
+use crate::screens::shell::common;
+use crate::screens::voice::summary::name_list_dative;
+use crate::screens::voice::{mixer, session};
+use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, edge_v, hairline_h,
-    modal,
-};
-
-pub struct MemberDialog {
-    server: Uuid,
-    member: Uuid,
-    moderation: bool,
-    /// The person picked "Nachricht senden"; the dialog waits for the DM.
-    opening: bool,
-    requested: bool,
-    /// The role picker's writes, shown ahead of the server's answers as in
-    /// Server settings › Mitglieder; the dialog's own, so the settings
-    /// page's state is left alone.
-    roles: Box<Roles>,
-    /// The spoilers of the card's "About me" clicked open.
-    revealed: HashSet<usize>,
-    /// "Server übergeben" to the member (GEL-134), in place of the profile
-    /// until it closes.
-    transfer: Option<transfer::Dialog>,
-}
-
-impl MemberDialog {
-    pub fn new(server: Uuid, member: Uuid) -> Self {
-        Self {
-            server,
-            member,
-            moderation: false,
-            opening: false,
-            requested: false,
-            roles: Box::default(),
-            revealed: HashSet::new(),
-            transfer: None,
-        }
-    }
-
-    pub fn server(&self) -> Uuid {
-        self.server
-    }
-}
-
-pub struct UserDialog {
-    user: Uuid,
-    requested: bool,
-    /// As [`MemberDialog`]'s.
-    revealed: HashSet<usize>,
-}
-
-impl UserDialog {
-    pub fn new(user: Uuid) -> Self {
-        Self {
-            user,
-            requested: false,
-            revealed: HashSet::new(),
-        }
-    }
-}
+use crate::widgets::{Button, IconButton, Presence, edge_v, hairline_h};
 
 /// `withCard`: what the list knows (`known`), or the whole card from
 /// `GET /api/users/{id}`, inside `server` the one read there, once it is
@@ -274,191 +213,18 @@ fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
     }
 }
 
-/// The actions row: gap 12, as tall as its tallest button.
-fn actions(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
-    super::row(ui, height, 12.0, add);
-}
-
-/// The profile card's friend button (`FriendButton`, #563): add, the
-/// request sent, accept theirs, or already friends; none while the user
-/// blocks the person (GEL-316). "Befreundet" opens a menu with the
-/// nickname's entries and "Freund entfernen" (asked first), "Anfrage
-/// gesendet" one with "Anfrage zurückziehen" (GEL-313). No "Freund
-/// hinzufügen" where the server would refuse it (GEL-320). `name` is the
-/// account's.
-fn friend_button(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    (user, server): (Uuid, Option<Uuid>),
-    name: &str,
-    height: f32,
-) {
-    use gelabber_client::{FriendAction, FriendTarget, OpState, Relation};
-    use gelabber_i18n::friends as t;
-    let (relation, sending, accepting, withdrawing, nickname) = app.client.with_state(|s| {
-        // Offered until the profile is read.
-        let card = s.profiles.get(&(user, server));
-        let can_add = card.is_none_or(|p| p.can_friend);
-        (
-            s.friends
-                .as_ref()
-                .filter(|_| !s.blocks_user(user))
-                .map(|f| f.relation(user))
-                .filter(|relation| can_add || *relation != Relation::None),
-            matches!(s.op("friend_send"), Some(OpState::Pending)),
-            matches!(s.op(&FriendAction::Accept.op(user)), Some(OpState::Pending)),
-            matches!(
-                s.op(&FriendAction::Withdraw.op(user)),
-                Some(OpState::Pending)
-            ),
-            s.nickname(user).is_some(),
-        )
-    });
-    let Some(relation) = relation else {
-        return;
-    };
-    let (label, enabled) = match relation {
-        Relation::None => (t::card_add(), !sending),
-        Relation::Outgoing => (t::card_pending(), !withdrawing),
-        Relation::Incoming => (t::card_incoming(), !accepting),
-        Relation::Friend => (t::card_friends(), true),
-    };
-    let button = ui.add(Button::new(label).height(height).disabled(!enabled));
-    let open_id = button.id.with("menu");
-    let open = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-    if button.clicked() {
-        match relation {
-            Relation::None => app.client.send_friend_request(FriendTarget::User(user)),
-            Relation::Incoming => app.client.friend_action(FriendAction::Accept, user),
-            Relation::Outgoing | Relation::Friend => {
-                ui.ctx().data_mut(|d| d.insert_temp(open_id, !open));
-            }
-        }
-    }
-    if !open || !matches!(relation, Relation::Outgoing | Relation::Friend) {
-        return;
-    }
-    use super::super::person_menu::Act;
-    let picks: Vec<Act> = match relation {
-        Relation::Outgoing => vec![Act::Withdraw],
-        _ => [
-            Some(Act::SetNickname),
-            nickname.then_some(Act::RemoveNickname),
-            Some(Act::Unfriend),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-    };
-    let shown = crate::widgets::Popover::new(("profile-friend-menu", user), button.rect)
-        .min_width(218.0)
-        .show(ui.ctx(), |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let mut picked = None;
-            for act in &picks {
-                if member_menu_item(ui, act.label(), false).clicked() {
-                    picked = Some(*act);
-                }
-            }
-            picked
-        });
-    if shown.is_none_or(|picked| picked.is_some()) {
-        ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
-    }
-    match shown.flatten() {
-        Some(Act::Withdraw) => app.client.friend_action(FriendAction::Withdraw, user),
-        Some(Act::Unfriend) => super::ask(ui.ctx(), Question::remove_friend(user, name)),
-        Some(Act::SetNickname) => super::open_nickname(ui.ctx(), app, user, name),
-        Some(Act::RemoveNickname) => app.client.remove_nickname(user),
-        _ => {}
-    }
-}
-
-/// `BlockButton` (blocks/BlockButton.tsx, #565): "Blockieren", asked
-/// first, or "Blockierung aufheben" at once.
-fn block_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, name: &str, height: f32) {
-    use gelabber_i18n::blocks as t;
-    let (known, blocked, busy) = app.client.with_state(|s| {
-        let busy = |key: String| matches!(s.op(&key), Some(OpState::Pending));
-        (
-            s.blocks.is_some(),
-            s.blocks_user(user),
-            busy(format!("block:{user}")) || busy(format!("unblock:{user}")),
-        )
-    });
-    if !known {
-        return;
-    }
-    let label = if blocked {
-        t::action_unblock()
-    } else {
-        t::action_block()
-    };
-    let button = Button::new(label).ghost().height(height).disabled(busy);
-    if ui.add(button).clicked() {
-        if blocked {
-            app.client.unblock_user(user);
-        } else {
-            super::ask(ui.ctx(), Question::block(user, name));
-        }
-    }
-}
-
-/// "Melden" (GEL-131): the person goes to the operator, in the report
-/// dialog that takes the profile's place.
-fn report_button(ui: &mut Ui, (user, server): (Uuid, Option<Uuid>), name: &str, height: f32) {
-    let button = Button::new(members::profile_report())
-        .ghost()
-        .height(height);
-    if ui.add(button).clicked() {
-        super::open_report(
-            ui.ctx(),
-            super::report::Target::Account {
-                id: user,
-                name: name.to_owned(),
-                server,
-            },
-        );
-    }
-}
-
-/// The ghost "Schließen", stretched to the row's height (flex
-/// `align-items: stretch`).
-fn close_button(ui: &mut Ui, height: f32) -> egui::Response {
-    ui.add(
-        Button::new(gelabber_i18n::common::close())
-            .ghost()
-            .height(height),
-    )
-}
-
-const DT: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
-
-/// A date as the details say it (`dateStyle: "medium"`), in local time.
-fn medium_date(at: &chrono::DateTime<chrono::Utc>) -> String {
-    let local = at.with_timezone(&chrono::Local);
-    intl::format_date(
-        &intl::DateTime {
-            year: local.year(),
-            month: local.month(),
-            day: local.day(),
-            weekday: local.weekday().num_days_from_monday(),
-            hour: local.hour(),
-            minute: local.minute(),
-        },
-        intl::DateStyle::Medium,
-    )
-}
-
 /// The "Rollen" row: dt left, the chips right-aligned and wrapping, 8
 /// apart both ways (`.role-chips`). Each chip reads out its role's name.
 fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
-    let left = Block::single(ui, members::profile_roles(), DT, c.muted);
+    let left = Block::single(
+        ui,
+        members::profile_roles(),
+        text::UI.weight(400.0),
+        c.muted,
+    );
     let room = (width - left.width() - 20.0).max(0.0);
     let lines = roles::chip_lines(ui, chips, room);
     let h = roles::chip_lines_height(lines.len());
@@ -485,13 +251,13 @@ fn detail_row(ui: &mut Ui, dt: &str, dd: &str) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
-    let left = Block::single(ui, dt, DT, c.muted);
+    let left = Block::single(ui, dt, text::UI.weight(400.0), c.muted);
     let right = Block::wrapped(ui, dd, text::BODY, c.text, width - left.width() - 20.0);
     let h = right.height().max(left.height());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
     let dd_at = pos2(rect.right() - right.width(), rect.top());
     right.paint(ui.painter(), dd_at);
-    let top = common::baseline_top(text::BODY, rect.top(), DT);
+    let top = common::baseline_top(text::BODY, rect.top(), text::UI);
     left.paint(ui.painter(), pos2(rect.left(), top));
     for (id, at, size, text) in [
         ("dt", pos2(rect.left(), top), left.size(), dt),
@@ -506,168 +272,95 @@ fn detail_row(ui: &mut Ui, dt: &str, dd: &str) {
     }
 }
 
-/// "In Sofa" or "Live in Sofa"; `named`: with the server's name, outside
-/// the server.
-pub(crate) fn place_text(place: &PersonCall, named: bool) -> String {
-    let text = if place.live {
-        members::profile_live_in(&place.channel_name)
-    } else {
-        members::profile_in_room(&place.channel_name)
-    };
-    if named {
-        format!("{text} · {}", place.server_name)
-    } else {
-        text
-    }
+/// What the card and the whole profile say of someone.
+pub struct Facts {
+    pub person: CardPerson,
+    pub presence: Presence,
+    pub place: Option<PersonCall>,
+    /// Who sits there with them.
+    pub company: Vec<String>,
+    pub own: bool,
+    /// Offered until the profile is read, and then not where the server
+    /// would refuse it (GEL-320).
+    pub can_message: bool,
+    pub can_friend: bool,
+    created: Option<String>,
+    friends_since: Option<String>,
+    joined: Option<String>,
+    /// The custom roles, ahead of the picker's writes.
+    roles: Vec<(String, RoleColor)>,
+    shared: Option<Shared>,
+    /// Someone else in this device's call: their volume.
+    pub volume: bool,
+    /// The profile did not load: what is known stands there.
+    failed: bool,
 }
 
-/// `.member-profile__place` (ProfilePlace.tsx): where the person is, as a
-/// link to the channel, and after it with a gap of 16 "Zuschauen" (GEL-234)
-/// or "Beitreten" (GEL-241). What was pressed.
-fn place_row(
-    ui: &mut Ui,
-    app: &AppCtx,
-    user: Uuid,
-    place: &PersonCall,
-    named: bool,
-    first: bool,
-) -> Option<Entry> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let label = place_text(place, named);
-    let (server, channel) = (place.server, place.channel);
-    let own = app
-        .client
-        .with_state(|s| s.me().is_some_and(|me| me.id == user));
-    let offer = if place.live {
-        hint::watch_offer(app, server, channel, user).map(|word| (Entry::Watch, word))
-    } else {
-        Some(entry::entry(app, server, channel, &[])).filter(|(way, _)| !own && *way == Entry::Join)
-    };
-    let button = offer.map(|(way, word)| {
-        let button = Button::new(word).small();
-        (way, button.natural_width(ui), button)
-    });
-    let room_for_link =
-        ui.available_width() - 30.0 - button.as_ref().map_or(0.0, |(_, w, _)| w + 16.0);
-    let block = common::line(ui, &label, text::BODY, c.accent_text, room_for_link);
-    let height = if button.is_some() {
-        32.0
-    } else {
-        text::BODY.line_px()
-    };
-    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let rect = Rect::from_min_size(
-        pos2(row.left(), row.center().y - text::BODY.line_px() / 2.0),
-        Vec2::new(20.0 + 10.0 + block.width(), text::BODY.line_px()),
-    );
-    let response = ui.interact(rect, ui.scope_id().with("profile-room"), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &label));
-    icons::paint(
-        ui.painter(),
-        if place.live {
-            Icon::Live
-        } else {
-            Icon::Speaker
-        },
-        pos2(rect.left(), rect.center().y - 10.0),
-        20.0,
-        c.accent_text,
-    );
-    block.paint(ui.painter(), pos2(rect.left() + 30.0, rect.top()));
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+impl Facts {
+    /// `None` while nothing is known of them.
+    pub(super) fn of(app: &AppCtx, who: Who, roles: &Roles) -> Option<Self> {
+        let now = app.client.http().server_now();
+        let mut facts = app.client.with_state(|s| {
+            let detail = who.server.and_then(|server| s.detail(server));
+            let member = detail.and_then(|d| {
+                let member = d.members.iter().find(|m| m.user_id == who.user)?;
+                Some((d, member))
+            });
+            match member {
+                Some((detail, member)) => Some(Self::member(s, detail, member, roles, now)),
+                None => Self::account(s, who.user, now),
+            }
+        })?;
+        facts.volume = !facts.own
+            && facts
+                .place
+                .as_ref()
+                .is_some_and(|p| session::in_own_call(app, p.server, p.channel));
+        Some(facts)
     }
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, 3.0, &theme);
-    }
-    // The first focusable element takes the focus as it opens.
-    if first {
-        response.request_focus();
-    }
-    let mut pressed = response.clicked().then_some(Entry::Open);
-    if let Some((way, w, button)) = button {
-        let at = Rect::from_min_size(pos2(rect.right() + 16.0, row.top()), Vec2::new(w, 32.0));
-        if ui.put(at, button).clicked() {
-            pressed = Some(way);
-        }
-    }
-    pressed
-}
 
-pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> bool {
-    let ctx = ui.ctx().clone();
-    let Some(detail) = app.client.with_state(|s| s.detail(d.server).cloned()) else {
-        return false;
-    };
-    roles::poll(ui, app, &mut d.roles, &detail);
-    if let Some(dialog) = &mut d.transfer {
-        if dialog.show(&ctx, app, &detail) {
-            return true;
-        }
-        d.transfer = None;
+    /// The name of the server they sit in when it is not the one of `who`.
+    pub fn elsewhere(&self, who: Who) -> Option<&str> {
+        let place = self.place.as_ref()?;
+        (Some(place.server) != who.server).then_some(&place.server_name)
     }
-    struct Data {
-        server_name: String,
-        role: Role,
-        joined: String,
-        /// The custom roles, ahead of the picker's writes.
-        roles: Vec<(String, RoleColor)>,
-        created: Option<String>,
-        friends_since: Option<String>,
-        shared: Option<Shared>,
-        /// "Rollen bearbeiten": `manage_server`, and never for the owner.
-        edit_roles: bool,
-        person: CardPerson,
-        presence: Presence,
-        name: String,
-        me: bool,
-        place: Option<PersonCall>,
-        /// Someone else in this device's call (web `room.channelId ===
-        /// myRoom`): their volume under the place line.
-        volume: bool,
-        moderate: bool,
-        /// The member's timeout runs (GEL-113): "Auszeit aufheben".
-        timed_out: bool,
-        /// The member has a nickname in the server (GEL-91): "Spitznamen
-        /// zurücksetzen".
-        nickname: bool,
-        /// The owner may hand the server to the member (GEL-134).
-        transfer: bool,
-        busy: bool,
-        dm: Option<Uuid>,
-        /// "Nachricht senden": not where the server would refuse the DM
-        /// (GEL-320).
-        can_message: bool,
+
+    /// "mit Mira und Tom".
+    pub fn company_text(&self) -> Option<String> {
+        (!self.company.is_empty()).then(|| members::profile_with(&name_list_dative(&self.company)))
     }
-    let now = app.client.http().server_now();
-    let data = app.client.with_state(|s| {
-        let m = detail.members.iter().find(|m| m.user_id == d.member)?;
-        let me = s.me().map(|u| u.id);
-        let own = me == Some(m.user_id);
-        let occupant = if own {
-            (s.voice_self.server == Some(d.server))
+
+    fn member(
+        s: &gelabber_client::State,
+        detail: &ServerDetail,
+        m: &Member,
+        roles: &Roles,
+        now: Timestamp,
+    ) -> Self {
+        let server = detail.server.id;
+        let own = s.me().is_some_and(|me| me.id == m.user_id);
+        let seat = if own {
+            (s.voice_self.server == Some(server))
                 .then_some(s.voice_self.channel)
                 .flatten()
         } else {
-            s.voice
-                .get(&d.server)
-                .and_then(|r| r.get(&m.user_id))
-                .map(|o| o.channel_id)
+            let seat = s.voice.get(&server).and_then(|r| r.get(&m.user_id));
+            seat.map(|o| o.channel_id)
         };
-        let place = occupant
+        let place = seat
             .filter(|_| !s.blocks_user(m.user_id))
             .and_then(|ch| detail.channels.iter().find(|c| c.id == ch))
             .map(|c| PersonCall {
-                server: d.server,
+                server,
                 server_name: detail.server.name.clone(),
                 channel: c.id,
                 channel_name: c.name().to_owned(),
-                live: s.is_live(d.server, c.id, m.user_id),
-            });
+                live: s.is_live(server, c.id, m.user_id),
+            })
+            .or_else(|| s.person_call(m.user_id).filter(|_| !own));
         // Your own account from the session, anyone else's from their
         // profile once it is in.
-        let card = s.profiles.get(&(m.user_id, Some(d.server)));
+        let card = s.profiles.get(&(m.user_id, Some(server)));
         let profile = card.filter(|_| !own);
         let created = if own {
             s.me().map(|u| u.created_at)
@@ -677,7 +370,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         let mut person = card_of(
             s,
             m.user_id,
-            Some(d.server),
+            Some(server),
             CardPerson {
                 name: m.name.clone(),
                 username: Some(m.username.clone()),
@@ -694,417 +387,32 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         );
         // Inside the server the card's title is the name shown there
         // (GEL-91), the account's beneath it.
-        let shown = s.shown(Some(d.server), m.user_id, &person.name, None).name;
+        let shown = s.shown(Some(server), m.user_id, &person.name, None).name;
         person.nickname = (shown != person.name).then(|| shown.to_owned());
         in_server(&mut person, m, card.and_then(|p| p.server_profile.as_ref()));
         // Inside the server the member's roles colour it (GEL-82).
-        person.name_style = NameStyle::member(m, &detail);
-        Some(Data {
-            server_name: detail.server.name.clone(),
-            role: m.role,
-            joined: medium_date(&m.joined_at),
-            roles: roles::held(&d.roles, &detail, m),
-            created: created.as_ref().map(medium_date),
-            friends_since: friends_since(profile),
-            shared: profile.map(|p| Shared::of(s, p)),
-            edit_roles: m.role != Role::Owner && detail.server.can(Permission::ManageServer),
-            person,
-            presence: common::presence(s.presence_of(d.server, m.user_id)),
-            name: m.name.clone(),
-            me: own,
-            volume: !own && occupant.is_some_and(|ch| session::in_own_call(app, d.server, ch)),
-            place,
-            // Only members ranked below oneself (GEL-317): never the
-            // owner or oneself.
-            moderate: detail.server.can(Permission::ModerateMembers)
-                && me.is_some_and(|me| {
-                    gelabber_client::rank::outranks_member(me, m.user_id, &detail)
-                }),
-            timed_out: crate::timeout::active(&ctx, m.timeout_until, now).is_some(),
-            nickname: m.nickname.is_some(),
-            transfer: detail.server.role == Role::Owner && transfer::can_receive(&detail, m),
-            busy: ["kick", "ban", "timeout", "lift_timeout", "nickname_reset"]
-                .iter()
-                .any(|kind| {
-                    matches!(
-                        s.op(&format!("{kind}:{}", m.user_id)),
-                        Some(OpState::Pending)
-                    )
-                }),
-            dm: s.dm_with(m.user_id).map(|x| x.id),
-            // Offered until the profile is read.
-            can_message: !m.bot && card.is_none_or(|p| p.can_message),
-        })
-    });
-    // Gone from the detail (kicked, left): the dialog closes.
-    let Some(data) = data else {
-        return false;
-    };
-    if !d.requested {
-        d.requested = true;
-        // One's own too: the session has neither what one shows here nor
-        // whether an operator's badge shows.
-        app.client.load_profile(d.member, Some(d.server));
-    }
-    if d.opening {
-        if let Some(dm) = data.dm {
-            app.nav.navigate(&format!("/d/{dm}"));
-            return false;
-        }
-        if matches!(
-            app.client.with_state(|s| s.op("dm").cloned()),
-            Some(OpState::Failed(_))
-        ) {
-            d.opening = false;
-        }
-    }
-    let title = if data.me {
-        members::profile_own().to_owned()
-    } else {
-        members::profile_title(data.person.nickname.as_deref().unwrap_or(&data.name))
-    };
-    let mut done = false;
-    let mut go: Option<String> = None;
-    let mut taken = None;
-    let mut ask: Option<Question> = None;
-    let mut direct = None;
-    let mut show_messages = false;
-    let mut picked = None;
-    let search_in = member_messages::channel(&ctx, app, &detail);
-    let member = detail.members.iter().find(|m| m.user_id == d.member);
-    let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-member-open"));
-    let output = Modal::new("member-profile", &title).show(
-        &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 22.0;
-            card(ui, app, &data.person, data.presence, &mut d.revealed);
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 12.0;
-                detail_row(ui, members::profile_server(), &data.server_name);
-                detail_row(
-                    ui,
-                    members::profile_membership(),
-                    if data.role == Role::Owner {
-                        members::profile_owner()
-                    } else {
-                        members::profile_member()
-                    },
-                );
-                detail_row(ui, members::profile_since(), &data.joined);
-                if !data.roles.is_empty() {
-                    role_chips(ui, &data.roles);
-                }
-                if let Some(created) = &data.created {
-                    detail_row(ui, members::profile_created(), created);
-                }
-                if let Some(since) = &data.friends_since {
-                    detail_row(ui, members::profile_friends_since(), since);
-                }
-            });
-            if data.edit_roles
-                && let Some(member) = member
-            {
-                // Right-aligned under the details, the picker under it,
-                // as on a member row.
-                let label = members::profile_edit_roles();
-                let button = Button::new(label).small().variant(ButtonVariant::Outline);
-                let w = button.natural_width(ui);
-                let (row, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
-                let at = Rect::from_min_size(pos2(row.right() - w, row.top()), Vec2::new(w, 32.0));
-                if ui.put(at, button).clicked() {
-                    d.roles
-                        .toggle_picker(roles::PickerAt::Profile, member.user_id);
-                }
-                if let roles::Picked::Manage = roles::picker_popover(
-                    ui,
-                    app,
-                    &mut d.roles,
-                    &detail,
-                    (roles::PickerAt::Profile, member),
-                    at,
-                ) {
-                    go = Some(format!("/s/{}/settings#server-settings-rollen", d.server));
-                }
-            }
-            if let Some(place) = &data.place {
-                taken = place_row(ui, app, d.member, place, false, first);
-            }
-            if data.volume {
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    volume::control(ui, app.call, d.member);
-                });
-            }
-            picked = data
-                .shared
+        person.name_style = NameStyle::member(m, detail);
+        Self {
+            company: place
                 .as_ref()
-                .and_then(|shared| shared.show(ui, app.images));
-            if !data.me || search_in.is_some() {
-                actions(ui, 36.0, |ui| {
-                    if search_in.is_some() {
-                        let label = members::profile_messages(&data.name);
-                        let button = Button::new(&label).max_width(ui.max_rect().width());
-                        show_messages = ui.add(button).clicked();
-                    }
-                    if !data.me {
-                        let of = (d.member, Some(d.server));
-                        let bot = data.person.bot;
-                        if !bot {
-                            friend_button(ui, app, of, &data.name, 36.0);
-                        }
-                        block_button(ui, app, d.member, &data.name, 36.0);
-                        if !bot {
-                            report_button(ui, of, &data.name, 36.0);
-                        }
-                    }
-                });
-            }
-            modal::footer(ui, |ui| {
-                let main = if data.me {
-                    Some(Button::new(members::profile_edit()))
-                } else if d.opening || data.can_message {
-                    let opening = d.opening.then_some(members::profile_opening());
-                    let write = Button::new(members::profile_message());
-                    Some(write.icon(Icon::Chat).pending(opening))
-                } else {
-                    None
-                };
-                let main = main.map(|button| ui.add(button.primary()));
-                let close = close_button(ui, 36.0);
-                if first && data.place.is_none() {
-                    main.as_ref().unwrap_or(&close).request_focus();
-                }
-                done = close.clicked();
-                if main.is_some_and(|main| main.clicked()) {
-                    if data.me {
-                        go = Some("/settings/profile".into());
-                    } else if let Some(dm) = data.dm {
-                        go = Some(format!("/d/{dm}"));
-                    } else {
-                        app.client.start_dm(d.member);
-                        d.opening = true;
-                    }
-                }
-            });
-            if data.moderate {
-                let offers = Offers {
-                    busy: data.busy,
-                    timed_out: data.timed_out,
-                    nickname: data.nickname,
-                    transfer: data.transfer,
-                    remove: !data.person.bot,
-                };
-                direct = moderation(ui, d, &data.name, offers, &mut ask);
-            }
-        },
-        None,
-    );
-    if let Some(q) = ask {
-        super::ask(&ctx, q);
-    }
-    match direct {
-        Some(Direct::LiftTimeout) => app.client.lift_timeout(d.server, d.member),
-        Some(Direct::ResetNickname) => app.client.reset_server_nickname(d.server, d.member),
-        Some(Direct::Transfer) => d.transfer = Some(transfer::Dialog::to(d.member)),
-        None => {}
-    }
-    if let Some((channel, member)) = search_in.zip(member)
-        && show_messages
-    {
-        member_messages::open(&ctx, app, d.server, channel, member);
-        return false;
-    }
-    if let Some(href) = go {
-        app.nav.navigate(&href);
-        return false;
-    }
-    if let Some((way, place)) = taken.zip(data.place.as_ref()) {
-        entry::enter(&ctx, app, way, place.server, place.channel, &[d.member]);
-        return false;
-    }
-    if let Some(picked) = picked {
-        open_shared(&ctx, app, picked);
-        return false;
-    }
-    !(output.close_requested || done)
-}
-
-/// What the moderation offers.
-struct Offers {
-    /// A moderation of the member is on its way: every button waits.
-    busy: bool,
-    /// Their timeout runs: "Auszeit aufheben".
-    timed_out: bool,
-    /// They have a nickname in the server (GEL-91): "Spitznamen
-    /// zurücksetzen".
-    nickname: bool,
-    /// The server can go to them (GEL-134): "Besitz übertragen".
-    transfer: bool,
-    /// Kick and ban; a bot (GEL-292) is deleted in the server settings.
-    remove: bool,
-}
-
-/// What the moderation leaves to [`member_dialog`]: done at once, or with
-/// a dialog of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Direct {
-    LiftTimeout,
-    ResetNickname,
-    Transfer,
-}
-
-/// `.member-moderation`: a hairline, the caps summary with its chevron,
-/// then the small buttons when open: "Auszeit …" (GEL-113), while one runs
-/// "Auszeit aufheben", "Spitznamen zurücksetzen" for a nickname (GEL-91),
-/// "Besitz übertragen" for the owner (GEL-134), kick and ban. The one
-/// clicked that asks nothing here.
-fn moderation(
-    ui: &mut Ui,
-    d: &mut MemberDialog,
-    name: &str,
-    offers: Offers,
-    ask: &mut Option<Question>,
-) -> Option<Direct> {
-    let Offers {
-        busy,
-        timed_out,
-        nickname,
-        transfer,
-        remove,
-    } = offers;
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0 + 12.0 + 32.0), Sense::hover());
-    hairline_h(ui.painter(), &theme, rect.left()..=rect.right(), rect.top());
-    let summary = Rect::from_min_max(pos2(rect.left(), rect.top() + 13.0), rect.max);
-    let response = ui.interact(summary, ui.scope_id().with("moderation"), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, members::moderation_title())
-    });
-    let color = if response.hovered() { c.text } else { c.muted };
-    let block = Block::single(
-        ui,
-        &members::moderation_title().to_uppercase(),
-        text::CAPS,
-        color,
-    );
-    block.paint(
-        ui.painter(),
-        pos2(summary.left(), summary.center().y - block.height() / 2.0),
-    );
-    let chevron = pos2(
-        summary.left() + block.width() + 4.0,
-        summary.center().y - 7.0,
-    );
-    if d.moderation {
-        icons::paint_rotated(ui.painter(), Icon::Chevron, chevron, 14.0, color);
-    } else {
-        icons::paint(ui.painter(), Icon::Chevron, chevron, 14.0, color);
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), summary, theme.radius.sm, &theme);
-    }
-    if response.clicked() {
-        d.moderation = !d.moderation;
-    }
-    if !d.moderation {
-        return None;
-    }
-    ui.add_space(8.0 - 22.0);
-    super::row(ui, 32.0, 8.0, |ui| {
-        let small = |label| Button::new(label).size(ButtonSize::Sm).disabled(busy);
-        let give = ui.add(small(members::moderation_timeout()));
-        let lift = timed_out.then(|| ui.add(small(members::moderation_timeout_lift())));
-        let reset = nickname.then(|| ui.add(small(members::moderation_nickname_reset())));
-        let hand_on = transfer.then(|| ui.add(small(members::moderation_transfer())));
-        if remove {
-            let kick = ui.add(
-                Button::new(members::moderation_kick())
-                    .variant(ButtonVariant::DangerOutline)
-                    .size(ButtonSize::Sm)
-                    .disabled(busy),
-            );
-            let ban = ui.add(
-                Button::new(members::moderation_ban())
-                    .danger()
-                    .size(ButtonSize::Sm)
-                    .disabled(busy),
-            );
-            if kick.clicked() {
-                *ask = Some(Question::kick(d.server, d.member, name));
-            }
-            if ban.clicked() {
-                *ask = Some(Question::ban(d.server, d.member, name));
-            }
+                .map_or(Vec::new(), |p| company(s, p, m.user_id)),
+            person,
+            presence: common::presence(s.presence_of(server, m.user_id)),
+            place,
+            own,
+            can_message: !m.bot && card.is_none_or(|p| p.can_message),
+            can_friend: card.is_none_or(|p| p.can_friend),
+            created: created.map(medium_date),
+            friends_since: friends_since(profile),
+            joined: Some(medium_date(m.joined_at)),
+            roles: roles::held(roles, detail, m),
+            shared: profile.map(|p| Shared::of(s, p)),
+            volume: false,
+            failed: false,
         }
-        if give.clicked() {
-            *ask = Some(Question::timeout(d.server, d.member, name));
-        }
-        if lift.is_some_and(|b| b.clicked()) {
-            Some(Direct::LiftTimeout)
-        } else if reset.is_some_and(|b| b.clicked()) {
-            Some(Direct::ResetNickname)
-        } else if hand_on.is_some_and(|b| b.clicked()) {
-            Some(Direct::Transfer)
-        } else {
-            None
-        }
-    })
-}
-
-/// `.member-menu__item` of `MemberActionsMenu`: 36 high, padding 0 12,
-/// hover fill, danger text for "Sperren".
-pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let color = if danger { c.danger } else { c.text };
-    // A label with a name in it widens the menu, up to the popover's 360.
-    let block = common::line(ui, label, text::UI, color, 342.0 - 2.0 * 12.0);
-    let width = ui
-        .available_width()
-        .max(200.0)
-        .max(block.width() + 2.0 * 12.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered(),
-        egui::Color32::TRANSPARENT,
-        c.hover,
-    );
-    common::fill(ui.painter(), rect, theme.radius.sm, fill);
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
-    common::paint_mid(ui.painter(), &block, rect.left() + 12.0, rect.center().y);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
-}
 
-/// What the body of `UserProfileDialog` shows of `user`: the card, the
-/// presence, the voice place and whether it is the viewer's own.
-struct UserBody {
-    person: CardPerson,
-    presence: Presence,
-    place: Option<PersonCall>,
-    created: Option<String>,
-    friends_since: Option<String>,
-    shared: Option<Shared>,
-    own: bool,
-    /// The profile did not load: the card has what is known.
-    failed: bool,
-}
-
-impl UserBody {
-    fn of(s: &gelabber_client::State, user: Uuid, now: Timestamp) -> Option<Self> {
+    fn account(s: &gelabber_client::State, user: Uuid, now: Timestamp) -> Option<Self> {
         // A DM peer, also of a message request, a friend without a DM (the
         // friend list's avatar, GEL-285), or someone of a server they left
         // once their profile is in (GEL-313).
@@ -1153,137 +461,54 @@ impl UserBody {
             },
         };
         let profile = s.profiles.get(&(user, None));
+        let place = s.person_call(user);
         Some(Self {
+            company: place.as_ref().map_or(Vec::new(), |p| company(s, p, user)),
             person: card_of(s, user, None, known, false, now),
-            created: profile.map(|p| medium_date(&p.created_at)),
-            friends_since: friends_since(profile),
-            shared: profile.map(|p| Shared::of(s, p)),
             presence: common::presence(status),
-            place: s.person_call(user),
+            place,
             own: s.me().is_some_and(|me| me.id == user),
+            can_message: profile.is_none_or(|p| p.can_message),
+            can_friend: profile.is_none_or(|p| p.can_friend),
+            created: profile.map(|p| medium_date(p.created_at)),
+            friends_since: friends_since(profile),
+            joined: None,
+            roles: Vec::new(),
+            shared: profile.map(|p| Shared::of(s, p)),
+            volume: false,
             failed: profile.is_none()
                 && matches!(s.op(&profile_op(user, None)), Some(OpState::Failed(_))),
         })
     }
 }
 
-fn friends_since(profile: Option<&PublicProfile>) -> Option<String> {
-    profile?.friends_since.as_ref().map(medium_date)
-}
-
-fn open_shared(ctx: &egui::Context, app: &mut AppCtx, picked: Picked) {
-    match picked {
-        Picked::Server(server) => super::switcher::open_server(ctx, app, server),
-        Picked::Friend(friend) => super::open_user(ctx, friend),
-    }
-}
-
-/// What was pressed in the body.
-#[derive(Default)]
-struct Pressed {
-    close: bool,
-    taken: Option<Entry>,
-    picked: Option<Picked>,
-}
-
-/// The card, "Erneut versuchen" once the profile failed, the dates, the
-/// voice place, what both share and the actions; `close`: with the dialog's
-/// "Schließen". `first`: the frame the dialog opened in. `revealed`: the
-/// card's.
-fn user_body(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    user: Uuid,
-    body: &UserBody,
-    (first, close): (bool, bool),
-    revealed: &mut HashSet<usize>,
-) -> Pressed {
-    let mut pressed = Pressed::default();
-    ui.spacing_mut().item_spacing.y = 22.0;
-    card(ui, app, &body.person, body.presence, revealed);
-    if body.failed
-        && ui
-            .add(Button::new(gelabber_i18n::common::try_again()).small())
-            .clicked()
-    {
-        app.client.load_profile(user, None);
-    }
-    if let Some(created) = &body.created {
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 12.0;
-            detail_row(ui, members::profile_created(), created);
-            if let Some(since) = &body.friends_since {
-                detail_row(ui, members::profile_friends_since(), since);
-            }
-        });
-    }
-    if let Some(place) = &body.place {
-        pressed.taken = place_row(ui, app, user, place, true, first);
-    }
-    pressed.picked = body
-        .shared
-        .as_ref()
-        .and_then(|shared| shared.show(ui, app.images));
-    actions(ui, 36.0, |ui| {
-        // My own card has nothing to do to myself.
-        if !body.own {
-            let bot = body.person.bot;
-            if !bot {
-                friend_button(ui, app, (user, None), &body.person.name, 36.0);
-            }
-            block_button(ui, app, user, &body.person.name, 36.0);
-            if !bot {
-                report_button(ui, (user, None), &body.person.name, 36.0);
-            }
-        }
-    });
-    if close {
-        modal::footer(ui, |ui| {
-            let button = close_button(ui, 36.0);
-            if first && body.place.is_none() {
-                button.request_focus();
-            }
-            pressed.close = button.clicked();
-        });
-    }
-    pressed
-}
-
-/// The DM peer's card (`UserProfileDialog`).
-pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
-    let ctx = ui.ctx().clone();
-    if !d.requested {
-        d.requested = true;
-        app.client.load_profile(d.user, None);
-    }
-    app.client.load_calls(Some(d.user));
-    let now = app.client.http().server_now();
-    let Some(body) = app.client.with_state(|s| UserBody::of(s, d.user, now)) else {
-        // Kept open while the profile loads.
-        return matches!(
-            app.client
-                .with_state(|s| s.op(&profile_op(d.user, None)).cloned()),
-            Some(OpState::Pending)
-        );
+/// The names of those who sit in `place` besides `user`.
+fn company(s: &gelabber_client::State, place: &PersonCall, user: Uuid) -> Vec<String> {
+    let (Some(seats), Some(detail)) = (s.voice.get(&place.server), s.detail(place.server)) else {
+        return Vec::new();
     };
-    let title =
-        members::profile_title(body.person.nickname.as_deref().unwrap_or(&body.person.name));
-    let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-user-open"));
-    let mut pressed = Pressed::default();
-    let output = Modal::new("user-profile", &title).show(
-        &ctx,
-        |ui| pressed = user_body(ui, app, d.user, &body, (first, true), &mut d.revealed),
-        None,
-    );
-    if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
-        entry::enter(&ctx, app, way, place.server, place.channel, &[d.user]);
-        return false;
-    }
-    if let Some(picked) = pressed.picked {
-        open_shared(&ctx, app, picked);
-        return false;
-    }
-    !(output.close_requested || pressed.close)
+    let mut names: Vec<String> = seats
+        .iter()
+        .filter(|(id, seat)| **id != user && seat.channel_id == place.channel)
+        .filter_map(|(id, _)| {
+            let member = detail.members.iter().find(|m| m.user_id == *id)?;
+            let shown = s.shown(Some(place.server), *id, &member.name, None).name;
+            Some(shown.to_owned())
+        })
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
+
+/// Whether the profile of `who`, of whom nothing is known, still loads.
+pub fn loading(app: &AppCtx, who: Who) -> bool {
+    let op = profile_op(who.user, who.server);
+    let state = app.client.with_state(|s| s.op(&op).cloned());
+    matches!(state, Some(OpState::Pending))
+}
+
+fn friends_since(profile: Option<&PublicProfile>) -> Option<String> {
+    profile?.friends_since.map(medium_date)
 }
 
 fn column_focus_id() -> egui::Id {
@@ -1296,28 +521,38 @@ pub fn focus_column(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(column_focus_id(), true));
 }
 
-/// The peer's profile beside a DM, or over its end in a narrower window
-/// (GEL-324): the member list's panel with the heading "Profil" and the
-/// dialog's body without "Schließen". The profile is asked for each time
-/// the column shows.
-pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
+/// What the open whole profile keeps.
+#[derive(Default)]
+struct Whole {
+    bar: person_card::Bar,
+    /// The spoilers of "Über mich" clicked open.
+    revealed: HashSet<usize>,
+}
+
+/// The whole profile beside the page, or in its place in a small window:
+/// what the card says, and what is only worth a look now and then (their
+/// roles, since when, what both share). `server`: the one they were met in.
+/// The profile is asked for each time the column shows.
+pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Option<Uuid>, user: Uuid) {
+    let who = Who { user, server };
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
+    let full = layout::right_full(ui.ctx());
     crate::gradient::paint_sidebar(&painter, rect);
-    edge_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
-    // The heading row of the member list (`member-panel-heading`).
+    if !full {
+        edge_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
+    }
     let heading = gelabber_i18n::dms::profile_heading();
-    let title = Block::single(
-        ui,
-        heading,
-        TextStyle::new(15.0, 650.0, 1.5).tracking(-0.2 / 15.0),
-        c.text,
-    );
-    let at = pos2(
-        rect.left() + 1.0 + 16.0,
-        rect.top() + 25.5 - title.height() / 2.0,
-    );
+    let title = Block::single(ui, heading, text::BODY.weight(600.0), c.text);
+    // In the page's place the way back stands before it.
+    let lead = if full {
+        layout::HEADER_LEAD + 20.0
+    } else {
+        INSET
+    };
+    let mid = rect.top() + (layout::HEADER_HEIGHT - 1.0) / 2.0;
+    let at = pos2(rect.left() + lead, mid - title.height() / 2.0);
     title.paint(&painter, at);
     let read = ui.interact(
         Rect::from_min_size(at, title.size()),
@@ -1325,33 +560,47 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
         Sense::hover(),
     );
     crate::widgets::announce(&read, egui::Role::Heading, heading);
-    hairline_h(
-        &painter,
-        &theme,
-        rect.left() + 1.0..=rect.right(),
-        rect.top() + layout::HEADER_HEIGHT - 1.0,
-    );
+    // Beside a DM its header's button closes it.
+    if !full && layout::asked(ui.ctx()).is_some() {
+        let size = crate::theme::control::SM;
+        let at = pos2(rect.right() - INSET - size + 6.0, mid - size / 2.0);
+        let close = IconButton::new(Icon::Close, gelabber_i18n::common::close())
+            .id(egui::Id::unique("gelabber-profile-column-close"))
+            .at(Rect::from_min_size(at, Vec2::splat(size)));
+        if ui.add(close).clicked() {
+            layout::close_right(ui.ctx());
+        }
+    }
+    let line = rect.top() + layout::HEADER_HEIGHT - 1.0;
+    hairline_h(&painter, &theme, rect.x_range(), line);
 
     // Asked again once the column was away for a frame or shows another
     // person.
     let frame = ui.ctx().cumulative_frame_nr();
     let shown_id = egui::Id::unique("gelabber-profile-column-shown");
-    let last = ui.ctx().data(|d| d.get_temp::<(Uuid, u64)>(shown_id));
-    if last.is_none_or(|(u, f)| u != user || f + 1 < frame) {
-        app.client.load_profile(user, None);
+    let last = ui.ctx().data(|d| d.get_temp::<(Who, u64)>(shown_id));
+    let whole_id = egui::Id::unique("gelabber-profile-column-kept");
+    if last.is_none_or(|(w, f)| w != who || f + 1 < frame) {
+        app.client.load_profile(user, server);
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(whole_id, Arc::<Mutex<Whole>>::default()));
     }
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(shown_id, (user, frame)));
-    app.client.load_calls(Some(user));
-    let now = app.client.http().server_now();
-    let Some(body) = app.client.with_state(|s| UserBody::of(s, user, now)) else {
+    ui.ctx().data_mut(|d| d.insert_temp(shown_id, (who, frame)));
+    if server.is_none() {
+        app.client.load_calls(Some(user));
+    }
+    let whole = ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<Arc<Mutex<Whole>>>(whole_id)
+            .clone()
+    });
+    let mut whole = whole.lock();
+    whole.bar.hands_over(&ui.ctx().clone(), app, who);
+    let Some(facts) = Facts::of(app, who, &whole.bar.roles) else {
         return;
     };
 
-    let list = Rect::from_min_max(
-        pos2(rect.left() + 1.0, rect.top() + layout::HEADER_HEIGHT),
-        rect.max,
-    );
+    let top = rect.top() + layout::HEADER_HEIGHT;
+    let list = Rect::from_min_max(pos2(rect.left() + 1.0, top), rect.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
     let take = ui
@@ -1359,32 +608,71 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
         .data_mut(|d| d.remove_temp::<bool>(column_focus_id()))
         .unwrap_or(false);
     crate::app::focus_anchor(&child, column_focus_id().with("anchor"), list.min, take);
-    // The card's spoilers clicked open, kept while the column shows the person.
-    let revealed_id = egui::Id::unique(("gelabber-profile-column-bio", user));
-    let mut revealed: HashSet<usize> = ui
-        .ctx()
-        .data_mut(|d| d.get_temp(revealed_id))
-        .unwrap_or_default();
-    let pressed = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt(("profile-column", user))
         .max_height(list.height())
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    user_body(ui, app, user, &body, (false, false), &mut revealed)
-                })
-                .inner
-        })
-        .inner;
-    ui.ctx().data_mut(|d| d.insert_temp(revealed_id, revealed));
-    if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
-        entry::enter(ui.ctx(), app, way, place.server, place.channel, &[user]);
+            // As a view of its own it does not run the window's width.
+            let side = ((ui.available_width() - WIDEST) / 2.0).max(INSET);
+            let margin = egui::Margin::symmetric(side as i8, INSET as i8);
+            egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                body(ui, app, who, &facts, &mut whole);
+            });
+        });
+}
+
+const INSET: f32 = 16.0;
+const WIDEST: f32 = 440.0;
+
+fn body(ui: &mut Ui, app: &mut AppCtx, who: Who, facts: &Facts, whole: &mut Whole) {
+    ui.spacing_mut().item_spacing.y = 20.0;
+    card(ui, app, &facts.person, facts.presence, &mut whole.revealed);
+    person_card::doing(ui, app, who, facts);
+    person_card::bar(
+        ui,
+        app,
+        &mut whole.bar,
+        who,
+        facts,
+        person_card::Place::Whole,
+    );
+    if facts.failed
+        && ui
+            .add(Button::new(gelabber_i18n::common::try_again()).small())
+            .clicked()
+    {
+        app.client.load_profile(who.user, who.server);
     }
-    if let Some(picked) = pressed.picked {
-        open_shared(ui.ctx(), app, picked);
+    if facts.volume {
+        let words = gelabber_i18n::voice::user_volume_volume();
+        mixer::person(ui, app.call, who.user, &facts.person.name, Some(words));
+    }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 12.0;
+        let rows = [
+            (members::profile_since(), &facts.joined),
+            (members::profile_created(), &facts.created),
+            (members::profile_friends_since(), &facts.friends_since),
+        ];
+        if !facts.roles.is_empty() {
+            role_chips(ui, &facts.roles);
+        }
+        for (name, value) in rows {
+            if let Some(value) = value {
+                detail_row(ui, name, value);
+            }
+        }
+    });
+    let picked = facts
+        .shared
+        .as_ref()
+        .and_then(|shared| shared.show(ui, app.images));
+    match picked {
+        Some(Picked::Server(server)) => super::switcher::open_server(ui.ctx(), app, server),
+        Some(Picked::Friend(friend)) => super::open_user(ui.ctx(), friend),
+        None => {}
     }
 }
 
@@ -1394,6 +682,8 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
     use serde_json::json;
 
+    use super::super::person_card;
+    use super::super::person_card::testing::{choose, entries, more};
     use crate::app::testkit::{
         FakeApi, HOME, LENA, Reply, launcher, wait_for, wait_until_idle, workspace,
     };
@@ -1401,6 +691,24 @@ mod tests {
 
     const JONAS: &str = "00000000-0000-4000-8000-000000000038";
     const MIA: &str = "00000000-0000-4000-8000-000000000039";
+
+    type Harness<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+
+    /// Opens Jonas's card in Wohnzimmer.
+    fn open_card(h: &mut Harness<'_>) {
+        let ctx = h.ctx.clone();
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        wait_for(h, "his card", |h| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
+                .is_some()
+        });
+    }
+
+    /// Opens Jonas's whole profile, from his card.
+    fn open_whole(h: &mut Harness<'_>) {
+        open_card(h);
+        person_card::testing::whole(h);
+    }
 
     type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
@@ -1464,7 +772,7 @@ mod tests {
     }
 
     fn date(text: &str) -> String {
-        super::medium_date(&text.parse().unwrap())
+        super::medium_date(text.parse().unwrap())
     }
 
     /// Lena owns Wohnzimmer and opens Jonas: his roles as chips, when his
@@ -1481,7 +789,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his account's date", |h| {
             dd_of(h, "Konto erstellt").is_some()
         });
@@ -1499,7 +807,7 @@ mod tests {
                 .query_by_role_and_label(Role::Label, "Moderation")
                 .is_some()
         );
-        click_role(&mut harness, Role::Button, "Rollen bearbeiten");
+        choose(&mut harness, "Rollen bearbeiten");
         wait_for_label(&mut harness, "Rollen verwalten");
         click_role(&mut harness, Role::CheckBox, "Stammgäste");
         wait_for(&mut harness, "the roles saved", |_| !log.lock().is_empty());
@@ -1512,19 +820,19 @@ mod tests {
 
         // Her own profile: the owner holds no roles, and nobody edits them.
         harness.key_press(egui::Key::Escape);
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the dialog closed", |h| {
-            h.query_by_label("Rollen bearbeiten").is_none()
+        wait_for(&mut harness, "the picker closed", |h| {
+            h.query_by_label("Rollen verwalten").is_none()
         });
         super::super::open_member(&ctx, HOME.parse().unwrap(), LENA.parse().unwrap());
         wait_for_label(&mut harness, "Dein Profil");
+        more(&mut harness);
         // Nobody reports themselves (GEL-131).
-        assert!(harness.query_by_label("Melden").is_none());
+        assert_eq!(entries(&harness), ["Ganzes Profil"]);
+        person_card::testing::whole(&mut harness);
         assert_eq!(
             dd_of(&harness, "Konto erstellt"),
             Some(date("2026-01-01T00:00:00Z"))
         );
-        assert!(harness.query_by_label("Rollen bearbeiten").is_none());
         assert!(
             harness
                 .query_by_role_and_label(Role::Label, "Rollen")
@@ -1532,8 +840,32 @@ mod tests {
         );
     }
 
+    /// Since when a member is here, and without a server when the account
+    /// was made.
+    #[test]
+    fn a_profile_says_when_somebody_joined_and_when_the_account_was_made() {
+        let _config = TempConfig::new("profile-dates");
+        let api = FakeApi::start(true, jonas_route(false, Log::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        open_whole(&mut harness);
+        assert_eq!(
+            dd_of(&harness, "Dabei seit"),
+            Some(date("2026-01-02T00:00:00Z"))
+        );
+        super::super::open_user(&ctx, JONAS.parse().unwrap());
+        wait_until_idle(&mut harness);
+        person_card::testing::whole(&mut harness);
+        assert_eq!(
+            dd_of(&harness, "Konto erstellt"),
+            Some(date("2025-03-04T12:00:00Z"))
+        );
+        assert_eq!(dd_of(&harness, "Dabei seit"), None);
+    }
+
     /// GEL-134: the owner hands the server on from the member's profile:
-    /// the dialog names them, and closed it gives way to the profile again.
+    /// the dialog names them, and closed it gives way to the card again.
     #[test]
     fn the_owner_starts_a_transfer_from_a_members_profile() {
         use crate::app::testkit::{click_role, wait_for_label};
@@ -1550,13 +882,9 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        // The moderation lies at the end of the card: all of it in the window.
-        harness.set_size(egui::vec2(1280.0, 1400.0));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        click_role(&mut harness, Role::Button, "Moderation");
-        click_role(&mut harness, Role::Button, "Besitz übertragen");
+        open_card(&mut harness);
+        choose(&mut harness, "Server übergeben");
         wait_for_label(&mut harness, "Jonas @jonas");
         assert!(
             harness
@@ -1565,7 +893,10 @@ mod tests {
                 .is_disabled()
         );
         click_role(&mut harness, Role::Button, "Abbrechen");
-        wait_for_label(&mut harness, "Besitz übertragen");
+        wait_for(&mut harness, "the card again", |h| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
+                .is_some()
+        });
         assert!(!api.saw(&format!("POST /servers/{HOME}/transfer")));
     }
 
@@ -1580,14 +911,13 @@ mod tests {
         let _config = TempConfig::new("member-profile-username");
         let api = FakeApi::start(true, jonas_route(false, Log::default()));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his account's date", |h| {
             dd_of(h, "Konto erstellt").is_some()
         });
         harness.get_by_role_and_label(Role::Label, "@jonas");
-        crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
+        crate::screens::chat::clipboard::set_copier(&harness.ctx.clone(), |_, text| {
             COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));
             true
         });
@@ -1611,19 +941,19 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             wait_for(&mut harness, "his account's date", |h| {
                 dd_of(h, "Konto erstellt").is_some()
             });
-            harness.run_steps(2);
-            assert_eq!(
-                harness
-                    .query_by_role_and_label(Role::Label, "Deaktiviert")
-                    .is_some(),
-                deactivated
-            );
+            wait_until_idle(&mut harness);
+            let says = |h: &Harness<'_>| {
+                h.query_all_by_role_and_label(Role::Label, "Deaktiviert")
+                    .count()
+            };
+            assert_eq!(says(&harness), usize::from(deactivated));
+            open_card(&mut harness);
+            assert_eq!(says(&harness), 2 * usize::from(deactivated));
         }
     }
 
@@ -1632,7 +962,10 @@ mod tests {
         let mut shown: Vec<_> = h
             .query_all_by_role(Role::Image)
             .filter_map(|n| Some((n.rect().min.x, n.accesskit_node().label()?)))
-            .filter_map(|(x, label)| Some((x, label.split_once(": ")?.0.to_owned())))
+            .map(|(x, label)| (x, label.split(": ").next().unwrap_or_default().to_owned()))
+            .filter(|(_, name)| {
+                ["Betreiber", "Server-Inhaber"].contains(&name.as_str()) || name.ends_with(" dabei")
+            })
             .collect();
         shown.sort_by(|a, b| a.0.total_cmp(&b.0));
         shown.into_iter().map(|(_, name)| name).collect()
@@ -1660,9 +993,8 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             let shown = |rest: &[&str]| -> Vec<String> {
                 let operator = operator.then_some("Betreiber");
                 let all = operator.into_iter().chain(rest.iter().copied());
@@ -1671,7 +1003,8 @@ mod tests {
             wait_for(&mut harness, "the badges in the server", |h| {
                 badges(h) == shown(&["Server-Inhaber", "5 Jahre dabei"])
             });
-            super::super::open_user(&ctx, JONAS.parse().unwrap());
+            super::super::open_user(&harness.ctx.clone(), JONAS.parse().unwrap());
+            person_card::testing::whole(&mut harness);
             wait_for(&mut harness, "the badges outside it", |h| {
                 badges(h) == shown(&["5 Jahre dabei"])
             });
@@ -1716,18 +1049,15 @@ mod tests {
         let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
         super::super::open_user(&ctx, JONAS.parse().unwrap());
+        person_card::testing::whole(&mut harness);
         wait_for_label(&mut harness, "Überall.");
         assert!(harness.query_by_label("Serverprofil").is_none());
         let loaded = |api: &FakeApi, url: &str| api.asked_starting(&format!("GET {url}"));
         wait_for(&mut harness, "the account's picture", |_| {
             loaded(&api, &account)
         });
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the card closed", |h| {
-            h.query_by_label("Überall.").is_none()
-        });
 
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for_label(&mut harness, "Nur hier.");
         wait_for_label(&mut harness, "Serverprofil");
         // The tag is the account's everywhere (GEL-98).
@@ -1762,9 +1092,8 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             wait_for(&mut harness, "his account's date", |h| {
                 dd_of(h, "Konto erstellt").is_some()
             });
@@ -1788,13 +1117,13 @@ mod tests {
         }
     }
 
-    /// GEL-316: Lena blocks her friend Jonas from his profile. A toast says
-    /// so, and while the block stands the profile offers "Blockierung
-    /// aufheben" and no friendship. Lifting it brings back "Blockieren" and
-    /// "Freund hinzufügen", not the friendship, which the block ended.
+    /// GEL-316: Lena blocks her friend Jonas from his card. A toast says so,
+    /// and while the block stands the card offers "Blockierung aufheben" and
+    /// no friendship. Lifting it brings back "Blockieren" and "Freund
+    /// hinzufügen", not the friendship, which the block ended.
     #[test]
     fn blocking_from_the_profile_says_so_and_offers_no_friendship() {
-        use crate::app::testkit::{click_last, click_role, wait_for_label};
+        use crate::app::testkit::{click_role, wait_for_label};
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
         let _config = TempConfig::new("member-profile-block");
@@ -1836,38 +1165,39 @@ mod tests {
             }
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
-            h.query_by_role_and_label(Role::Button, label).is_some()
-        };
-        wait_for(&mut harness, "his profile", |h| {
-            button(h, "Befreundet") && button(h, "Blockieren")
-        });
-
-        click_role(&mut harness, Role::Button, "Blockieren");
+        open_card(&mut harness);
+        let button =
+            |h: &Harness<'_>, label: &str| h.query_by_role_and_label(Role::Button, label).is_some();
+        more(&mut harness);
+        assert!(entries(&harness).contains(&"Freund entfernen".to_owned()));
+        click_role(&mut harness, Role::MenuItem, "Blockieren");
         wait_for_label(&mut harness, "Jonas blockieren?");
-        click_last(&mut harness, Role::Button, "Blockieren");
+        click_role(&mut harness, Role::Button, "Blockieren");
         wait_for_label(&mut harness, "Jonas blockiert.");
         wait_for(&mut harness, "the block", |h| {
             button(h, "Blockierung aufheben")
         });
-        wait_until_idle(&mut harness);
         assert!(blocked.load(Ordering::SeqCst));
-        for friendship in ["Befreundet", "Freund hinzufügen"] {
-            assert!(!button(&harness, friendship), "{friendship}");
-        }
+        let friendship = |h: &Harness<'_>| {
+            let offers = entries(h);
+            ["Freund entfernen", "Freund hinzufügen"]
+                .map(|entry| offers.iter().any(|offer| offer == entry))
+        };
+        more(&mut harness);
+        assert_eq!(friendship(&harness), [false, false]);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the menu closed", |h| entries(h).is_empty());
 
         click_role(&mut harness, Role::Button, "Blockierung aufheben");
-        wait_for(&mut harness, "the block lifted", |h| {
-            button(h, "Blockieren") && button(h, "Freund hinzufügen")
-        });
-        assert!(!button(&harness, "Befreundet"));
+        wait_for(&mut harness, "the block lifted", |h| button(h, "Nachricht"));
+        more(&mut harness);
+        assert!(entries(&harness).contains(&"Blockieren".to_owned()));
+        assert_eq!(friendship(&harness), [false, true]);
     }
 
-    /// GEL-320: Jonas's profile offers "Nachricht senden" and "Freund
-    /// hinzufügen" unless the server says it would refuse them.
+    /// GEL-320: Jonas's card offers "Nachricht" and "Freund hinzufügen"
+    /// unless the server says it would refuse them.
     #[test]
     fn the_profile_offers_only_what_the_server_allows() {
         for (can_message, can_friend) in [(true, true), (false, true), (true, false)] {
@@ -1882,19 +1212,23 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-            let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            open_card(&mut harness);
+            let button = |h: &Harness<'_>, label: &str| {
                 h.query_by_role_and_label(Role::Button, label).is_some()
             };
-            wait_for(&mut harness, "his profile", |h| {
-                dd_of(h, "Konto erstellt").is_some() && button(h, "Blockieren")
+            let first = match can_message {
+                true => "Nachricht",
+                false => "Freund hinzufügen",
+            };
+            wait_for(&mut harness, "what the card offers first", |h| {
+                button(h, first)
             });
-            wait_until_idle(&mut harness);
+            more(&mut harness);
+            let friend = entries(&harness).contains(&"Freund hinzufügen".to_owned());
             let case = format!("{can_message:?} {can_friend:?}");
-            assert_eq!(button(&harness, "Nachricht senden"), can_message, "{case}");
-            assert_eq!(button(&harness, "Freund hinzufügen"), can_friend, "{case}");
+            assert_eq!(button(&harness, "Nachricht"), can_message, "{case}");
+            assert_eq!(friend, can_message && can_friend, "{case}");
         }
     }
 
@@ -1918,9 +1252,8 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             wait_for(&mut harness, "his account's date", |h| {
                 dd_of(h, "Konto erstellt").is_some()
             });
@@ -1958,9 +1291,8 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his bio", |h| {
             h.query_by_role_and_label(Role::Link, "Blog").is_some()
         });
@@ -1980,96 +1312,48 @@ mod tests {
         let _config = TempConfig::new("member-profile-roles-shown");
         let api = FakeApi::start(true, jonas_route(true, Log::default()));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his roles", |h| {
             h.query_by_role_and_label(Role::Label, "Moderation")
                 .is_some()
                 && dd_of(h, "Konto erstellt").is_some()
         });
-        wait_until_idle(&mut harness);
-        assert!(harness.query_by_label("Rollen bearbeiten").is_none());
+        more(&mut harness);
+        assert!(!entries(&harness).contains(&"Rollen bearbeiten".to_owned()));
     }
 
-    /// Lena opens Jonas, who is no friend and not blocked: five actions, in
-    /// German wider than the dialog. None reaches past the body's 24px
-    /// padding (GEL-39), and the main one stands in the footer.
+    /// In the smallest window the card stands whole in it, and every entry
+    /// of its menu can be pressed; "Ganzes Profil" takes the page's place.
     #[test]
-    fn the_actions_stay_inside_the_dialog() {
-        let _config = TempConfig::new("member-profile-wrap");
-        let api = FakeApi::start(true, |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            }))),
-            ("GET", p) if p == format!("/servers/{HOME}") => {
-                let mut detail = workspace(method, path)?.body;
-                detail["members"].as_array_mut()?.push(json!({
-                    "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false, "bot": false,
-                    "avatar_url": null,
-                    "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
-                    "accent_color": null, "avatar_decoration": null, "role": "member",
-                    "role_ids": []
-                }));
-                Some(Reply::json(detail))
-            }
-            ("GET", "/friends") => Some(Reply::json(
-                json!({"friends": [], "incoming": [], "outgoing": []}),
-            )),
-            ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
-            _ => workspace(method, path),
-        });
+    fn the_card_and_its_menu_stay_in_the_smallest_window() {
+        let _config = TempConfig::new("person-card-small");
+        let api = FakeApi::start(true, jonas_route(false, Log::default()));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
-        fn shown(h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str) -> bool {
-            h.query_all_by_label(label).next().is_some()
-        }
-        // Opened once the server's members are in: the dialog closes
-        // without them, and no member is on screen to open before then.
+        let window = egui::vec2(480.0, 360.0);
+        harness.set_size(window);
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        wait_for(&mut harness, "the dialog", |h| {
-            shown(h, "Freund hinzufügen") && shown(h, "Blockieren")
+        open_card(&mut harness);
+        wait_for(&mut harness, "what it offers", |h| {
+            h.query_by_role_and_label(Role::Button, "Nachricht")
+                .is_some()
         });
-        wait_until_idle(&mut harness);
-        let button = |label: &str| {
-            harness
-                .query_all_by_label(label)
-                .filter(|n| n.accesskit_node().role() == Role::Button)
-                .map(|n| n.rect())
-                .collect::<Vec<_>>()
-        };
-        // The header's ✕ is the square "Schließen", 12 in from the card.
-        let closes = button("Schließen");
-        let x = closes
-            .iter()
-            .find(|r| (r.width() - r.height()).abs() < 0.5)
-            .expect("the header's close");
-        let content_right = x.max.x + 12.0 - 1.0 - 24.0;
-        let footer = closes
-            .iter()
-            .find(|r| (r.width() - r.height()).abs() >= 0.5)
-            .expect("the footer's close");
-        let actions = [
-            button("Nachricht senden")[0],
-            button("Freund hinzufügen")[0],
-            button("Blockieren")[0],
-            button("Melden")[0],
-            *footer,
-        ];
-        let first = actions[0];
-        for a in &actions {
-            assert!(
-                f64::from(a.max.x) <= f64::from(content_right) + 0.5,
-                "{a:?} past {content_right}"
-            );
-            assert!((a.height() - first.height()).abs() < 0.5, "{a:?}");
+        more(&mut harness);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, window);
+        for name in ["Nachricht", "Mehr"] {
+            let button = harness.get_by_role_and_label(Role::Button, name).rect();
+            assert!(window.contains_rect(button), "{name}: {button:?}");
         }
-        // What ends the dialog and its main action stay under the rest.
-        assert!(
-            first.min.y > actions[1..4].iter().fold(0.0, |y, a| a.max.y.max(y)),
-            "the footer lies under the other actions: {actions:?}"
-        );
+        for entry in entries(&harness) {
+            let node = harness.get_by_role_and_label(Role::MenuItem, &entry);
+            node.scroll_to_me();
+            harness.run_steps(8);
+            let rect = harness.get_by_role_and_label(Role::MenuItem, &entry).rect();
+            assert!(window.contains_rect(rect), "{entry}: {rect:?}");
+        }
+        crate::app::testkit::click_role(&mut harness, Role::MenuItem, "Ganzes Profil");
+        wait_for(&mut harness, "the whole profile", |h| {
+            dd_of(h, "Konto erstellt").is_some()
+        });
     }
 }

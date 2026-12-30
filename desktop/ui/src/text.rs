@@ -31,7 +31,7 @@ pub struct TextStyle {
     pub italic: bool,
 }
 
-// The scale: 11, 12, 13, 14, 16 and 22 in the weights 400, 500 and 600.
+// The scale: 11, 12, 13, 14, 15, 16 and 22 in the weights 400, 500 and 600.
 // Nothing outside this file makes a size of its own (`the_scale_is_all`).
 
 /// The word "LIVE". Nothing else is set in capitals.
@@ -46,6 +46,8 @@ pub const GROUP: TextStyle = TextStyle::new(12.0, 500.0, 1.3);
 pub const UI: TextStyle = TextStyle::new(13.0, 500.0, 1.35);
 /// What people write and read.
 pub const BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
+/// What is typed into the search row of a menu or dialog.
+pub const SEARCH: TextStyle = TextStyle::new(15.0, 400.0, 1.6);
 /// The title of a dialog, a card, a section.
 pub const TITLE_SM: TextStyle = TextStyle::new(16.0, 600.0, 1.3);
 /// The title of a page.
@@ -350,6 +352,20 @@ impl Block {
             Some(color) => painter.galley_with_override_text_color(pos, galley, color),
             None => painter.galley(pos, galley, Color32::PLACEHOLDER),
         }
+    }
+
+    /// Paints in `color`, `scale` as large around its middle, as something
+    /// that pops does on its way.
+    pub fn paint_scaled(&self, painter: &Painter, top_left: Pos2, color: Color32, scale: f32) {
+        if scale == 1.0 {
+            return self.paint_tinted(painter, top_left, Some(color));
+        }
+        let (pos, galley) = self.placed(painter.ctx(), top_left);
+        let middle = (top_left + self.size() / 2.0).to_vec2();
+        let text = egui::epaint::TextShape::new(pos, galley, color).with_override_text_color(color);
+        let mut shape = egui::Shape::from(text);
+        shape.transform(egui::emath::TSTransform::new(middle * (1.0 - scale), scale));
+        painter.add(shape);
     }
 
     /// Senses the block's box at `top_left` for selecting its text, like
@@ -666,59 +682,7 @@ mod tests {
 
     /// Files that still set sizes, radii or capitals of their own. Whoever
     /// moves one of them to the scale takes it off; nothing is added.
-    const NOT_YET: &[&str] = &[
-        "platform/update.rs",
-        "screens/chat/attachments.rs",
-        "screens/chat/composer.rs",
-        "screens/chat/content.rs",
-        "screens/chat/context.rs",
-        "screens/chat/delete_question.rs",
-        "screens/chat/details.rs",
-        "screens/chat/emoji.rs",
-        "screens/chat/forum/card.rs",
-        "screens/chat/forum/grid.rs",
-        "screens/chat/forum/mod.rs",
-        "screens/chat/header.rs",
-        "screens/chat/mod.rs",
-        "screens/chat/overlays.rs",
-        "screens/chat/pane.rs",
-        "screens/chat/pins.rs",
-        "screens/chat/poll.rs",
-        "screens/chat/reactions.rs",
-        "screens/chat/row.rs",
-        "screens/chat/search.rs",
-        "screens/chat/suggest.rs",
-        "screens/chat/text_file.rs",
-        "screens/chat/topic.rs",
-        "screens/settings/appearance.rs",
-        "screens/settings/badges.rs",
-        "screens/settings/card.rs",
-        "screens/settings/card_style.rs",
-        "screens/settings/controls.rs",
-        "screens/settings/mod.rs",
-        "screens/settings/themes.rs",
-        "screens/shell/channel_sidebar.rs",
-        "screens/shell/events.rs",
-        "screens/shell/members.rs",
-        "screens/shell/overlays/inbox.rs",
-        "screens/shell/overlays/message_toasts.rs",
-        "screens/shell/overlays/profile.rs",
-        "screens/shell/overlays/shortcut_sheet.rs",
-        "screens/shell/overview.rs",
-        "screens/shell/rail.rs",
-        "screens/shell/user_panel.rs",
-        "screens/voice/call_bar.rs",
-        "screens/voice/chat.rs",
-        "screens/voice/chips.rs",
-        "screens/voice/diagnostics.rs",
-        "screens/voice/floating.rs",
-        "screens/voice/hint.rs",
-        "screens/voice/page.rs",
-        "screens/voice/tile.rs",
-        "screens/voice/volume.rs",
-        "screens/voice/watchers.rs",
-        "screens/whiteboard/mod.rs",
-    ];
+    const NOT_YET: &[&str] = &[];
 
     /// Sizes and weights come from the scale above, radii from the theme,
     /// and only "LIVE" is set in capitals.

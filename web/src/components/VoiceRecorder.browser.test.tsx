@@ -217,7 +217,7 @@ describe("recording with a click", () => {
     await expect.element(mic).toHaveAttribute("aria-disabled", "true");
     await expect
       .element(mic)
-      .toHaveAccessibleDescription(/Während eines Anrufs/);
+      .toHaveAccessibleDescription("Im Anruf gehen keine Sprachnachrichten.");
     (mic.element() as HTMLElement).click();
     await expect.element(bar).not.toBeInTheDocument();
     expect(getUserMedia).not.toHaveBeenCalled();
@@ -243,7 +243,9 @@ describe("recording with a click", () => {
     await mic.click();
     await says("Aufnahme läuft").toBeInTheDocument();
     useVoice.setState({ status: "joined" });
-    await expect.element(bar).toMatchTextContent("Während eines Anrufs");
+    await expect
+      .element(bar)
+      .toMatchTextContent("Im Anruf gehen keine Sprachnachrichten.");
     expect(released()).toEqual([true]);
     expect(sent.mutate).not.toHaveBeenCalled();
     await button("Senden").click();

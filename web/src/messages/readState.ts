@@ -21,6 +21,9 @@ import {
 import { create } from "zustand";
 import { sideViewKeys } from "./sideViews.ts";
 import type { Message } from "./types.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
+import { serverKeys } from "../servers/keys.ts";
+import type { ServerDetail } from "../servers/types.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import type { ChatEvent, ReadSync } from "../ws/protocol.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
@@ -78,6 +81,12 @@ const listChannelsReadState = (ids: ReadonlySet<string>) =>
   api<unknown>(`/messages/unread?channels=${[...ids].join(",")}`)
     .then(readRows)
     .then((rows) => rows.filter((row) => ids.has(row.channel_id)));
+/** The rows of everything but one server. A server before v0.34 answers every
+ * row; the filter: remove in v0.35. */
+const listOtherServersReadState = (server: string) =>
+  api<unknown>(`/messages/unread?except_server=${server}`)
+    .then(readRows)
+    .then((rows) => rows.filter((row) => row.server_id !== server));
 /** Every text channel of a server read to its newest message (#245). The
  * answer is the rows that moved. */
 export const markServerRead = (serverId: string) =>
@@ -153,6 +162,12 @@ const SNAPSHOT_FRESH_MS = 10_000;
  * younger than this. A hidden tab does not poll and gets no events of the
  * servers that are not open; their badges come from the snapshot. */
 const SNAPSHOT_HOLDS_MS = 60_000;
+/** Servers that are not open send no message events: their badges and
+ * mentions come from this poll alone. */
+const POLL_MS = 15_000;
+/** The poll leaves out the server whose events all come here, until the
+ * newest whole snapshot is this old: every fourth time. */
+const WHOLE_SNAPSHOT_MS = 50_000;
 
 /** Someone else joined, left or changed their profile: no unread row
  * depends on it. What a role, a kick or a deleted account changes comes with
@@ -336,7 +351,7 @@ export function attachReadRecovery(
     timer = setTimeout(flush, 750);
     maxTimer ??= setTimeout(flush, 5_000);
   };
-  // Focus, visibility and the poll catch what other devices did. A snapshot
+  // Focus and visibility catch what other devices did. A snapshot
   // younger than that already has it: clicking back into the window must
   // not ask again right away, only once that snapshot has aged.
   let deferred: ReturnType<typeof setTimeout> | undefined;
@@ -361,7 +376,81 @@ export function attachReadRecovery(
       }, SNAPSHOT_FRESH_MS - age);
     }
   };
+  // The newest request number when a channel of a server was first followed.
+  // What was written there before is in no event: only a snapshot asked for
+  // later has it. A bridge attached later than that does not know when.
+  const attached = snapshotRequests;
+  const followedSince = new Map<string, number>();
+  /** The server with the most conversations, all of them followed without a
+   * hole since before the newest snapshot. A forum has no messages itself. */
+  const followedServer = (): string | undefined => {
+    if (gateway.status !== "open") return undefined;
+    const servers = new Map<string, ReadState[]>();
+    for (const row of client.getQueryData<ReadState[]>(readKey(stamp)) ?? []) {
+      if (row.server_id === null) continue;
+      const rows = servers.get(row.server_id);
+      if (rows) rows.push(row);
+      else servers.set(row.server_id, [row]);
+    }
+    const read = latestSnapshot(stamp).request;
+    let most: string | undefined;
+    for (const [server, rows] of servers) {
+      if (read <= (followedSince.get(server) ?? attached)) continue;
+      if (!gateway.follows({ s: server })) continue;
+      const channels = client.getQueryData<ServerDetail>(
+        serverKeys.detail(stamp.userId, stamp.generation, server),
+      )?.channels;
+      const followed = rows.every(
+        ({ channel_id: id }) =>
+          gateway.follows({ s: server, c: id }) ||
+          channels?.some((c) => c.id === id && holdsPosts(c.kind)),
+      );
+      if (followed && rows.length > (servers.get(most ?? "")?.length ?? 0))
+        most = server;
+    }
+    return most;
+  };
+  /** Reads the rows of every other server and of the direct messages into
+   * the snapshot. */
+  const readOthers = async (server: string): Promise<void> => {
+    const before = cachedRows();
+    const asked = snapshotRequests;
+    const rows = await listOtherServersReadState(server).catch(() => null);
+    if (!active || !stampHolds(stamp)) return;
+    if (latestSnapshot(stamp).request > asked) return;
+    if (!rows) return readAll();
+    const answer = new Map(rows.map((row) => [row.channel_id, row]));
+    const now = cachedRows();
+    const kept = [...now.values()].flatMap((row) => {
+      if (row.server_id === server) return [row];
+      const next = answer.get(row.channel_id);
+      if (before.get(row.channel_id) === row) return next ? [next] : [];
+      // Changed meanwhile, as in `recount`.
+      uncounted.add(row.channel_id);
+      return [row];
+    });
+    const added = rows.filter((row) => !now.has(row.channel_id));
+    client.setQueryData<ReadState[]>(readKey(stamp), [...kept, ...added]);
+    return recount();
+  };
+  const poll = () => {
+    if (!active || document.visibilityState !== "visible") return;
+    const snapshot = latestSnapshot(stamp);
+    const server = followedServer();
+    if (
+      server === undefined ||
+      performance.now() - snapshot.at >= WHOLE_SNAPSHOT_MS ||
+      snapshot.request <= owed ||
+      client.getQueryState(readKey(stamp))?.fetchStatus !== "idle"
+    )
+      return focus();
+    void readOthers(server);
+    invalidateWorkflows();
+  };
   const cleanup = [
+    gateway.onFresh(({ s, c }) => {
+      if (c) followedSince.set(s, snapshotRequests);
+    }),
     gateway.onEvent((event) =>
       refresh(event.c, !leavesUnreadAlone(event, stamp.userId)),
     ),
@@ -373,6 +462,8 @@ export function attachReadRecovery(
     // go here too, without waiting for the next snapshot. One on its way may
     // be from before and put the old position back: these are asked again.
     gateway.onAccount((frame) => {
+      // Who is blocked mentions nobody.
+      if (frame.op === "bl") refresh();
       if (frame.op !== "rd") return;
       const rows = wholeSyncRows(frame.d);
       const reading =
@@ -383,7 +474,7 @@ export function attachReadRecovery(
   ];
   window.addEventListener("focus", focus);
   document.addEventListener("visibilitychange", focus);
-  const poll = window.setInterval(focus, 15_000);
+  const polling = window.setInterval(poll, POLL_MS);
   return () => {
     active = false;
     cleanup.forEach((fn) => fn());
@@ -391,7 +482,7 @@ export function attachReadRecovery(
     clearTimeout(maxTimer);
     clearTimeout(deferred);
     waiting.forEach((stop) => stop());
-    window.clearInterval(poll);
+    window.clearInterval(polling);
     window.removeEventListener("focus", focus);
     document.removeEventListener("visibilitychange", focus);
   };

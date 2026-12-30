@@ -7,6 +7,7 @@ mod account;
 mod activity;
 mod bookmarks;
 mod conversations;
+mod deletes;
 mod directory;
 mod events;
 mod forums;
@@ -26,6 +27,7 @@ mod voice;
 mod whiteboard;
 
 pub use bookmarks::BookmarkChange;
+pub(crate) use deletes::UNDO_TIME;
 pub use events::SAVE_EVENT;
 pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
@@ -225,7 +227,7 @@ impl Client {
         let this = self.clone();
         self.write(|s| s.ops.insert("public-pages".into(), OpState::Pending));
         self.spawn(async move {
-            let pages = this.http().public_pages().await.unwrap_or_default();
+            let pages = this.http().public_pages().await;
             this.write(|s| {
                 s.ops.insert("public-pages".into(), OpState::Done);
                 s.public_pages = Some(pages);
@@ -292,6 +294,8 @@ impl AccountChoice {
 mod tests;
 #[cfg(test)]
 mod tests_bookmarks;
+#[cfg(test)]
+mod tests_deletes;
 #[cfg(test)]
 mod tests_display;
 #[cfg(test)]

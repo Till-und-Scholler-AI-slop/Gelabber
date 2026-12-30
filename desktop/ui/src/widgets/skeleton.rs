@@ -1,6 +1,6 @@
 //! `MainSkeleton` (components/ui/Skeleton.tsx, `.ui-main-skeleton`): the
 //! main column while a page loads. The shapes fade in only after 150ms, so
-//! a fast answer never flashes them; screen readers hear "Wird geladen…".
+//! a fast answer never flashes them; screen readers hear "Wird geladen …".
 
 use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2};
 
@@ -28,8 +28,10 @@ pub fn pulse(ui: &Ui) -> f32 {
     0.75 + 0.25 * (t * std::f32::consts::PI).cos()
 }
 
-/// Paints the skeleton into `rect` (padding 24, gap 24).
-pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
+/// How much of the placeholders in `rect` shows, 0 to 1: nothing for the
+/// first 150 ms after `key` began to load, then they fade in. Ask every
+/// frame while it loads.
+pub fn appear(ui: &Ui, rect: Rect, key: Id) -> f32 {
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
     let frame = ctx.cumulative_frame_nr();
@@ -47,12 +49,11 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
         gelabber_i18n::common::loading(),
     );
     let shown = now - since - DELAY;
-    let reduced = motion::reduced(ctx);
     if shown <= 0.0 {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(-shown));
-        return;
+        return 0.0;
     }
-    let alpha = if reduced {
+    let alpha = if motion::reduced(ctx) {
         1.0
     } else {
         ((shown as f32) / motion::PANEL).clamp(0.0, 1.0)
@@ -60,6 +61,16 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
     if alpha < 1.0 {
         ctx.request_repaint();
     }
+    alpha
+}
+
+/// Paints the skeleton into `rect` (padding 24, gap 24).
+pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
+    let alpha = appear(ui, rect, key);
+    if alpha <= 0.0 {
+        return;
+    }
+    let ctx = ui.ctx();
     let theme = Theme::of(ctx);
     let fill = theme.c.surface.gamma_multiply(alpha);
     let inner = rect.shrink(space::S6);
@@ -122,15 +133,20 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
 /// `SkeletonRows`: `count` rows of two lines (40% and 70% wide), 10px
 /// tall and 8px apart, 16px between the rows; announced as loading.
 pub fn rows(ui: &mut Ui, count: usize) {
-    let theme = Theme::of(ui.ctx());
-    let width = ui.available_width();
-    let height = count as f32 * (10.0 + 8.0 + 10.0) + count.saturating_sub(1) as f32 * 16.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let response = shapes(ui, count);
     crate::widgets::announce(
         &response,
         egui::Role::Status,
         gelabber_i18n::common::loading(),
     );
+}
+
+/// [`rows`] without a word for screen readers: [`appear`] says it.
+pub fn shapes(ui: &mut Ui, count: usize) -> egui::Response {
+    let theme = Theme::of(ui.ctx());
+    let width = ui.available_width();
+    let height = count as f32 * (10.0 + 8.0 + 10.0) + count.saturating_sub(1) as f32 * 16.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let mut y = rect.top();
     for _ in 0..count {
         for share in [0.4, 0.7] {
@@ -143,4 +159,5 @@ pub fn rows(ui: &mut Ui, count: usize) {
         }
         y += 16.0 - 8.0;
     }
+    response
 }

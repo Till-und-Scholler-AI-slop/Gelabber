@@ -139,7 +139,7 @@ fn a_role_takes_a_gradient_and_an_icon() {
             .count()
     };
     assert_eq!(violets(&harness), 1, "one colour: its swatches alone");
-    click_role(&mut harness, A11y::RadioButton, "Verlauf");
+    click_role(&mut harness, A11y::RadioButton, "Farbverlauf");
     wait_for(&mut harness, "the gradient sent", |_| sent(0).is_some());
     assert_eq!(sent(0), Some(look("green", "")));
     wait_for(&mut harness, "the second colour's swatches", |h| {
@@ -183,14 +183,7 @@ fn the_owner_switches_administrator_on_after_asking() {
     let _config = TempConfig::new("roles-administrator");
     let log = Log::default();
     let roles_api = with_roles(log.clone());
-    // The server of this version: no notice about its age covers the page.
     let api = FakeApi::start(true, move |method, path, body| {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(crate::app::testkit::Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         roles_api(method, path, body)
     });
     let mut harness = launcher(&api, &at("rollen"));
@@ -327,7 +320,7 @@ fn a_failed_second_switch_is_not_saved() {
     // refusal, an order the panel's own tests in roles.rs cover too.)
     wait_for(&mut harness, "the first answer", |_| api.answering() == 1);
     release.store(true, Ordering::SeqCst);
-    wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+    wait_for_label(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
     // Both answers taken, in whichever order the client did.
     crate::app::testkit::wait_until_idle(&mut harness);
     // The newer write sends the whole list, the older change too: what
@@ -379,13 +372,13 @@ fn a_refused_second_switch_is_not_saved_by_the_first_answer() {
         flag(h, "Kanäle verwalten").map(id_of)
     });
     // The refusal answered and shown, the first held: then the first.
-    wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+    wait_for_label(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
     wait_for(&mut harness, "the first held", |_| api.answering() == 1);
     release.store(true, Ordering::SeqCst);
     crate::app::testkit::wait_until_idle(&mut harness);
     assert!(
         harness
-            .query_by_label("Nicht gespeichert – erneut versuchen")
+            .query_by_label("Nicht gespeichert. Versuche es noch einmal.")
             .is_some()
     );
     assert!(harness.query_by_label("Gespeichert.").is_none());

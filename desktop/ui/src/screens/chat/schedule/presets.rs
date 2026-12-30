@@ -154,9 +154,9 @@ pub(super) mod tests {
         assert_eq!(
             sent("2026-12-16T13:20:45Z"),
             [
-                ("In 30 Minuten".into(), "12-16T13:50Z".into()),
-                ("In 1 Stunde".into(), "12-16T14:20Z".into()),
-                ("In 3 Stunden".into(), "12-16T16:20Z".into()),
+                ("In 30 Min.".into(), "12-16T13:50Z".into()),
+                ("In 1 Std.".into(), "12-16T14:20Z".into()),
+                ("In 3 Std.".into(), "12-16T16:20Z".into()),
                 ("Morgen um 09:00".into(), "12-17T08:00Z".into()),
             ]
         );
@@ -170,7 +170,7 @@ pub(super) mod tests {
         assert_eq!(
             menu(now),
             [
-                row("In 1 Stunde", "Wed 16.12. 15:20", "12-16T14:20Z"),
+                row("In 1 Std.", "Wed 16.12. 15:20", "12-16T14:20Z"),
                 row("Morgen um 09:00", "Thu 17.12. 09:00", "12-17T08:00Z"),
                 row("Montag um 09:00", "Mon 21.12. 09:00", "12-21T08:00Z"),
             ]
@@ -179,7 +179,7 @@ pub(super) mod tests {
         assert_eq!(
             menu(now),
             [
-                row("In 1 hour", "Wed 16.12. 15:20", "12-16T14:20Z"),
+                row("In 1 h", "Wed 16.12. 15:20", "12-16T14:20Z"),
                 row("Tomorrow at 09:00", "Thu 17.12. 09:00", "12-17T08:00Z"),
                 row("Monday at 09:00", "Mon 21.12. 09:00", "12-21T08:00Z"),
             ]
@@ -230,7 +230,7 @@ pub(super) mod tests {
         assert_eq!(
             menu("2026-12-20T23:30:00Z"),
             [
-                row("In 1 Stunde", "Mon 21.12. 01:30", "12-21T00:30Z"),
+                row("In 1 Std.", "Mon 21.12. 01:30", "12-21T00:30Z"),
                 row("Morgen um 09:00", "Tue 22.12. 09:00", "12-22T08:00Z"),
                 row("Montag um 09:00", "Mon 28.12. 09:00", "12-28T08:00Z"),
             ]
@@ -242,7 +242,7 @@ pub(super) mod tests {
         assert_eq!(
             menu("2026-12-31T22:30:00Z"),
             [
-                row("In 1 Stunde", "Fri 01.01. 00:30", "12-31T23:30Z"),
+                row("In 1 Std.", "Fri 01.01. 00:30", "12-31T23:30Z"),
                 row("Morgen um 09:00", "Fri 01.01. 09:00", "01-01T08:00Z"),
                 row("Montag um 09:00", "Mon 04.01. 09:00", "01-04T08:00Z"),
             ]
@@ -256,7 +256,7 @@ pub(super) mod tests {
         assert_eq!(
             menu("2026-03-28T19:00:00Z"),
             [
-                row("In 1 Stunde", "Sat 28.03. 21:00", "03-28T20:00Z"),
+                row("In 1 Std.", "Sat 28.03. 21:00", "03-28T20:00Z"),
                 row("Morgen um 09:00", "Sun 29.03. 09:00", "03-29T07:00Z"),
                 row("Montag um 09:00", "Mon 30.03. 09:00", "03-30T07:00Z"),
             ]
@@ -264,12 +264,12 @@ pub(super) mod tests {
         // In the hour the clock skips, and in the one it shows twice.
         assert_eq!(
             menu("2026-03-29T00:30:00Z")[0],
-            row("In 1 Stunde", "Sun 29.03. 03:30", "03-29T01:30Z")
+            row("In 1 Std.", "Sun 29.03. 03:30", "03-29T01:30Z")
         );
         assert_eq!(
             menu("2026-10-25T00:30:00Z")[..2],
             [
-                row("In 1 Stunde", "Sun 25.10. 02:30", "10-25T01:30Z"),
+                row("In 1 Std.", "Sun 25.10. 02:30", "10-25T01:30Z"),
                 row("Morgen um 09:00", "Mon 26.10. 09:00", "10-26T08:00Z"),
             ]
         );

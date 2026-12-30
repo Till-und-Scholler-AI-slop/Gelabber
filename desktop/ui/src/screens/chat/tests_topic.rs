@@ -11,16 +11,15 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, click_role, focused_label, launcher, press_at,
-    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, SPIELE, launcher, press_at, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
-const LABEL: &str = "Thema";
-const WHOLE: &str = "Ganzes Thema anzeigen";
+const LABEL: &str = "Kanalthema";
 
 /// #allgemein's `topic` as the API holds it, and the bodies the app sent.
 struct Held {
@@ -56,7 +55,7 @@ fn opened(topic: Value, size: egui::Vec2) -> (Harness, FakeApi, Arc<Mutex<Held>>
     });
     let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     h.set_size(size);
-    wait_for_label(&mut h, "Details");
+    wait_for_label(&mut h, "Suche");
     wait_until_idle(&mut h);
     (h, api, held)
 }
@@ -65,12 +64,14 @@ const WIDE: egui::Vec2 = vec2(1280.0, 800.0);
 
 /// The first line in the header.
 fn line<'t>(h: &'t egui_kittest::Harness<'_, crate::Launcher>) -> Option<egui_kittest::Node<'t>> {
-    h.query_all_by_role(Role::Button)
-        .find(|n| n.accesskit_node().description().as_deref() == Some(WHOLE))
+    let id = egui::Id::unique(("gelabber-topic", ALLGEMEIN.parse::<Uuid>().unwrap()));
+    let at = h.ctx.read_response(id)?.rect;
+    h.query_all_by_role(Role::Label)
+        .find(|n| at.expand(1.0).contains_rect(n.rect()))
 }
 
 fn line_text(h: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<String> {
-    line(h).and_then(|n| n.accesskit_node().label())
+    line(h).and_then(|n| n.accesskit_node().value())
 }
 
 fn wait_for_line(h: &mut Harness, text: Option<&str>) {
@@ -95,36 +96,43 @@ fn the_header_shows_the_first_line() {
     wait_for_line(&mut h, Some("Neues Thema"));
 }
 
-/// A long line ends before the search field and leaves the name whole.
+/// A long line ends before the header's buttons and leaves the name whole.
 #[test]
 fn a_long_line_is_cut_off() {
     let _config = TempConfig::new("topic-long");
     let (mut h, _api, _) = opened(json!("Sehr lang ".repeat(60)), vec2(1000.0, 700.0));
     wait_for(&mut h, "the line", |h| line(h).is_some());
     let end = line(&h).unwrap().rect().right();
-    let search = h.get_by_role_and_label(Role::TextInput, "Suchen").rect();
-    assert!(end <= search.left(), "{end} {search:?}");
+    let button = h.get_by_role_and_label(Role::Button, "Suche").rect();
+    assert!(end <= button.left(), "{end} {button:?}");
     assert!(painted(&h, "allgemein"));
 }
 
-/// Enter opens the whole topic, whose links work as in a message; Esc closes
-/// it and gives the focus back.
+/// The channel's name opens its menu, with the whole topic on top, whose
+/// links work as in a message; Esc closes it and gives the focus back. The
+/// line beside the name opens it too.
 #[test]
-fn enter_opens_the_whole_topic() {
+fn the_name_opens_the_whole_topic_and_the_channels_menu() {
     let _config = TempConfig::new("topic-card");
     let text = format!("Was ansteht\nMehr in <#{SPIELE}>");
     let (mut h, _api, _) = opened(json!(text), WIDE);
     wait_for_line(&mut h, Some("Was ansteht"));
-    line(&h).unwrap().focus();
+    let name = super::header::name_id(ALLGEMEIN.parse().unwrap());
+    h.ctx.memory_mut(|m| m.request_focus(name));
     h.step();
     h.key_press(Key::Enter);
     wait_for_painted(&mut h, "Mehr in");
+    for entry in ["Als gelesen markieren", "Link kopieren"] {
+        h.get_by_role_and_label(Role::MenuItem, entry);
+    }
     h.key_press(Key::Escape);
     wait_for(&mut h, "it to close", |h| !painted(h, "Mehr in"));
-    assert_eq!(focused_label(&h).as_deref(), Some("Was ansteht"));
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(name));
 
-    h.key_press(Key::Enter);
+    let at = line(&h).unwrap().rect().center();
+    press_at(&mut h, at);
     wait_for_painted(&mut h, "Mehr in");
+    h.run_steps(20);
     // The chip lies right of the channel list's row of the same name.
     let chip = h
         .query_all_by_role_and_label(Role::Link, "spiele")
@@ -133,20 +141,26 @@ fn enter_opens_the_whole_topic() {
         .expect("the chip");
     press_at(&mut h, chip.center());
     wait_for_path(&mut h, &format!("/s/{HOME}/c/{SPIELE}"));
+    wait_for(&mut h, "it to close", |h| !painted(h, "Mehr in"));
 }
 
-/// In a narrow window the name leads to it: it stands over the lists of the
-/// details, not in the header.
+/// The name comes first: in every window it is whole, or as much of it as
+/// there is beside the three buttons, and its menu is in reach.
 #[test]
-fn a_narrow_window_has_it_in_the_details() {
+fn a_narrow_window_has_it_in_the_menu() {
     let _config = TempConfig::new("topic-details");
     let topic = json!("Was ansteht\nund wann");
-    let (mut h, _api, _) = opened(topic, vec2(480.0, 800.0));
+    let (mut h, _api, _) = opened(topic, vec2(480.0, 360.0));
     assert!(line(&h).is_none());
-    assert!(!painted(&h, "und wann"));
-    click_role(&mut h, Role::Button, "allgemein");
+    let name = super::header::name_id(ALLGEMEIN.parse().unwrap());
+    let at = h.ctx.read_response(name).expect("the name").rect;
+    assert!(painted(&h, "allgemein"));
+    press_at(&mut h, at.center());
     wait_for_painted(&mut h, "und wann");
-    h.get_by_role_and_label(Role::Heading, LABEL);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(480.0, 360.0));
+    h.run_steps(20);
+    let entry = h.get_by_role_and_label(Role::MenuItem, "Als gelesen markieren");
+    assert!(window.contains_rect(entry.rect()), "{:?}", entry.rect());
 }
 
 /// Opens the dialog of #allgemein.
@@ -232,6 +246,12 @@ fn the_dialog_refuses_a_topic_that_is_too_long() {
     assert!(held.lock().sent.is_empty());
 }
 
+/// Whether a suggestion names its category, as the channel list does.
+fn suggests(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
+    let texts = crate::app::testkit::painted_texts(h);
+    texts.iter().filter(|(text, _)| text == "Plaudern").count() > 1
+}
+
 /// Esc closes the suggestions first, and the dialog after them.
 #[test]
 fn escape_closes_the_suggestions_before_the_dialog() {
@@ -239,9 +259,9 @@ fn escape_closes_the_suggestions_before_the_dialog() {
     let (mut h, _api, _) = opened(Value::Null, WIDE);
     open_dialog(&mut h);
     write(&mut h, "#spi");
-    wait_for_painted(&mut h, "Plaudern");
+    wait_for(&mut h, "the suggestions", suggests);
     h.key_press(Key::Escape);
-    wait_for(&mut h, "the list to close", |h| !painted(h, "Plaudern"));
+    wait_for(&mut h, "the list to close", |h| !suggests(h));
     assert_eq!(field(&h).accesskit_node().value().as_deref(), Some("#spi"));
     h.key_press(Key::Escape);
     wait_for_label(&mut h, "Änderungen verwerfen?");
@@ -254,7 +274,7 @@ fn a_suggestion_is_picked_with_the_pointer() {
     let (mut h, _api, _) = opened(Value::Null, WIDE);
     open_dialog(&mut h);
     write(&mut h, "#m");
-    wait_for_painted(&mut h, "Plaudern");
+    wait_for(&mut h, "the suggestions", suggests);
     h.run_steps(3);
     let first = h
         .ctx

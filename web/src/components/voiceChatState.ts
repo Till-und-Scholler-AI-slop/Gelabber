@@ -4,7 +4,6 @@
 // a new message over the stage while the chat is closed is a toast
 // (messages/toasts.ts `stage`).
 
-import { useEffect, useEffectEvent, useRef } from "react";
 import { create } from "zustand";
 
 import { readStored, writeStored } from "../lib/storage.ts";
@@ -51,10 +50,6 @@ type ChatState = {
    * the voice channel it does that for. Not remembered: a phone opens a
    * voice channel on its stage. */
   panel: string | null;
-  /** Kino hides everything but the stage. */
-  kino: boolean;
-  /** How often the chat asked Kino to end: the stage owns Kino. */
-  kinoLeaves: number;
   /** The voice channel on the page, and whether its chat shows. */
   page: { channelId: string; shown: boolean } | null;
   /** A voice channel whose chat was asked for before its page was there
@@ -78,8 +73,6 @@ export const useVoiceChatState = create<ChatState>(() => ({
   openInCalls: readStored(CALL_CLOSED_KEY) !== "1",
   width: loadWidth(),
   panel: null,
-  kino: false,
-  kinoLeaves: 0,
   page: null,
   asked: null,
 }));
@@ -108,11 +101,10 @@ export function voiceChatLayout(
 
 /** Whether the chat of `channelId` shows in this layout. */
 export function chatShown(
-  state: Pick<ChatState, "open" | "panel" | "kino">,
+  state: Pick<ChatState, "open" | "panel">,
   channelId: string,
   mode: VoiceChatLayout["mode"],
 ): boolean {
-  if (state.kino) return false;
   return mode === "column" ? state.open : state.panel === channelId;
 }
 
@@ -142,32 +134,6 @@ export function setVoiceChatWidth(width: number | null): void {
   if (useVoiceChatState.getState().width === value) return;
   useVoiceChatState.setState({ width: value });
   writeStored(WIDTH_KEY, value === null ? null : String(value));
-}
-
-export function setVoiceChatKino(kino: boolean): void {
-  if (useVoiceChatState.getState().kino !== kino)
-    useVoiceChatState.setState({ kino });
-}
-
-/** Opening the chat in Kino ends Kino (design review F4): the stage that
- * owns it hears this through `useVoiceChatKinoLeave`. */
-export function leaveVoiceChatKino(): void {
-  if (useVoiceChatState.getState().kino)
-    useVoiceChatState.setState((state) => ({
-      kinoLeaves: state.kinoLeaves + 1,
-    }));
-}
-
-/** The stage leaves Kino when the chat asks it to. */
-export function useVoiceChatKinoLeave(leave: () => void): void {
-  const leaves = useVoiceChatState((state) => state.kinoLeaves);
-  const seen = useRef(leaves);
-  const onLeave = useEffectEvent(leave);
-  useEffect(() => {
-    if (seen.current === leaves) return;
-    seen.current = leaves;
-    onLeave();
-  }, [leaves]);
 }
 
 /** The voice channel's page says it is there and whether its chat shows;
@@ -252,8 +218,8 @@ const plainKey = (event: ChatKeyEvent): boolean =>
   !event.altKey &&
   !event.shiftKey;
 
-/** C shows or hides the chat on a voice channel's page, as K does Kino
- * (design review F8). Keys with Strg, Alt or ⌘ stay the shell's, and so
+/** C shows or hides the chat on a voice channel's page (design
+ * review F8). Keys with Strg, Alt or ⌘ stay the shell's, and so
  * does a key push-to-talk holds. Text fields and open dialogs are the
  * caller's to check. */
 export function chatKey(event: ChatKeyEvent, pttKey: string | null): boolean {

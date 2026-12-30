@@ -14,7 +14,6 @@
 //! ([`start_due`]) claims an event before anything goes out, so its start is
 //! announced at most once, also across restarts and API processes.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -639,24 +638,16 @@ impl News {
 }
 
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.events else {
-        return;
-    };
-    if state.event_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.events,
+        &state.event_worker_started,
+        |state| async move {
             match pass(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::Events),
                 Err(err) => warn!(error = ?err, "events pass failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 async fn pass(state: &AppState) -> Result<(), ApiError> {

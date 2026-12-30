@@ -81,7 +81,10 @@ class OwnTestServicesTest(unittest.TestCase):
         runs = [str(step.get('run', '')) for step in steps]
         template = next(index for index, run in enumerate(runs) if 'backend/build/migrated-template.sh' in run)
         container = re.search(r'migrated-template\.sh (\S+)', runs[template]).group(1)
-        self.assertIn(f'docker run -d --name {container} -p 127.0.0.1:5432:5432', '\n'.join(runs[:template]))
+        script = '.github/workflows/scripts/start-databases.sh'
+        self.assertIn(script, '\n'.join(runs[:template]))
+        self.assertIn(f'docker run -d --name {container} -p 127.0.0.1:5432:5432',
+                      (workflow_data.ROOT / script).read_text())
         self.assertLess(template, next(index for index, run in enumerate(runs) if 'nextest run' in run))
 
     def test_both_servers_go_when_the_command_fails(self):

@@ -55,7 +55,7 @@ export type ModerationRequest = {
     "id" | "name" | "role" | "permissions" | "owner_id" | "members" | "roles"
   >;
   member: Member;
-  action: "timeout" | "kick" | "ban";
+  action: "timeout" | "kick" | "ban" | "transfer";
 };
 
 export const useModerationRequest = create<{

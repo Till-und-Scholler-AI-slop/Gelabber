@@ -348,7 +348,13 @@ fn adult(ui: &mut Ui, app: &AppCtx, server: &Server) {
     let mut on = server.adult != saving;
     let hint = Some(texts::adult_hint());
     let label = texts::adult_label();
-    if controls::switch_row_open(ui, "server-adult", label, hint, &mut on, saving) {
+    if controls::switch_row(
+        ui,
+        "server-adult",
+        controls::Named::new(label).hint(hint),
+        &mut on,
+        saving,
+    ) {
         app.client.set_adult(server.id, on);
     }
 }
@@ -361,7 +367,7 @@ fn form(ui: &mut Ui, app: &AppCtx, s: &mut Safety, server: Uuid) -> bool {
                 reload(app, s, server);
             }
         } else {
-            super::hint(ui, texts::safety_loading());
+            controls::hint(ui, texts::safety_loading());
         }
         return false;
     };
@@ -504,7 +510,7 @@ pub(super) fn labelled_select(
     changed
 }
 
-/// A waiting period the server takes by its label, "5 Minuten"; also
+/// A waiting period the server takes by its label, "5 Min."; also
 /// for the audit log.
 pub(super) fn wait_name(minutes: u16) -> Option<&'static str> {
     Some(match minutes {
@@ -516,7 +522,7 @@ pub(super) fn wait_name(minutes: u16) -> Option<&'static str> {
     })
 }
 
-/// An account age the server takes by its label, "7 Tage".
+/// An account age the server takes by its label, "1 Woche".
 pub(super) fn age_name(days: u16) -> Option<&'static str> {
     Some(match days {
         1 => texts::safety_1_day(),

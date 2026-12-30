@@ -5,7 +5,9 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
-use crate::app::testkit::{HOME, click, click_role, wait_for, wait_for_label, wait_until_idle};
+use crate::app::testkit::{
+    HOME, choose, click, click_role, wait_for, wait_for_label, wait_until_idle,
+};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::painted;
 use crate::screens::chat::tests_forums::{Board, Harness, tag_id, three, wrote};
@@ -30,7 +32,7 @@ fn open_edit(harness: &mut Harness) {
     let row = harness.get_by_role_and_label(Role::Link, "hilfe, 2 ungelesene Benachrichtigungen");
     row.click_secondary();
     harness.run_steps(4);
-    click(harness, "Kanal bearbeiten");
+    choose(harness, &["Kanal verwalten", "Bearbeiten"]);
     wait_for_label(harness, ADD_TAG);
 }
 
@@ -128,7 +130,9 @@ fn a_forums_tags_are_saved_with_its_dialog() {
     let removed = wrote(&board, &format!("DELETE /forum-tags/{}", tag_id(2)));
     assert_eq!(removed, Some(Value::Null));
     // The filter over the posts follows.
-    wait_for_label(&mut harness, "🎧 Ton");
+    wait_for(&mut harness, "the new name", |h| {
+        h.query_by_role_and_label(Role::Button, "🎧 Ton").is_some()
+    });
     assert!(harness.query_by_label("Regeln").is_none());
 }
 

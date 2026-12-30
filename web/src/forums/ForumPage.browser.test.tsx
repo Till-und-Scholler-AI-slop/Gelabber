@@ -1,5 +1,5 @@
 // The list of a forum's posts (GEL-272) on the real channel page.
-import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
@@ -19,6 +19,8 @@ beforeEach(() => {
 afterEach(() => world.stop());
 
 const list = page.getByRole("list", { name: "Beiträge" });
+const openSearch = () =>
+  page.getByRole("button", { name: "Suche", exact: true }).click();
 /** The posts as listed, by their titles. */
 const listed = () =>
   list
@@ -50,7 +52,7 @@ it("says on a card who asked what, where it stands and what is unread", async ()
     pinned: true,
     following: true,
   });
-  world.posts = [post];
+  world.posts = [post, card("viele", 0, { reply_count: 1000 })];
   world.rows = [followed(post, 3)];
   await world.open("hilfe");
   const link = list.getByRole("link", { name: "Wie viele Karten?" });
@@ -58,12 +60,15 @@ it("says on a card who asked what, where it stands and what is unread", async ()
   await expect
     .element(link)
     .toHaveAccessibleDescription(
-      /^Angepinnt Geschlossen 3 ungelesene Antworten Tom.*999\+ Antworten/,
+      /^Angepinnt Geschlossen Tom: Es sind fünf .* 3 ungelesene Antworten$/,
     );
-  await expect.element(link.getByText("Es sind fünf")).toBeVisible();
+  await expect.element(link.getByText("Tom: Es sind fünf")).toBeVisible();
   await expect.element(link.getByText(/Technik/)).toBeVisible();
   for (const name of ["Angepinnt", "Geschlossen", "3 ungelesene Antworten"])
     await expect.element(link.getByRole("img", { name })).toBeVisible();
+  await expect
+    .element(list.getByRole("link", { name: "viele" }))
+    .toHaveAccessibleDescription(/ 999\+ Antworten$/);
 });
 
 it("opens a post with the keyboard", async () => {
@@ -83,11 +88,12 @@ it("sorts by the newest post and keeps that for the next visit", async () => {
   ];
   await world.open("hilfe");
   await expect.poll(listed).toEqual(["wieder", "neu"]);
-  await page.getByRole("radio", { name: "Neueste" }).click();
+  await page.getByRole("button", { name: /^Sortieren/ }).click();
+  await page.getByRole("menuitemradio", { name: "Neueste" }).click();
   await expect.poll(listed).toEqual(["neu", "wieder"]);
   await expect
-    .element(page.getByRole("radio", { name: "Neueste" }))
-    .toBeChecked();
+    .element(page.getByRole("button", { name: "Sortieren: Neueste" }))
+    .toBeVisible();
   expect(Object.values(localStorage).join()).toContain("newest");
 });
 
@@ -130,15 +136,15 @@ it("stands where it was left when a post leads back to it", async () => {
   const scroller = () => list.element().closest<HTMLElement>(".forum-list")!;
   await expect.poll(listed).toHaveLength(20);
   const style = document.createElement("style");
-  style.textContent = ".forum-list { height: 400px }";
+  style.textContent = ".forum-list { flex: none; height: 300px }";
   scroller().ownerDocument.body.append(style);
   onTestFinished(() => style.remove());
 
-  scroller().scrollTop = 600;
+  scroller().scrollTop = 400;
   await list.getByRole("link", { name: "p10", exact: true }).click();
   await page.getByRole("link", { name: "Zurück zu hilfe" }).click();
   await expect.poll(listed).toHaveLength(20);
-  expect(scroller().scrollTop).toBeGreaterThan(300);
+  expect(scroller().scrollTop).toBeGreaterThan(200);
 });
 
 it("says so when no post has the chosen tags", async () => {
@@ -147,7 +153,7 @@ it("says so when no post has the chosen tags", async () => {
   await page.getByRole("button", { name: "Regeln", exact: true }).click();
   await expect
     .element(
-      page.getByRole("heading", { name: "Keine Beiträge mit diesen Tags" }),
+      page.getByRole("heading", { name: "Keine Beiträge mit diesen Tags." }),
     )
     .toBeVisible();
 });
@@ -155,7 +161,7 @@ it("says so when no post has the chosen tags", async () => {
 it("offers the first post in an empty forum", async () => {
   await world.open("hilfe");
   await expect
-    .element(page.getByRole("heading", { name: "Noch keine Beiträge" }))
+    .element(page.getByRole("heading", { name: "Noch keine Beiträge." }))
     .toBeVisible();
   await page.getByRole("button", { name: "Neuer Beitrag" }).click();
   await expect
@@ -171,7 +177,7 @@ it("offers no new post to someone who may not write, and says why", async () => 
     .element(page.getByRole("button", { name: "Neuer Beitrag" }))
     .toBeDisabled();
   await expect
-    .element(page.getByText("Du kannst in diesem Kanal nicht schreiben."))
+    .element(page.getByText("Du kannst hier nicht schreiben."))
     .toBeVisible();
 });
 
@@ -211,9 +217,7 @@ it("says that the posts could not be loaded, and tries again", async () => {
   world.instead = ({ path }) =>
     path.endsWith("/hilfe/posts") ? "lost" : undefined;
   await world.open("hilfe");
-  await expect
-    .element(page.getByText("Die Beiträge konnten nicht geladen werden."))
-    .toBeVisible();
+  await expect.element(page.getByText("Beiträge nicht geladen.")).toBeVisible();
   world.instead = () => undefined;
   await page.getByRole("button", { name: "Erneut versuchen" }).click();
   await expect.poll(listed).toEqual(["frage"]);
@@ -243,19 +247,22 @@ it("counts the unread replies of followed posts at the forum, as they come and a
     .not.toBeInTheDocument();
 });
 
-it("keeps the server's overview from saying that everything was read", async () => {
+it("keeps the server's overview from saying that nothing is there", async () => {
+  // Alone in the server: the hint shows while nothing else waits.
+  world.server.members = world.server.members.slice(0, 1);
+  world.allow("create_invites");
   const post = card("frage", 1, { following: true });
   world.rows = [followed(post, 1)];
   await world.open(null);
   await expect.element(page.getByTestId("forum-badge")).toHaveTextContent("1");
-  const read = page.getByText("Alles gelesen");
+  const alone = page.getByText("Noch keine weiteren Mitglieder.");
   await expect
     .element(page.getByRole("heading", { name: /Lena/ }))
     .toBeVisible();
-  await expect.element(read).not.toBeInTheDocument();
+  await expect.element(alone).not.toBeInTheDocument();
   world.rows = [followed(post, 0)];
   world.says({ op: "fp" });
-  await expect.element(read).toBeVisible();
+  await expect.element(alone).toBeVisible();
 });
 
 /** Answers the server's search for "karten" with `posts` and one message of
@@ -283,6 +290,7 @@ it("searches the forum: posts by their title, and messages with their post", asy
   world.posts = [card("frage", 1), card("karten", 2)];
   answerSearch(() => [world.posts[1]], "Wie viele?");
   const { at } = await world.open("hilfe");
+  await openSearch();
   await page
     .getByRole("searchbox", { name: "Auf diesem Server suchen" })
     .fill("karten");
@@ -297,6 +305,59 @@ it("searches the forum: posts by their title, and messages with their post", asy
   await expect.poll(at).toBe("karten");
 });
 
+// GEL-1010: only a pause in typing waits.
+it("searches at once on Enter, and only once", async () => {
+  await world.open("hilfe");
+  const asked: string[] = [];
+  world.instead = ({ path, search }) => {
+    if (path.endsWith("/messages/search")) asked.push(search.get("q") ?? "");
+    return undefined;
+  };
+  await openSearch();
+  const field = page.getByRole("searchbox");
+  await expect.element(field).toBeVisible();
+  const input = field.element() as HTMLInputElement;
+  const enter = (init: KeyboardEventInit = {}) =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }),
+    );
+  // Not `fill`: Vitest moves the fake clock on while that is under way.
+  const type = (text: string) => {
+    input.focus();
+    input.select();
+    document.execCommand("insertText", false, text);
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  /** Lets `ms` pass, and the page draw what came of it. */
+  const pass = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let frame = 0; frame < 3; frame++)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+  };
+
+  enter();
+  type("karten");
+  enter({ isComposing: true });
+  await pass(200);
+  expect(asked).toEqual([]);
+  enter();
+  await pass(0);
+  expect(asked).toEqual(["karten"]);
+  enter();
+  await pass(1_000);
+  enter();
+  await pass(1_000);
+  expect(asked).toEqual(["karten"]);
+
+  // Typing on waits again, and does not go back to an older text.
+  type("karten fünf");
+  await pass(249);
+  expect(asked).toEqual(["karten"]);
+  await pass(1);
+  expect(asked).toEqual(["karten", "karten fünf"]);
+});
+
 // GEL-264: someone wrote the titles, so they are content too.
 it("finds no post by its title in a forum whose content warning is not confirmed", async () => {
   world.forum.content_warning = "spoiler";
@@ -307,6 +368,7 @@ it("finds no post by its title in a forum whose content warning is not confirmed
   ];
   answerSearch(() => found, "Wer stirbt?");
   await world.open("galerie");
+  await openSearch();
   await page
     .getByRole("searchbox", { name: "Auf diesem Server suchen" })
     .fill("karten");
@@ -348,8 +410,10 @@ it("searches again when a message or a post of the forum changes", async () => {
         }
       : undefined;
   await world.open("hilfe");
+  await openSearch();
   await page.getByRole("searchbox").fill("karten");
-  await page.getByRole("radio", { name: "Dieses Forum" }).click();
+  await page.getByRole("button", { name: /^Bereich/ }).click();
+  await page.getByRole("menuitemradio", { name: "Dieses Forum" }).click();
   const hit = (text: RegExp) => page.getByRole("button", { name: text });
   await expect.element(hit(/Fünf Karten/)).toBeVisible();
 
@@ -375,7 +439,9 @@ it("follows what others do: a new post, a reply, a pin, a deletion", async () =>
   };
   world.change("b", reply);
   await expect.poll(listed).toEqual(["b", "neu", "a"]);
-  await expect.element(list.getByText("1 Antwort")).toBeVisible();
+  await expect
+    .element(list.getByRole("img", { name: "1 Antwort" }))
+    .toBeVisible();
 
   world.change("a", { pinned: true });
   await expect.poll(listed).toEqual(["a", "b", "neu"]);
@@ -388,11 +454,11 @@ it("keeps a deleted account's post without its name and text", async () => {
   world.posts = [card("frage", 1, { reply_count: 2 })];
   await world.open("hilfe");
   const post = list.getByRole("link", { name: "frage" });
-  await expect.element(post.getByText("Text von frage")).toBeVisible();
+  await expect.element(post.getByText("Tom: Text von frage")).toBeVisible();
   world.says(accountDeleted("tom"));
   await expect.element(post.getByText("Gelöschtes Konto")).toBeVisible();
   await expect
-    .element(post.getByText("Text von frage"))
+    .element(post.getByText(/Text von frage/))
     .not.toBeInTheDocument();
 });
 

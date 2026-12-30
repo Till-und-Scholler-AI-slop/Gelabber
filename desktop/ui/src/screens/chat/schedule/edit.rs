@@ -62,8 +62,13 @@ impl Edit {
         self.draft != self.before
     }
 
-    /// The dialog for a time to insert (GEL-338), in the place of the list;
-    /// false without one.
+    /// The dialog for a time to insert is open.
+    pub fn asks_time(&self) -> bool {
+        self.ui.time.is_some()
+    }
+
+    /// The dialog for a time to insert (GEL-338), over the list; false
+    /// without one.
     pub fn ask_time(&mut self, ctx: &egui::Context) -> bool {
         let Some(dialog) = &mut self.ui.time else {
             return false;
@@ -104,7 +109,7 @@ impl Edit {
         };
         let list = self.ui.suggestions(ui.ctx(), &self.draft, &source);
         let width = ui.available_width();
-        let above = row::list_space(list.len());
+        let above = row::list_space(ui.ctx(), list.len());
         let picked = self.ui.picked.clone();
         let drawn = draft_look::Names {
             members: &names.members,
@@ -129,6 +134,7 @@ impl Edit {
                 autofocus: std::mem::take(&mut self.focus),
                 ui: &mut self.ui,
                 enter: Enter::Saves,
+                bare: None,
             },
             drawn,
         );
