@@ -3,7 +3,8 @@
 //! the 90-day sweep. Each instrumented route's own entry is checked next to
 //! that route's other tests.
 
-use crate::common;
+use crate::common::{self, create_server, join};
+use crate::roles::user;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -11,43 +12,12 @@ use sqlx::PgPool;
 
 use common::Client;
 
-pub async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 /// A server of `owner` that `member` joined.
 pub async fn server_with(owner: &mut Client, member: &mut Client) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server_id = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, "Team").await;
+    let server_id = res["id"].as_str().unwrap().to_owned();
     join(owner, member, &server_id).await;
     server_id
-}
-
-pub async fn join(owner: &mut Client, member: &mut Client, server_id: &str) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 /// The first page of the server's log, optionally filtered (`actor=…&kind=…`).

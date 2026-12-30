@@ -14,8 +14,9 @@ use gelabber_api::dms::calls::{self, Watch};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use common::api::ok;
 use common::ws::{Ws, connect, send, until};
-use common::{Client, Response, redis_url};
+use common::{Client, Response};
 
 async fn register(pool: &PgPool, name: &str) -> Client {
     let mut client = Client::with_redis(pool.clone());
@@ -25,12 +26,6 @@ async fn register(pool: &PgPool, name: &str) -> Client {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
-}
-
-async fn ok(client: &mut Client, method: Method, path: String, body: Value) -> Value {
-    let res = client.send(method, &path, Some(body)).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
 }
 
 fn id(value: &Value) -> String {
@@ -43,7 +38,7 @@ async fn friends(pool: &PgPool) -> (Client, Client, String) {
     let bob = register(pool, "Bob").await;
     ada.befriend(bob.user_id()).await;
     let peer = json!({"user_id": bob.user_id()});
-    let dm = id(&ok(&mut ada, Method::POST, "/api/dms".into(), peer).await);
+    let dm = id(&ok(&mut ada, Method::POST, "/api/dms", peer).await);
     (ada, bob, dm)
 }
 
@@ -163,11 +158,7 @@ async fn call_lines(pool: &PgPool, c: &str) -> i64 {
 
 /// What a media ticket of `user` in the conversation has to match.
 async fn media_generation(c: &str, user: &str) -> Option<String> {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let (c, user) = (c.parse().unwrap(), user.parse().unwrap());
     redis::cmd("GET")
         .arg(gelabber_shared::ticket::member_authority_key(c, user))
@@ -502,7 +493,7 @@ async fn unoccupied(state: &AppState, c: &str) {
 async fn a_running_call_shows_until_its_last_person_goes_elsewhere(pool: PgPool) {
     let (mut ada, bob, dm) = friends(&pool).await;
     let team = json!({"name": "Team"});
-    let server = id(&ok(&mut ada, Method::POST, "/api/servers".into(), team).await);
+    let server = id(&ok(&mut ada, Method::POST, "/api/servers", team).await);
     let path = format!("/api/servers/{server}/channels");
     let lounge = json!({"name": "Lounge", "kind": "voice"});
     let lounge = id(&ok(&mut ada, Method::POST, path, lounge).await);

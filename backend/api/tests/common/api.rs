@@ -238,3 +238,17 @@ pub async fn give_role(
     set_roles(owner, server, member, json!([role])).await;
     role
 }
+
+/// Lists `server` in the directory, with how people join it.
+pub async fn list_in_directory(client: &mut Client, server: impl Display, join_mode: &str) {
+    let path = format!("/api/servers/{server}/listing");
+    let body = json!({
+        "listed": true,
+        "description": "Kommt vorbei.",
+        "language": "de",
+        "topic": "other",
+        "join_mode": join_mode,
+    });
+    let res = client.send(Method::PUT, &path, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
