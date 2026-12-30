@@ -8,7 +8,7 @@
 //! another device (GEL-304). The call's settings are a page: Settings →
 //! Audio and Video (#570, [`crate::screens::settings::open_media`]).
 
-use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, Vec2, vec2};
 use gelabber_call::{Call, CallStatus, MicTest, MicTestPhase, MicTestUse};
 use gelabber_client::store::conversation_call;
 use gelabber_client::{ContentNotice, OpState};
@@ -19,15 +19,14 @@ use uuid::Uuid;
 use super::camera_preview;
 use super::session::{self, Join};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
 use crate::platform::inhibit;
 use crate::screens::chat::player;
 use crate::screens::settings::{controls, media, prefs};
 use crate::screens::shell::content_notice;
 use crate::screens::shell::overlays::confirm::{self, Answer};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Button, Modal};
+use crate::theme::{Theme, corner, space};
+use crate::widgets::{Button, Modal, modal};
 
 /// What a join waits for an answer to.
 #[derive(Clone)]
@@ -246,7 +245,7 @@ fn blocked_inside(ctx: &egui::Context, app: &mut AppCtx, account: Uuid, join: Jo
         } else {
             voice::call_blocked_inside()
         },
-        Some(voice::call_blocked_inside_hint()),
+        None,
         voice::call_join_anyway(),
         true,
         false,
@@ -334,250 +333,122 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
             .then(|| super::diagnostics::mismatch_of(mode, test.noise_filter))
             .flatten()
     };
-    let retry = mismatch(&p.processing_mode).is_some_and(|m| m.retry());
     let in_call = app
         .call
         .with_state(|s| matches!(s.status, CallStatus::Connected | CallStatus::Reconnecting));
     let mut action: Option<bool> = None;
     let mut close = false;
-    // Opened from the settings, the settings page's form look reaches it.
-    let framed = matches!(app.nav.route(), crate::route::Route::Settings(_));
     let output = Modal::new("mic-test", texts::mic_test_title()).show(
         &ctx,
         |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
+            let c = Theme::of(ui.ctx()).c;
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let width = ui.available_width();
-            let (r, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
-            icons::paint(ui.painter(), Icon::Mic, r.min, 36.0, c.accent_text);
-            ui.add_space(14.0);
-            controls::paragraph(ui, texts::mic_test_local(), text::BODY, c.muted, width);
-            ui.add_space(14.0);
+            let line = |ui: &mut Ui, id, role, words: &str| {
+                controls::read_paragraph(ui, id, role, words, text::BODY, c.muted, width);
+                ui.add_space(space::S4);
+            };
+            let local = texts::mic_test_local();
+            line(ui, "gelabber-mic-test-local", egui::Role::Label, local);
             if in_call {
-                controls::read_paragraph(
-                    ui,
-                    "gelabber-mic-test-muted",
-                    egui::Role::Label,
-                    texts::mic_test_muted_in_call(),
-                    text::BODY,
-                    c.muted,
-                    width,
-                );
-                ui.add_space(14.0);
+                let muted = texts::mic_test_muted_in_call();
+                line(ui, "gelabber-mic-test-muted", egui::Role::Label, muted);
             }
             // A microphone that delivers nothing says so under the level it
-            // explains, as in a call; the line under the filters keeps
-            // saying which one runs (GEL-515).
+            // explains, as in a call (GEL-515).
             let silent = matches!(test.phase, MicTestPhase::Active) && test.silent;
             for (label, value, first) in [
                 (texts::mic_test_input_level(), test.input, true),
                 (texts::mic_test_processed(), test.processed, false),
             ] {
-                // Each meter sits close under its label (6px), apart from the next.
-                controls::paragraph(ui, label, text::BODY, c.text, width);
-                ui.add_space(6.0);
-                // Named by its label, as the web's `<label for>` names it.
+                // Each meter sits close under its label, apart from the next.
+                controls::paragraph(ui, label, text::UI, c.text, width);
+                ui.add_space(space::S1_5);
                 meter(ui, value, width)
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Meter, true, label));
                 if first && silent {
-                    ui.add_space(6.0);
-                    // Said as it comes, as the web's `role="status"`.
+                    ui.add_space(space::S1_5);
                     super::quick::warning(ui, texts::mic_test_silent(), width, egui::Role::Status);
                 }
-                ui.add_space(14.0);
+                ui.add_space(space::S4);
             }
-            // The fieldset: its legend, then the modes in a wrapping row. In
-            // the settings their fieldset look applies: a framed box with
-            // the legend on its edge and 36px rows.
-            let legend = Block::single(
-                ui,
-                texts::mic_test_processing(),
-                text::UI.weight(600.0),
-                c.text,
-            );
-            let frame_top = ui.cursor().min;
-            let (pad, row_h, legend_h) = if framed {
-                // The frame's top edge runs through the legend's middle.
-                (18.0, 36.0, legend.height() / 2.0 + 33.0)
-            } else {
-                (0.0, 32.0, legend.height() + 6.0)
-            };
-            let (r, _) = ui.allocate_exact_size(vec2(width, legend_h), Sense::hover());
-            if !framed {
-                legend.paint(ui.painter(), r.min);
-            }
-            let top = ui.cursor().min + vec2(pad, 0.0);
-            let inner = width - 2.0 * pad;
-            let (mut x, mut y) = (top.x, top.y);
-            for (mode, label, _) in media::PROCESSING_MODES {
-                let label = label();
-                let block = Block::single(ui, label, text::UI.weight(400.0), c.text);
-                let w = 20.0 + 8.0 + block.width();
-                if x > top.x && x + w > top.x + inner {
-                    x = top.x;
-                    y += row_h + 8.0;
-                }
-                let rect = Rect::from_min_size(pos2(x, y), vec2(w, row_h));
-                let response = ui.interact(
-                    rect,
-                    Id::unique(("gelabber-mic-test-mode", mode)),
-                    Sense::click(),
-                );
-                let checked = p.processing_mode == mode;
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, label)
-                });
-                controls::radio_mark(ui, pos2(x, rect.center().y - 10.0), checked);
-                block.paint(
-                    ui.painter(),
-                    pos2(x + 28.0, rect.center().y - block.height() / 2.0),
-                );
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if response.clicked() && !checked {
-                    p.processing_mode = mode.into();
-                    // A running test compares with the new mode straight away.
-                    if running {
-                        action = Some(true);
-                    }
-                } else if response.clicked() && retry {
-                    // The chosen filter clicked again after it fell back.
+            let names = media::PROCESSING_MODES.map(|(_, name, _)| name());
+            let at = media::PROCESSING_MODES
+                .iter()
+                .position(|(mode, _, _)| *mode == p.processing_mode);
+            let size = vec2(controls::segments_width(ui, &names), controls::SEGMENTS);
+            let chosen = controls::setting_row(ui, texts::mic_test_processing(), size, |ui| {
+                controls::segments(
+                    ui,
+                    "mic-test-mode",
+                    texts::mic_test_processing(),
+                    &names,
+                    at,
+                    false,
+                )
+            });
+            if let Some(i) = chosen.filter(|i| Some(*i) != at) {
+                p.processing_mode = media::PROCESSING_MODES[i].0.into();
+                // A running test compares with the new filter straight away.
+                if running {
                     action = Some(true);
                 }
-                x += w + 16.0;
             }
-            ui.allocate_rect(
-                Rect::from_min_max(top, pos2(top.x + inner, y + row_h)),
-                Sense::hover(),
-            );
-            if framed {
-                ui.add_space(19.0);
-                let frame = Rect::from_min_max(
-                    frame_top + vec2(0.0, legend.height() / 2.0),
-                    pos2(frame_top.x + width, ui.cursor().min.y),
-                );
-                let painter = ui.painter();
-                painter.rect(
-                    frame,
-                    corner(theme.radius.sm),
-                    Color32::TRANSPARENT,
-                    crate::widgets::line(ui.ctx(), c.border),
-                    egui::StrokeKind::Inside,
-                );
-                // The legend interrupts the frame's top edge.
-                let lx = frame.left() + 25.0;
-                painter.rect_filled(
-                    Rect::from_min_size(
-                        pos2(lx - 4.0, frame.top() - 1.0),
-                        vec2(legend.width() + 8.0, 3.0),
-                    ),
-                    0.0,
-                    c.elevated,
-                );
-                legend.paint(painter, pos2(lx, frame.top() - legend.height() / 2.0));
-            }
-            ui.add_space(14.0);
+            ui.add_space(space::S2);
             // After a choice in this frame: the filter chosen now.
             let mismatch = mismatch(&p.processing_mode);
+            let default = test
+                .device
+                .as_deref()
+                .is_some_and(|d| d != p.audio_input_id);
             let message = match &test.phase {
-                MicTestPhase::Idle if stopped => texts::mic_test_stopped().to_owned(),
-                MicTestPhase::Idle => texts::mic_test_intro().into(),
-                MicTestPhase::Pending => texts::mic_test_starting().into(),
-                MicTestPhase::Active => mismatch.map_or_else(
-                    || {
-                        super::diagnostics::processing_text(
-                            &p.processing_mode,
-                            test.noise_filter,
-                            test.device.as_deref(),
-                            &p.audio_input_id,
-                        )
-                    },
-                    |mismatch| mismatch.text(&p.processing_mode),
-                ),
-                MicTestPhase::Error(text) => text.clone(),
+                MicTestPhase::Idle if stopped => Some(texts::mic_test_stopped().to_owned()),
+                MicTestPhase::Idle => None,
+                MicTestPhase::Pending => Some(texts::mic_test_starting().into()),
+                MicTestPhase::Active => mismatch
+                    .map(|mismatch| mismatch.text(&p.processing_mode))
+                    .or_else(|| default.then(|| texts::mic_test_default_device().into())),
+                MicTestPhase::Error(text) => Some(text.clone()),
             };
-            // A status, as the web's `<p role="status">`: it says which
-            // filter runs and how the test goes.
-            controls::read_paragraph(
-                ui,
-                "gelabber-mic-test-status",
-                egui::Role::Status,
-                &message,
-                text::BODY,
-                c.text,
-                width,
-            );
+            if let Some(message) = message {
+                line(ui, "gelabber-mic-test-status", egui::Role::Status, &message);
+            }
             if mismatch.is_some_and(|m| m.retry()) {
-                ui.add_space(8.0);
-                let label = common::try_again();
-                let w = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0;
-                let r = Rect::from_min_size(ui.cursor().min, vec2(w, 32.0));
-                if ui.put(r, Button::new(label).small()).clicked() {
+                if ui.add(Button::new(common::try_again())).clicked() {
                     action = Some(true);
                 }
+                ui.add_space(space::S4);
             }
             if test.clipping {
-                ui.add_space(14.0);
-                controls::paragraph(ui, texts::mic_test_clipping(), text::BODY, c.text, width);
+                let loud = texts::mic_test_clipping();
+                line(ui, "gelabber-mic-test-loud", egui::Role::Status, loud);
             }
-            ui.add_space(14.0);
-            // The buttons go on in a second row where they do not fit.
-            let left = ui.cursor().min.x;
-            let mut at = ui.cursor().min;
-            let mut place = |ui: &Ui, label: &str| {
-                let w = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
-                if at.x > left && at.x + w > left + width {
-                    at = pos2(left, at.y + 36.0 + 8.0);
-                }
-                let rect = Rect::from_min_size(at, vec2(w, 36.0));
-                at.x += w + 8.0;
-                rect
-            };
-            let primary = if running {
-                texts::mic_test_stop()
+            recordings(ui, app.call, &test, width);
+            let main = if running {
+                Button::new(texts::mic_test_stop())
             } else {
-                texts::mic_test_start()
+                Button::new(texts::mic_test_start()).primary()
             };
-            let button = if running {
-                Button::new(primary)
-            } else {
-                Button::new(primary).primary()
-            };
-            let start = place(ui, primary);
-            if ui.put(start, button).clicked() {
-                action = Some(!running);
-            }
-            if test.phase == MicTestPhase::Active {
-                let label = if test.recording {
+            let record = (test.phase == MicTestPhase::Active).then(|| {
+                Button::new(if test.recording {
                     texts::mic_test_stop_recording()
                 } else {
                     texts::mic_test_start_recording()
-                };
-                let record = place(ui, label);
-                if ui.put(record, Button::new(label)).clicked() {
+                })
+            });
+            modal::footer(ui, |ui| {
+                if ui.add(main).clicked() {
+                    action = Some(!running);
+                }
+                close = ui.add(Button::new(common::close()).ghost()).clicked();
+                if record.is_some_and(|record| modal::side(ui, record).clicked()) {
                     if test.recording {
                         app.call.finish_mic_recording();
                     } else {
                         app.call.record_mic_test();
                     }
                 }
-            }
-            let ghost = Button::new(common::close()).ghost();
-            let ghost = if framed {
-                ghost.text_color(c.accent_text)
-            } else {
-                ghost
-            };
-            let close_rect = place(ui, common::close());
-            if ui.put(close_rect, ghost).clicked() {
-                close = true;
-            }
-            recordings(ui, app.call, &test, width);
-            ui.add_space(14.0);
-            let note = texts::mic_test_switch_note();
-            controls::paragraph(ui, note, text::BODY, c.muted, width);
+            });
         },
         None,
     );

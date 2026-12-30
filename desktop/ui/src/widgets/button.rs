@@ -8,7 +8,7 @@ use super::{eased_fill, focus_ring, keyboard_focus, snap};
 use crate::gradient::Fill;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, brightness, control, corner, motion};
+use crate::theme::{Colors, Theme, brightness, control, corner, mix, motion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -20,6 +20,8 @@ pub enum ButtonVariant {
     DangerOutline,
     /// A border and no fill until hovered ("+ Neue Rolle").
     Outline,
+    /// The chosen one of a row of ghosts: filled as a chosen row is.
+    Chosen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -127,6 +129,15 @@ impl<'a> Button<'a> {
 
     pub fn ghost(self) -> Self {
         self.variant(ButtonVariant::Ghost)
+    }
+
+    /// One of a row to choose from: a ghost until it is `on`.
+    pub fn choice(self, on: bool) -> Self {
+        self.variant(if on {
+            ButtonVariant::Chosen
+        } else {
+            ButtonVariant::Ghost
+        })
     }
 
     pub fn danger(self) -> Self {
@@ -242,6 +253,21 @@ struct Look {
     text: Color32,
 }
 
+/// The fill of a plain button, at rest and under the pointer. It stands out
+/// from the page by itself: only fields have a border.
+pub(crate) fn raised(c: &Colors) -> (Color32, Color32) {
+    (mix(c.surface, c.text, 0.07), mix(c.surface, c.text, 0.14))
+}
+
+/// The border of a filled button: only high contrast needs one.
+fn outline(theme: &Theme) -> Color32 {
+    if theme.definition.is_high_contrast() {
+        theme.c.border_strong
+    } else {
+        Color32::TRANSPARENT
+    }
+}
+
 fn look(theme: &Theme, variant: ButtonVariant) -> Look {
     let c = &theme.c;
     match variant {
@@ -252,15 +278,21 @@ fn look(theme: &Theme, variant: ButtonVariant) -> Look {
             text: c.accent_ink,
         },
         ButtonVariant::Secondary => Look {
-            fill: c.surface.into(),
-            hover_fill: c.hover.into(),
-            border: c.border_strong,
+            fill: raised(c).0.into(),
+            hover_fill: raised(c).1.into(),
+            border: outline(theme),
             text: c.text,
         },
         ButtonVariant::Ghost => Look {
             fill: Color32::TRANSPARENT.into(),
             hover_fill: c.hover.into(),
             border: Color32::TRANSPARENT,
+            text: c.text,
+        },
+        ButtonVariant::Chosen => Look {
+            fill: c.selected.into(),
+            hover_fill: c.selected.into(),
+            border: outline(theme),
             text: c.text,
         },
         ButtonVariant::Danger => Look {
@@ -336,7 +368,7 @@ impl Widget for Button<'_> {
             look = Look {
                 fill: theme.c.surface.into(),
                 hover_fill: theme.c.surface.into(),
-                border: theme.c.border,
+                border: outline(&theme),
                 text: theme.c.subtle,
             };
         }
@@ -566,14 +598,16 @@ impl Widget for IconButton<'_> {
         }
         let hovered = !self.disabled && response.hovered();
         let (rest_fill, rest_fg, border) = if self.secondary {
-            (Fill::from(c.surface), c.text, c.border_strong)
+            (Fill::from(raised(c).0), c.text, outline(&theme))
         } else {
             (Color32::TRANSPARENT.into(), c.muted, Color32::TRANSPARENT)
         };
         let (mut fill, mut fg) = (rest_fill, rest_fg);
         if hovered {
             fg = c.text;
-            if !self.plain {
+            if self.secondary {
+                fill = raised(c).1.into();
+            } else if !self.plain {
                 fill = c.hover.into();
             }
         }

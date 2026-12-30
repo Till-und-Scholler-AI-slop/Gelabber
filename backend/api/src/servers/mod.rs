@@ -12,6 +12,7 @@
 pub mod access;
 pub mod afk;
 pub mod audit;
+pub mod ban_deletion;
 pub mod bots;
 pub mod channel;
 pub mod content_warning;

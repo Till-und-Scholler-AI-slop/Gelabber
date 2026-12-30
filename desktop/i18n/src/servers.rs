@@ -67,7 +67,6 @@ crate::strings! {
     channel_kind_voice = "Sprache" | "Voice";
     channel_name_in_use = "Es gibt schon einen Kanal mit diesem Namen" | "A channel with this name already exists";
     channel_topic_label = "Thema" | "Topic";
-    channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
     channel_warning_label = "Inhaltswarnung" | "Content warning";
     channel_warning_none = "Keine" | "None";
     channel_warning_spoiler = "Spoiler" | "Spoiler";
@@ -100,8 +99,7 @@ crate::strings! {
     channel_access_self_assignable = "Jedes Mitglied kann diese Rolle selbst wählen."
         | "Every member can pick this role.";
     channel_member_choose = "Mitglied hinzufügen" | "Add member";
-    channel_members_none = "Niemand gefunden, der den Kanal noch nicht sieht."
-        | "No one found who doesn’t see the channel yet.";
+    channel_members_none = "Niemand gefunden." | "No one found.";
     /// The first row of "Schreiben" and "Sprechen": nobody held back.
     channel_send_everyone = "Alle, die den Kanal sehen" | "Everyone who sees the channel";
     /// "Schreiben" or "Sprechen" whose roles were all deleted.
@@ -111,8 +109,7 @@ crate::strings! {
     invite_copy = "Link kopieren" | "Copy link";
     /// Makes a new link even when an own one from before is shown.
     invite_fresh = "Neuer Link" | "New link";
-    invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
-        | "The new link couldn’t be created. The previous one still works.";
+    invite_replace_failed = "Kein neuer Link erstellt. Der alte gilt weiter." | "No new link created. The old one still works.";
     invite_leads_to_request = "Wer diesen Link öffnet, fragt den Beitritt erst an."
         | "Anyone who opens this link requests to join first.";
     invite_terms_editor = "Link-Optionen ändern" | "Change link options";
@@ -122,9 +119,6 @@ crate::strings! {
     invite_roles = "Rollen vergeben" | "Give roles";
     invite_roles_warning = "Wer diesen Link hat, bekommt diese Rollen."
         | "Anyone with this link gets these roles.";
-    /// Only where new members wait (GEL-157).
-    invite_roles_no_wait = "Mitglieder mit einer Rolle haben keine Wartezeit."
-        | "Members with a role have no waiting period.";
     /// The friends in the invite dialog (GEL-123).
     invite_friends = "An Freunde senden" | "Send to friends";
     invite_send = "Senden" | "Send";
@@ -150,34 +144,22 @@ crate::strings! {
     welcome_text_more = "Mehr anzeigen" | "Show more";
     welcome_text_less = "Weniger anzeigen" | "Show less";
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
-    /// The "@" on a "Verpasst" card.
-    overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";
     overview_missed = "Verpasst" | "Missed";
     overview_shared = "Geteilt" | "Shared";
     /// A "Verpasst" card: mark the channel read.
     overview_mark_read = "Als gelesen markieren" | "Mark as read";
     overview_open = "Öffnen" | "Open";
-    /// Beside the greeting when nothing was missed.
-    overview_all_read = "Alles gelesen" | "All caught up";
     /// A Live card's button.
     overview_watch_short = "Zuschauen" | "Watch";
     /// The own stream's name and the own messages' author.
     overview_you = "Du" | "You";
-    /// The requests to join that wait for an answer, and the way to them
-    /// (GEL-146).
-    overview_join_requests = "Beitrittsanfragen" | "Join requests";
     overview_join_requests_open = "Ansehen" | "View";
-    /// "Im Anruf": who sits in which voice channel.
-    overview_calls = "Im Anruf" | "In a call";
     /// A voice channel's row in "Im Anruf": into that call.
     overview_join = "Beitreten" | "Join";
-    /// The row of the call the user is in.
-    overview_call_here = "Du bist hier" | "You’re here";
 
     /// What the server plans (GEL-280).
     events_heading = "Events" | "Events";
     events_create = "Event erstellen" | "Create event";
-    events_none = "Es ist kein Event geplant." | "No event is planned.";
     events_going = "Dabei" | "Going";
     events_going_not_saved = "Nicht gespeichert." | "Not saved.";
     events_running = "Läuft" | "Now";
@@ -192,6 +174,7 @@ crate::strings! {
     events_channel = "Sprachkanal" | "Voice channel";
     events_description = "Beschreibung (optional)" | "Description (optional)";
     events_cancel = "Event absagen" | "Cancel event";
+    events_cancel_hint = "Alle, die dabei sind, bekommen Bescheid." | "Everyone going will be told.";
     events_cancel_title = "Event absagen?" | "Cancel event?";
     events_start_too_soon = "Der Beginn muss in der Zukunft liegen."
         | "The start must be in the future.";
@@ -240,8 +223,7 @@ crate::strings! {
     /// and once after joining.
     role_choice_title = "Rollen wählen" | "Choose roles";
     role_choice_joining = "Was interessiert dich?" | "What are you into?";
-    role_choice_none = "Dieser Server hat keine Rollen zum Auswählen."
-        | "This server has no roles to choose.";
+    role_choice_none = "Hier gibt es keine wählbaren Rollen." | "There are no roles to choose here.";
     /// "Serverprofil bearbeiten" (GEL-91, GEL-94): what the user shows in
     /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
@@ -261,19 +243,16 @@ crate::strings! {
     /// The pause of every way in (GEL-157): its dialog, its choices and
     /// the banner while it runs.
     pause_joins_title = "Beitritte pausieren" | "Pause joins";
-    pause_joins_message = "Solange die Pause läuft, kommt niemand neu auf den Server: keine Einladungen, kein Beitritt über das Verzeichnis und keine Beitrittsanfragen."
-        | "While the pause runs, nobody new gets into the server: no invites, no joining from the directory and no join requests.";
+    pause_joins_message = "Solange kann niemand beitreten oder anfragen." | "Until then nobody can join or request to.";
     pause_joins_duration = "Wie lange" | "For how long";
     pause_joins_1h = "1 Stunde" | "1 hour";
     pause_joins_6h = "6 Stunden" | "6 hours";
     pause_joins_24h = "24 Stunden" | "24 hours";
     pause_joins_until_resumed = "Bis zum Fortsetzen" | "Until resumed";
-    pause_joins_dms = "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind"
-        | "Also pause new direct messages between members who are not friends";
+    pause_joins_dms = "Auch neue Direktnachrichten unter Nicht-Freunden pausieren" | "Also pause new direct messages between non-friends";
     pause_joins_confirm = "Pausieren" | "Pause";
-    joins_paused_open = "Beitritte pausiert, bis du sie fortsetzt" | "Joins paused until you resume them";
-    joins_paused_open_dms = "Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt"
-        | "Joins and new direct messages paused until you resume them";
+    joins_paused_open = "Beitritte pausiert" | "Joins paused";
+    joins_paused_open_dms = "Beitritte und neue Direktnachrichten pausiert" | "Joins and new direct messages paused";
     joins_resume = "Fortsetzen" | "Resume";
     error_members_not_pruned = "Inaktive Mitglieder nicht entfernt." | "Inactive members not removed.";
     error_role_not_created = "Rolle nicht erstellt." | "Role not created.";
@@ -538,24 +517,6 @@ pub fn channel_access_header(summary: &str) -> String {
     }
 }
 
-/// The unread messages a card does not show: "{count} weitere".
-pub fn overview_more(count: u64) -> String {
-    let n = crate::intl::count(count);
-    match get() {
-        Locale::De => format!("{n} weitere"),
-        Locale::En => format!("{n} more"),
-    }
-}
-
-/// The same with only one channel unread: "{count} ältere anzeigen".
-pub fn overview_older(count: u64) -> String {
-    let n = crate::intl::count(count);
-    match get() {
-        Locale::De => format!("{n} ältere anzeigen"),
-        Locale::En => format!("Show {n} older"),
-    }
-}
-
 /// The unread channels past the shown cards: "{count} weitere Kanäle".
 pub fn overview_more_channels(count: u64) -> String {
     let n = crate::intl::count(count);
@@ -591,20 +552,19 @@ pub fn category_apply(count: u64) -> String {
     }
 }
 
-/// The first card's reply field: "Antworten in {channel}", the channel as
-/// the overview names it ("#allgemein", a voice channel's name alone).
-pub fn overview_reply(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("Antworten in {channel}"),
-        Locale::En => format!("Reply in {channel}"),
-    }
-}
-
 /// A stream: "Bildschirm von {name} ansehen".
 pub fn overview_watch(name: &str) -> String {
     match get() {
         Locale::De => format!("Bildschirm von {name} ansehen"),
         Locale::En => format!("Watch {name}’s screen"),
+    }
+}
+
+/// A room's faces on the overview: a click opens its page.
+pub fn overview_open_room(room: &str) -> String {
+    match get() {
+        Locale::De => format!("{room} öffnen"),
+        Locale::En => format!("Open {room}"),
     }
 }
 
@@ -746,16 +706,6 @@ pub fn events_from_to(start: &str, end: &str) -> String {
     format!("{start} – {end}")
 }
 
-/// What cancelling an event does.
-pub fn events_cancel_hint(title: &str) -> String {
-    match get() {
-        Locale::De => {
-            format!("„{title}“ wird gelöscht. Alle, die dabei sind, bekommen Bescheid.")
-        }
-        Locale::En => format!("“{title}” will be deleted. Everyone going will be told."),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,11 +716,7 @@ mod tests {
         assert_eq!(overview_new(5), "5 neu");
         assert_eq!(overview_more_channels(1), "1 weiterer Kanal");
         assert_eq!(overview_more_channels(3), "3 weitere Kanäle");
-        assert_eq!(overview_older(2), "2 ältere anzeigen");
-        assert_eq!(overview_reply("#allgemein"), "Antworten in #allgemein");
-        assert_eq!(overview_reply("Sofa"), "Antworten in Sofa");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(overview_more_channels(1), "1 more channel");
-        assert_eq!(overview_older(2), "Show 2 older");
     }
 }

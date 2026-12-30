@@ -121,12 +121,12 @@ fn more_themes_leads_to_the_themes_area() {
     });
 }
 
-/// GEL-247: Benachrichtigungen and Ton & Video point to each other, each at
-/// the setting itself. With a tray, Benachrichtigungen say that closed the
+/// The sounds of a call are a page under Benachrichtigungen (GEL-911), and
+/// Ton & Video does not point there and back. GEL-247: with a tray, Benachrichtigungen say that closed the
 /// window brings nothing unless Gelabber runs on there, with the way to that
 /// switch; without one they do not.
 #[test]
-fn notifications_and_audio_point_to_each_other_and_to_the_tray() {
+fn notifications_lead_to_the_call_sounds_and_to_the_tray() {
     with_config("notification-links", || {
         let (mut h, world, _client, _call) =
             harness("/settings/notifications", settings_page("notifications"));
@@ -137,13 +137,11 @@ fn notifications_and_audio_point_to_each_other_and_to_the_tray() {
         h.run_steps(4);
         assert!(!painted(&h, tray_hint));
         assert!(h.query_by_label(tray_switch).is_none());
-        h.get_by_label("Töne im Anruf").click();
+        h.get_by_label("Signaltöne").click();
         h.run_steps(4);
-        assert_eq!(href(&world), "/settings/media");
-        assert_eq!(world.borrow().nav.location().fragment, "call-sounds");
-        h.get_by_label("Ton für Nachrichten").click();
+        assert_eq!(href(&world), "/settings/sounds");
+        world.borrow_mut().nav.navigate("/settings/notifications");
         h.run_steps(4);
-        assert_eq!(href(&world), "/settings/notifications");
         let info = crate::platform::DesktopInfo {
             tray: true,
             window_hides: true,
@@ -193,7 +191,7 @@ fn old_area_addresses_forward_with_what_they_carry() {
     }
 }
 
-/// While "Belegen" records, the window's back and forward leave the side
+/// While a field records, the window's back and forward leave the side
 /// mouse buttons alone (app.rs asks `recording_key`).
 #[test]
 fn recording_a_key_claims_the_side_buttons() {
@@ -204,11 +202,7 @@ fn recording_a_key_claims_the_side_buttons() {
         super::prefs::update(&h.ctx, |p| p.voice_input = "ptt".into());
         h.run_steps(4);
         assert!(!super::shortcuts::recording_key(&h.ctx));
-        // Push-to-talk's row is the first.
-        h.get_all_by_label("Belegen")
-            .next()
-            .expect("Belegen")
-            .click();
+        key_field(&h, "Push-to-Talk").click();
         h.run_steps(2);
         assert!(super::shortcuts::recording_key(&h.ctx));
         h.event(egui::Event::PointerButton {
@@ -225,6 +219,11 @@ fn recording_a_key_claims_the_side_buttons() {
         let ptt = p.shortcuts.user_assigned(CallAction::PushToTalk).unwrap();
         assert_eq!(ptt.binding.to_string(), "Mouse4");
     });
+}
+
+/// The field with the keys of the setting `name`.
+fn key_field<'h>(h: &'h H, name: &'h str) -> egui_kittest::Node<'h> {
+    h.get_by_role_and_label(egui::Role::Button, name)
 }
 
 /// egui's modifiers for `mods`, as egui-winit reports them here: Strg is
@@ -253,36 +252,44 @@ fn key_press(h: &mut H, key: egui::Key, mods: crate::shortcuts::Mods) {
 
 /// GEL-256: Tastenkürzel records a combination, refuses a key that types
 /// with the reason, asks before it moves a key another action has, and
-/// "Leeren" leaves an action without a key.
+/// the cross in the field leaves an action without a key.
 #[test]
 fn shortcuts_record_move_and_clear_keys() {
     use crate::shortcuts::{CallAction, Mods, default_shortcut};
+    use gelabber_i18n::settings as texts;
     with_config("shortcuts-area", || {
         let (mut h, _world, _client, _call) =
             harness("/settings/shortcuts", settings_page("shortcuts"));
         h.set_size(vec2(1280.0, 1600.0));
         h.run_steps(4);
-        let row = |action: CallAction| {
-            CallAction::ALL
-                .iter()
-                .position(|a| *a == action)
-                .expect("a row")
+        let record = |h: &mut H, action: CallAction| {
+            key_field(h, action.label()).click();
+            h.run_steps(2);
         };
-        let click = |h: &mut H, label: &str, action: CallAction| {
-            h.get_all_by_label(label)
-                .nth(row(action))
-                .expect(label)
+        let clear = |h: &mut H, action: CallAction| {
+            h.get_by_label(&texts::shortcuts_clear(action.label()))
                 .click();
             h.run_steps(2);
         };
+        let shown =
+            |h: &H, action: CallAction| key_field(h, action.label()).accesskit_node().value();
         let effective = |h: &H, action| super::prefs::get(&h.ctx).shortcuts.effective(action);
         // The defaults show with their keys, the others without.
         let mute = default_shortcut(CallAction::Mute).unwrap();
-        h.get_by_label(&mute.text());
-        assert!(h.get_all_by_label("Keine Taste").count() >= 4);
+        assert_eq!(shown(&h, CallAction::Mute), Some(mute.text()));
+        for action in [
+            CallAction::PushToTalk,
+            CallAction::Camera,
+            CallAction::Leave,
+        ] {
+            assert_eq!(shown(&h, action).as_deref(), Some("Keine Taste"));
+        }
         // Strg+Alt+M for the camera.
-        click(&mut h, "Belegen", CallAction::Camera);
-        h.get_by_label("Taste oder Maustaste drücken … (Esc bricht ab)");
+        record(&mut h, CallAction::Camera);
+        assert_eq!(
+            shown(&h, CallAction::Camera).as_deref(),
+            Some("Taste drücken")
+        );
         let ctrl_alt = Mods {
             ctrl: true,
             alt: true,
@@ -291,22 +298,20 @@ fn shortcuts_record_move_and_clear_keys() {
         key_press(&mut h, egui::Key::M, ctrl_alt);
         let camera = effective(&h, CallAction::Camera).expect("the camera's key");
         assert_eq!(camera.binding.to_string(), "Control+Alt+KeyM");
-        assert_eq!(camera.text(), "Strg+Alt+M");
-        // Assigned by the user: also outside the window, where the app
-        // binds keys there (not on a Mac, where it is only developed).
-        let works = if cfg!(target_os = "macos") {
-            "Nur im Fenster"
-        } else {
-            "Überall, auch in anderen Programmen"
-        };
-        assert!(painted(&h, works));
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(camera.text(), if mac { "⌃⌥M" } else { "Strg+Alt+M" });
+        // Assigned by the user it also works outside the window, where the
+        // app binds keys there (not on a Mac, where it is only developed);
+        // the others carry the mark.
+        let marked = h.query_all_by_label("Nur im Fenster").count();
+        assert_eq!(marked, if mac { 4 } else { 3 });
         // A key that types is refused, and says why.
-        click(&mut h, "Belegen", CallAction::Leave);
+        record(&mut h, CallAction::Leave);
         key_press(&mut h, egui::Key::K, Mods::NONE);
         assert_eq!(effective(&h, CallAction::Leave), None);
-        assert!(painted(&h, "Nimm Strg, Alt oder Super dazu"));
+        assert!(painted(&h, "dazu, sonst löst Tippen sie aus."));
         // Mute's keys for leaving: asked first, then moved.
-        click(&mut h, "Belegen", CallAction::Leave);
+        record(&mut h, CallAction::Leave);
         key_press(&mut h, egui::Key::M, mute.binding.mods);
         let asked = super::controls::question_for_test(&h.ctx).expect("the question");
         assert_eq!(
@@ -325,10 +330,10 @@ fn shortcuts_record_move_and_clear_keys() {
         h.run_steps(3);
         assert!(effective(&h, CallAction::Leave).is_some_and(|k| k.same_keys(&mute)));
         assert_eq!(effective(&h, CallAction::Mute), None);
-        // "Leeren": no key, not even the default.
-        click(&mut h, "Leeren", CallAction::Deafen);
+        // Cleared: no key, not even the default.
+        clear(&mut h, CallAction::Deafen);
         assert_eq!(effective(&h, CallAction::Deafen), None);
-        click(&mut h, "Leeren", CallAction::Leave);
+        clear(&mut h, CallAction::Leave);
         assert_eq!(effective(&h, CallAction::Leave), None);
         // Stored on this device, push-to-talk's still readable by an
         // older version (none here).
@@ -338,19 +343,63 @@ fn shortcuts_record_move_and_clear_keys() {
     });
 }
 
-/// GEL-256: Ton & Video keeps the voice input and leads to the push-to-talk
-/// key under Tastenkürzel.
+/// GEL-911: the field of an action stays where it is and in the window while
+/// it records, at every size, and so do the others; a press elsewhere or Esc
+/// stops it. Before, the words for "press a key" pushed the buttons out.
 #[test]
-fn audio_leads_to_the_push_to_talk_key() {
-    with_config("audio-shortcuts-link", || {
-        let (mut h, world, _client, _call) = harness("/settings/media", settings_page("media"));
-        super::prefs::update(&h.ctx, |p| p.voice_input = "ptt".into());
+fn a_key_field_stays_in_place_while_it_records() {
+    use crate::shortcuts::CallAction;
+    for size in [vec2(960.0, 540.0), vec2(640.0, 480.0), vec2(480.0, 360.0)] {
+        with_config("shortcuts-narrow", || {
+            let (mut h, _world, _client, _call) =
+                harness("/settings/shortcuts", settings_page("shortcuts"));
+            h.set_size(size);
+            h.run_steps(4);
+            let places = |h: &H| CallAction::ALL.map(|a| key_field(h, a.label()).rect());
+            let before = places(&h);
+            for rect in before {
+                assert_eq!(rect.left(), before[0].left(), "one column");
+                assert!(rect.left() >= 0.0 && rect.right() <= size.x, "{rect:?}");
+            }
+            key_field(&h, "Stummschalten").click();
+            h.run_steps(4);
+            assert!(super::shortcuts::recording_key(&h.ctx));
+            assert_eq!(places(&h), before, "{size:?}");
+            h.key_press(egui::Key::Escape);
+            h.run_steps(4);
+            assert!(!super::shortcuts::recording_key(&h.ctx));
+
+            key_field(&h, "Stummschalten").click();
+            h.run_steps(4);
+            key_field(&h, "Push-to-Talk").click();
+            h.run_steps(4);
+            let value = key_field(&h, "Stummschalten").accesskit_node().value();
+            assert_ne!(value.as_deref(), Some("Taste drücken"));
+        });
+    }
+}
+
+/// GEL-911: Ton & Video has the field for the push-to-talk key right under
+/// the choice, which unfolds there, and no way to another page for it.
+#[test]
+fn the_push_to_talk_key_is_set_where_it_is_chosen() {
+    use crate::shortcuts::{CallAction, Mods};
+    with_config("audio-ptt-key", || {
+        let (mut h, _world, _client, _call) = harness("/settings/media", settings_page("media"));
         h.run_steps(4);
-        assert!(h.query_by_label("Belegen").is_none());
+        assert!(h.query_by_label("Taste").is_none());
+        h.get_by_role_and_label(egui::Role::RadioButton, "Push-to-Talk")
+            .click();
+        // Until it is unfolded.
+        h.run_steps(30);
         assert!(painted(&h, "Ohne Taste bleibst du stumm."));
-        h.get_by_label("Taste ändern").click();
-        h.run_steps(4);
-        assert_eq!(world.borrow().nav.location().path, "/settings/shortcuts");
+        key_field(&h, "Taste").click();
+        h.run_steps(2);
+        key_press(&mut h, egui::Key::F9, Mods::NONE);
+        let keys = super::prefs::get(&h.ctx).shortcuts;
+        let ptt = keys.effective(CallAction::PushToTalk).expect("a key");
+        assert_eq!(ptt.binding.to_string(), "F9");
+        assert!(!painted(&h, "Ohne Taste bleibst du stumm."));
     });
 }
 
@@ -422,7 +471,8 @@ fn the_call_settings_links_lead_to_the_page() {
 fn the_live_quality_says_when_it_waits_for_the_next_live() {
     use gelabber_call::CallState;
     with_config("live-quality-waits", || {
-        let (mut h, _world, _client, call) = harness("/settings/media", settings_page("media"));
+        let (mut h, _world, _client, call) =
+            harness("/settings/media#live-quality", settings_page("media"));
         let words = "Gilt ab dem nächsten Live.";
         for (live, live_quality_waits, shown) in [
             (true, false, false),
@@ -440,7 +490,7 @@ fn the_live_quality_says_when_it_waits_for_the_next_live() {
     });
 }
 
-/// GEL-837: a screen reader hears what each noise filter card and each
+/// GEL-837: a screen reader hears what each step of the noise filter and each
 /// slider of Settings › Ton & Video is, and what it is set to.
 #[test]
 fn the_audio_settings_name_their_filters_and_sliders() {
@@ -455,17 +505,12 @@ fn the_audio_settings_name_their_filters_and_sliders() {
             p.input_gain = 1.5;
             p.output_volume = 2.5;
             p.source_audio_volume = 1.0;
-            p.call_sound_volume = 0.4;
         });
         h.run_steps(4);
-        for (mode, label, hint) in super::media::PROCESSING_MODES {
-            // "Stark" is also a choice for lowering the Live's sound.
-            let card = h
-                .query_all_by_role_and_label(Role::RadioButton, label())
-                .find(|n| n.accesskit_node().description().as_deref() == hint.map(|words| words()))
-                .unwrap_or_else(|| panic!("the card of {mode}"));
+        for (mode, label, _) in super::media::PROCESSING_MODES {
+            let step = h.get_by_role_and_label(Role::RadioButton, label());
             let on = Toggled::from(mode == "strong");
-            assert_eq!(card.accesskit_node().toggled(), Some(on), "{mode}");
+            assert_eq!(step.accesskit_node().toggled(), Some(on), "{mode}");
         }
         let value = |h: &H, name: &str| {
             h.get_by_role_and_label(Role::Slider, name)
@@ -477,7 +522,6 @@ fn the_audio_settings_name_their_filters_and_sliders() {
             (texts::media_input_gain(), texts::percent(150)),
             (texts::media_output_calls(), texts::percent(250)),
             (texts::media_output_live_sound(), texts::percent(100)),
-            (texts::media_output_call_sound_volume(), texts::percent(40)),
         ] {
             assert_eq!(value(&h, name), Some(shown), "{name}");
         }
@@ -488,7 +532,7 @@ fn the_audio_settings_name_their_filters_and_sliders() {
             p.voice_input = "ptt".into();
             p.ptt_release_delay = 300.0;
         });
-        h.run_steps(4);
+        h.run_steps(30);
         assert_eq!(
             value(&h, texts::media_ptt_release_delay()).as_deref(),
             Some("300 ms")
@@ -496,7 +540,7 @@ fn the_audio_settings_name_their_filters_and_sliders() {
     });
 }
 
-/// GEL-233: under the filter cards Settings › Ton & Video says when the chosen
+/// GEL-233: under the filter Settings › Ton & Video says when the chosen
 /// filter does not run in the call: no filter at all on a microphone that
 /// does not run at 48 kHz, and how to fix it; Standard in Strong's place
 /// after it failed, with the way to try again. Nothing of it while the
@@ -524,7 +568,7 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
         };
         call.set_state(state.clone());
         h.run_steps(4);
-        let none = "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz.";
+        let none = "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes.";
         assert!(h.query_by_label(none).is_none());
         assert!(h.query_by_label("Erneut versuchen").is_none());
 
@@ -1060,12 +1104,14 @@ fn adding_a_passkey_in_the_browser_reads_the_list_on_return() {
 }
 
 /// GEL-175: each group of call sounds has its switch, which the main one
-/// disables; a sound plays from its button even then, but not at volume 0.
+/// disables. GEL-911: one button per group plays its sounds in turn, even
+/// then, but not at volume 0.
 #[test]
-fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
+fn the_call_sounds_have_a_switch_and_a_button_per_group() {
+    use egui::accesskit::Role;
     with_config("call-sound-groups", || {
-        let (mut h, _world, _client, call) = harness("/settings/media", settings_page("media"));
-        h.set_size(vec2(1280.0, 3200.0));
+        let (mut h, _world, _client, call) = harness("/settings/sounds", settings_page("sounds"));
+        h.set_size(vec2(1280.0, 900.0));
         h.run_steps(4);
         let groups = [
             "Kommen und Gehen",
@@ -1076,41 +1122,62 @@ fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
             "Push-to-Talk",
         ];
         let switch_disabled = |h: &H, label: &str| {
-            h.get_by_role_and_label(egui::accesskit::Role::Switch, label)
+            h.get_by_role_and_label(Role::Switch, label)
                 .accesskit_node()
                 .is_disabled()
         };
         assert!(!groups.iter().any(|group| switch_disabled(&h, group)));
-        h.get_by_role_and_label(egui::accesskit::Role::Switch, "Zuschauer")
-            .click();
+        h.get_by_role_and_label(Role::Switch, "Zuschauer").click();
         h.run_steps(4);
         let heard = super::prefs::get(&h.ctx).call_sound_groups;
         for group in SoundGroup::ALL {
             assert_eq!(heard.hears(group), group != SoundGroup::Viewers);
         }
 
-        super::prefs::update(&h.ctx, |p| p.call_sounds = false);
+        super::prefs::update(&h.ctx, |p| {
+            p.call_sounds = false;
+            p.call_sound_volume = 0.4;
+        });
         h.run_steps(4);
         assert!(groups.iter().all(|group| switch_disabled(&h, group)));
-        let watched = "„Jemand schaut dir zu“ abspielen";
-        h.get_by_label(watched).click();
-        h.run_steps(4);
-        h.get_by_label("„Taste losgelassen“ abspielen").click();
-        h.run_steps(4);
-        assert_eq!(call.previews(), [Sound::ViewerJoin, Sound::PttOff]);
+        let volume = h.get_by_role_and_label(Role::Slider, "Lautstärke");
+        assert_eq!(volume.accesskit_node().value().as_deref(), Some("40 %"));
+        let play = "„Zuschauer“ abspielen";
+        h.get_by_label(play).click();
+        h.run_steps(2);
+        let all: Vec<Sound> = SoundGroup::Viewers.sounds().collect();
+        assert!(all.len() > 1);
+        assert_eq!(call.previews(), all[..1], "one after another");
+        // The kit's clock moves with its steps.
+        for _ in 0..600 {
+            h.step();
+        }
+        assert_eq!(call.previews(), all, "each once");
 
         super::prefs::update(&h.ctx, |p| p.call_sound_volume = 0.0);
         h.run_steps(4);
-        assert!(is_disabled(&h, watched));
+        assert!(is_disabled(&h, play));
     });
 }
 
-/// GEL-215: lowering the Lives is off until someone asks for it; then its
-/// strength and the own voice can be chosen, and the call follows.
+/// Takes `option` from the list `name`.
+fn choose(h: &mut H, name: &str, option: &str) {
+    use egui::accesskit::Role;
+    h.get_by_role_and_label(Role::ComboBox, name).click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::ListBoxOption, option).click();
+    h.run_steps(4);
+}
+
+/// GEL-215: lowering the Lives is off until someone asks for it, with its
+/// strength in the same choice (GEL-911); the own voice comes with it, and
+/// the call follows.
 #[test]
-fn lowering_the_lives_is_switched_on_under_the_output() {
+fn lowering_the_lives_is_chosen_with_its_strength() {
     use egui::accesskit::Role;
     use gelabber_call::logic::DuckingStrength;
+    const NAME: &str = "Live-Ton absenken, wenn jemand spricht";
+    const OWN: &str = "Auch wenn du selbst sprichst";
     with_config("live-ducking", || {
         let (mut h, _world, _client, _call) = harness("/settings/media", settings_page("media"));
         h.set_size(vec2(1280.0, 3200.0));
@@ -1119,29 +1186,17 @@ fn lowering_the_lives_is_switched_on_under_the_output() {
             let settings = crate::screens::voice::sync::settings(&super::prefs::get(&h.ctx));
             (settings.live_ducking, settings.live_ducking_own)
         };
-        let press = |h: &mut H, role: Role, label: &str| {
-            h.get_by_role_and_label(role, label).click();
-            h.run_steps(4);
-        };
-        // The noise filter "Stark" is a card with a description.
-        let strong = |h: &mut H| {
-            h.query_all_by_role_and_label(Role::RadioButton, "Stark")
-                .find(|n| n.accesskit_node().description().is_none())
-                .expect("the strength")
-                .click();
-            h.run_steps(4);
-        };
         assert_eq!(follows(&h), (None, false));
-        strong(&mut h);
-        press(
-            &mut h,
-            Role::Switch,
-            "Live-Ton absenken, wenn jemand spricht",
-        );
+        assert!(h.query_by_role_and_label(Role::Switch, OWN).is_none());
+        choose(&mut h, NAME, "Mittel");
+        h.run_steps(30);
         assert_eq!(follows(&h), (Some(DuckingStrength::Medium), false));
-        strong(&mut h);
-        press(&mut h, Role::Switch, "Auch wenn du selbst sprichst");
+        h.get_by_role_and_label(Role::Switch, OWN).click();
+        h.run_steps(4);
+        choose(&mut h, NAME, "Stark");
         assert_eq!(follows(&h), (Some(DuckingStrength::Strong), true));
+        choose(&mut h, NAME, "Aus");
+        assert_eq!(follows(&h).0, None);
     });
 }
 
@@ -1169,22 +1224,18 @@ fn turning_other_programs_down_is_offered_where_it_works() {
             h.run_steps(4);
         };
         is(&mut h, None);
-        assert!(h.query_by_role_and_label(Role::Switch, NAME).is_none());
+        assert!(h.query_by_role_and_label(Role::ComboBox, NAME).is_none());
         is(&mut h, Some(false));
-        let switch = h.get_by_role_and_label(Role::Switch, NAME);
-        assert!(switch.accesskit_node().is_disabled());
+        let list = h.get_by_role_and_label(Role::ComboBox, NAME);
+        assert!(list.accesskit_node().is_disabled());
         assert!(h.query_by_label(MISSING).is_some());
 
         is(&mut h, Some(true));
         assert!(h.query_by_label(MISSING).is_none());
         assert_eq!(follows(&h), None);
-        h.get_by_role_and_label(Role::Switch, NAME).click();
-        h.run_steps(4);
+        choose(&mut h, NAME, "Mittel");
         assert_eq!(follows(&h), Some(DuckingStrength::Medium));
-        // The Lives' strength, off, stands above with the same names.
-        let strong = h.get_all_by_role_and_label(Role::RadioButton, "Stark");
-        strong.last().unwrap().click();
-        h.run_steps(4);
+        choose(&mut h, NAME, "Stark");
         assert_eq!(follows(&h), Some(DuckingStrength::Strong));
     });
 }
@@ -1203,7 +1254,8 @@ fn the_systems_sound_processing_is_chosen_on_windows() {
         let (mut h, _world, _client, call) = harness("/settings/media", settings_page("media"));
         h.set_size(vec2(1280.0, 3200.0));
         h.run_steps(4);
-        h.get_by_label_contains("Echo und WebRTC-Filter").click();
+        h.get_by_role_and_label(Role::Button, "Weitere Filter")
+            .click();
         h.run_steps(20);
         let is = |h: &mut H, change: &dyn Fn(&mut gelabber_call::CallState)| {
             let mut state = call.state();
@@ -1303,9 +1355,10 @@ fn spatial_audio_is_switched_on_under_the_output() {
 #[test]
 fn the_custom_video_limit_says_which_values_it_takes() {
     with_config("video-upload-limit", || {
-        let (mut h, _world, _client, _call) = harness("/settings/media", settings_page("media"));
+        let (mut h, _world, _client, _call) =
+            harness("/settings/media#video-limit", settings_page("media"));
         super::prefs::update(&h.ctx, |p| p.video_upload_limit = 10_000_000.0);
-        h.run_steps(4);
+        h.run_steps(30);
         const NAME: &str = "Eigenes gemeinsames Video-Limit (Mbit/s)";
         const ERROR: &str = "0,5 bis 100 Mbit/s. Bis dahin gilt 10 Mbit/s.";
         let enter = |h: &mut H, text: &str| {
@@ -1417,7 +1470,7 @@ fn resetting_audio_and_video_asks_first() {
             .click_accesskit();
         h.run_steps(4);
         let ask = |h: &mut H| {
-            h.get_by_role_and_label(Role::Button, "Auf Standard zurücksetzen")
+            h.get_by_role_and_label(Role::Button, "Zurücksetzen")
                 .click_accesskit();
             h.run_steps(3);
             let question = super::controls::question_for_test(&h.ctx).expect("a question");
@@ -1446,11 +1499,12 @@ fn resetting_audio_and_video_asks_first() {
 #[test]
 fn a_stored_video_limit_outside_the_range_keeps_applying() {
     with_config("video-upload-limit-stored", || {
-        let (mut h, _world, _client, _call) = harness("/settings/media", settings_page("media"));
+        let (mut h, _world, _client, _call) =
+            harness("/settings/media#video-limit", settings_page("media"));
         const NAME: &str = "Eigenes gemeinsames Video-Limit (Mbit/s)";
         for limit in [200_000_000.0, 200_000.0] {
             super::prefs::update(&h.ctx, |p| p.video_upload_limit = limit);
-            h.run_steps(4);
+            h.run_steps(30);
             h.get_by_label(NAME).focus();
             h.run_steps(2);
             assert!(h.ctx.memory(|m| m.focused()).is_some(), "{limit}");

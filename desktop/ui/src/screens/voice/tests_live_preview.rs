@@ -4,14 +4,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use super::go_live::{
-    GO_LIVE, JONAS, LOUNGE, home_with, hover_person, id, in_lounge, open, person_row, seated,
+    JONAS, LOUNGE, home_with, hover_person, id, in_lounge, open, person_row, seated,
 };
-use crate::app::testkit::{FakeApi, HOME, LENA, Reply, click, wait_for, wait_until_idle};
+use crate::app::testkit::{FakeApi, HOME, LENA, Reply, click_last, wait_for, wait_until_idle};
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
 
@@ -20,7 +21,7 @@ const GREEN: [u8; 3] = [0, 255, 0];
 
 /// Pixels of the picture under the header, and in the larger places.
 const LINE: std::ops::Range<usize> = 1_000..1_250;
-const OVERVIEW: std::ops::Range<usize> = 16_000..19_000;
+const OVERVIEW: std::ops::Range<usize> = 105_000..113_000;
 const CARD: std::ops::Range<usize> = 50_000..60_000;
 
 const SWITCH: &str = "Vorschaubild zeigen";
@@ -189,30 +190,31 @@ fn a_live_without_a_picture_keeps_the_avatar_and_the_tooltip() {
     assert_eq!(server.asked(), 1);
 }
 
-/// The switch lies in the menu before and during the own Live, off until
-/// someone asks for it; the call follows it, and the own tile says so.
+/// The switch lies with the Live's settings, off until someone asks for it;
+/// the call follows it, and the own tile says so.
 #[test]
 fn who_goes_live_chooses_whether_members_see_a_picture() {
     let _config = TempConfig::new("live-preview-switch");
     let server = server();
     let (mut h, call) = open(&server.api, LENA, true);
-    call.set_state(in_lounge(false));
-    click(&mut h, GO_LIVE);
+    call.set_state(in_lounge(true));
+    let lounge = format!("/s/{HOME}/c/{LOUNGE}");
     assert!(!call.settings().live_preview, "off at first");
-    click(&mut h, SWITCH);
+    go(&mut h, "/settings/media#live-preview");
+    click_last(&mut h, Role::Switch, SWITCH);
     wait_for(&mut h, "the call to follow", |_| {
         call.settings().live_preview
     });
-
-    h.key_press(egui::Key::Escape);
-    call.set_state(in_lounge(true));
-    go(&mut h, &format!("/s/{HOME}/c/{LOUNGE}"));
+    go(&mut h, &lounge);
     wait_for(&mut h, "the note on the own tile", |h| {
         h.query_by_label(VISIBLE).is_some()
     });
-    click(&mut h, GO_LIVE);
-    click(&mut h, SWITCH);
+    go(&mut h, "/settings/media#live-preview");
+    click_last(&mut h, Role::Switch, SWITCH);
+    wait_for(&mut h, "the call to follow", |_| {
+        !call.settings().live_preview
+    });
+    go(&mut h, &lounge);
     wait_for(&mut h, "no note", |h| h.query_by_label(VISIBLE).is_none());
-    assert!(!call.settings().live_preview);
     assert_eq!(server.asked(), 0, "the own Live has its local picture");
 }

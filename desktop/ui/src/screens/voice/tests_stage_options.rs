@@ -55,7 +55,7 @@ fn click(h: &mut H, role: Role, label: &str) {
 /// Jonas' menu, and `label` in it.
 fn in_jonas_menu(h: &mut H, label: &str) {
     click(h, Role::Button, "Optionen für Jonas");
-    click(h, Role::Button, label);
+    click(h, Role::MenuItem, label);
 }
 
 fn says(h: &H, label: &str) -> bool {
@@ -81,12 +81,18 @@ fn a_hidden_camera_leaves_its_owner_among_the_people_with_a_note() {
     in_jonas_menu(&mut h, "Kamera einblenden");
     assert_eq!(pictures(&h), 2);
     assert!(!call.volumes()[&JONAS].camera_hidden);
-    // "Zurücksetzen" shows it again as well.
-    in_jonas_menu(&mut h, "Kamera ausblenden");
-    in_jonas_menu(&mut h, "Zurücksetzen");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(4);
-    assert_eq!(pictures(&h), 2);
+}
+
+/// A right click anywhere on someone, their face too, opens their menu.
+#[test]
+fn a_right_click_on_a_face_opens_the_persons_menu() {
+    let _config = TempConfig::new("stage-right-click");
+    let (mut h, _call) = sofa();
+    let volume = "Mira: Lautstärke";
+    assert!(!says(&h, volume));
+    h.get_by_label("Profil von Mira").click_secondary();
+    h.run_steps(6);
+    assert!(says(&h, volume));
 }
 
 #[test]

@@ -7,7 +7,7 @@
 use egui::Context;
 use gelabber_i18n::{
     Text, account, auth, in_every_language, language, notifications, settings as texts,
-    settings_search as keywords,
+    settings_search as keywords, themes, voice,
 };
 
 use super::pages::Page;
@@ -84,8 +84,18 @@ fn raw_microphone(_: &Context, app: &AppCtx) -> bool {
     app.call.with_state(|s| s.devices.raw_inputs.is_some())
 }
 
-fn ptt(ctx: &Context, _: &AppCtx) -> bool {
-    super::prefs::get(ctx).voice_input == "ptt"
+fn ptt(ctx: &Context, app: &AppCtx) -> bool {
+    let wanted = super::prefs::get(ctx).voice_input == "ptt";
+    app.call.with_state(|s| s.rights).push_to_talk(wanted)
+}
+
+/// The microphone opens from a level on, not by a key and not always.
+fn gated(ctx: &Context, app: &AppCtx) -> bool {
+    !ptt(ctx, app) && super::prefs::get(ctx).processing_mode != "original"
+}
+
+fn live_sound(ctx: &Context, _: &AppCtx) -> bool {
+    super::prefs::get(ctx).source_audio_share != "off"
 }
 
 fn updates(ctx: &Context, _: &AppCtx) -> bool {
@@ -217,13 +227,23 @@ pub(crate) static SETTINGS: &[Setting] = &[
     at(Page::Notifications, "flash", notifications::alerts_flash),
     at(Page::Notifications, "servers", notifications::servers_title)
         .or(keywords::notifications_servers),
+    at(Page::Sounds, "call-sounds", texts::media_output_call_sounds),
+    at(
+        Page::Sounds,
+        "volume",
+        texts::media_output_call_sound_volume,
+    ),
     at(Page::Media, "input", texts::media_input_microphone).or(keywords::audio_input),
-    at(Page::Media, "input-gain", texts::media_input_gain),
-    at(Page::Media, "voice-input", texts::media_ptt_send).or(keywords::audio_push_to_talk),
-    at(Page::Media, "release-delay", texts::media_ptt_release_delay).when(ptt),
-    at(Page::Media, "sensitivity", texts::media_gate_title).or(keywords::audio_sensitivity),
-    at(Page::Media, "noise-filter", texts::media_input_filter).or(keywords::audio_noise_filter),
     at(Page::Media, "output", texts::media_output_speaker).or(keywords::audio_output),
+    at(Page::Media, "camera", texts::media_camera_title).or(keywords::video_camera),
+    at(Page::Media, "voice-input", texts::media_ptt_send).or(keywords::audio_push_to_talk),
+    at(Page::Media, "push-to-talk", texts::media_ptt_key).when(ptt),
+    at(Page::Media, "release-delay", texts::media_ptt_release_delay).when(ptt),
+    at(Page::Media, "sensitivity", texts::media_gate_title)
+        .or(keywords::audio_sensitivity)
+        .when(gated),
+    at(Page::Media, "noise-filter", texts::media_input_filter).or(keywords::audio_noise_filter),
+    at(Page::Media, "input-gain", texts::media_input_gain),
     at(Page::Media, "call-volume", texts::media_output_calls).or(keywords::audio_volume),
     at(Page::Media, "live-volume", texts::media_output_live_sound),
     at(Page::Media, "ducking", texts::media_output_ducking),
@@ -231,8 +251,24 @@ pub(crate) static SETTINGS: &[Setting] = &[
         .or(keywords::audio_programs)
         .when(programs),
     at(Page::Media, "spatial", texts::media_output_spatial),
+    at(Page::Media, "background", texts::media_camera_background).or(keywords::video_background),
+    at(Page::Media, "camera-preview", texts::media_camera_ask_first),
+    at(Page::Media, "live", texts::media_live_title).or(keywords::video_live),
+    at(Page::Media, "auto-watch", texts::media_live_auto_watch),
     at(Page::Media, "live-float", texts::media_output_live_float),
-    at(Page::Media, "call-sounds", texts::media_output_call_sounds).or(keywords::audio_call_sounds),
+    at(Page::Media, "keep-sharp", texts::media_live_weak).or(keywords::video_keep_sharp),
+    at(Page::Media, "live-preview", voice::live_preview),
+    at(Page::Media, "share-sound", texts::media_live_share_sound),
+    at(Page::Media, "sound-from", texts::media_live_sound_from).when(live_sound),
+    at(Page::Media, "video-quality", texts::media_quality_title).or(keywords::video_quality),
+    at(Page::Media, "camera-quality", texts::media_camera_quality).within("video-quality"),
+    at(Page::Media, "live-quality", texts::media_live_quality).within("video-quality"),
+    at(Page::Media, "economy", texts::media_upload_economy)
+        .or(keywords::video_economy)
+        .within("video-quality"),
+    at(Page::Media, "video-limit", texts::media_upload_video_limit)
+        .or(keywords::video_limit)
+        .within("video-quality"),
     at(Page::Media, "voice-processing", texts::media_advanced_title)
         .or(keywords::audio_voice_processing),
     at(Page::Media, "echo", texts::media_advanced_echo).within("voice-processing"),
@@ -243,25 +279,16 @@ pub(crate) static SETTINGS: &[Setting] = &[
     )
     .within("voice-processing")
     .when(raw_microphone),
-    at(Page::Media, "camera", texts::media_camera_title).or(keywords::video_camera),
-    at(Page::Media, "background", texts::media_camera_background).or(keywords::video_background),
-    at(Page::Media, "camera-preview", texts::media_camera_ask_first),
-    at(Page::Media, "camera-quality", texts::media_camera_quality).or(keywords::video_quality),
-    at(Page::Media, "live", texts::media_live_title).or(keywords::video_live),
-    at(Page::Media, "live-quality", texts::media_live_quality).or(keywords::video_quality),
-    at(Page::Media, "keep-sharp", texts::media_live_keep_sharp),
-    at(Page::Media, "auto-watch", texts::media_live_auto_watch),
-    at(Page::Media, "share-sound", texts::media_live_share_sound),
-    at(Page::Media, "sound-from", texts::media_live_sound_from),
-    at(Page::Media, "economy", texts::media_upload_economy).or(keywords::video_economy),
-    at(Page::Media, "video-limit", texts::media_upload_video_limit).or(keywords::video_limit),
+    at(Page::Media, "even-volume", texts::media_advanced_auto_gain).within("voice-processing"),
     at(Page::Media, "troubleshooting", texts::media_trouble_title)
         .or(keywords::media_troubleshooting),
+    at(Page::Media, "picture-stats", voice::stats_label).within("troubleshooting"),
     at(Page::Media, "software-video", texts::media_trouble_software).within("troubleshooting"),
     at(Page::Media, "codec", texts::media_trouble_codec)
         .or(keywords::video_codec)
         .within("troubleshooting"),
-    at(Page::Media, "reset", texts::media_trouble_settings)
+    at(Page::Media, "webrtc-filter", texts::media_mode_browser).within("troubleshooting"),
+    at(Page::Media, "reset", texts::media_trouble_reset)
         .or(keywords::media_reset)
         .within("troubleshooting"),
     at(
@@ -290,10 +317,8 @@ pub(crate) static SETTINGS: &[Setting] = &[
         texts::appearance_participant_names,
     ),
     at(Page::Appearance, "dm-preview", texts::appearance_dm_preview),
-    at(Page::Appearance, "saturation", texts::appearance_saturation),
     at(Page::Appearance, "motion", texts::appearance_reduced_motion)
         .or(keywords::appearance_motion),
-    at(Page::Appearance, "app-icon", texts::appearance_app_icon).or(keywords::appearance_app_icon),
     at(Page::Appearance, "messages", texts::appearance_messages),
     at(Page::Appearance, "gifs", texts::appearance_autoplay_gifs).or(keywords::appearance_gifs),
     at(
@@ -309,6 +334,22 @@ pub(crate) static SETTINGS: &[Setting] = &[
     at(Page::Appearance, "emoticons", texts::chat_emoticons).or(keywords::chat_emoticons),
     at(Page::Appearance, "spoilers", texts::chat_spoilers),
     at(Page::Appearance, "typing", texts::chat_typing_style),
+    at(
+        Page::Appearance,
+        "appearance-advanced",
+        texts::area_advanced_label,
+    ),
+    at(Page::Appearance, "saturation", texts::appearance_saturation).within("appearance-advanced"),
+    at(Page::Appearance, "device-theme", themes::device_label).within("appearance-advanced"),
+    at(
+        Page::Appearance,
+        "server-accents",
+        themes::server_accents_label,
+    )
+    .within("appearance-advanced"),
+    at(Page::Appearance, "app-icon", texts::appearance_app_icon)
+        .or(keywords::appearance_app_icon)
+        .within("appearance-advanced"),
     at(Page::Shortcuts, "push-to-talk", push_to_talk).or(keywords::audio_push_to_talk),
     at(Page::App, "updates", texts::app_updates_title)
         .or(keywords::app_updates)

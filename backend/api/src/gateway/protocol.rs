@@ -1844,15 +1844,8 @@ pub struct PostMention {
     /// answers.
     pub d: Value,
     /// It names the account personally (`names_personally`), not only
-    /// through `@everyone` or `@here`. An API of v0.32 beside this one sends
-    /// none, as its clients take every mention in the frame for such a one
-    /// (remove in v0.34).
-    #[serde(default = "named")]
+    /// through `@everyone` or `@here`.
     pub p: bool,
-}
-
-fn named() -> bool {
-    true
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`

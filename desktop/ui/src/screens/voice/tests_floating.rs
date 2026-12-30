@@ -20,9 +20,7 @@ use crate::screens::voice::floating::{self, Corner};
 use crate::screens::voice::session::{self, Room};
 use crate::screens::voice::stage::{Kind, PicId};
 use crate::screens::voice::video::{self, Fit};
-use crate::screens::voice::{quick, tile, window};
-use crate::toasts::Toasts;
-use crate::widgets::IconButton;
+use crate::screens::voice::{call_bar, tile, window};
 
 /// The end of the view's name, "Live von Jonas in der schwebenden Ansicht".
 const VIEW: &str = "in der schwebenden Ansicht";
@@ -31,8 +29,6 @@ const PLACE: &str = "Position";
 const SIZE: &str = "Größe";
 const HIDE: &str = "Ausblenden";
 const SHOW: &str = "Bild einblenden";
-const SOUND: &str = "Live-Ton";
-const MUTE: &str = "Live-Ton stummschalten";
 
 /// The text channel on screen, whose composer takes the view's focus.
 const ALLGEMEIN: Uuid = Uuid::from_u128(0x30);
@@ -60,8 +56,6 @@ struct Scene {
     stage_tile: Option<Rect>,
     /// Whether the shell gets as far as the view (a full screen returns before it).
     reached: bool,
-    /// A toast over the call bar.
-    toast: bool,
     /// A new message's toast at the top right.
     message_toast: bool,
 }
@@ -109,6 +103,23 @@ impl Stage {
         self.h.run_steps(4);
     }
 
+    /// The channel in the call bar, which opens the connection.
+    fn press_connection(&mut self) {
+        let id = call_bar::control_id("connection");
+        let at = self.h.ctx.read_response(id).expect("the channel").rect;
+        for pressed in [true, false] {
+            self.h.event(egui::Event::PointerMoved(at.center()));
+            self.h.event(egui::Event::PointerButton {
+                pos: at.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.h.run_steps(2);
+        }
+        self.h.run_steps(4);
+    }
+
     /// Moves the view into `corner` from the keyboard, as the bar's arrows.
     fn to(&mut self, corner: Corner) {
         use egui::Key;
@@ -150,14 +161,12 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         card: None,
         stage_tile: None,
         reached: true,
-        toast: false,
         message_toast: false,
     }));
     let went = Arc::new(Mutex::new(None));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let noticed = Arc::new(Mutex::new(Vec::new()));
     let (drawn, sent, asked, notes) = (scene.clone(), went.clone(), heard.clone(), noticed.clone());
-    let mut toasts = Toasts::default();
     let mut message_toasts = MessageToasts::default();
     let mut draft = String::new();
     let mut h = harness(client, call.clone(), move |ui, app| {
@@ -199,16 +208,9 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
                 .unwrap()
                 .extend(app.toasts.texts().into_iter().map(str::to_owned));
         }
-        // The call bar's stream sound, after the view as in the shell.
-        let sound = Rect::from_min_size(pos2(1200.0, 756.0), vec2(32.0, 32.0));
-        let response = ui.put(sound, IconButton::new(crate::icons::Icon::Speaker, SOUND));
-        quick::sound_button(ui, response, sound);
-        // The toasts last, over the call bar's top.
-        if scene.toast && toasts.texts().is_empty() {
-            toasts.notify("Link kopiert");
-        }
-        crate::toasts::set_floor(ui.ctx(), page().bottom());
-        toasts.show(ui, false);
+        // The call bar, after the view as in the shell.
+        let bar = Rect::from_min_max(pos2(288.0, 800.0 - call_bar::HEIGHT), pos2(1280.0, 800.0));
+        call_bar::show(ui, app, bar);
         // New messages' toasts, in every pass as the shell's overlays.
         if scene.message_toast {
             message_toasts.push_direct_message(ui.input(|i| i.time));
@@ -523,48 +525,20 @@ fn hiding_keeps_the_watch_for_that_live() {
     assert_eq!(stage.call.watch_asks(), [(JONAS, false)]);
 }
 
-/// A hidden view comes back from the call bar's stream sound, and the
-/// popover closes with it.
+/// A hidden view comes back from the call bar's connection, and the popover
+/// closes with it.
 #[test]
-fn the_stream_sound_shows_the_picture_again() {
+fn the_connection_shows_the_picture_again() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-show", call, &s);
-    stage.click(SOUND);
+    stage.press_connection();
     assert!(stage.h.query_by_label(SHOW).is_none(), "nothing is hidden");
-    stage.click(SOUND);
+    stage.press_connection();
     stage.click(HIDE);
-    stage.click(SOUND);
+    stage.press_connection();
     stage.click(SHOW);
     assert!(stage.shown());
     assert!(stage.h.query_by_label(SHOW).is_none());
-    assert!(stage.h.query_by_label(MUTE).is_none(), "the popover closed");
-}
-
-/// GEL-515 (F20): the volumes are the headset arrow's; the stream sound
-/// keeps the Live sound's mute, the whole row a switch.
-#[test]
-fn the_stream_sound_holds_the_mute_and_no_volume() {
-    let (call, s) = jonas_live();
-    let mut stage = stage("float-sound", call, &s);
-    stage.click(SOUND);
-    assert!(stage.h.query_by_label("Anrufe").is_none());
-    assert!(
-        stage
-            .h
-            .query_by_role_and_label(egui::accesskit::Role::Slider, "Live-Ton")
-            .is_none()
-    );
-    let mute = stage
-        .h
-        .query_by_role_and_label(egui::accesskit::Role::Switch, MUTE)
-        .expect("the mute switch")
-        .rect();
-    assert_eq!(mute.height(), 36.0);
-    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
-    stage.click(MUTE);
-    assert!(prefs::get(&stage.h.ctx).source_audio_muted);
-    stage.click(MUTE);
-    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
 }
 
 /// The voice settings turn the view off: no view, and nothing offers it.
@@ -580,7 +554,7 @@ fn the_setting_turns_the_view_off() {
     floating::show_again(&stage.h.ctx);
     stage.set(|_| {});
     assert!(!stage.shown());
-    stage.click(SOUND);
+    stage.press_connection();
     assert!(stage.h.query_by_label(SHOW).is_none());
     prefs::update(&stage.h.ctx, |p| p.live_float = true);
     stage.set(|_| {});
@@ -755,28 +729,14 @@ fn the_messages_make_room_beside_the_view() {
     assert_eq!(floating::covers_right(&stage.h.ctx, list), 0.0);
 }
 
-/// In a conversation the room ends above the typing line, which the
-/// toasts' room lies under; on a page without one, above the toasts over
-/// the call bar.
+/// In a conversation the room ends above the typing line.
 #[test]
-fn the_view_ends_above_the_typing_line_and_the_toasts() {
+fn the_view_ends_above_the_typing_line() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-floor", call, &s);
     stage.to(Corner::BottomRight);
     stage.set(|scene| scene.typing_top = Some(600.0));
     assert_eq!(stage.view().bottom(), 600.0 - 12.0);
-
-    stage.set(|scene| {
-        scene.typing_top = None;
-        scene.toast = true;
-    });
-    let toast = stage.h.get_by_label("Link kopiert").rect();
-    let view = stage.view();
-    assert!(
-        view.bottom() <= toast.top() - 12.0,
-        "{view:?} over {toast:?}"
-    );
-    assert!(!view.intersects(toast));
 }
 
 /// A new message's toast at the top right: a view in a top corner starts

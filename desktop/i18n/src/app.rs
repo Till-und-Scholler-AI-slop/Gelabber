@@ -99,9 +99,8 @@ crate::strings! {
     // App, the setup screen and the user menu (GEL-270).
     update_install = "Update installieren" | "Install update";
     update_download = "Update herunterladen" | "Download update";
-    /// The user menu's button while an update waits for a click.
-    update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
+    notices_less = "Weniger" | "Less";
     // After an update, once (GEL-286): its button opens "About" in Settings › App & help.
     whats_new_view = "Ansehen" | "View";
     // This app and the server more than one minor version apart (GEL-283).
@@ -320,11 +319,31 @@ pub fn update_line_error(error: &str) -> String {
     }
 }
 
-/// The user menu's entry of an update: its action and version.
-pub fn update_entry(action: &str, version: &str) -> String {
+/// The entry at the account once an update is loaded.
+pub fn update_restart(version: &str) -> String {
     match get() {
-        Locale::De => format!("{action} ({version})"),
-        Locale::En => format!("{action} ({version})"),
+        Locale::De => format!("Neu starten für {version}"),
+        Locale::En => format!("Restart for {version}"),
+    }
+}
+
+/// The entry at the account that opens a new version's release page.
+pub fn update_get(version: &str) -> String {
+    match get() {
+        Locale::De => format!("Version {version} laden"),
+        Locale::En => format!("Get version {version}"),
+    }
+}
+
+/// The notices a small window leaves out: "2 weitere".
+pub fn notices_more(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} weitere"),
+            format!("{count} weitere"),
+        ),
+        Locale::En => format!("{count} more"),
     }
 }
 

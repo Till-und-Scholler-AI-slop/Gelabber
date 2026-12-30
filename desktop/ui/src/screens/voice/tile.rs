@@ -12,24 +12,35 @@ use super::session::{Person, Picture, Room};
 use super::stage::{self, Kind};
 use super::video::{self, Fit};
 use super::zoom::Zoom;
-use super::{levels, live_sound, picture_hint, picture_stats, volume, window, zoom};
+use super::{levels, live_sound, menu, mixer, picture_hint, picture_stats, volume, window, zoom};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::settings::prefs;
+use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::{self, line};
 use crate::screens::shell::person_menu;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Popover, popover};
+use crate::theme::{Theme, control, corner, space};
+use crate::widgets::Popover;
 
 /// The participant menu of `user` is open, anchored at this rect.
 fn menu_id() -> Id {
     Id::unique("gelabber-voice-participant-menu")
 }
 
+/// Its level: [`MAIN`] or [`MODERATE`].
+fn level_id() -> Id {
+    Id::unique("gelabber-voice-participant-menu-level")
+}
+
+const MAIN: usize = 0;
+const MODERATE: usize = 1;
+
 pub fn open_menu(ctx: &egui::Context, user: Uuid, anchor: Rect) {
-    ctx.data_mut(|d| d.insert_temp(menu_id(), Some((user, anchor))));
+    ctx.data_mut(|d| {
+        d.insert_temp(menu_id(), Some((user, anchor)));
+        d.insert_temp(level_id(), MAIN);
+    });
 }
 
 fn menu_open(ctx: &egui::Context, user: Uuid) -> bool {
@@ -38,111 +49,74 @@ fn menu_open(ctx: &egui::Context, user: Uuid) -> bool {
         .is_some_and(|(u, _)| u == user)
 }
 
-/// The participant menu (`ParticipantMenu`): the name, the volume and
-/// whether their camera shows, and what a picture's menu has for it; for a moderator who ranks above the person also
-/// "Für alle stummschalten", "Für alle taub schalten", "Verschieben nach …"
-/// with its channels, and "Trennen" (GEL-145); then the person menu
-/// (GEL-313) under a rule. Width 288, padding 12,
-/// under the "…" at its end.
+/// The menu of a person in the call: how loud they are here, their profile
+/// and a message to them, their camera while it runs, and for a moderator
+/// who ranks above them "Moderieren", a level of its own.
 pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
-    let Some((user, anchor)) = ui
-        .ctx()
+    let ctx = ui.ctx().clone();
+    let Some((user, anchor)) = ctx
         .data(|d| d.get_temp::<Option<(Uuid, Rect)>>(menu_id()))
         .flatten()
     else {
         return;
     };
     let Some(person) = room.person(user).cloned() else {
-        close_menu(ui.ctx());
+        close_menu(&ctx);
         return;
     };
-    let destinations = move_destinations(ui.ctx(), app, room, user);
-    // The person menu's entries below the card's own (GEL-313).
+    let level = ctx.data(|d| d.get_temp(level_id())).unwrap_or(MAIN);
+    let destinations = move_destinations(&ctx, app, room, user);
     let who = person_menu::Person::new(user, person.account.clone(), person_menu::Surface::Voice)
         .in_server(Some(room.server));
-    let person_entries = person_menu::entries(ui.ctx(), app, &who);
+    let acts: Vec<person_menu::Act> = person_menu::entries(&ctx, app, &who)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            person_menu::Entry::Act(act) => Some(act),
+            person_menu::Entry::Separator => None,
+        })
+        .collect();
     let call = app.call.clone();
     let picture = room.cameras.iter().find(|p| p.id.user == user).cloned();
     let shown = Popover::new(("voice-participant", user), anchor)
         .align_end()
-        .min_width(288.0)
-        .show(ui.ctx(), |ui| {
-            let theme = Theme::of(ui.ctx());
-            ui.set_width(288.0 - 18.0);
-            ui.add_space(3.0);
-            let inner = 288.0 - 2.0 - 24.0;
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                ui.cursor().min + vec2(3.0, 0.0),
-                vec2(inner, 800.0),
-            )));
-            let name = Block::wrapped(
-                &child,
-                &person.name,
-                text::UI.weight(600.0),
-                theme.c.text,
-                inner,
-            );
-            let (r, _) = child.allocate_exact_size(vec2(inner, name.height()), Sense::hover());
-            name.paint(child.painter(), r.min);
-            child.add_space(10.0);
-            volume::control(&mut child, &call, user);
-            child.add_space(8.0);
-            // A row of the menu: out to its edges, the label in line.
-            let left = child.cursor().min.x - 12.0;
-            let hidden = volume::level(child.ctx(), user).camera_hidden;
-            let camera = super::chips::ghost_row(
-                &mut child,
-                if hidden {
-                    texts::participant_show_camera()
-                } else {
-                    texts::participant_hide_camera()
-                },
-                left,
-                inner + 24.0,
-            );
-            let mut chosen = camera.clicked().then_some(MenuChoice::HideCamera(!hidden));
-            if let Some(key) = picture.as_ref().and_then(|p| p.key) {
-                let label = if window::is_open(child.ctx(), key) {
-                    texts::tile_close_window()
-                } else {
-                    texts::tile_own_window()
-                };
-                if super::chips::ghost_row(&mut child, label, left, inner + 24.0).clicked() {
-                    chosen = Some(MenuChoice::Window);
+        .min_width(menu::WIDTH)
+        .max_width(menu::WIDTH)
+        .show(&ctx, |ui| {
+            menu::levels(ui, "participant", level, |ui| {
+                if level == MODERATE {
+                    return moderation_rows(ui, &person, destinations.as_deref(), &acts);
                 }
-                child.scope(|ui| picture_stats::switch(ui, inner, 0.0));
-            }
-            if person.moderate {
-                let picked =
-                    moderation_rows(&mut child, &person, destinations.as_deref(), left, inner);
-                chosen = chosen.or(picked);
-            }
-            let picked = person_rows(&mut child, &person_entries, left, inner);
-            chosen = chosen.or(picked);
-            let used = child.min_rect();
-            ui.allocate_exact_size(vec2(288.0 - 18.0, used.height() + 3.0), Sense::hover());
-            chosen
+                mixer::person(ui, &call, user, &person.name, None);
+                menu::rule(ui);
+                person_rows(ui, &call, &person, picture.as_ref(), &acts)
+            })
         });
     let server = room.server;
     let close = match shown {
         None => true,
         Some(None) => false,
+        Some(Some(MenuChoice::Level(level))) => {
+            ctx.data_mut(|d| {
+                d.insert_temp(level_id(), level);
+                d.insert_temp(move_id(), None::<MoveSlot>);
+            });
+            false
+        }
         Some(Some(MenuChoice::Person(act))) => {
-            person_menu::run(ui.ctx(), app, &who, act);
+            person_menu::run(&ctx, app, &who, act);
             true
         }
         Some(Some(MenuChoice::HideCamera(hidden))) => {
-            let ctx = ui.ctx();
             let level = volume::Level {
                 camera_hidden: hidden,
-                ..volume::level(ctx, user)
+                ..volume::level(&ctx, user)
             };
-            levels::set(ctx, &call, user, level);
+            levels::set(&ctx, &call, user, level);
             true
         }
         Some(Some(MenuChoice::Window)) => {
             if let Some(picture) = &picture {
-                act(ui.ctx(), &call, picture, Act::Window);
+                act(&ctx, &call, picture, Act::Window);
             }
             true
         }
@@ -155,7 +129,7 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             true
         }
         Some(Some(MenuChoice::MoveList)) => {
-            toggle_move_list(ui.ctx(), app, server, user);
+            toggle_move_list(&ctx, app, server, user);
             false
         }
         Some(Some(MenuChoice::Move(channel))) => {
@@ -168,7 +142,7 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         }
     };
     if close {
-        close_menu(ui.ctx());
+        close_menu(&ctx);
     }
 }
 
@@ -182,6 +156,8 @@ fn close_menu(ctx: &egui::Context) {
 /// What a press in the participant menu asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuChoice {
+    /// Another level of the menu.
+    Level(usize),
     /// Hides their camera here or shows it again (GEL-180).
     HideCamera(bool),
     /// Their camera in a window of its own, or back from it.
@@ -196,124 +172,127 @@ enum MenuChoice {
     Disconnect,
 }
 
-/// The moderator's rows (GEL-145) under a rule: mute and deafen for
-/// everyone or their lifting, "Verschieben nach …" with the channels
-/// (`None` while closed, empty while they load), "Trennen".
+/// What a moderator does to a person's account in this server.
+fn moderates(act: person_menu::Act) -> bool {
+    use person_menu::Act::*;
+    matches!(act, Timeout | LiftTimeout | ResetNickname | Kick | Ban)
+}
+
+/// Profile, message, what there is to do with their camera, and the way to
+/// "Moderieren". Friendship, blocking and reports are in the profile.
+fn person_rows(
+    ui: &mut Ui,
+    call: &Call,
+    person: &Person,
+    picture: Option<&Picture>,
+    acts: &[person_menu::Act],
+) -> Option<MenuChoice> {
+    use person_menu::Act::{Message, Profile};
+    let mut chosen = None;
+    for (act, icon) in [(Profile, Icon::User), (Message, Icon::Chat)] {
+        if acts.contains(&act) && menu::action(ui, icon, act.label(), false) {
+            chosen = Some(MenuChoice::Person(act));
+        }
+    }
+    // A hidden camera has no picture, so the way back asks the call.
+    let sends = call.with_state(|s| {
+        s.participants
+            .iter()
+            .any(|p| p.user == person.id && p.camera.is_some())
+    });
+    let hidden = volume::level(ui.ctx(), person.id).camera_hidden;
+    if sends || hidden || picture.is_some() {
+        let (icon, label) = match hidden {
+            true => (Icon::Camera, texts::participant_show_camera()),
+            false => (Icon::CameraOff, texts::participant_hide_camera()),
+        };
+        if menu::action(ui, icon, label, false) {
+            chosen = Some(MenuChoice::HideCamera(!hidden));
+        }
+    }
+    if let Some(key) = picture.and_then(|p| p.key)
+        && menu::action(ui, Icon::External, window_label(ui.ctx(), key), false)
+    {
+        chosen = Some(MenuChoice::Window);
+    }
+    if (person.moderate || acts.iter().copied().any(moderates))
+        && menu::onwards(ui, Icon::Shield, texts::participant_moderate())
+    {
+        chosen = Some(MenuChoice::Level(MODERATE));
+    }
+    chosen
+}
+
+/// "Moderieren": in the call (GEL-145) mute and deafen for everyone or
+/// their lifting, "Verschieben nach …" with the channels (`None` while
+/// closed, empty while they load) and "Trennen"; then in the server.
 fn moderation_rows(
     ui: &mut Ui,
     person: &Person,
     destinations: Option<&[Destination]>,
-    left: f32,
-    inner: f32,
+    acts: &[person_menu::Act],
 ) -> Option<MenuChoice> {
-    let theme = Theme::of(ui.ctx());
-    let width = inner + 24.0;
-    ui.add_space(4.0);
-    let y = ui.cursor().min.y;
-    crate::widgets::rule_h(ui.painter(), theme.c.border, left..=left + width, y);
-    ui.add_space(5.0);
-    let mut chosen = None;
-    // The channels stand in from the rows they belong to.
-    let mut row = |ui: &mut Ui, label: &str, choice: MenuChoice, indent: f32| {
-        if super::chips::ghost_row(ui, label, left + indent, width - indent).clicked() {
+    let mut chosen =
+        menu::back(ui, texts::participant_moderate()).then_some(MenuChoice::Level(MAIN));
+    let mut row = |ui: &mut Ui, icon: Icon, label: &str, danger: bool, choice: MenuChoice| {
+        if menu::action(ui, icon, label, danger) {
             chosen = Some(choice);
         }
     };
-    if person.moderator_muted {
+    if person.moderate {
+        let (icon, label) = match person.moderator_muted {
+            true => (Icon::Mic, texts::participant_unmute_everyone()),
+            false => (Icon::MicOff, texts::participant_mute_everyone()),
+        };
         row(
             ui,
-            texts::participant_unmute_everyone(),
-            MenuChoice::Mute(false),
-            0.0,
+            icon,
+            label,
+            false,
+            MenuChoice::Mute(!person.moderator_muted),
         );
-    } else {
-        row(
-            ui,
-            texts::participant_mute_everyone(),
-            MenuChoice::Mute(true),
-            0.0,
-        );
-    }
-    if person.moderator_deafened {
-        row(
-            ui,
-            texts::participant_undeafen_everyone(),
-            MenuChoice::Deafen(false),
-            0.0,
-        );
-    } else {
-        row(
-            ui,
-            texts::participant_deafen_everyone(),
-            MenuChoice::Deafen(true),
-            0.0,
-        );
-    }
-    row(ui, texts::participant_move_to(), MenuChoice::MoveList, 0.0);
-    match destinations {
-        None => {}
-        Some([Destination::Loading]) => note_row(ui, texts::participant_move_loading(), left),
-        Some([]) => note_row(ui, texts::participant_move_none(), left),
-        Some(list) => {
-            for destination in list {
-                if let Destination::Channel(id, name) = destination {
-                    row(ui, name, MenuChoice::Move(*id), 12.0);
+        let (icon, label) = match person.moderator_deafened {
+            true => (Icon::Headset, texts::participant_undeafen_everyone()),
+            false => (Icon::HeadsetOff, texts::participant_deafen_everyone()),
+        };
+        let deafen = MenuChoice::Deafen(!person.moderator_deafened);
+        row(ui, icon, label, false, deafen);
+        let label = texts::participant_move_to();
+        row(ui, Icon::ArrowRight, label, false, MenuChoice::MoveList);
+        match destinations {
+            None => {}
+            Some([Destination::Loading]) => {
+                menu::note(ui, texts::participant_move_loading(), egui::Role::Status);
+            }
+            Some([]) => menu::note(ui, texts::participant_move_none(), egui::Role::Status),
+            Some(list) => {
+                for destination in list {
+                    if let Destination::Channel(id, name) = destination {
+                        row(ui, Icon::Speaker, name, false, MenuChoice::Move(*id));
+                    }
                 }
             }
         }
+        let label = texts::participant_disconnect();
+        row(ui, Icon::HangUp, label, false, MenuChoice::Disconnect);
     }
-    row(
-        ui,
-        texts::participant_disconnect(),
-        MenuChoice::Disconnect,
-        0.0,
-    );
-    chosen
-}
-
-/// The person menu's entries (GEL-313) under a rule, a rule for each of
-/// its separators.
-fn person_rows(
-    ui: &mut Ui,
-    entries: &[person_menu::Entry],
-    left: f32,
-    inner: f32,
-) -> Option<MenuChoice> {
-    let theme = Theme::of(ui.ctx());
-    let width = inner + 24.0;
-    let rule = |ui: &mut Ui| {
-        ui.add_space(4.0);
-        let y = ui.cursor().min.y;
-        crate::widgets::rule_h(ui.painter(), theme.c.border, left..=left + width, y);
-        ui.add_space(5.0);
-    };
-    if !entries.is_empty() {
-        rule(ui);
-    }
-    let mut chosen = None;
-    for entry in entries {
-        match entry {
-            person_menu::Entry::Separator => rule(ui),
-            person_menu::Entry::Act(act) => {
-                if super::chips::ghost_row(ui, act.label(), left, width).clicked() {
-                    chosen = Some(MenuChoice::Person(*act));
-                }
-            }
+    let mut first = person.moderate;
+    for act in acts.iter().copied().filter(|act| moderates(*act)) {
+        if std::mem::take(&mut first) {
+            menu::rule(ui);
         }
+        let choice = MenuChoice::Person(act);
+        row(ui, act.icon(), act.label(), act.danger(), choice);
     }
     chosen
 }
 
-/// A line of the menu that is no button: 32 high, the label muted.
-fn note_row(ui: &mut Ui, label: &str, left: f32) {
-    let theme = Theme::of(ui.ctx());
-    let top = ui.cursor().min.y;
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 32.0), Sense::hover());
-    let block = Block::single(ui, label, text::UI, theme.c.muted);
-    common::paint_mid(ui.painter(), &block, left + 24.0, top + 16.0);
-    let read = ui.interact(rect, Id::unique(("voice-menu-note", label)), Sense::hover());
-    crate::widgets::announce(&read, egui::Role::Label, label);
+fn window_label(ctx: &egui::Context, key: gelabber_call::VideoKey) -> &'static str {
+    if window::is_open(ctx, key) {
+        texts::tile_close_window()
+    } else {
+        texts::tile_own_window()
+    }
 }
 
 /// A channel "Verschieben nach …" offers, or the list still loading.
@@ -409,7 +388,14 @@ pub fn avatar_id(user: Uuid) -> Id {
 }
 
 /// The avatar as the "Profil von …" button.
-pub fn avatar_button(ui: &mut Ui, app: &AppCtx, rect: Rect, id: Id, server: Uuid, p: &Person) {
+pub fn avatar_button(
+    ui: &mut Ui,
+    app: &AppCtx,
+    rect: Rect,
+    id: Id,
+    server: Uuid,
+    p: &Person,
+) -> Response {
     let sense = if p.member {
         Sense::click()
     } else {
@@ -425,15 +411,16 @@ pub fn avatar_button(ui: &mut Ui, app: &AppCtx, rect: Rect, id: Id, server: Uuid
     if hit.clicked() {
         open_profile(ui.ctx(), app, server, p);
     }
+    hit
 }
 
 /// The "…" of someone's `place`, there while the pointer or the keyboard is
-/// on it; a right click on the place opens the menu too.
-pub fn person_more(ui: &mut Ui, p: &Person, rect: Rect, body: &Response, place: Rect) {
+/// on it; `asked`, a right click on the place or the face, opens the menu too.
+pub fn person_more(ui: &mut Ui, p: &Person, rect: Rect, place: Rect, asked: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let label = texts::participant_options_label(&p.name);
-    let id = body.id.with("more-button");
+    let id = Id::unique(("stage-place-more", p.id));
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let response = response.on_hover_text(&label);
@@ -460,7 +447,7 @@ pub fn person_more(ui: &mut Ui, p: &Person, rect: Rect, body: &Response, place: 
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if response.clicked() || body.secondary_clicked() {
+    if response.clicked() || asked {
         open_menu(ui.ctx(), p.id, rect);
     }
 }
@@ -527,8 +514,9 @@ pub fn live_sound_notice(sound: &gelabber_call::LiveSound) -> Option<String> {
         LiveSound::Off => None,
         LiveSound::Sharing => Some(texts::room_sound_sharing().into()),
         LiveSound::Silent(app) => Some(texts::room_sound_silent(app)),
-        LiveSound::Unavailable(_) => Some(texts::room_sound_not_captured().into()),
-        LiveSound::Ended => Some(texts::room_sound_ended().into()),
+        LiveSound::Unavailable(_) | LiveSound::Ended => {
+            Some(texts::room_sound_not_captured().into())
+        }
     }
 }
 
@@ -549,24 +537,13 @@ fn tile_note(ui: &Ui, painter: &Painter, rect: Rect, text_s: &str, fill: Color32
     crate::widgets::announce(&said, egui::Role::Label, text_s);
 }
 
-pub(super) fn menu_title(ui: &mut Ui, label: &str, width: f32) {
-    let c = Theme::of(ui.ctx()).c;
-    ui.add_space(8.0);
-    let top = ui.cursor().min;
-    crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
-    let title = Block::single(ui, label, text::META.weight(600.0), c.muted);
-    let (row, heading) =
-        ui.allocate_exact_size(vec2(width, 11.0 + title.height() + 4.0), Sense::hover());
-    heading.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, label));
-    title.paint(ui.painter(), pos2(row.left() + 6.0, row.top() + 11.0));
-}
-
-/// The choices of "Bildqualität": as sent, sharp text, smooth.
-fn view_choices() -> [(Option<bool>, &'static str, &'static str); 3] {
+/// What gives way on a bad connection: as its owner set it, the frame rate
+/// (sharp text) or the size (smooth).
+fn view_choices() -> [(Option<bool>, &'static str); 3] {
     [
-        (None, texts::view_auto(), texts::view_auto_hint()),
-        (Some(true), texts::view_sharp(), texts::view_sharp_hint()),
-        (Some(false), texts::view_smooth(), texts::view_smooth_hint()),
+        (None, texts::view_auto()),
+        (Some(true), texts::view_sharp()),
+        (Some(false), texts::view_smooth()),
     ]
 }
 
@@ -761,7 +738,7 @@ pub fn picture(
         zoom::hold(ui.ctx(), pic.id, zoomed);
     }
     // The ring of the voice lies over the picture, under the labels.
-    let edge = look::speaking(ui, ("picture", pic.id), pic.speaking);
+    let edge = look::speaking(ui, ("picture", pic.id), Some(pic.id.user), pic.speaking);
     look::picture_speaking_edge(ui, &painter, rect, radius, edge);
     zoom::focus_ring(ui, &body, radius);
     if live && pic.own && !float {
@@ -824,6 +801,8 @@ pub fn picture(
 const EDGE: f32 = 8.0;
 const BUTTON: f32 = 32.0;
 const BUTTON_GAP: f32 = 4.0;
+/// From this width on a picture has room for its sound's slider.
+const SLIDER_FROM: f32 = 340.0;
 
 /// The last `frame` of a picture that ended, while it fades out.
 pub fn leaving(
@@ -936,7 +915,8 @@ impl Buttons {
         let focused = ui.memory(|m| m.focused());
         let seen = ui.rect_contains_pointer(rect)
             || menu
-            || focused.is_some_and(|f| f == id || ids.contains(&f));
+            || focused.is_some_and(|f| f == id || ids.contains(&f))
+            || live_sound::focused(ui.ctx(), pic.id.user);
         let shown = crate::widgets::motion::toggled(ui.ctx(), id.with("actions"), seen);
         let mut x = rect.right() - edge;
         for (i, button) in list.into_iter().enumerate() {
@@ -954,6 +934,10 @@ impl Buttons {
                 }
             });
             let response = response.on_hover_text(tip);
+            if i == 2 && rect.width() >= SLIDER_FROM {
+                let near = response.hovered() || response.has_focus();
+                x = live_sound::beside(ui, app.call, pic.id.user, at, near, shown) - BUTTON_GAP;
+            }
             // The own Live is a small preview: ending it is always at hand.
             let shown = if i == 3 { 1.0 } else { shown };
             if shown > 0.0 {
@@ -980,7 +964,7 @@ impl Buttons {
                     if open {
                         toggle_picture_menu(ui.ctx(), pic.id, false);
                     }
-                    out.act = picture_menu(ui, app.call, pic, at, false).or(out.act);
+                    out.act = picture_menu(ui, pic, at, false).or(out.act);
                 }
                 (1, _) if response.clicked() => out.fullscreen = true,
                 (2, _) if response.clicked() => sound.toggle(ui.ctx(), app.call),
@@ -1124,57 +1108,43 @@ pub(super) fn toggle_picture_menu(ctx: &egui::Context, pic: stage::PicId, bar: b
     ctx.data_mut(|d| d.insert_temp(picture_menu_id(), (!open).then_some((pic, bar))));
 }
 
-/// The "…" of a picture: on someone's Live its sound (GEL-215) and
-/// "Bildqualität" (GEL-32); on every picture a window of its own and the
-/// technical details; last what ends it here. Over the button in the full
-/// screen's `bar`, else under it.
-pub(super) fn picture_menu(
-    ui: &mut Ui,
-    call: &Call,
-    pic: &Picture,
-    anchor: Rect,
-    bar: bool,
-) -> Option<Act> {
+/// So wide the answers to "Bei schlechter Verbindung" stand in one row.
+const PICTURE_MENU: f32 = 320.0;
+
+/// The "…" of a picture: on someone's Live what gives way on a bad
+/// connection (GEL-32), on every picture a window of its own, and last what
+/// ends it here. Over the button in the full screen's `bar`, else under it.
+pub(super) fn picture_menu(ui: &mut Ui, pic: &Picture, anchor: Rect, bar: bool) -> Option<Act> {
     let ctx = ui.ctx().clone();
     if picture_menu_open(&ctx) != Some((pic.id, bar)) {
         return None;
     }
-    const WIDTH: f32 = 320.0;
     let popover = Popover::new(("voice-picture-menu", pic.id.user, bar), anchor)
         .align_end()
-        .min_width(WIDTH);
+        .min_width(PICTURE_MENU)
+        .max_width(PICTURE_MENU);
     let popover = if bar { popover.above() } else { popover };
     let shown = popover.show(&ctx, |ui| {
-        let c = Theme::of(ui.ctx()).c;
-        let width = WIDTH - 18.0;
-        ui.set_width(width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let mut chosen = None;
         if pic.watched_live() {
-            live_sound::settings(ui, call, pic.id.user, width);
-            menu_title(ui, texts::view_quality(), width);
-            for (i, (mode, name, hint)) in view_choices().into_iter().enumerate() {
-                if quality_row(ui, pic.view_mode == mode, name, hint, i == 0, width) {
-                    chosen = Some(Act::Quality(mode));
-                }
-            }
-            rule(ui, c.border, width);
+            chosen = weak_connection(ui, pic);
+            menu::rule(ui);
         }
-        chosen = window_row(ui, pic).or(chosen);
-        picture_stats::switch(ui, width, 0.0);
-        let end = if pic.watched_live() {
-            Some((Icon::EyeOff, texts::tile_stop_watching(), Act::Watch(false)))
-        } else if pic.own && pic.id.kind == Kind::Live {
-            Some((Icon::Stop, texts::live_end(), Act::EndLive))
-        } else {
-            None
-        };
-        if let Some((icon, label, act)) = end {
-            rule(ui, c.border, width);
-            let danger = act == Act::EndLive;
-            if popover::menu_item(ui, Some(icon), label, danger).clicked() {
-                chosen = Some(act);
-            }
+        if let Some(key) = pic.key.filter(|_| !pic.own)
+            && menu::action(ui, Icon::External, window_label(ui.ctx(), key), false)
+        {
+            chosen = Some(Act::Window);
+        }
+        if pic.watched_live() && menu::action(ui, Icon::EyeOff, texts::tile_stop_watching(), false)
+        {
+            chosen = Some(Act::Watch(false));
+        }
+        if pic.own
+            && pic.id.kind == Kind::Live
+            && menu::action(ui, Icon::Stop, texts::live_end(), true)
+        {
+            chosen = Some(Act::EndLive);
         }
         chosen
     });
@@ -1187,63 +1157,23 @@ pub(super) fn picture_menu(
     chosen
 }
 
-/// "Eigenes Fenster" or "Fenster schließen", for someone else's picture.
-fn window_row(ui: &mut Ui, pic: &Picture) -> Option<Act> {
-    let key = pic.key.filter(|_| !pic.own)?;
-    let label = if window::is_open(ui.ctx(), key) {
-        texts::tile_close_window()
-    } else {
-        texts::tile_own_window()
-    };
-    let row = popover::menu_item(ui, Some(Icon::External), label, false);
-    row.clicked().then_some(Act::Window)
-}
-
-fn rule(ui: &mut Ui, color: Color32, width: f32) {
-    ui.add_space(4.0);
-    let top = ui.cursor().min;
-    crate::widgets::rule_h(ui.painter(), color, top.x..=top.x + width, top.y);
-    ui.add_space(1.0 + 4.0);
-}
-
-/// One of "Bildqualität" with its hint, the chosen one checked; true once
-/// pressed.
-fn quality_row(
-    ui: &mut Ui,
-    checked: bool,
-    name: &str,
-    hint: &str,
-    first: bool,
-    width: f32,
-) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let text_x = 10.0 + icons::MD + 10.0;
-    let hint = Block::wrapped(ui, hint, text::META, c.muted, width - text_x - 10.0);
-    let height = 8.0 + text::UI.line_px() + 2.0 + hint.height() + 8.0;
-    let (row, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, checked, name));
-    if first {
-        popover::focus_first(&response);
-    }
-    if response.hovered() {
-        let radius = corner(theme.radius.sm);
-        ui.painter().rect_filled(row, radius, c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    common::focus_visible(ui, &response, row, theme.radius.sm);
-    let y = row.top() + 8.0 + text::UI.line_px() / 2.0;
-    if checked {
-        let at = pos2(row.left() + 10.0, y - icons::MD / 2.0);
-        icons::paint(ui.painter(), Icon::Check, at, icons::MD, c.muted);
-    }
-    let block = Block::single(ui, name, text::UI, c.text);
-    common::paint_mid(ui.painter(), &block, row.left() + text_x, y);
-    let at = row.min + vec2(text_x, 8.0 + text::UI.line_px() + 2.0);
-    hint.paint(ui.painter(), at);
-    ui.add_space(2.0);
-    response.clicked()
+/// "Bei schlechter Verbindung" and its three answers beside each other.
+fn weak_connection(ui: &mut Ui, pic: &Picture) -> Option<Act> {
+    let c = Theme::of(ui.ctx()).c;
+    let title = Block::single(ui, texts::view_quality(), text::META, c.muted);
+    let size = vec2(ui.available_width(), title.height() + 2.0 * space::S1);
+    let (row, heading) = ui.allocate_exact_size(size, Sense::hover());
+    title.paint(ui.painter(), row.min + vec2(space::S2, space::S1));
+    crate::widgets::announce(&heading, egui::Role::Label, texts::view_quality());
+    let choices = view_choices();
+    let names = choices.map(|(_, name)| name);
+    let now = choices.iter().position(|(mode, _)| *mode == pic.view_mode);
+    let id = ("voice-view-mode", pic.id.user);
+    let row = ui.horizontal(|ui| {
+        ui.add_space(space::S2);
+        controls::chips(ui, id, &names, now.unwrap_or(0), control::SM)
+    });
+    row.inner.map(|i| Act::Quality(choices[i].0))
 }
 
 /// No picture yet: the name, then a spinner and "Video wird geladen …",

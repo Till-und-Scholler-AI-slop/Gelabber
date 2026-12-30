@@ -305,6 +305,7 @@ enum Act {
     MarkRead(Uuid),
     MarkAll(Option<(Uuid, String)>),
     Tab(InboxView),
+    Saved,
     Retry,
 }
 
@@ -322,7 +323,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            tabs(ui, view, &mut act);
+            tabs(ui, app, view, &mut act);
             ui.add_space(16.0);
             match view {
                 InboxView::Mentions => mentions_tab(ui, app, now, &mut act),
@@ -348,6 +349,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
             }
             inbox.view = view;
         }
+        Some(Act::Saved) => {
+            super::open_saved(&ctx, app.client);
+            return false;
+        }
         Some(Act::Retry) => {
             let failed = app.client.with_state(|s| s.mentions.failed);
             if failed == Some(gelabber_client::store::MentionRead::Older) {
@@ -361,8 +366,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
     !output.close_requested
 }
 
-/// "Erwähnungen · Ungelesen".
-fn tabs(ui: &mut Ui, view: InboxView, act: &mut Option<Act>) {
+/// "Erwähnungen", "Ungelesen", and what you saved (GEL-120), which has a
+/// dialog of its own.
+fn tabs(ui: &mut Ui, app: &AppCtx, view: InboxView, act: &mut Option<Act>) {
+    let saved = app
+        .client
+        .with_state(|s| s.bookmarks.is_some().then(|| s.reminders_due() as u64));
     super::row(ui, 32.0, 8.0, |ui| {
         let unread = match view {
             InboxView::Unread { .. } => view,
@@ -373,10 +382,17 @@ fn tabs(ui: &mut Ui, view: InboxView, act: &mut Option<Act>) {
             (unread, shell::inbox_tab_unread()),
         ] {
             let on = std::mem::discriminant(&value) == std::mem::discriminant(&view);
-            let button = Button::new(label).small();
-            let button = if on { button.primary() } else { button.ghost() };
-            if ui.add(button).clicked() && !on {
+            if ui.add(Button::new(label).small().choice(on)).clicked() && !on {
                 *act = Some(Act::Tab(value));
+            }
+        }
+        if let Some(due) = saved {
+            let label = match due {
+                0 => gelabber_i18n::chat::bookmarks_title().to_owned(),
+                due => gelabber_i18n::chat::bookmarks_title_due(due),
+            };
+            if ui.add(Button::new(&label).small().ghost()).clicked() {
+                *act = Some(Act::Saved);
             }
         }
     });
@@ -761,19 +777,30 @@ mod tests {
     /// Wohnzimmer with a fifth chat, #kino; Jonas's DM; the mentions in
     /// two pages; Mia is blocked.
     fn api() -> FakeApi {
+        api_with(0)
+    }
+
+    /// With `more` unread channels beyond the usual five.
+    fn api_with(more: usize) -> FakeApi {
+        let extra = |n: usize| format!("00000000-0000-4000-8000-0000000009{n:02}");
         FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([jonas_dm()]))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([
                 {"id": MIA, "name": "Mia", "avatar_url": null, "created_at": "2026-01-01T00:00:00Z"}
             ]))),
-            ("GET", "/messages/unread") => Some(Reply::json(json!([
-                read_row(JONAS_DM, None, 2, 0),
-                read_row(ALLGEMEIN, Some(HOME), 3, 1),
-                read_row(SPIELE, Some(HOME), 4, 0),
-                read_row(MUSIK, Some(HOME), 5, 0),
-                read_row(VOICE, Some(HOME), 1, 0),
-                read_row(KINO, Some(HOME), 6, 0),
-            ]))),
+            ("GET", "/messages/unread") => {
+                let mut rows = json!([
+                    read_row(JONAS_DM, None, 2, 0),
+                    read_row(ALLGEMEIN, Some(HOME), 3, 1),
+                    read_row(SPIELE, Some(HOME), 4, 0),
+                    read_row(MUSIK, Some(HOME), 5, 0),
+                    read_row(VOICE, Some(HOME), 1, 0),
+                    read_row(KINO, Some(HOME), 6, 0),
+                ]);
+                let list = rows.as_array_mut()?;
+                list.extend((0..more).map(|n| read_row(&extra(n), Some(HOME), 1, 0)));
+                Some(Reply::json(rows))
+            }
             ("GET", "/notification-settings") => Some(Reply::json(json!([]))),
             ("GET", "/me/mentions") => {
                 let q = query();
@@ -797,6 +824,13 @@ mod tests {
                     "name": "kino", "kind": "text", "created_at": "2026-01-01T00:00:00Z",
                     "limited": false, "role_ids": []
                 }));
+                for n in 0..more {
+                    reply.body["channels"].as_array_mut()?.push(json!({
+                        "id": extra(n), "server_id": HOME, "category_id": null,
+                        "name": format!("extra-{n}"), "kind": "text",
+                        "created_at": "2026-01-01T00:00:00Z", "limited": false, "role_ids": []
+                    }));
+                }
                 Some(reply)
             }
             _ => workspace(method, path),
@@ -865,6 +899,35 @@ mod tests {
         wait_for(&mut h, "the mentions read anew", |_| {
             mention_requests(&api) > before
         });
+    }
+
+    /// The tab one is on is filled as a chosen row is, never in the accent
+    /// of a button to press.
+    #[test]
+    fn the_chosen_tab_is_filled_like_a_chosen_row() {
+        let _config = TempConfig::new("inbox-tab-fill");
+        let api = api();
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "Posteingang");
+        click_role(&mut h, Role::Button, "Posteingang");
+        wait_for_label(&mut h, "Erwähnungen");
+        h.run_steps(4);
+        let tab = h.get_by_role_and_label(Role::Button, "Erwähnungen").rect();
+        let fills: Vec<egui::Color32> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if (r.rect.center() - tab.center()).length() < 1.0 => {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .collect();
+        // The colours of what floats, as a menu draws its rows.
+        let c = crate::theme::on_page(&h.ctx, || Theme::of(&h.ctx).c);
+        assert!(fills.contains(&c.selected), "{fills:?}");
+        assert!(!fills.contains(&c.accent), "{fills:?}");
     }
 
     /// A mention opens its conversation at the message, which the chat
@@ -936,7 +999,7 @@ mod tests {
     #[test]
     fn more_channels_open_the_unread_of_their_server() {
         let _config = TempConfig::new("inbox-more-channels");
-        let api = api();
+        let api = api_with(2);
         let mut h = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut h, "1 weiterer Kanal");
         click(&mut h, "1 weiterer Kanal");

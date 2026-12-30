@@ -37,13 +37,6 @@ describe("api client", () => {
   beforeEach(() => setCsrfToken(null));
   afterEach(() => vi.unstubAllGlobals());
 
-  // remove in v0.34
-  it("tells the server that it knows forums, which v0.32 leaves out otherwise", async () => {
-    const calls = install(() => jsonResponse(200, {}));
-    await api("/servers/s1");
-    expect(header(calls[0]!, "X-Gelabber-Knows")).toBe("forums");
-  });
-
   it("tracks the server clock from response Date headers", async () => {
     const server = Date.parse("2026-10-06T12:00:00Z");
     install(

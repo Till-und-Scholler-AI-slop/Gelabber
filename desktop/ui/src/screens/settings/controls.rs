@@ -293,7 +293,12 @@ pub fn note(ui: &mut Ui, line: &str, tone: StatusTone) {
 
 /// The part of a page only few people need, folded away behind its name.
 /// It opens by itself for an address that leads to `key` or into it.
-pub fn fold(ui: &mut Ui, key: &'static str, title: &str, content: impl FnOnce(&mut Ui)) {
+pub fn fold<'a>(
+    ui: &mut Ui,
+    key: &'static str,
+    title: impl Into<Named<'a>>,
+    content: impl FnOnce(&mut Ui),
+) {
     let id = Id::unique(("gelabber-settings-folded", key));
     let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(false);
     fold_open(ui, key, title, &mut open, content);
@@ -301,13 +306,14 @@ pub fn fold(ui: &mut Ui, key: &'static str, title: &str, content: impl FnOnce(&m
 }
 
 /// [`fold`] whose page keeps whether it is open.
-pub fn fold_open(
+pub fn fold_open<'a>(
     ui: &mut Ui,
     key: &'static str,
-    title: &str,
+    title: impl Into<Named<'a>>,
     open: &mut bool,
     content: impl FnOnce(&mut Ui),
 ) {
+    let named = title.into();
     let id = scoped(ui.ctx(), Id::unique(("gelabber-settings-fold", key)));
     let c = Theme::of(ui.ctx()).c;
     let size = Vec2::splat(16.0);
@@ -315,15 +321,18 @@ pub fn fold_open(
         rect,
         control,
         response,
-    } = row_place(ui, title.into(), size, Press::Whole(id));
+    } = row_place(ui, named, size, Press::Whole(id));
     *open |= section::wanted(ui.ctx(), key);
+    let reveal = id.with("reveal");
     if response.clicked() {
         *open = !*open;
+        ui.data_mut(|d| d.insert_temp(reveal, *open));
     }
     let open = *open;
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, named.label));
     ui.ctx()
         .accesskit_node_builder(id, |node| node.set_expanded(open));
+    describe(ui, id, named.note());
     if keyboard_focus(ui.ctx()) && response.has_focus() {
         let theme = Theme::of(ui.ctx());
         focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
@@ -337,7 +346,19 @@ pub fn fold_open(
     ui.painter()
         .line(vec![end(-4.5), at + vec2(0.0, tip), end(4.5)], line);
     crate::widgets::unfold(ui, id.with("content"), open, content);
+    // Opened at the foot of the view, what it holds comes into it.
+    if ui.data(|d| d.get_temp(reveal)).unwrap_or(false) {
+        let room = (ui.clip_rect().height() - rect.height()).max(0.0);
+        let shown = (ui.cursor().top() - rect.top()).min(REVEAL.min(room));
+        ui.scroll_to_rect(rect.with_max_y(rect.top() + shown), None);
+        if crate::widgets::unfold::openness(ui.ctx(), id.with("content"), open) >= 1.0 {
+            ui.data_mut(|d| d.insert_temp(reveal, false));
+        }
+    }
 }
+
+/// How much of a fold just opened is brought into view.
+const REVEAL: f32 = 280.0;
 
 /// Between two groups.
 pub fn group_gap(ui: &mut Ui) {
@@ -556,25 +577,78 @@ pub fn select_row<'a>(
     })
 }
 
-/// A setting chosen from a few chips, which go on in a new line where the
-/// room ends.
-pub fn chips_row<'a>(
+/// How many values a [`choice_row`] shows side by side; more are a list.
+const SIDE_BY_SIDE: usize = 3;
+
+/// A setting that is one of a few values: up to three stand side by side in
+/// a [`segments`] switch where they fit, more are a list. Returns the newly
+/// chosen one.
+pub fn choice_row<'a>(
     ui: &mut Ui,
     id: &str,
     named: impl Into<Named<'a>>,
     options: &[&str],
     selected: usize,
 ) -> Option<usize> {
-    const HEIGHT: f32 = crate::theme::control::SM;
-    let full = ui.available_width();
-    let width = chips_width(ui, options, selected).ceil();
-    let size = if width <= full {
-        vec2(width, HEIGHT)
-    } else {
-        vec2(full, chips_height(ui, options, selected, HEIGHT, full))
-    };
-    setting_row(ui, named, size, |ui| {
-        chips(ui, id, options, selected, HEIGHT)
+    let named = named.into();
+    let width = segments_width(ui, options);
+    if options.len() <= SIDE_BY_SIDE && width <= ui.available_width() {
+        return setting_row(ui, named, vec2(width, SEGMENTS), |ui| {
+            segments(ui, id, named.label, options, Some(selected), false).filter(|i| *i != selected)
+        });
+    }
+    let options: Vec<(String, String)> = options
+        .iter()
+        .enumerate()
+        .map(|(i, label)| (i.to_string(), (*label).to_owned()))
+        .collect();
+    let mut key = selected.to_string();
+    select_row(ui, id, named, &options, &mut key)
+        .then(|| key.parse().ok())
+        .flatten()
+}
+
+/// How a [`slider_row`] goes: its value as written beside it, from where to
+/// where in which steps, and the value most people want.
+pub struct Slide<'a> {
+    pub shown: &'a str,
+    pub range: (f64, f64, f64),
+    pub mark: Option<f64>,
+    pub disabled: bool,
+}
+
+/// Between the track of a [`slider_row`] and its value.
+pub const VALUE: f32 = 56.0;
+
+/// A setting on a slider, with its value at the right end.
+pub fn slider_row<'a>(
+    ui: &mut Ui,
+    id: &str,
+    named: impl Into<Named<'a>>,
+    value: &mut f64,
+    slide: &Slide<'_>,
+) -> bool {
+    let named = named.into();
+    setting_row(ui, named, vec2(SELECT, 20.0), |ui| {
+        let at = ui.max_rect();
+        let color = Theme::of(ui.ctx()).c.muted;
+        let color = color.gamma_multiply(if slide.disabled { 0.45 } else { 1.0 });
+        let words = Block::single(ui, slide.shown, text::UI, color);
+        let beside = pos2(
+            at.right() - words.width(),
+            at.center().y - words.height() / 2.0,
+        );
+        words.paint(ui.painter(), beside);
+        let track = at.with_max_x(at.right() - VALUE);
+        let called = (named.label, slide.shown);
+        place(ui, UiBuilder::new().max_rect(track), |ui| {
+            match slide.mark {
+                Some(mark) => {
+                    slider_marked(ui, id, called, value, slide.range, mark, slide.disabled)
+                }
+                None => slider(ui, id, called, value, slide.range, slide.disabled),
+            }
+        })
     })
 }
 
@@ -656,6 +730,153 @@ pub fn indented<R>(ui: &mut Ui, indent: f32, content: impl FnOnce(&mut Ui) -> R)
     out
 }
 
+// -------------------------------------------------------------- segments
+
+/// How tall [`segments`] are.
+pub const SEGMENTS: f32 = crate::theme::control::SM;
+/// Between a segment's words and its edge, and between the thumb and the
+/// edge of the whole.
+const SEGMENT_PAD: f32 = 14.0;
+const THUMB_GAP: f32 = 2.0;
+
+/// How wide [`segments`] of these words are: each as wide as the widest.
+pub fn segments_width(ui: &Ui, options: &[&str]) -> f32 {
+    let words = |label: &&str| {
+        let style = text::UI.weight(600.0);
+        Block::single(ui, label, style, Color32::PLACEHOLDER).width()
+    };
+    let widest = options.iter().map(words).fold(0.0, f32::max);
+    ((widest + 2.0 * SEGMENT_PAD) * options.len() as f32 + 2.0 * THUMB_GAP).ceil()
+}
+
+/// Two or three values side by side with one of them chosen, `ui` wide: the
+/// chosen one lies on a thumb that glides to the next. One Tab stop, the
+/// arrows choose. Returns the newly chosen one.
+pub fn segments(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    options: &[&str],
+    selected: Option<usize>,
+    disabled: bool,
+) -> Option<usize> {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let id = scoped(ui.ctx(), Id::unique(("gelabber-segments", id)));
+    let width = segments_width(ui, options).min(ui.available_width());
+    let (track, group) = ui.allocate_exact_size(vec2(width, SEGMENTS), Sense::hover());
+    // "An" and "Aus" are read out with what they switch.
+    crate::widgets::announce(&group, egui::Role::RadioGroup, name);
+    let inside = UiBuilder::new().max_rect(track);
+    let ui = &mut ui.new_child(inside.accessibility_parent(group.id));
+    let track = snap(ui.ctx(), track);
+    let painter = ui.painter().clone();
+    let alpha = if disabled { 0.45 } else { 1.0 };
+    let edge = if theme.definition.is_high_contrast() {
+        c.border_strong
+    } else {
+        Color32::TRANSPARENT
+    };
+    painter.rect(
+        track,
+        corner(theme.radius.sm),
+        c.surface.gamma_multiply(alpha),
+        crate::widgets::line(ui.ctx(), edge),
+        StrokeKind::Inside,
+    );
+    let inner = track.shrink(THUMB_GAP);
+    let each = inner.width() / options.len() as f32;
+    let place = |i: usize| {
+        let left = inner.left() + i as f32 * each;
+        Rect::from_min_size(pos2(left, inner.top()), vec2(each, inner.height()))
+    };
+    if let Some(at) = selected {
+        // Kept without the page's scrolling, which it must not glide after.
+        let still = place(at).translate(-track.min.to_vec2());
+        let thumb =
+            crate::widgets::motion::moved_rect(ui.ctx(), id, still, crate::theme::motion::SMALL);
+        painter.rect_filled(
+            thumb.translate(track.min.to_vec2()),
+            corner((theme.radius.sm - THUMB_GAP).max(0.0)),
+            raised(&theme).1.gamma_multiply(alpha),
+        );
+    }
+    let mut chosen = None;
+    let mut focused = None;
+    for (i, label) in options.iter().enumerate() {
+        let on = selected == Some(i);
+        let rect = place(i);
+        let wid = id.with(i);
+        let stop = on || selected.is_none() || ui.memory(|m| m.has_focus(wid));
+        let sense = match (disabled, stop) {
+            (true, _) => Sense::hover(),
+            (false, true) => Sense::click(),
+            (false, false) => Sense::CLICK,
+        };
+        let response = ui.interact(rect, wid, sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, on, *label)
+        });
+        if response.clicked() {
+            chosen = Some(i);
+        }
+        if response.has_focus() {
+            focused = Some(i);
+            if keyboard_focus(ui.ctx()) {
+                let radius = (theme.radius.sm - THUMB_GAP).max(0.0);
+                focus_ring(&painter, snap(ui.ctx(), rect), radius, &theme);
+            }
+        }
+        let hovered = response.hovered() && !disabled;
+        let color = eased(ui.ctx(), wid.with("ink"), on || hovered, c.muted, c.text);
+        let style = if on { text::UI.weight(600.0) } else { text::UI };
+        let room = each - 2.0 * space::S1;
+        let words = text::line(ui, label, style, color, room);
+        let at = rect.center() - words.size() / 2.0;
+        words.paint_tinted(&painter, at, Some(color.gamma_multiply(alpha)));
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        } else if disabled && ui.rect_contains_pointer(rect) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+        }
+    }
+    if let Some(next) = focused.and_then(|at| arrowed(ui, id.with(at), at, options.len())) {
+        ui.memory_mut(|m| m.request_focus(id.with(next)));
+        chosen = Some(next);
+    }
+    chosen
+}
+
+/// The one of `count` choices the arrow keys move to from `at`, which has
+/// the focus as `id`. The arrows are the group's then, not egui's spatial
+/// moves of the focus.
+pub fn arrowed(ui: &Ui, id: Id, at: usize, count: usize) -> Option<usize> {
+    let arrows = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
+    let (back, on) = ui.input(|i| {
+        let pressed = |a, b| i.key_pressed(a) || i.key_pressed(b);
+        (
+            pressed(egui::Key::ArrowLeft, egui::Key::ArrowUp),
+            pressed(egui::Key::ArrowRight, egui::Key::ArrowDown),
+        )
+    });
+    match (back, on) {
+        (true, _) => Some((at + count - 1) % count),
+        (_, true) => Some((at + 1) % count),
+        _ => None,
+    }
+}
+
+/// The fill of what can be pressed on the page, at rest and under the
+/// pointer: a button, the thumb of [`segments`], a key.
+pub fn raised(theme: &Theme) -> (Color32, Color32) {
+    crate::widgets::button::raised(&theme.c)
+}
+
 // ----------------------------------------------------------------- chips
 
 fn chip_block(ui: &Ui, label: &str, on: bool) -> Block {
@@ -668,21 +889,6 @@ pub fn chips_width(ui: &Ui, options: &[&str], selected: usize) -> f32 {
     let chip = |(i, label): (usize, &&str)| chip_block(ui, label, i == selected).width() + 26.0;
     let gaps = 8.0 * options.len().saturating_sub(1) as f32;
     options.iter().enumerate().map(chip).sum::<f32>() + gaps
-}
-
-/// How tall [`chips`] of `height` are where `room` is all the width.
-fn chips_height(ui: &Ui, options: &[&str], selected: usize, height: f32, room: f32) -> f32 {
-    let mut lines = 1.0;
-    let mut x = 0.0;
-    for (i, label) in options.iter().enumerate() {
-        let w = chip_block(ui, label, i == selected).width() + 26.0;
-        if x > 0.0 && x + w > room {
-            lines += 1.0;
-            x = 0.0;
-        }
-        x += w + 8.0;
-    }
-    lines * height + (lines - 1.0) * 8.0
 }
 
 /// `ChipGroup`: pills `gap 8` that go on in a new line where the width ends;
@@ -759,24 +965,9 @@ pub fn chips(
         }
         at.x += w + GAP;
     }
-    if let Some(i) = focused_any {
-        let (left, right) = ui.input(|inp| {
-            (
-                inp.key_pressed(egui::Key::ArrowLeft) || inp.key_pressed(egui::Key::ArrowUp),
-                inp.key_pressed(egui::Key::ArrowRight) || inp.key_pressed(egui::Key::ArrowDown),
-            )
-        });
-        let next = if left {
-            Some((i + options.len() - 1) % options.len())
-        } else if right {
-            Some((i + 1) % options.len())
-        } else {
-            None
-        };
-        if let Some(n) = next {
-            ui.memory_mut(|m| m.request_focus(id.with(n)));
-            chosen = Some(n);
-        }
+    if let Some(n) = focused_any.and_then(|i| arrowed(ui, id.with(i), i, options.len())) {
+        ui.memory_mut(|m| m.request_focus(id.with(n)));
+        chosen = Some(n);
     }
     let size = vec2(ui.available_width(), at.y + height - start.y);
     ui.allocate_exact_size(size, Sense::hover());
@@ -1053,8 +1244,40 @@ pub fn slider(
         value,
         (min, max, step),
         disabled,
+        None,
     )
 }
+
+/// [`slider`] with a small mark at `mark`, the value most people want: the
+/// pointer catches on it.
+pub fn slider_marked(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
+    value: &mut f64,
+    (min, max, step): (f64, f64, f64),
+    mark: f64,
+    disabled: bool,
+) -> bool {
+    let track = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 20.0));
+    let share = ((mark - min) / (max - min)) as f32;
+    let at = track.left() + 7.0 + (track.width() - 14.0) * share;
+    let c = Theme::of(ui.ctx()).c;
+    let tick = Rect::from_center_size(pos2(at, track.center().y), vec2(2.0, 12.0));
+    let alpha = if disabled { 0.45 } else { 1.0 };
+    ui.painter()
+        .rect_filled(tick, corner(1.0), c.muted.gamma_multiply(alpha));
+    let changed = slider(ui, id, (label, shown), value, (min, max, step), disabled);
+    let drawn = ui.input(|i| i.pointer.primary_down() || i.pointer.any_released());
+    let near = f64::from(CATCH / (track.width() - 14.0).max(1.0)) * (max - min);
+    if changed && drawn && (*value - mark).abs() <= near {
+        *value = mark;
+    }
+    changed
+}
+
+/// How near the pointer has to come to a slider's mark.
+const CATCH: f32 = 6.0;
 
 /// [`slider`] whose value is read as its number.
 pub fn slider_named(
@@ -1065,7 +1288,55 @@ pub fn slider_named(
     (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, (label, None), value, (min, max, step), disabled)
+    range(
+        ui,
+        id,
+        (label, None),
+        value,
+        (min, max, step),
+        disabled,
+        None,
+    )
+}
+
+fn slider_id(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    scoped(ctx, Id::unique(("gelabber-slider", id)))
+}
+
+/// Whether the slider `id` has the focus.
+pub fn slider_focused(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
+    let id = slider_id(ctx, id);
+    ctx.memory(|m| m.has_focus(id))
+}
+
+/// What a volume's slider has beyond [`slider`].
+#[derive(Clone, Copy, Debug)]
+pub struct Fader {
+    /// How loud it is there now, 0 to 1: drawn inside the filled part.
+    pub level: f32,
+    /// Where a double click puts it back to.
+    pub rest: f64,
+}
+
+/// [`slider`] for a volume.
+pub fn fader(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
+    value: &mut f64,
+    (min, max, step): (f64, f64, f64),
+    disabled: bool,
+    fader: Fader,
+) -> bool {
+    range(
+        ui,
+        id,
+        (label, Some(shown)),
+        value,
+        (min, max, step),
+        disabled,
+        Some(fader),
+    )
 }
 
 fn range(
@@ -1075,12 +1346,13 @@ fn range(
     value: &mut f64,
     (min, max, step): (f64, f64, f64),
     disabled: bool,
+    fader: Option<Fader>,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let rect = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-slider", id)));
+    let id = slider_id(ui.ctx(), id);
     let sense = if disabled {
         Sense::hover()
     } else {
@@ -1098,6 +1370,9 @@ fn range(
         let t = ((p.x - rect.left() - 7.0) / span).clamp(0.0, 1.0) as f64;
         let raw = min + t * (max - min);
         *value = ((raw - min) / step).round() * step + min;
+    }
+    if let Some(fader) = fader.filter(|_| response.double_clicked()) {
+        *value = fader.rest;
     }
     if response.has_focus() {
         // The arrows are the slider's, not egui's spatial focus moves: the
@@ -1136,7 +1411,17 @@ fn range(
     painter.rect_filled(track, corner(2.0), rest.gamma_multiply(alpha));
     // The fill follows `--lr-range-value` of the whole input width.
     let fill = Rect::from_min_max(track.min, pos2(track.left() + width * t, track.bottom()));
-    painter.rect_filled(fill, corner(2.0), c.text.gamma_multiply(alpha));
+    // The level is the bright part: the rest of the fill steps back.
+    let filled = if fader.is_some() {
+        mix(ui_bg(ui), c.text, 0.5)
+    } else {
+        c.text
+    };
+    painter.rect_filled(fill, corner(2.0), filled.gamma_multiply(alpha));
+    if let Some(fader) = fader.filter(|f| f.level > 0.0) {
+        let loud = fill.with_max_x(fill.left() + fill.width() * fader.level.min(1.0));
+        painter.rect_filled(loud, corner(2.0), c.speaking.gamma_multiply(alpha));
+    }
     let cx = rect.left() + 7.0 + span * t;
     let center = pos2(cx, rect.center().y);
     painter.circle_filled(
@@ -2390,6 +2675,128 @@ mod tests {
             !reddish(*upright.get_pixel(8, 28)),
             "{:?}",
             upright.get_pixel(8, 28)
+        );
+    }
+
+    /// GEL-911: the thumb of a choice moves to the one just taken, and is
+    /// there at once under reduced motion.
+    #[test]
+    fn the_thumb_moves_to_the_choice_just_taken() {
+        use crate::screens::settings::prefs::{self, Motion};
+        use egui_kittest::kittest::Queryable;
+        for (motion, moves) in [(Motion::Full, true), (Motion::Reduce, false)] {
+            let _config = crate::platform::paths::testing::TempConfig::new("segments-thumb");
+            let frame = egui_kittest::Harness::builder().with_step_dt(1.0 / 60.0);
+            let mut h = frame.build_ui_state(
+                |ui, at: &mut usize| {
+                    crate::fonts::install(ui.ctx());
+                    if let Some(i) = choice_row(ui, "thumb", "Reihe", &["Eins", "Zwei"], *at) {
+                        *at = i;
+                    }
+                },
+                0,
+            );
+            prefs::update(&h.ctx, |p| p.motion = motion);
+            h.run_steps(20);
+            let thumb = |h: &egui_kittest::Harness<'_, usize>| {
+                let fill = raised(&Theme::of(&h.ctx)).1;
+                let shapes = &h.output().shapes;
+                let mut lefts = shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) if r.fill == fill => Some(r.rect.left()),
+                    _ => None,
+                });
+                lefts.next_back().expect("the thumb")
+            };
+            let start = thumb(&h);
+            let to = h.get_by_label("Zwei").rect().left();
+            h.get_by_label("Zwei").click();
+            let mut seen = Vec::new();
+            for _ in 0..20 {
+                h.step();
+                seen.push(thumb(&h));
+            }
+            assert_eq!(*h.state(), 1);
+            assert!((seen[19] - to).abs() < 1.0, "{seen:?} to {to}");
+            let between = seen.iter().any(|x| *x > start + 1.0 && *x < to - 1.0);
+            assert_eq!(between, moves, "{seen:?}");
+        }
+    }
+
+    /// GEL-911: the pointer catches on a slider's mark, the arrow keys do
+    /// not.
+    #[test]
+    fn the_pointer_catches_on_a_sliders_mark() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, value: &mut f64| {
+                crate::fonts::install(ui.ctx());
+                let range = (0.0, 200.0, 1.0);
+                slider_marked(
+                    ui,
+                    "marked",
+                    ("Regler", "100 %"),
+                    value,
+                    range,
+                    100.0,
+                    false,
+                );
+            },
+            40.0,
+        );
+        h.run();
+        let rect = h.get_by_label("Regler").rect();
+        let press = |h: &mut egui_kittest::Harness<'_, f64>, pos: Pos2| {
+            h.hover_at(pos);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                h.run_steps(2);
+            }
+        };
+        press(&mut h, rect.center() + vec2(5.0, 0.0));
+        assert_eq!(*h.state(), 100.0);
+        press(&mut h, rect.center() + vec2(12.0, 0.0));
+        assert!(*h.state() > 100.0, "past the mark");
+        press(&mut h, rect.center());
+        h.get_by_label("Regler").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(2);
+        assert_eq!(*h.state(), 101.0);
+    }
+
+    /// GEL-911: what a fold at the foot of a page holds comes into view when
+    /// it opens.
+    #[test]
+    fn a_fold_opened_at_the_foot_shows_what_it_holds() {
+        use egui_kittest::kittest::Queryable;
+        let size = vec2(480.0, 300.0);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(240.0);
+                    fold(ui, "foot", "Mehr", |ui| {
+                        let mut on = false;
+                        switch_row(ui, "inside", "Schalter", &mut on, false);
+                    });
+                    ui.add_space(20.0);
+                });
+            });
+        h.run_steps(4);
+        h.get_by_label("Mehr").click();
+        h.run_steps(40);
+        let inside = h
+            .get_by_role_and_label(egui::accesskit::Role::Switch, "Schalter")
+            .rect();
+        assert!(
+            Rect::from_min_size(Pos2::ZERO, size).contains_rect(inside),
+            "{inside:?}"
         );
     }
 }

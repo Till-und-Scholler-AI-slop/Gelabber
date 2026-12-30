@@ -159,6 +159,8 @@ fn the_profile_column_opens_beside_the_messages_and_is_kept() {
     wait_for(&mut harness, "Mia's username", |h| {
         h.query_by_label("@mia").is_some()
     });
+    // It slides in.
+    wait_until_idle(&mut harness);
     assert_eq!(toggle(&harness), Some(true));
     assert_eq!(stored(&harness)["dm_profile"], json!(true));
     let heading = column(&harness).expect("the column");

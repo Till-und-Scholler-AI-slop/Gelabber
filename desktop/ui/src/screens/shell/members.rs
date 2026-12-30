@@ -18,10 +18,10 @@ use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::screens::voice;
 use crate::server_tag::{self as chip, Chip};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::theme::layout::ListSizes;
-use crate::widgets::{AvatarFrame, IconButton, edge_v, framed, hairline_h};
+use crate::widgets::{AvatarFrame, IconButton, edge_v, framed, hairline_h, row_fill_held};
 
 struct Entry {
     id: Uuid,
@@ -45,7 +45,7 @@ struct Entry {
     live: bool,
     /// The end of the member's timeout (GEL-113): the clock after the name.
     timeout: Option<chrono::DateTime<chrono::Utc>>,
-    /// Deactivated by its owner (GEL-287): " · Deaktiviert" after the name.
+    /// Deactivated by its owner (GEL-287): "Deaktiviert" after the name.
     deactivated: bool,
     /// A bot (GEL-292): no presence, "Bot" after the name.
     bot: bool,
@@ -89,13 +89,13 @@ impl RowText {
     fn new(ui: &Ui, e: &Entry, width: f32, color: egui::Color32) -> Self {
         let voice = e
             .voice_line()
-            .map(|line| Block::wrapped(ui, &line, TextStyle::new(11.0, 400.0, 1.4), color, width));
-        let mut lines_h = 21.0;
+            .map(|line| Block::wrapped(ui, &line, text::META, color, width));
+        let mut lines_h = text::BODY.line_px();
         if e.status.is_some() {
-            lines_h += 2.0 + 18.0;
+            lines_h += 2.0 + text::META.line_px();
         }
         if let Some(voice) = &voice {
-            lines_h += 3.0 + voice.height();
+            lines_h += 2.0 + voice.height();
         }
         Self { voice, lines_h }
     }
@@ -106,11 +106,14 @@ impl RowText {
     }
 }
 
+/// The voice state's column at a row's right end, with the room beside it.
+const STATE: f32 = 10.0 + icons::MD + 6.0;
+
 /// The text column's width in a list `list_w` wide: the list's 10px
-/// padding, then avatar (6 + 32 + 10) on the left and the 22px voice
-/// state column (10 + 22 + 6) on the right.
+/// padding, then avatar (6 + 32 + 10) on the left and the voice state on
+/// the right.
 fn text_width(list_w: f32) -> f32 {
-    list_w - 2.0 * 10.0 - (6.0 + 32.0 + 10.0) - (10.0 + 22.0 + 6.0)
+    list_w - 2.0 * 10.0 - (6.0 + 32.0 + 10.0) - STATE
 }
 
 /// The panel of `server`, on `channel`'s page or (`None`) the overview.
@@ -263,24 +266,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     };
 
     // Heading: "Mitglieder" and the count.
-    let title = Block::single(
-        ui,
-        members::panel_title(),
-        TextStyle::new(15.0, 650.0, 1.5).tracking(-0.2 / 15.0),
-        c.text,
-    );
+    let title = Block::single(ui, members::panel_title(), text::TITLE_SM, c.text);
     paint_mid(
         &painter,
         &title,
         rect.left() + 1.0 + 16.0,
         rect.top() + 25.5,
     );
-    let n = Block::single(
-        ui,
-        &count.to_string(),
-        TextStyle::new(12.0, 400.0, 1.5),
-        c.muted,
-    );
+    let n = Block::single(ui, &count.to_string(), text::META, c.muted);
     // Beside the call one is in, more people come in from here.
     let call = channel.map(|channel| (server, channel));
     let inside = call.is_some() && app.call.with_state(voice::session::joined) == call;
@@ -305,7 +298,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
     let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
-    let heading_style = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11.0);
     let texts: Vec<Vec<RowText>> = groups
         .iter()
         .map(|(_, entries)| {
@@ -327,7 +319,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         + texts
             .iter()
             .map(|t| {
-                8.0 + 16.5
+                8.0 + text::GROUP.line_px()
                     + 6.0
                     + t.iter()
                         .map(|x| x.row_h(sizes) + sizes.row_gap)
@@ -370,14 +362,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
             }
             for (gi, (label, entries)) in groups.iter().enumerate() {
                 y += if gi == 0 { 8.0 } else { sizes.group_gap };
-                let heading = Block::single(
-                    ui,
-                    &format!("{} — {}", label, entries.len()).to_uppercase(),
-                    heading_style,
-                    c.muted,
-                );
+                let n = entries.len().to_string();
+                let n = Block::single(ui, &n, text::META, c.muted);
+                let room = right - left - 6.0 - 6.0 - n.width() - 6.0;
+                let heading = line(ui, label, text::GROUP, c.muted, room);
                 heading.paint(ui.painter(), pos2(left + 6.0, y));
-                y += 16.5 + 6.0;
+                n.paint(ui.painter(), pos2(left + 6.0 + heading.width() + 6.0, y));
+                let at = Rect::from_min_size(
+                    pos2(left + 6.0, y),
+                    Vec2::new(heading.width() + 6.0 + n.width(), text::GROUP.line_px()),
+                );
+                let mark =
+                    ui.interact(at, Id::unique(("member-group", server, gi)), Sense::hover());
+                let said = format!("{label}, {}", entries.len());
+                crate::widgets::announce(&mark, egui::Role::Label, &said);
+                y += text::GROUP.line_px() + 6.0;
                 for (e, text) in entries.iter().zip(&texts[gi]) {
                     let offline = e.presence == PresenceStatus::Offline && !e.bot;
                     let mut label = if e.owner {
@@ -420,13 +419,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    let response = response.on_hover_text(format!("{label} · @{}", e.username));
-                    let under = if response.hovered() {
-                        common::fill(ui.painter(), row, theme.radius.sm, c.hover);
-                        c.hover
-                    } else {
-                        c.panel
-                    };
+                    let response = response.on_hover_text(format!("{}, @{}", e.shown, e.username));
+                    let fill = row_fill_held(
+                        &response,
+                        false,
+                        super::row_menu::is_open_for(ui.ctx(), e.id),
+                    );
+                    common::fill(ui.painter(), row, theme.radius.sm, fill);
+                    let under = c.panel.blend(fill);
                     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
                         crate::widgets::focus_ring(ui.painter(), row, theme.radius.sm, &theme);
                     }
@@ -458,7 +458,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         );
                     }
                     let text_left = avatar.right() + 10.0;
-                    let text_right = row.right() - 6.0 - 22.0 - 10.0;
+                    let text_right = row.right() - STATE;
                     let mut ty = row.center().y - text.lines_h / 2.0;
                     // Offline names keep the font, not the colour (GEL-82).
                     let styled = crate::name::Name::new(
@@ -471,19 +471,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         text::BODY.weight(600.0),
                     );
                     let own = me == Some(e.id);
-                    let small_style = TextStyle::new(11.0, 400.0, 1.5);
-                    // " · Du", " · Deaktiviert" in the name's line.
-                    let marks: String = [
-                        own.then(members::row_you),
-                        e.deactivated.then(members::deactivated),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(|mark| format!(" · {mark}"))
-                    .collect();
-                    let du = (!marks.is_empty())
-                        .then(|| Block::single(ui, &marks, small_style, c.muted));
-                    let du_w = du.as_ref().map_or(0.0, Block::width);
+                    // "Du" or "Deaktiviert" in the name's line.
+                    let mark = own
+                        .then(members::row_you)
+                        .or_else(|| e.deactivated.then(members::deactivated));
+                    let du = mark.map(|mark| Block::single(ui, mark, text::META, c.muted));
+                    let du_w = du.as_ref().map_or(0.0, |du| 6.0 + du.width());
                     // `.member-owner`: 4px gap, 14px.
                     let marks_w = styled.marks_width();
                     let bot = BotLabel::of(ui, e.bot);
@@ -500,7 +493,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
                     let mut nx = text_left + name.width();
-                    let mid = ty + 21.0 / 2.0;
+                    let mid = ty + text::BODY.line_px() / 2.0;
                     nx += styled.paint_marks(ui, Id::unique(("member-name", e.id)), nx, mid);
                     if let Some(bot) = &bot {
                         bot.paint(ui, pos2(nx, mid));
@@ -520,7 +513,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if e.owner {
                         let crown =
                             Rect::from_min_size(pos2(nx + 4.0, mid - 7.0), Vec2::splat(14.0));
-                        icons::paint(ui.painter(), Icon::Crown, crown.min, 14.0, c.warning);
+                        icons::paint(ui.painter(), Icon::Crown, crown.min, icons::SM, c.warning);
                         let _ = ui
                             .interact(
                                 crown,
@@ -533,7 +526,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if let Some(end) = e.timeout {
                         let clock =
                             Rect::from_min_size(pos2(nx + 4.0, mid - 7.0), Vec2::splat(14.0));
-                        paint_clock(ui.painter(), clock, c.danger);
+                        icons::paint(ui.painter(), Icon::Clock, clock.min, icons::SM, c.danger);
                         let mark = crate::timeout::mark(end);
                         let hover = ui
                             .interact(
@@ -546,88 +539,45 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         nx += clock_w;
                     }
                     if let Some(du) = du {
-                        let top = baseline_top(text::BODY, ty, small_style);
-                        du.paint(ui.painter(), pos2(nx, top));
+                        let top = baseline_top(text::BODY, ty, text::META);
+                        du.paint(ui.painter(), pos2(nx + 6.0, top));
                     }
-                    ty += 21.0;
+                    ty += text::BODY.line_px();
                     if let Some(status) = &e.status {
                         ty += 2.0;
-                        let block = line(
-                            ui,
-                            status,
-                            TextStyle::new(12.0, 400.0, 1.5),
-                            c.muted,
-                            text_right - text_left,
-                        );
+                        let block = line(ui, status, text::META, c.muted, text_right - text_left);
                         block.paint(ui.painter(), pos2(text_left, ty));
-                        ty += 18.0;
+                        ty += text::META.line_px();
                     }
                     if let Some(voice) = &text.voice {
-                        ty += 3.0;
+                        ty += 2.0;
                         voice.paint(ui.painter(), pos2(text_left, ty));
                     }
-                    // The 22px column centres its parts, gap 5: VoiceStateIcons
-                    // (a 32px box, its two 14px slots at the end) above the Live icon.
-                    let column_x = row.right() - 6.0 - 11.0;
-                    let parts_h = match (e.voice.is_some(), e.live) {
-                        (true, true) => 14.0 + 5.0 + 20.0,
-                        (true, false) => 14.0,
-                        (false, true) => 20.0,
-                        (false, false) => 0.0,
-                    };
-                    let mut part_top = row.center().y - parts_h / 2.0;
+                    // One mark, the one that matters most: who does not hear,
+                    // who does not speak, who is in the room. That someone is
+                    // live says the line under the name.
                     if let Some((channel, muted, deafened)) = &e.voice {
-                        let slot1 =
-                            Rect::from_min_size(pos2(column_x - 14.0, part_top), Vec2::splat(14.0));
-                        let slot2 = slot1.translate(Vec2::new(16.0, 0.0));
-                        part_top += 14.0 + 5.0;
-                        let (icon, tone) = if *muted || *deafened {
-                            (Icon::MicOff, c.muted)
-                        } else {
-                            // `.voice-state-icons-speaker` (room.css).
-                            (Icon::Speaker, c.muted)
-                        };
-                        icons::paint(ui.painter(), icon, slot1.min, 14.0, tone);
-                        if *deafened {
-                            icons::paint(ui.painter(), Icon::HeadsetOff, slot2.min, 14.0, c.muted);
-                        }
-                        let hint = if *deafened {
-                            members::row_deafened_in(channel)
-                        } else if *muted {
-                            members::row_muted_in(channel)
-                        } else {
-                            members::row_in_channel(channel)
-                        };
-                        let _ = ui
-                            .interact(
-                                slot1.union(slot2),
-                                Id::unique(("member-voice", e.id)),
-                                egui::Sense::hover(),
-                            )
-                            .on_hover_text(hint);
-                    }
-                    if e.live {
-                        icons::paint(
-                            ui.painter(),
-                            Icon::Live,
-                            pos2(column_x - 10.0, part_top),
-                            20.0,
-                            c.muted,
+                        let at = Rect::from_center_size(
+                            pos2(row.right() - 6.0 - icons::MD / 2.0, row.center().y),
+                            Vec2::splat(icons::MD),
                         );
+                        let (icon, hint) = if *deafened {
+                            let hint = members::row_deafened_in(channel);
+                            (Icon::HeadsetOff, hint)
+                        } else if *muted {
+                            (Icon::MicOff, members::row_muted_in(channel))
+                        } else {
+                            (Icon::Speaker, members::row_in_channel(channel))
+                        };
+                        icons::paint(ui.painter(), icon, at.min, icons::MD, c.muted);
+                        let mark =
+                            ui.interact(at, Id::unique(("member-voice", e.id)), Sense::hover());
+                        crate::widgets::announce(&mark, egui::Role::Image, &hint);
+                        let _ = mark.on_hover_text(hint);
                     }
                 }
             }
         });
-}
-
-/// A clock face in `rect`: the timeout's mark (GEL-113). The icon set,
-/// generated from the web's, has no clock.
-fn paint_clock(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
-    let stroke = egui::Stroke::new(1.5, color);
-    let center = rect.center();
-    painter.circle_stroke(center, rect.width() / 2.0 - 1.5, stroke);
-    painter.line_segment([center, center - Vec2::new(0.0, 3.5)], stroke);
-    painter.line_segment([center, center + Vec2::new(2.5, 1.5)], stroke);
 }
 
 #[cfg(test)]
@@ -635,7 +585,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use super::{Entry, RowText, text_width};
+    use super::{Entry, RowText, text, text_width};
     use crate::theme::layout::COMFORTABLE;
 
     /// GEL-269: pointing at a row shows the member's username.
@@ -676,7 +626,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Profil von Kai, Deaktiviert");
-        assert!(painted(&harness, " · Deaktiviert"));
+        assert!(painted(&harness, "Deaktiviert"));
         harness.get_by_label("Profil von Lena, Inhaber");
         assert_eq!(
             harness.query_all_by_label_contains("Deaktiviert").count(),
@@ -689,7 +639,6 @@ mod tests {
     #[test]
     fn a_bot_is_listed_apart() {
         use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
-        use crate::screens::auth::tests::painted;
         let _config = crate::platform::paths::testing::TempConfig::new("members-bot");
         let api = FakeApi::start(true, move |method, path, _| {
             let mut reply = workspace(method, path)?;
@@ -707,7 +656,8 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Profil von Wetter, Bot");
-        assert!(painted(&harness, "BOTS — 1"));
+        use egui_kittest::kittest::Queryable;
+        harness.get_by_label("Bots, 1");
     }
 
     /// GEL-111: a member's status line has its emoji in front.
@@ -1008,7 +958,7 @@ mod tests {
         for &(_, _, _, voice_h, row_h) in seen.iter() {
             // Name, status and voice line fit between the row's 4px edges.
             assert!(
-                4.0 + 21.0 + 2.0 + 18.0 + 3.0 + voice_h + 4.0 <= row_h + 0.01,
+                4.0 + 21.0 + 2.0 + text::META.line_px() + 2.0 + voice_h + 4.0 <= row_h + 0.01,
                 "a row holds its lines: {seen:?}"
             );
         }

@@ -7,7 +7,6 @@ use gelabber_call::Call;
 use gelabber_call::live_causes::LiveHint;
 use gelabber_i18n::{settings as settings_texts, voice as texts};
 
-use super::call_bar::action_width;
 use super::look;
 use super::session::Picture;
 use crate::icons::{self, Icon};
@@ -111,7 +110,7 @@ pub fn show(ui: &mut Ui, call: &Call, pic: &Picture, owner: &str, area: Rect) {
         actions(ui, pic, hint)
     };
     for action in list {
-        let w = action_width(ui, action.label());
+        let w = Button::new(action.label()).small().natural_width(ui);
         if at.x + GAP + w > inner {
             at = vec2(-GAP, at.y + row + 4.0);
             row = 0.0;
