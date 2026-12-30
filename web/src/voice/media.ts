@@ -39,6 +39,8 @@ export type MediaRequests = {
   closeProducer: { producerId: string };
   screenMode: { producerId: string; sharp: boolean };
   consumerReady: { consumerId: string; generation: string };
+  /** A camera stops arriving until its next `consumerReady`. */
+  pauseConsumer: { consumerId: string; generation: string };
   consumerFailed: { consumerId: string; generation: string };
   /** `s` watches `u`'s Live, `v` shows or hides `u`'s camera (GEL-180). */
   w: { u: string; k: "s" | "v"; on: boolean };
@@ -55,7 +57,9 @@ export type MediaResults = {
     generation: string;
     routerRtpCapabilities: RtpCapabilities;
   };
-  capabilities: { codecs: VideoCodecs };
+  /** `pausesConsumers`: the server knows `pauseConsumer`; one of v0.33 does
+   * not say so (remove in v0.35). */
+  capabilities: { codecs: VideoCodecs; pausesConsumers?: boolean };
   transport: TransportOptions;
   connect: Record<string, never>;
   restartIce: { iceParameters: IceParameters };
@@ -66,6 +70,7 @@ export type MediaResults = {
   resumeProducer: Record<string, never>;
   closeProducer: Record<string, never>;
   consumerReady: Record<string, never>;
+  pauseConsumer: Record<string, never>;
   consumerFailed: Record<string, never>;
   w: Record<string, never>;
   viewMode: Record<string, never>;

@@ -45,6 +45,11 @@ const CONFIRM: Duration = Duration::from_secs(4);
 /// again; only a feedback after the raise makes the estimate stay up by
 /// itself.
 const HOLD: Duration = Duration::from_millis(300);
+/// What a viewer's estimate starts at.
+pub(super) const INITIAL: u64 = 8_000_000;
+/// How long `Line::wake` holds the estimate: a camera in full size is there
+/// after some 0.3 s, and then shows by itself what the line carries.
+const WAKE: Duration = Duration::from_secs(2);
 /// The wait before a minimum that could not be lifted is lifted again.
 const RETRY: Duration = Duration::from_secs(1);
 
@@ -55,6 +60,10 @@ struct Estimates {
     /// When the last packet of a burst was sent.
     probed: Option<Instant>,
     taken_back: Option<Instant>,
+    /// What the line carried before its first camera rested (GEL-1033).
+    rested: Option<u64>,
+    /// When the hold of a woken estimate ends.
+    awake: Option<Instant>,
 }
 impl Estimates {
     /// Takes the next estimate and the bitrate the transport's streams ask
@@ -68,11 +77,82 @@ impl Estimates {
             return None;
         }
         let within = |at: Option<Instant>, time| at.is_some_and(|at| now.duration_since(at) < time);
-        if !within(self.probed, RESULT) || within(self.taken_back, CONFIRM) {
+        let held = self.awake.is_some();
+        if held || !within(self.probed, RESULT) || within(self.taken_back, CONFIRM) {
             return None;
         }
         self.taken_back = Some(now);
         Some(before.min(desired.saturating_mul(2)))
+    }
+}
+
+/// One viewer's receive transport, and what it is known to carry.
+///
+/// GEL-1033: mediasoup's estimate is no more than what recent packets prove;
+/// with packet loss at most about 1.5 times what the viewer receives. So it
+/// falls while cameras rest, and when they came back they stayed on the lowest
+/// layer for seconds. The SFU remembers the estimate from before they rested
+/// and holds it for `WAKE` when one comes back.
+#[derive(Default)]
+pub(super) struct Line(StdMutex<Estimates>);
+impl Line {
+    fn estimates(&self) -> std::sync::MutexGuard<'_, Estimates> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Another transport or network: nothing is known.
+    pub fn forget(&self) {
+        *self.estimates() = Estimates::default();
+    }
+    /// The first camera is about to rest.
+    pub fn rest(&self) {
+        let mut line = self.estimates();
+        line.rested = Some(line.last).filter(|last| *last > 0);
+    }
+    /// The line did not carry what it did before.
+    pub fn doubt(&self) {
+        let mut line = self.estimates();
+        line.rested = line.rested.map(|rested| rested.min(line.last));
+    }
+    /// The estimate to hold for `WAKE`; none if that prolongs a hold.
+    fn wake(&self, now: Instant) -> Option<u64> {
+        let mut line = self.estimates();
+        let held = line.awake.replace(now + WAKE).is_some();
+        (!held).then(|| line.rested.unwrap_or(INITIAL).max(line.last))
+    }
+    #[cfg(test)]
+    pub fn held(&self) -> bool {
+        self.estimates().awake.is_some()
+    }
+    /// How long the hold still lasts; none ends it.
+    fn awake(&self, now: Instant) -> Option<Duration> {
+        let mut line = self.estimates();
+        line.awake = line.awake.filter(|end| *end > now);
+        line.awake.map(|end| end - now)
+    }
+    /// A camera comes back: raises the estimate, and returns what holds it and
+    /// ends with the hold; none if one runs already.
+    pub async fn hold(
+        self: &Arc<Self>,
+        engine: &Arc<Engine>,
+        transport: &WebRtcTransport,
+    ) -> Option<impl Future<Output = ()> + Send + use<>> {
+        let bitrate = self.wake(Instant::now())?;
+        let id = transport.id();
+        let viewer = ViewerTransport {
+            engine: engine.clone(),
+            transport: transport.downgrade(),
+        };
+        debug!(transport = %id, bitrate, "viewer estimate held");
+        set_minimum(&viewer, bitrate).await;
+        let line = self.clone();
+        Some(async move {
+            while let Some(rest) = line.awake(Instant::now()) {
+                tokio::time::sleep(rest).await;
+            }
+            lift(&viewer, &viewer.engine.floors, id).await;
+        })
     }
 }
 
@@ -82,18 +162,18 @@ impl Estimates {
 pub(super) async fn steady_estimate(
     engine: &Arc<Engine>,
     transport: &WebRtcTransport,
+    line: &Arc<Line>,
     taken_back: Arc<AtomicU64>,
 ) {
     let id = transport.id();
-    let estimates = StdMutex::new(Estimates::default());
+    line.forget();
+    let line = line.clone();
     let runtime = tokio::runtime::Handle::current();
     let (weak_engine, weak) = (Arc::downgrade(engine), transport.downgrade());
     transport
         .on_trace(Arc::new(move |event| {
             let now = Instant::now();
-            let mut estimates = estimates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut estimates = line.estimates();
             let info = match event {
                 TransportTraceEventData::Probation { .. } => {
                     estimates.probed = Some(now);
@@ -162,10 +242,23 @@ async fn raise<T: Eq + std::hash::Hash>(
     id: T,
     bitrate: u64,
 ) {
+    set_minimum(minimum, bitrate).await;
+    tokio::time::sleep(HOLD).await;
+    lift(minimum, floors, id).await;
+}
+
+async fn set_minimum(minimum: &impl Minimum, bitrate: u64) {
     if let Err(error) = minimum.set(bitrate).await {
         debug!(%error, "viewer estimate: minimum not raised");
     }
-    tokio::time::sleep(HOLD).await;
+}
+
+/// Puts a minimum back to the transport's floor in `floors`, or to none.
+async fn lift<T: Eq + std::hash::Hash>(
+    minimum: &impl Minimum,
+    floors: &Mutex<HashMap<T, u64>>,
+    id: T,
+) {
     loop {
         let floors = floors.lock().await;
         let Err(error) = minimum.set(floors.get(&id).copied().unwrap_or(0)).await else {
@@ -222,6 +315,37 @@ mod tests {
                 transport.observe(*estimate, DESIRED, at(*ms))
             })
             .collect()
+    }
+
+    /// GEL-1033.
+    #[test]
+    fn a_line_is_woken_with_what_it_carried_before_it_rested() {
+        let start = Instant::now();
+        let line = Line::default();
+        let estimate = |bitrate, at| line.estimates().observe(bitrate, DESIRED, at);
+        estimate(20_000_000, start);
+        line.rest();
+        estimate(1_100_000, start);
+        assert_eq!(line.wake(start), Some(20_000_000));
+        // A second camera a moment later prolongs the hold.
+        let later = start + WAKE / 2;
+        assert_eq!(line.wake(later), None);
+        assert_eq!(line.awake(start + WAKE), Some(WAKE / 2));
+        assert_eq!(line.awake(later + WAKE), None);
+        // It did not carry that again.
+        estimate(3_000_000, later + WAKE);
+        line.doubt();
+        assert_eq!(line.wake(later + WAKE), Some(3_000_000));
+    }
+
+    #[test]
+    fn a_line_nothing_is_known_of_is_woken_like_a_new_one() {
+        let line = Line::default();
+        line.estimates()
+            .observe(20_000_000, DESIRED, Instant::now());
+        line.rest();
+        line.forget();
+        assert_eq!(line.wake(Instant::now()), Some(INITIAL));
     }
 
     #[test]
