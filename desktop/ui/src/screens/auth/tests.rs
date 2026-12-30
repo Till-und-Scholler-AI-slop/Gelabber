@@ -689,7 +689,7 @@ fn a_failed_question_for_the_providers_is_asked_again() {
 /// A stand-in for the system browser: it notes the provider's page and,
 /// when `follow`, goes to it on a thread of its own (the app's loopback
 /// receiver accepts only once `open` has returned).
-fn browser(
+pub(crate) fn browser(
     harness: &egui_kittest::Harness<'_, crate::Launcher>,
     follow: bool,
 ) -> std::sync::Arc<parking_lot::Mutex<Vec<String>>> {
@@ -723,7 +723,7 @@ fn get(url: &str) {
 
 /// `start`'s answer: the "provider" sends the browser straight back to the
 /// app's loopback port with `code`, as the API's callback would.
-fn back_to_the_app(body: &str, code: &str) -> Reply {
+pub(crate) fn back_to_the_app(body: &str, code: &str) -> Reply {
     let start: serde_json::Value = serde_json::from_str(body).expect("start body");
     let desktop = &start["desktop"];
     let url = format!(
