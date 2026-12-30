@@ -603,6 +603,6 @@ mod tests {
         let Event::Failed { reason } = got.recv().unwrap() else {
             panic!("not a failure");
         };
-        assert!(reason.contains("GlobalShortcuts"));
+        assert_eq!(reason, texts::ptt_no_portal());
     }
 }
