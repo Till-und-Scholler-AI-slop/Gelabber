@@ -254,8 +254,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut held = None;
     // Waiting client frames and queued events take turns (GEL-848): a client
     // that subscribes to hundreds of topics at once gets events meanwhile.
-    // On the events' turn a due heartbeat waits too: with slow checks one is
-    // always due, and would keep both from their turn.
+    // A heartbeat hands the turn to the events and waits while it is theirs,
+    // also for a held `resync`: with slow checks one is always due, and would
+    // keep both from their turn.
     let mut events_turn = false;
     // A `resync` off the queue, held with all events behind it until no
     // client frame waits. The client answers it with a new subscribe per
@@ -443,7 +444,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     crate::auth::session::used(&state.db, session.user.id).await;
                 }
             }
-            _ = beat.tick(), if !events_turn || resync || rx.is_empty() => {
+            _ = beat.tick(), if !events_turn || (rx.is_empty() && !resync) => {
+                events_turn = true;
                 let mut session_guard = match session.lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT).await {
                     Ok(Some(guard)) => guard,
                     Ok(None) => { close = Some(ended(&state, &session).await); break; }

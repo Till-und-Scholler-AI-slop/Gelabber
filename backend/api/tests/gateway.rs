@@ -2739,7 +2739,12 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Resync").await;
     let (s, c) = ids(&server);
-    let state = common::ws_state_with_dead(pool.clone(), 60_000);
+    // A heartbeat of the server is always due and must not hold it back.
+    let settings = [
+        ("API_WS_HEARTBEAT_MS", "1".to_owned()),
+        ("API_WS_DEAD_MS", "60000".to_owned()),
+    ];
+    let state = common::ws_state_with(pool.clone(), &settings);
     let (addr, state, paused) = serve_with_pubsub_proxy(state).await;
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
     send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
@@ -2755,6 +2760,8 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
     for _ in 0..10 {
         send(&mut ws, json!({ "op": "s", "s": s })).await;
     }
+    // Reads the first one now, so the `resync` finds the others waiting.
+    common::lock_waiters(&pool, 1, || false).await;
     paused.send_replace(true);
     tokio::time::timeout(HANG, async {
         while state.gateway.is_ready() {
@@ -2778,7 +2785,23 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
             assert_eq!(answers, 0, "the resync overtook answers");
         }
     }
-    ordered(&mut ws, |f| f["op"] == "resync").await;
+    // Then a second one, to an idle socket. The client answers no heartbeat
+    // here: an answer would pass the turn on as well.
+    for second in [false, true] {
+        if second {
+            state.gateway.resync().await;
+        }
+        let mut heartbeats = 0;
+        loop {
+            let next = tokio::time::timeout(HANG, ws.next()).await;
+            let frame = next.expect("a frame").expect("open").unwrap();
+            if frame.to_text().unwrap().contains(r#""op":"resync""#) {
+                break;
+            }
+            heartbeats += 1;
+            assert!(heartbeats < 100, "heartbeats hold the resync back");
+        }
+    }
 }
 
 /// An event that gets its turn between subscribes is checked like any other:
