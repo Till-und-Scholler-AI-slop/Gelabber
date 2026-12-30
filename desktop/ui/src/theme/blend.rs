@@ -27,7 +27,7 @@ impl Colors {
         }
         let row = |a: &[Color32], b: &[Color32], i: usize, t: f32| lerp(a[i], b[i], t);
         each!(Colors, a, b, t, {
-            panel, surface, rail, elevated, border, border_strong, edge, accent, accent_ink,
+            panel, surface, rail, elevated, border, border_strong, rim, edge, accent, accent_ink,
             focus, hover, selected, online, warning, danger, danger_bg, on_danger, live, on_live,
             backdrop, speaking,
         }, {
@@ -77,6 +77,7 @@ impl Theme {
                 border_focus: lerp(a.field.border_focus, b.field.border_focus, t),
                 radius: b.field.radius,
             },
+            floats: b.floats,
             shadow_1: b.shadow_1,
             shadow_2: b.shadow_2,
             primary_hover: lerp(a.primary_hover, b.primary_hover, t),

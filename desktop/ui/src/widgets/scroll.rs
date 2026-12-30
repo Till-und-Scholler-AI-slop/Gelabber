@@ -77,9 +77,12 @@ fn follow_focus(ui: &Ui) {
     if last.is_none() || ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
         return;
     }
+    // A row of a menu is as wide as the menu, its content only as the words.
+    let mut content = ui.min_rect();
+    content.max.x = content.max.x.max(ui.clip_rect().right());
     if let Some(response) = focused.and_then(|id| ui.ctx().read_response(id))
         && response.layer_id == ui.layer_id()
-        && ui.min_rect().contains_rect(response.rect)
+        && content.contains_rect(response.rect)
     {
         ui.scroll_to_rect(response.rect.expand(8.0), None);
     }

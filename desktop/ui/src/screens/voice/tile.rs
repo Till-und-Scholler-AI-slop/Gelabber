@@ -64,6 +64,7 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let call = app.call.clone();
     let picture = room.cameras.iter().find(|p| p.id.user == user).cloned();
     let shown = Popover::new(("voice-participant", user), anchor)
+        .padding(8.0)
         .align_end()
         .min_width(288.0)
         .show(ui.ctx(), |ui| {
@@ -1141,6 +1142,7 @@ pub(super) fn picture_menu(
     }
     const WIDTH: f32 = 320.0;
     let popover = Popover::new(("voice-picture-menu", pic.id.user, bar), anchor)
+        .padding(8.0)
         .align_end()
         .min_width(WIDTH);
     let popover = if bar { popover.above() } else { popover };

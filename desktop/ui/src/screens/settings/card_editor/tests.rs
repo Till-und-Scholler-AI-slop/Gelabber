@@ -975,7 +975,7 @@ fn the_status_saves_with_the_end_picked() {
         .scroll_to_me();
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::ComboBox, "Löschen nach");
-    click_role(&mut harness, Role::ListBoxOption, "1 Stunde");
+    click_role(&mut harness, Role::ListBoxOption, "1 Std.");
     let before = chrono::Utc::now();
     save(&mut harness);
     let after = chrono::Utc::now();

@@ -1117,13 +1117,13 @@ pub(crate) fn paint_card(
     mentioned: bool,
 ) -> egui::Color32 {
     let c = theme.c;
-    let (fill, border) = card_colors(theme, hover, mentioned);
-    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
+    let fill = card_fill(theme, hover, mentioned);
+    painter.add(theme.shadow_1.as_shape(rect, corner(theme.radius.lg)));
     painter.rect(
         rect,
         corner(theme.radius.lg),
         fill,
-        Stroke::new(1.0, border),
+        Stroke::new(1.0, theme.c.rim),
         StrokeKind::Inside,
     );
     if mentioned {
@@ -1140,26 +1140,18 @@ pub(crate) fn paint_card(
     fill
 }
 
-/// A card's fill and border ([`paint_card`]).
-fn card_colors(theme: &Theme, hover: bool, mentioned: bool) -> (egui::Color32, egui::Color32) {
+/// A card's fill ([`paint_card`]).
+fn card_fill(theme: &Theme, hover: bool, mentioned: bool) -> egui::Color32 {
     let c = theme.c;
     match (mentioned, hover) {
-        (true, true) => (
-            mix(c.elevated, c.warning, 0.13),
-            mix(c.border, c.warning, 0.4),
-        ),
-        (true, false) => (
-            mix(c.elevated, c.warning, 0.09),
-            mix(c.border, c.warning, 0.4),
-        ),
-        (false, true) => (mix(c.elevated, c.text, 0.08), c.border),
-        (false, false) => (c.elevated, c.border),
+        (true, true) => mix(c.elevated, c.warning, 0.13),
+        (true, false) => mix(c.elevated, c.warning, 0.09),
+        (false, true) => c.hover,
+        (false, false) => c.elevated,
     }
 }
 
 const WHO: TextStyle = text::UI.weight(600.0);
-/// `.ui-message-toast__live > b`: the on-air tag.
-const LIVE_TAG: TextStyle = TextStyle::new(10.0, 600.0, 1.3).tracking(0.04);
 
 fn bottom_id() -> Id {
     Id::unique("gelabber-message-toasts-bottom")
@@ -1207,6 +1199,10 @@ fn top(ctx: &egui::Context, screen: Rect, x: Rangef) -> f32 {
 /// Paints the stack: top 64, right 16, 352 wide, newest at the bottom;
 /// under the notices and the line of a Live it would cover (GEL-513).
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
+    crate::theme::on_page(ui.ctx(), || draw(ui, app, toasts));
+}
+
+fn draw(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
         set_bottom(ui.ctx(), None);
         return;
@@ -1351,7 +1347,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 });
                 if let Some((live, _, r)) = &watch {
                     let mid = ty + text::BODY.line_px() / 2.0;
-                    let tag = Block::single(ui, "LIVE", LIVE_TAG, c.on_live);
+                    let tag = Block::single(ui, "LIVE", text::CAPS, c.on_live);
                     let t = Rect::from_min_size(
                         // `vertical-align: 1px`.
                         pos2(left, mid - (tag.height() + 2.0) / 2.0 - 1.0),
@@ -1657,15 +1653,12 @@ mod tests {
     fn a_mentions_card_takes_the_mention_colour() {
         for theme in [Theme::dark(), Theme::light()] {
             let c = theme.c;
-            assert_eq!(card_colors(&theme, false, false), (c.elevated, c.border));
-            let (fill, border) = card_colors(&theme, false, true);
+            assert_eq!(card_fill(&theme, false, false), c.elevated);
+            let fill = card_fill(&theme, false, true);
             assert_eq!(fill, mix(c.elevated, c.warning, 0.09));
             assert_ne!(fill, c.elevated);
-            assert_ne!(border, c.border);
-            assert_eq!(
-                card_colors(&theme, true, true).0,
-                mix(c.elevated, c.warning, 0.13)
-            );
+            let hovered = card_fill(&theme, true, true);
+            assert_eq!(hovered, mix(c.elevated, c.warning, 0.13));
         }
     }
 

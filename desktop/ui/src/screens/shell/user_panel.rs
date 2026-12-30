@@ -1188,6 +1188,7 @@ fn account_popover(
     let editor_escape = status_editor::takes_escape(ui.ctx(), STATUS_FIELD);
     let editor_busy = editor_escape || status_editor::busy(ui.ctx(), STATUS_FIELD);
     let out = Popover::new("user-status", anchor)
+        .padding(8.0)
         .min_width(320.0)
         .also_inside(editor_busy.then(|| ui.ctx().content_rect()))
         .show(ui.ctx(), |ui| {
@@ -2313,23 +2314,17 @@ mod tests {
                 ("Unsichtbar".to_owned(), false),
             ]
         );
-        assert!(!entries(&harness).iter().any(|e| e == "8 Stunden"));
+        assert!(!entries(&harness).iter().any(|e| e == "8 Std."));
         click_role(&mut harness, Role::MenuItemRadio, "Nicht stören");
         harness.run_steps(3);
         // The lengths and words of a mute (GEL-199).
         assert_eq!(
             entries(&harness)[..7],
             [
-                "15 Minuten",
-                "1 Stunde",
-                "3 Stunden",
-                "8 Stunden",
-                "24 Stunden",
-                "3 Tage",
-                "Bis ich es wieder einschalte"
+                "15 Min.", "1 Std.", "3 Std.", "8 Std.", "1 Tag", "3 Tage", "Immer"
             ]
         );
-        click_role(&mut harness, Role::MenuItem, "8 Stunden");
+        click_role(&mut harness, Role::MenuItem, "8 Std.");
         wait_for(&mut harness, "the mode saved", |_| {
             api.saw("PUT /me/presence")
         });
@@ -2428,7 +2423,7 @@ mod tests {
         harness.run_steps(3);
         click_role(&mut harness, Role::MenuItemRadio, "Abwesend");
         harness.run_steps(3);
-        click_role(&mut harness, Role::MenuItem, "Bis ich es wieder einschalte");
+        click_role(&mut harness, Role::MenuItem, "Immer");
         let client = harness.state_mut().app().unwrap().client().clone();
         wait_for(&mut harness, "the refusal", |_| {
             client.with_state(|s| {

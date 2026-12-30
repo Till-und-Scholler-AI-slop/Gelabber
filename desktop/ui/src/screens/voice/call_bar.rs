@@ -1671,6 +1671,7 @@ fn connection_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, st
     let measuring = super::diagnostics::measuring(state);
     let mut show = None;
     let shown = Popover::new("call-connection", button.rect)
+        .padding(8.0)
         .min_width(340.0)
         .show(&ctx, |ui| {
             let theme = Theme::of(ui.ctx());
@@ -1780,37 +1781,39 @@ fn mic_problem(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, arrow: Re
     }
     let mut retry = false;
     let mut choose = false;
-    let shown = Popover::new("mic-problem", button.rect).show(&ctx, |ui| {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let text_s = mic_problem_text(denied);
-        let width = 320.0 - 18.0;
-        let p = Block::wrapped(ui, text_s, text::BODY, c.text, width);
-        let (r, response) = ui.allocate_exact_size(vec2(p.width(), p.height()), Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text_s));
-        p.paint(ui.painter(), r.min);
-        ui.add_space(12.0);
-        let top = ui.cursor().min;
-        let w1 =
-            Block::single(ui, shared::try_again(), text::UI.weight(600.0), c.text).width() + 26.0;
-        let a = Rect::from_min_size(top, vec2(w1, 32.0));
-        if ui
-            .put(a, Button::new(shared::try_again()).small())
-            .clicked()
-        {
-            retry = true;
-        }
-        let w2 =
-            Block::single(ui, texts::mic_choose(), text::UI.weight(600.0), c.text).width() + 26.0;
-        let b = Rect::from_min_size(pos2(a.right() + 8.0, top.y), vec2(w2, 32.0));
-        if ui
-            .put(b, Button::new(texts::mic_choose()).small().ghost())
-            .clicked()
-        {
-            choose = true;
-        }
-    });
+    let shown = Popover::new("mic-problem", button.rect)
+        .padding(8.0)
+        .show(&ctx, |ui| {
+            let theme = Theme::of(ui.ctx());
+            let c = theme.c;
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let text_s = mic_problem_text(denied);
+            let width = 320.0 - 18.0;
+            let p = Block::wrapped(ui, text_s, text::BODY, c.text, width);
+            let (r, response) = ui.allocate_exact_size(vec2(p.width(), p.height()), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text_s));
+            p.paint(ui.painter(), r.min);
+            ui.add_space(12.0);
+            let top = ui.cursor().min;
+            let w1 = Block::single(ui, shared::try_again(), text::UI.weight(600.0), c.text).width()
+                + 26.0;
+            let a = Rect::from_min_size(top, vec2(w1, 32.0));
+            if ui
+                .put(a, Button::new(shared::try_again()).small())
+                .clicked()
+            {
+                retry = true;
+            }
+            let w2 = Block::single(ui, texts::mic_choose(), text::UI.weight(600.0), c.text).width()
+                + 26.0;
+            let b = Rect::from_min_size(pos2(a.right() + 8.0, top.y), vec2(w2, 32.0));
+            if ui
+                .put(b, Button::new(texts::mic_choose()).small().ghost())
+                .clicked()
+            {
+                choose = true;
+            }
+        });
     if retry {
         app.call.retry_microphone();
     }
@@ -1871,6 +1874,7 @@ fn live_menu(
     let sound = sound_on(&p.source_audio_share);
     let reason = live_unavailable(can_live, state.live_seat);
     let shown = Popover::new("live-menu", button.rect)
+        .padding(8.0)
         .align_end()
         .min_width(320.0)
         .show(&ctx, |ui| {
@@ -2246,6 +2250,7 @@ fn people_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, list: 
     }
     let call = app.call.clone();
     let shown = Popover::new("call-people", button.rect)
+        .padding(8.0)
         .min_width(260.0 + 8.0 + 18.0)
         .show(&ctx, |ui| {
             let theme = Theme::of(ui.ctx());

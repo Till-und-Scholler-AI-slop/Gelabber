@@ -19,7 +19,7 @@ crate::strings! {
     add_answer = "Antwort hinzufügen" | "Add answer";
     allow_multiple = "Mehrere Antworten erlauben" | "Allow multiple answers";
     duration = "Dauer" | "Duration";
-    duration_hour = "1 Stunde" | "1 hour";
+    duration_hour = "1 Std." | "1 hour";
     duration_day = "1 Tag" | "1 day";
     duration_three_days = "3 Tage" | "3 days";
     duration_week = "1 Woche" | "1 week";
@@ -36,6 +36,7 @@ crate::strings! {
     end_message = "Danach kann niemand mehr abstimmen." | "After that, nobody can vote.";
     vote_failed = "Deine Stimme wurde nicht gespeichert." | "Your vote was not saved.";
     end_failed = "Die Umfrage wurde nicht beendet." | "The poll was not ended.";
+    voters_title = "Stimmen" | "Votes";
     voters_failed = "Die Stimmen konnten nicht geladen werden." | "Couldn’t load the votes.";
     has_ended = "Diese Umfrage ist beendet." | "This poll has ended.";
 

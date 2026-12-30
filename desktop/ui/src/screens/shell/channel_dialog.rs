@@ -14,23 +14,22 @@ use gelabber_i18n::{common as common_texts, forums, server_settings as settings_
 use uuid::Uuid;
 
 use super::access::{self, Edit, List, Selection, Table};
-use super::common::{self, paint_mid};
+use super::common;
 use super::content_notice;
 use super::dialogs::{confirm_delete_category, confirm_delete_channel};
 use super::forum_tags::TagsEdit;
 use super::new_channel;
 use super::state::{self, ChannelAccess, Dialog, TopicEdit, VoiceEdit, VoiceSettings, WarningEdit};
 use crate::app::AppCtx;
-use crate::icons;
 use crate::rules;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::message_text;
 use crate::screens::server_settings::webhooks::Webhooks;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
-use crate::theme::{Theme, control, corner, space};
+use crate::theme::{Theme, space};
 use crate::widgets::{
-    Button, Checkbox, Modal, TextField, eased, focus_ring, keyboard_focus, tabs::tabs, unfold,
+    Button, Checkbox, Modal, ModalWidth, TextField, field, float, modal, tabs::tabs, unfold,
 };
 
 const CATEGORY: &str = "channel-category";
@@ -265,11 +264,12 @@ pub(super) fn slug(name: &str) -> String {
 struct Pressed {
     submit: Cell<bool>,
     cancel: Cell<bool>,
+    delete: Cell<bool>,
 }
 
 impl Pressed {
-    /// "Abbrechen" and the main action.
-    fn footer(&self, ui: &mut Ui, submit: &str, disabled: bool) {
+    /// "Abbrechen" and the main action, and at the left `delete`.
+    fn footer(&self, ui: &mut Ui, submit: &str, disabled: bool, delete: Option<&str>) {
         let submit = Button::new(submit).primary().disabled(disabled);
         if ui.add(submit).clicked() {
             self.submit.set(true);
@@ -277,6 +277,13 @@ impl Pressed {
         let cancel = Button::new(common_texts::cancel()).ghost();
         if ui.add(cancel).clicked() {
             self.cancel.set(true);
+        }
+        if let Some(delete) = delete {
+            let danger = Theme::of(ui.ctx()).c.danger;
+            let delete = Button::new(delete).ghost().text_color(danger);
+            if modal::side(ui, delete).clicked() {
+                self.delete.set(true);
+            }
         }
     }
 }
@@ -336,6 +343,10 @@ pub(super) fn channel(ui: &mut Ui, app: &mut AppCtx, form: &mut ChannelForm) -> 
     };
     let dirty = form.dirty();
     let modal = Modal::new(("channel-dialog", form.opening), &title)
+        .width(match edited {
+            true => ModalWidth::Wide,
+            false => ModalWidth::Default,
+        })
         .dirty(dirty)
         .covered(form.topic.text.takes_esc() || form.tags.picking(&ctx) || webhooks_open);
     let pressed = Pressed::default();
@@ -344,7 +355,8 @@ pub(super) fn channel(ui: &mut Ui, app: &mut AppCtx, form: &mut ChannelForm) -> 
         true => common_texts::save(),
         false => servers::form_create(),
     };
-    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, edited && !dirty);
+    let delete = edited.then(servers::channel_delete_open);
+    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, edited && !dirty, delete);
     let output = modal.show(
         &ctx,
         |ui| {
@@ -358,6 +370,12 @@ pub(super) fn channel(ui: &mut Ui, app: &mut AppCtx, form: &mut ChannelForm) -> 
     );
     if pressed.submit.get() && !done {
         done = save_channel(&ctx, app, &detail, form);
+    }
+    if pressed.delete.get()
+        && let Some(channel) = detail.channels.iter().find(|c| Some(c.id) == form.editing)
+    {
+        confirm_delete_channel(&ctx, form.server, channel);
+        done = true;
     }
     if let Some(webhooks) = form.webhooks.as_mut() {
         webhooks.dialogs(&ctx, app, &detail);
@@ -394,10 +412,9 @@ fn create_fields(
 ) {
     ui.spacing_mut().item_spacing.y = space::S4;
     name_field(ui, detail, form, pressed);
-    let c = Theme::of(ui.ctx()).c;
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S2;
-        text::label(ui, servers::channel_kind_legend(), text::UI, c.text);
+        ui.spacing_mut().item_spacing.y = space::S1_5;
+        field::label(ui, servers::channel_kind_legend());
         kind_row(ui, &mut form.kind);
     });
     let server = form.server;
@@ -470,77 +487,12 @@ fn kind_name(kind: ChannelKind) -> &'static str {
     }
 }
 
-/// Windows lower than this leave a dialog little more than two fields.
-const LOW: f32 = 480.0;
-
-/// The four kinds side by side; the arrow keys go from one to the next.
+/// The four kinds side by side.
 fn kind_row(ui: &mut Ui, chosen: &mut ChannelKind) {
-    const ICON: f32 = 20.0;
-    // In a low window beside the name, so that "Privat" is in sight.
-    let beside = ui.ctx().content_rect().height() < LOW;
-    let height = if beside { control::MD } else { 64.0 };
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let width = ui.available_width();
-    let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let step = (width + space::S2) / KINDS.len() as f32;
-    let id = |kind: ChannelKind| Id::unique(("channel-kind", kind_name(kind)));
-    let mut focused = None;
-    for (i, kind) in KINDS.into_iter().enumerate() {
-        let on = *chosen == kind;
-        let min = pos2(row.left() + step * i as f32, row.top());
-        let rect = Rect::from_min_size(min, vec2(step - space::S2, height));
-        // One Tab stop for the four.
-        let sense = if on { Sense::click() } else { Sense::CLICK };
-        let response = ui.interact(rect, id(kind), sense);
-        let label = kind_name(kind);
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, label));
-        let rest = if response.hovered() { c.hover } else { c.panel };
-        let fill = eased(ui.ctx(), id(kind).with("fill"), on, rest, c.selected);
-        let ink = eased(ui.ctx(), id(kind).with("ink"), on, c.muted, c.text);
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.sm), fill);
-        let name = Block::single(ui, label, text::UI, ink);
-        let (icon, at) = if beside {
-            let left = rect.center().x - (ICON + space::S1 + name.width()) / 2.0;
-            let icon = pos2(left + ICON / 2.0, rect.center().y);
-            (icon, pos2(left + ICON + space::S1, rect.center().y))
-        } else {
-            let left = rect.center().x - name.width() / 2.0;
-            let icon = rect.center_top() + vec2(0.0, 23.0);
-            (icon, pos2(left, rect.bottom() - 18.0))
-        };
-        let icon = Rect::from_center_size(icon, Vec2::splat(ICON));
-        icons::paint_centered(ui.painter(), common::channel_icon(kind), icon, ICON, ink);
-        paint_mid(ui.painter(), &name, at.x, at.y);
-        if response.has_focus() {
-            focused = Some(i);
-            if keyboard_focus(ui.ctx()) {
-                focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-            }
-        }
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            *chosen = kind;
-        }
-    }
-    let Some(i) = focused else { return };
-    let n = KINDS.len();
-    let next = ui.input(|input| {
-        if input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowUp) {
-            Some((i + n - 1) % n)
-        } else if input.key_pressed(Key::ArrowRight) || input.key_pressed(Key::ArrowDown) {
-            Some((i + 1) % n)
-        } else {
-            None
-        }
-    });
-    if let Some(next) = next {
-        *chosen = KINDS[next];
-        ui.memory_mut(|m| m.request_focus(id(*chosen)));
+    let options = KINDS.map(|kind| (Some(common::channel_icon(kind)), kind_name(kind)));
+    let at = KINDS.iter().position(|kind| kind == chosen);
+    if let Some(i) = float::strip_of(ui, "channel-kind", &options, at) {
+        *chosen = KINDS[i];
     }
 }
 
@@ -662,13 +614,6 @@ fn overview(
     if let Some((afk, _)) = &mut form.afk {
         afk_settings(ui, detail, form.editing, afk);
     }
-    let delete = Button::new(servers::channel_delete_open()).small();
-    if ui.add(delete).clicked()
-        && let Some(channel) = detail.channels.iter().find(|c| Some(c.id) == form.editing)
-    {
-        confirm_delete_channel(ui.ctx(), form.server, channel);
-        return true;
-    }
     false
 }
 
@@ -698,7 +643,6 @@ fn choice<T: Clone + PartialEq>(
     options: &[(T, String)],
     value: &mut T,
 ) {
-    let c = Theme::of(ui.ctx()).c;
     let named: Vec<(String, String)> = options
         .iter()
         .enumerate()
@@ -708,8 +652,8 @@ fn choice<T: Clone + PartialEq>(
     let mut picked = at.to_string();
     let changed = ui
         .vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = space::S2;
-            text::label(ui, label, text::UI, c.text);
+            ui.spacing_mut().item_spacing.y = space::S1_5;
+            field::label(ui, label);
             controls::select_named(ui, id, Some(label), &named, &mut picked)
         })
         .inner;
@@ -942,7 +886,8 @@ pub(super) fn category(ui: &mut Ui, app: &mut AppCtx, form: &mut CategoryForm) -
     let dirty = form.dirty();
     let pressed = Pressed::default();
     let mut done = false;
-    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, edited && !dirty);
+    let delete = edited.then(servers::category_delete_open);
+    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, edited && !dirty, delete);
     // The channels the lists would change, offered only on edit.
     let differing: Vec<(Uuid, String)> = form.editing.map_or_else(Vec::new, |id| {
         access::differing(&detail, id, &form.access, &form.talk)
@@ -995,24 +940,12 @@ pub(super) fn category(ui: &mut Ui, app: &mut AppCtx, form: &mut CategoryForm) -
                     });
                 } else if form.tab == 1 {
                     let c = Theme::of(ui.ctx()).c;
-                    text::label(ui, servers::category_access_hint(), text::UI, c.muted);
+                    text::label(ui, servers::category_access_hint(), text::META, c.muted);
                     table.talk = Some(List::Talk);
                     let lists = (&mut form.access, &mut form.talk);
                     access::table(ui, app, table, &detail, lists, &mut form.query);
                     if !differing.is_empty() {
                         apply_offer(ui, &mut form.apply, &differing);
-                    }
-                } else {
-                    let delete = Button::new(servers::category_delete_open()).small();
-                    let own = detail
-                        .categories
-                        .iter()
-                        .find(|c| Some(c.id) == form.editing);
-                    if ui.add(delete).clicked()
-                        && let Some(category) = own
-                    {
-                        confirm_delete_category(ui.ctx(), form.server, category);
-                        done = true;
                     }
                 }
             },
@@ -1020,6 +953,15 @@ pub(super) fn category(ui: &mut Ui, app: &mut AppCtx, form: &mut CategoryForm) -
         );
     if pressed.submit.get() && !done {
         done = save_category(app, &detail, form, &differing);
+    }
+    if pressed.delete.get()
+        && let Some(category) = detail
+            .categories
+            .iter()
+            .find(|c| Some(c.id) == form.editing)
+    {
+        confirm_delete_category(&ctx, form.server, category);
+        done = true;
     }
     !(output.close_requested || pressed.cancel.get() || done)
 }

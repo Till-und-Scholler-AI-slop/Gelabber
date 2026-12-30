@@ -140,6 +140,7 @@ pub fn list(
     let (watching, others) = room.watchers.get(&owner).cloned().unwrap_or_default();
     let own = Some(owner) == room.me;
     let popover = Popover::new(("voice-watchers", owner), anchor)
+        .padding(8.0)
         .min_width(WIDTH)
         .above();
     let popover = if end { popover.align_end() } else { popover };

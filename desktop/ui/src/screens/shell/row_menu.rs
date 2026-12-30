@@ -3,7 +3,7 @@
 //! context-menu key on the row, or its "…" button. "Als gelesen
 //! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
 //! aufheben"), "Benachrichtigen bei" (the levels as radio entries, the one
-//! that holds named under it) and "Benachrichtigungseinstellungen…"; once
+//! that holds named under it) and "Mitteilungen…"; once
 //! saved, a change there says so in a toast with "Rückgängig". The DM
 //! button's adds "Alles als gelesen markieren" (GEL-225). A channel and a
 //! category (GEL-171) add their entries for those who manage channels, a
@@ -23,7 +23,7 @@
 
 use std::sync::Arc;
 
-use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
+use egui::{Id, Key, Modifiers, Rect, Sense, Ui};
 use gelabber_client::rank::Direction;
 use gelabber_client::{
     Category, Channel, ChannelKind, ListRow, Notice, NotificationLevel, NotificationSetting,
@@ -33,7 +33,6 @@ use gelabber_i18n::{dms, notifications, shell, voice};
 use uuid::Uuid;
 
 use super::call_status;
-use super::common::{self, paint_mid};
 use super::overlays::notify::{MutedAbove, muted_above};
 use super::overlays::shortcut_sheet::{self, Row};
 use super::overlays::{self, Target, notify};
@@ -41,12 +40,13 @@ use super::person_menu::{self, Person, Surface};
 use super::personal_list::{Personal, PinMove};
 use super::{rail, state};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::screens::chat::forum::menu::{self as post_menu, PostAct};
-use crate::screens::server_settings::roles::{self, color_name};
-use crate::text::{self, Block};
+use crate::screens::server_settings::roles::color_name;
+use crate::screens::shell::common;
 use crate::theme::Theme;
-use crate::widgets::{Popover, hairline_h, popover};
+use crate::widgets::Popover;
+use crate::widgets::float::{self, Lead};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
 #[derive(Clone, Debug)]
@@ -641,7 +641,14 @@ fn notification_entries(
         entries.push(Entry::Sub {
             label: shell::row_menu_notify_about(),
             icon: Icon::Bell,
-            hint: Some(level_hint(own.level, follows)),
+            hint: Some(
+                notify::level_name(
+                    own.level
+                        .or(follows.map(notify::Follows::level))
+                        .unwrap_or_default(),
+                )
+                .to_owned(),
+            ),
             entries: levels(own, follows),
         });
     }
@@ -1260,10 +1267,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         pick = Some(Pick::CloseSub);
     }
 
-    let mut width = menu_width(ui, &entries);
-    if open.above.is_some() {
-        width = width.max(ABOVE.min(ctx.content_rect().width() - 40.0));
-    }
+    let above = ABOVE.min(ctx.content_rect().width() - 40.0);
     let menu_label = open.owner.label();
     let mut trigger_rects = vec![Rect::NOTHING; entries.len()];
     let mut menu_rect = None;
@@ -1271,21 +1275,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let shown = Popover::new(("row-menu", open.owner.key()), open.anchor)
         .also_inside(open.sub.and(open.sub_rect))
         .show(&ctx, |ui| {
-            let panel = popover::panel(ui.ctx());
+            let panel = float::panel(ui.ctx());
             menu_rect = Some(panel);
             // `role="menu"` named by its row.
             let named = ui.interact(panel, Id::unique("row-menu-name"), Sense::hover());
             crate::widgets::announce(&named, egui::Role::Menu, &menu_label);
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(Above(draw)) = &open.above {
-                left |= draw(ui, width);
-                leaf_row(ui, item_id(0, entries.len()), &Leaf::Separator, width);
+                left |= draw(ui, above);
+                float::rule(ui);
             }
             let mut picked = None;
             for (i, entry) in entries.iter().enumerate() {
                 match entry {
                     Entry::Leaf(leaf) => {
-                        let response = leaf_row(ui, item_id(0, i), leaf, width);
+                        let response = leaf_row(ui, item_id(0, i), leaf);
                         if let Some(response) = response {
                             if response.hovered() && open.sub.is_some() {
                                 picked = Some(Pick::CloseSub);
@@ -1301,22 +1305,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                         label, icon, hint, ..
                     } => {
                         let expanded = open.sub.is_some_and(|(s, _)| s == i);
-                        let response = row(
-                            ui,
-                            item_id(0, i),
-                            RowLook {
-                                label,
-                                icon: Some(*icon),
-                                hint: hint.as_deref(),
-                                aside: None,
-                                danger: false,
-                                disabled: false,
-                                checked: None,
-                                swatch: None,
-                                expanded: Some(expanded),
-                            },
-                            width,
-                        );
+                        let response = float::Row::new(label)
+                            .icon(*icon)
+                            .note(hint.as_deref())
+                            .submenu(expanded)
+                            .show_as(ui, item_id(0, i));
                         trigger_rects[i] = response.rect;
                         let keyboard = !ui.input(|inp| inp.pointer.any_click());
                         if response.clicked() {
@@ -1349,26 +1342,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let mut sub_rect = None;
     if let (Some((index, focus)), Some(sub), Some(menu)) = (open.sub, &sub_entries, menu_rect) {
         let anchor = trigger_rects[index];
-        let width = leaves_width(ui, sub);
         let first = (0..sub.len()).find(|i| !matches!(sub[*i], Leaf::Separator));
         let sub_shown = Popover::new(("row-submenu", open.owner.key(), index), anchor)
             .beside(menu)
             .takes_focus(false)
             .show(&ctx, |ui| {
-                let panel = popover::panel(ui.ctx());
+                let panel = float::panel(ui.ctx());
                 sub_rect = Some(panel);
                 let named = ui.interact(panel, Id::unique("row-submenu-name"), Sense::hover());
                 if let Some(Entry::Sub { label, .. }) = entries.get(index) {
                     crate::widgets::announce(&named, egui::Role::Menu, label);
                 }
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let mut picked = None;
                 for (i, leaf) in sub.iter().enumerate() {
                     let id = item_id(1, i);
                     if focus && Some(i) == first {
                         ui.memory_mut(|m| m.request_focus(id));
                     }
-                    let Some(response) = leaf_row(ui, id, leaf, width) else {
+                    let Some(response) = leaf_row(ui, id, leaf) else {
                         continue;
                     };
                     if response.clicked() {
@@ -1606,37 +1598,16 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     }
 }
 
-/// How an entry looks.
-#[derive(Default)]
-pub(crate) struct RowLook<'a> {
-    pub label: &'a str,
-    pub icon: Option<Icon>,
-    pub hint: Option<&'a str>,
-    /// As `hint`, but small at the right of the label's line.
-    pub aside: Option<&'a str>,
-    pub danger: bool,
-    pub disabled: bool,
-    /// A radio entry: whether it is the one set.
-    pub checked: Option<bool>,
-    /// A radio entry's colour, as a dot before its label.
-    pub swatch: Option<RoleColor>,
-    /// A submenu's entry: whether it is open.
-    pub expanded: Option<bool>,
-}
+/// The least width of a menu with something over its entries.
+const ABOVE: f32 = 280.0;
 
-fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Response> {
-    match leaf {
+/// Draws `leaf`; what a line is, answers nothing.
+fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf) -> Option<egui::Response> {
+    let theme = Theme::of(ui.ctx());
+    let row = match leaf {
         Leaf::Separator => {
-            // `hr`: 1px border line, margin 4px 6px.
-            let (r, _) = ui.allocate_exact_size(Vec2::new(width, 9.0), Sense::hover());
-            let theme = Theme::of(ui.ctx());
-            hairline_h(
-                ui.painter(),
-                &theme,
-                r.left() + 6.0..=r.right() - 6.0,
-                r.top() + 4.0,
-            );
-            None
+            float::rule(ui);
+            return None;
         }
         Leaf::Item {
             label,
@@ -1645,205 +1616,23 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
             danger,
             disabled,
             ..
-        } => Some(row(
-            ui,
-            id,
-            RowLook {
-                label,
-                icon: *icon,
-                hint: hint.as_deref(),
-                aside: None,
-                danger: *danger,
-                disabled: *disabled,
-                checked: None,
-                swatch: None,
-                expanded: None,
-            },
-            width,
-        )),
+        } => float::Row::new(label)
+            .lead(icon.map_or(Lead::Nothing, Lead::Icon))
+            .note(hint.as_deref())
+            .danger(*danger)
+            .disabled(*disabled),
         Leaf::Radio {
             label,
             checked,
             swatch,
             ..
-        } => Some(row(
-            ui,
-            id,
-            RowLook {
-                label,
-                icon: None,
-                hint: None,
-                aside: None,
-                danger: false,
-                disabled: false,
-                checked: Some(*checked),
-                swatch: *swatch,
-                expanded: None,
-            },
-            width,
-        )),
-    }
-}
-
-/// `.shell-menu-item`: 36 high (more with a hint: padding 6 around two
-/// lines), radius 5, 18px icon at 10, label at 38, hover fill; a radio's
-/// check in the accent's text colour, a submenu's chevron at the end. A
-/// disabled one is subtle, without hover, and still takes the arrow keys.
-pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let color = if look.disabled {
-        c.subtle
-    } else if look.danger {
-        c.danger
-    } else {
-        c.text
+        } => float::Row::new(label)
+            .checked(*checked)
+            .lead(swatch.map_or(Lead::Nothing, |of| {
+                Lead::Dot(theme.role_color(of).unwrap_or(theme.c.muted))
+            })),
     };
-    let label = Block::single(ui, look.label, text::UI, color);
-    let hint = look.hint.map(|h| Block::single(ui, h, text::META, c.muted));
-    let height = match &hint {
-        Some(h) => (6.0 + label.height() + h.height() + 6.0).max(36.0),
-        None => 36.0,
-    };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let response = ui.interact(rect, id, Sense::click());
-    let role = match (look.checked, look.expanded) {
-        (Some(_), _) => egui::Role::MenuItemRadio,
-        _ => egui::Role::MenuItem,
-    };
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(role, !look.disabled, look.label);
-        info.selected = look.checked;
-        info
-    });
-    // The hint is the entry's description (`aria-describedby`), not its name.
-    if let Some(hint) = look.hint.or(look.aside) {
-        ui.ctx()
-            .accesskit_node_builder(id, |node| node.set_description(hint));
-    }
-    popover::focus_first(&response);
-    let painter = ui.painter();
-    if (response.hovered() && !look.disabled) || look.expanded == Some(true) {
-        common::fill(painter, rect, theme.radius.sm, c.hover);
-    }
-    if response.hovered() && !look.disabled {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    common::focus_visible(ui, &response, rect, theme.radius.sm);
-    let icon_color = if look.disabled {
-        c.subtle
-    } else if look.danger {
-        c.danger
-    } else if look.checked == Some(true) {
-        c.text
-    } else {
-        c.muted
-    };
-    let icon = match look.checked {
-        Some(true) => Some(Icon::Check),
-        Some(false) => None,
-        None => look.icon,
-    };
-    if let Some(icon) = icon {
-        icons::paint(
-            painter,
-            icon,
-            pos2(rect.left() + 10.0, rect.center().y - 9.0),
-            18.0,
-            icon_color,
-        );
-    }
-    // Without an icon (a submenu's lengths) the label starts at the padding.
-    let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
-    if let Some(swatch) = look.swatch {
-        let center = pos2(x + SWATCH / 2.0, rect.center().y);
-        roles::dot(painter, center, theme.role_color(swatch), &theme);
-        x += SWATCH + 10.0;
-    }
-    match hint {
-        Some(h) => {
-            let top = rect.top() + 6.0;
-            label.paint(painter, pos2(x, top));
-            h.paint(painter, pos2(x, top + label.height()));
-        }
-        None => paint_mid(painter, &label, x, rect.center().y),
-    }
-    if let Some(aside) = look.aside {
-        let aside = Block::single(ui, aside, text::META, c.muted);
-        let x = rect.right() - 10.0 - aside.width();
-        paint_mid(painter, &aside, x, rect.center().y);
-    }
-    if look.expanded.is_some() {
-        icons::paint_turned(
-            painter,
-            Icon::Chevron,
-            pos2(rect.right() - 10.0 - 16.0 + 4.0, rect.center().y - 8.0),
-            16.0,
-            c.muted,
-            3,
-        );
-    }
-    response
-}
-
-/// Wide enough for the longest entry (padding 10, icon 18, gap 10, label,
-/// gap and chevron, padding 10), at least the popover's 180.
-fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
-    let widest = entries
-        .iter()
-        .map(|e| match e {
-            Entry::Leaf(leaf) => leaf_text_width(ui, leaf),
-            Entry::Sub { label, hint, .. } => {
-                let w = |s: &str, style| Block::single(ui, s, style, egui::Color32::WHITE).width();
-                let text = hint.as_deref().map_or(w(label, text::UI), |h| {
-                    w(label, text::UI).max(w(h, text::META))
-                });
-                label_inset(true) + text + 10.0 + 16.0 - 4.0
-            }
-        })
-        .fold(0.0, f32::max);
-    (widest + 10.0).ceil().max(180.0 - 18.0)
-}
-
-/// The least width of a menu with something over its entries.
-const ABOVE: f32 = 280.0;
-
-/// `.role-dot`.
-const SWATCH: f32 = 10.0;
-
-/// Where an entry's label starts: after the 18px icon column, or at the
-/// padding when the entry has none.
-fn label_inset(icon: bool) -> f32 {
-    if icon { 38.0 } else { 10.0 }
-}
-
-fn leaves_width(ui: &Ui, leaves: &[Leaf]) -> f32 {
-    let widest = leaves
-        .iter()
-        .map(|leaf| leaf_text_width(ui, leaf))
-        .fold(0.0, f32::max);
-    (widest + 10.0).ceil().max(180.0 - 18.0)
-}
-
-/// The entry's label and hint with what comes before them.
-fn leaf_text_width(ui: &Ui, leaf: &Leaf) -> f32 {
-    let w = |s: &str, style| Block::single(ui, s, style, egui::Color32::WHITE).width();
-    match leaf {
-        Leaf::Item {
-            label, hint, icon, ..
-        } => {
-            let label = w(label, text::UI);
-            let text = hint
-                .as_deref()
-                .map_or(label, |h| label.max(w(h, text::META)));
-            label_inset(icon.is_some()) + text
-        }
-        Leaf::Radio { label, swatch, .. } => {
-            let swatch = swatch.map_or(0.0, |_| SWATCH + 10.0);
-            label_inset(true) + swatch + w(label, text::UI)
-        }
-        Leaf::Separator => 0.0,
-    }
+    Some(row.show_as(ui, id))
 }
 
 #[cfg(test)]
@@ -2020,7 +1809,7 @@ mod tests {
             outline(&entries),
             [
                 "Als gelesen markieren",
-                "Chat-Benachrichtigungen ▸ (•) Wie der Server (Alle Nachrichten) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts | — | Chat stummschalten | — | Benachrichtigungseinstellungen…",
+                "Chat-Benachrichtigungen ▸ (•) Wie der Server (Alle Nachrichten) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts | — | Chat stummschalten | — | Mitteilungen…",
             ]
         );
         // Muted until it is lifted: the dialog has the timed mutes.
@@ -2185,9 +1974,9 @@ mod tests {
             )),
             [
                 "Als gelesen markieren",
-                "Stummschalten ▸ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte",
-                "Benachrichtigen bei · Wie der Server (Nur @Erwähnungen) ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
-                "Benachrichtigungseinstellungen…",
+                "Stummschalten ▸ 15 Min. | 1 Std. | 3 Std. | 8 Std. | 1 Tag | 3 Tage | Immer",
+                "Benachrichtigen bei · Nur @Erwähnungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+                "Mitteilungen…",
             ]
         );
         // GEL-203: a server follows its default; "all" of its own is a
@@ -2203,7 +1992,7 @@ mod tests {
                 true,
                 now
             ))[2],
-            "Benachrichtigen bei · Server-Standard: Nur @Erwähnungen ▸ (•) Server-Standard: Nur @Erwähnungen | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
+            "Benachrichtigen bei · Nur @Erwähnungen ▸ (•) Server-Standard: Nur @Erwähnungen | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
         );
         let all = notify::Setting {
             level: Some(NotificationLevel::All),
@@ -2241,8 +2030,8 @@ mod tests {
             )),
             [
                 "Als gelesen markieren",
-                "Stummschalten ▸ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte",
-                "Benachrichtigungseinstellungen…",
+                "Stummschalten ▸ 15 Min. | 1 Std. | 3 Std. | 8 Std. | 1 Tag | 3 Tage | Immer",
+                "Mitteilungen…",
             ]
         );
         assert_eq!(
@@ -2322,7 +2111,7 @@ mod tests {
         );
         assert_eq!(
             text(Act::Mute(Some(60))),
-            "#spiele für 1 Stunde stummgeschaltet"
+            "#spiele für 1 Std. stummgeschaltet"
         );
         assert_eq!(
             text(Act::Mute(None)),
@@ -2647,20 +2436,20 @@ mod tests {
         press(&mut harness, Row::Entry, 1);
         press(&mut harness, Row::EntrySide, 1);
         press(&mut harness, Row::Escape, 0);
-        assert!(harness.query_by_label("15 Minuten").is_none());
+        assert!(harness.query_by_label("15 Min.").is_none());
         press(&mut harness, Row::Escape, 0);
         assert_eq!(
             seen,
             [
                 "Als gelesen markieren",
                 "Stummschalten",
-                "15 Minuten",
-                "1 Stunde",
+                "15 Min.",
+                "1 Std.",
                 "Stummschalten",
                 "Kanal löschen",
                 "Als gelesen markieren",
                 "Stummschalten",
-                "15 Minuten",
+                "15 Min.",
                 "Stummschalten",
                 "allgemein",
             ]

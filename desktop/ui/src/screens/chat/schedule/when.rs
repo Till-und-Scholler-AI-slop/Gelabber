@@ -10,7 +10,7 @@ use super::super::calendar;
 use super::super::time::format_clock;
 use super::presets;
 use crate::theme::space;
-use crate::widgets::{Button, Modal, TextField};
+use crate::widgets::{Button, Modal, TextField, float};
 
 /// The server takes a time from a minute ahead.
 const EARLIEST: Duration = Duration::minutes(1);
@@ -183,22 +183,11 @@ pub fn show(
     }
 }
 
-/// The times to pick from, two in a row.
+/// The times to pick from.
 fn reminders(ui: &mut Ui, now: DateTime<Utc>, pending: bool) -> Option<DateTime<Utc>> {
-    let width = (ui.available_width() - space::S2) / 2.0;
-    let mut picked = None;
-    for pair in presets::reminders(now, &Local).chunks(2) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            for (label, at) in pair {
-                let button = Button::new(label).width(width).disabled(pending);
-                if ui.add(button).clicked() {
-                    picked = Some(*at);
-                }
-            }
-        });
-    }
-    picked
+    let times = presets::reminders(now, &Local);
+    let names: Vec<&str> = times.iter().map(|(name, _)| name.as_str()).collect();
+    float::actions(ui, "reminders", &names, pending).map(|i| times[i].1)
 }
 
 #[cfg(test)]

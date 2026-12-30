@@ -161,7 +161,9 @@ fn tile(
         (texts::emoji_rename(), Pick::Rename),
         (common::delete(), Pick::Delete),
     ];
-    match rows::menu_of(ui, menu, &response, rect, &items) {
+    match rows::menu_of(ui, menu, &response, rect, &items, |pick| {
+        matches!(pick, Pick::Delete)
+    }) {
         Some(Pick::Rename) => {
             s.dialog = Some(Dialog::new(
                 Naming::Rename(emoji.clone()),

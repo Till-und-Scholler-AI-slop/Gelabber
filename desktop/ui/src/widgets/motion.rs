@@ -427,9 +427,9 @@ pub fn keep_moving(ctx: &Context) {
 /// How a layer comes in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Entrance {
-    /// It grows out of a corner: a menu at the control that opened it.
-    From(Pos2),
-    /// It rises 8 points, over a backdrop of its own: a dialog. `quick` for
+    /// It comes from this far away: a menu from the control that opened it.
+    From(Vec2),
+    /// It rises 4 points, over a backdrop of its own: a dialog. `quick` for
     /// one opened by a shortcut to type into.
     Rise { quick: bool },
     /// It only fades: a tooltip.
@@ -439,8 +439,7 @@ pub enum Entrance {
 impl Entrance {
     fn seconds(self) -> (f32, f32) {
         match self {
-            Self::From(_) => (motion::SMALL, motion::SMALL_EXIT),
-            Self::Rise { quick: false } => (motion::PANEL, motion::PANEL_EXIT),
+            Self::From(_) | Self::Rise { quick: false } => (motion::OPEN, motion::CLOSE),
             Self::Rise { quick: true } => (motion::KEYBOARD, motion::KEYBOARD),
             Self::Fade => (motion::FEEDBACK, motion::KEYBOARD),
         }
@@ -462,11 +461,8 @@ impl Entrance {
             return TSTransform::IDENTITY;
         }
         match self {
-            Self::From(corner) => {
-                let scale = 0.97 + 0.03 * share;
-                TSTransform::new(corner.to_vec2() * (1.0 - scale), scale)
-            }
-            Self::Rise { .. } => TSTransform::from_translation(Vec2::new(0.0, 8.0 * (1.0 - share))),
+            Self::From(way) => TSTransform::from_translation(way * (1.0 - share)),
+            Self::Rise { .. } => TSTransform::from_translation(Vec2::new(0.0, 4.0 * (1.0 - share))),
             Self::Fade => TSTransform::IDENTITY,
         }
     }
@@ -549,7 +545,7 @@ impl Window {
         });
         let layer = &mut self.layers[index];
         layer.pass = pass;
-        // The corner is known once the menu has been measured.
+        // Where it comes from is known once the menu has been measured.
         layer.entrance = entrance;
         layer.way.turn(ctx, 1.0, entrance.seconds().0, 1.0);
         layer.share = layer.way.at(now(ctx));
@@ -562,9 +558,9 @@ impl Window {
         }
         for (i, way) in self.backdrops.iter_mut().enumerate() {
             if i < dialogs {
-                way.turn(ctx, 1.0, motion::PANEL, 1.0);
+                way.turn(ctx, 1.0, motion::OPEN, 1.0);
             } else {
-                way.turn(ctx, 0.0, motion::PANEL_EXIT, 1.0);
+                way.turn(ctx, 0.0, motion::CLOSE, 1.0);
             }
         }
     }
@@ -804,7 +800,7 @@ mod tests {
                 ui.ctx().request_discard("size"); // i18n-ok
             }
             let corner = pos2(100.0, 100.0);
-            let shown = shown(ui.ctx(), ui.layer_id(), Entrance::From(corner));
+            let shown = shown(ui.ctx(), ui.layer_id(), Entrance::From(vec2(0.0, -4.0)));
             let rect = Rect::from_min_size(corner, vec2(50.0, 50.0));
             let fill = Color32::from_rgb(255, 0, 0).gamma_multiply(shown.surface);
             ui.painter().rect_filled(rect, 0.0, fill);
@@ -824,10 +820,10 @@ mod tests {
             film.next(|ui| layer(ui, true));
         }
         assert_eq!(red(&film.next(|ui| layer(ui, true)).1), 255);
-        let leaving: Vec<u8> = (0..9)
+        let leaving: Vec<u8> = (0..7)
             .map(|_| red(&film.next(|ui| layer(ui, false)).1))
             .collect();
-        assert!(leaving[0] > leaving[8] && leaving[8] > 0, "{leaving:?}");
+        assert!(leaving[0] > leaving[6] && leaving[6] > 0, "{leaving:?}");
         // Opened again half-way it goes on from there.
         let again = red(&film.next(|ui| layer(ui, true)).1);
         assert!(again > first && again < 255, "{again} after {leaving:?}");

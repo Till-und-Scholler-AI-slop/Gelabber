@@ -2,17 +2,19 @@
 //! field over a list to pick from. ↑ and ↓ move the highlight, Enter picks
 //! it, a click picks any row; the caller filters the rows by the query.
 
-use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
+use egui::{Color32, Key, Modifiers, Rect, Response, Sense, Ui, Vec2, pos2};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::screens::shell::common::{self, line};
+use crate::screens::shell::common;
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{TextField, count_badge};
+use crate::widgets::field::SEARCH_SIDE;
+use crate::widgets::float::{self, Lead, TALL};
+use crate::widgets::{TextField, count_width};
 
-/// What sits in a row's 28px icon box.
+/// What stands before a row's label.
 pub enum RowIcon {
     /// A person: picture or initials (11px) on their tint, with their
     /// presence dot when known.
@@ -52,18 +54,9 @@ pub struct PickerState {
     pub query: String,
     active: usize,
     list_max: Option<f32>,
-    hint: Option<&'static str>,
 }
 
 impl PickerState {
-    /// With a line under the field: what else it understands.
-    pub fn with_hint(hint: &'static str) -> Self {
-        Self {
-            hint: Some(hint),
-            ..Self::default()
-        }
-    }
-
     /// For a dialog with more under the list: it is `list_max` high at most.
     pub fn with_list_max(list_max: f32) -> Self {
         Self {
@@ -73,9 +66,10 @@ impl PickerState {
     }
 }
 
-/// `.shell-picker-list`: `min(360px, 55vh)`.
-const LIST_MAX: f32 = 360.0;
-const ROW_MIN: f32 = 44.0;
+/// Ten rows and a half: that it goes on is in sight.
+const LIST_MAX: f32 = 10.5 * TALL;
+/// A picture, a server's tile, the box of an icon.
+const LEAD: f32 = 20.0;
 
 /// Draws the field and the list (or `empty`); returns the row picked.
 #[allow(clippy::too_many_arguments)]
@@ -121,7 +115,7 @@ pub fn show(
     let before = state.query.clone();
     let field = TextField::new(id, &mut state.query)
         .placeholder(placeholder)
-        .hint(state.hint)
+        .search()
         .autofocus(true)
         .show(ui);
     field.response.widget_info(|| {
@@ -134,79 +128,54 @@ pub fn show(
     // dialog's close button a second ✕ read as another way out.
 
     if rows.is_empty() {
-        ui.add_space(8.0);
-        let width = ui.available_width();
+        let side = SEARCH_SIDE - (ui.max_rect().left() - float::span(ui, ui.max_rect()).left());
+        let width = ui.available_width() - 2.0 * side.max(0.0);
         let block = Block::wrapped(ui, empty, text::UI, c.muted, width);
         let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(width, block.height() + 32.0), Sense::hover());
+            ui.allocate_exact_size(Vec2::new(width, block.height() + 24.0), Sense::hover());
         // `role="status"`: read out as the list changes, why none matches.
         crate::widgets::announce(&response, egui::Role::Status, empty);
         polite(ui, response.id);
         block.paint(
             ui.painter(),
-            pos2(rect.center().x - block.width() / 2.0, rect.top() + 16.0),
+            pos2(rect.left() + side.max(0.0), rect.top() + 14.0),
         );
         state.active = 0;
         return None;
     }
 
-    ui.add_space(8.0);
-    // The list bleeds 8px into the dialog's padding on both sides.
-    let outer = ui.available_rect_before_wrap();
-    let width = outer.width() + 16.0;
-    let total = rows.len() as f32 * ROW_MIN;
+    ui.add_space(4.0);
+    let total = rows.len() as f32 * TALL;
     let height = total.min(state.list_max.unwrap_or(LIST_MAX));
-    let (list, _) = ui.allocate_exact_size(Vec2::new(outer.width(), height), Sense::hover());
-    let list = Rect::from_min_size(
-        pos2(list.left() - 8.0, list.top()),
-        Vec2::new(width, height),
-    );
+    let (list, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let list = float::span(ui, list);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
     let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO);
-    egui::ScrollArea::vertical()
+    let row_id = |i: usize| field_id.with(("row", i));
+    if moved
+        && let Some(at) = (0..rows.len()).find(|i| {
+            !rows[*i].disabled && ctx.read_response(row_id(*i)).is_some_and(|r| r.hovered())
+        })
+    {
+        active = at;
+    }
+    let area = egui::ScrollArea::vertical()
         .id_salt((id, "list"))
         .max_height(height)
-        .auto_shrink([false, true])
-        .show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // Less than the list's where a scroll bar takes room.
-            let width = ui.available_width();
-            for (i, row) in rows.iter().enumerate() {
-                let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(width, ROW_MIN), Sense::click());
-                let said = match &row.trailing {
-                    Some(trailing) => format!("{} {trailing}", row.label),
-                    None => row.label.clone(),
-                };
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::ListBoxOption,
-                        !row.disabled,
-                        row.checked.unwrap_or(i == active),
-                        &said,
-                    )
-                });
-                if response.hovered() && !row.disabled {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                    if moved {
-                        active = i;
-                    }
-                }
-                if response.clicked() && !busy && !row.disabled {
-                    picked = Some(i);
-                }
-                if step != 0 && i == active {
-                    ui.scroll_to_rect(rect, None);
-                }
-                ui.scope(|ui| {
-                    if row.disabled {
-                        ui.set_opacity(0.5);
-                    }
-                    paint_row(ui, images, &theme, rect, row, i == active);
-                });
+        .auto_shrink([false, true]);
+    crate::widgets::scroll::soft(&mut child, area, c.elevated, 0.0, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, row) in rows.iter().enumerate() {
+            let response = show_row(ui, images, &theme, row_id(i), row, i == active);
+            if response.clicked() && !busy && !row.disabled {
+                picked = Some(i);
             }
-        });
+            if step != 0 && i == active {
+                ui.scroll_to_rect(response.rect, None);
+            }
+        }
+    });
     // The web's sr-only `role="status"` after the list: how many match.
     let count = ui.interact(
         Rect::from_min_size(
@@ -233,16 +202,50 @@ fn polite(ui: &Ui, id: egui::Id) {
         .accesskit_node_builder(id, |n| n.set_live(egui::accesskit::Live::Polite));
 }
 
-fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, active: bool) {
+fn show_row(
+    ui: &mut Ui,
+    images: &Images,
+    theme: &Theme,
+    id: egui::Id,
+    row: &Row,
+    active: bool,
+) -> Response {
     let c = &theme.c;
-    let painter = ui.painter();
-    if active {
-        common::fill(painter, rect, theme.radius.sm, c.selected);
+    let badge = row.badge;
+    let count = badge.count.min(u32::MAX as i64) as u32;
+    let end = match (count, badge.dot) {
+        (0, false) => 0.0,
+        (0, true) => 8.0,
+        _ => count_width(ui, count),
+    };
+    let said = match &row.trailing {
+        Some(trailing) => format!("{} {trailing}", row.label),
+        None => row.label.clone(),
+    };
+    // Its sign stands before the name of a channel already.
+    let label = match row.icon {
+        RowIcon::Glyph(Icon::Hash) => row.label.strip_prefix('#').unwrap_or(&row.label),
+        _ => &row.label,
+    };
+    let mut entry = float::Row::new(label)
+        .name(&said)
+        .lead(Lead::Own(LEAD))
+        .side(SEARCH_SIDE)
+        .height(TALL)
+        .note(row.trailing.as_deref().or(row.detail.as_deref()))
+        .disabled(row.disabled)
+        .end(end);
+    if let Some(checked) = row.checked {
+        entry = entry.checked(checked);
     }
-    let icon = Rect::from_min_size(
-        pos2(rect.left() + 8.0, rect.center().y - 14.0),
-        Vec2::splat(28.0),
-    );
+    let entry = entry.hit(active);
+    let response = entry.show_as(ui, id);
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let icon = entry.lead_rect(rect);
+    let painter = ui.painter();
     match &row.icon {
         RowIcon::Avatar {
             id,
@@ -250,6 +253,7 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
             url,
             presence,
         } => {
+            let ground = if active { c.selected } else { c.elevated };
             common::avatar(
                 ui,
                 images,
@@ -257,61 +261,33 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
                 *id,
                 name,
                 url.as_deref(),
-                11.0,
+                9.0,
                 1.0,
-                c.elevated,
+                ground,
             );
             if let Some(presence) = presence {
-                common::presence_dot(painter, theme, icon, *presence);
+                let at = icon.max - Vec2::splat(3.0);
+                presence.paint(painter, theme, at, 8.0, ground);
             }
         }
-        RowIcon::Glyph(glyph) => icons::paint_centered(painter, *glyph, icon, 18.0, c.muted),
+        RowIcon::Glyph(glyph) => {
+            let ink = if active { c.text } else { c.muted };
+            icons::paint_centered(painter, *glyph, icon, icons::MD, ink);
+        }
         RowIcon::Tile {
             initials,
             tint,
             url,
-        } => common::server_icon(ui, images, icon, url.as_deref(), initials, *tint, 12.0),
+        } => common::server_icon(ui, images, icon, url.as_deref(), initials, *tint, 9.0),
     }
-    // The trailing badge first: the text column ends before it.
-    let mut right = rect.right() - 8.0;
-    let badge = row.badge;
-    if badge.count > 0 {
-        let pill = count_badge(
-            painter,
-            ui,
-            pos2(right, rect.center().y + 9.0),
-            badge.count.min(u32::MAX as i64) as u32,
-            None,
-        );
-        right = pill.left() - 10.0;
+    let right = rect.right() - SEARCH_SIDE;
+    if count > 0 {
+        let at = pos2(right, rect.center().y + 9.0);
+        crate::widgets::count_badge(painter, ui, at, count, None);
     } else if badge.dot {
         painter.circle_filled(pos2(right - 4.0, rect.center().y), 4.0, c.accent);
-        right -= 8.0 + 10.0;
     }
-    if row.checked == Some(true) {
-        let mark = pos2(right - 16.0, rect.center().y - 8.0);
-        icons::paint(painter, Icon::Check, mark, 16.0, c.text);
-        right -= 16.0 + 10.0;
-    }
-    if let Some(trailing) = &row.trailing {
-        let block = Block::single(ui, trailing, text::UI, c.text);
-        right -= block.width();
-        common::paint_mid(painter, &block, right, rect.center().y);
-        right -= 10.0;
-    }
-    let left = icon.right() + 10.0;
-    let width = (right - left).max(0.0);
-    let label = line(ui, &row.label, text::UI, c.text, width);
-    let detail = row
-        .detail
-        .as_deref()
-        .map(|d| line(ui, d, text::META, c.muted, width));
-    let h = label.height() + detail.as_ref().map_or(0.0, Block::height);
-    let mut top = rect.center().y - h / 2.0;
-    for block in std::iter::once(label).chain(detail) {
-        block.paint(painter, pos2(left, top));
-        top += block.height();
-    }
+    response
 }
 
 /// `normalise` of quickSwitch.ts: lower case, accents off, without a

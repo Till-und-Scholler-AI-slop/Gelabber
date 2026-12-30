@@ -2309,7 +2309,7 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
             .map(|n| n.accesskit_node().locate().0)
     });
     wait_for(&mut harness, "the invite dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
+        h.query_by_role_and_label(Role::Heading, "Leute einladen")
             .is_some()
     });
 }

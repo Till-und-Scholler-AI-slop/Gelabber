@@ -176,7 +176,10 @@ fn a_request_answers_the_servers_question() {
     let api = api(&own(), Some(garten(json!(question), true)));
     let mut h = launcher(&api, "/discover");
     click_role(&mut h, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut h, "Anfrage an Garten");
+    wait_for(&mut h, "the dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+            .is_some()
+    });
     // All of the question is readable, over as many lines as it takes.
     let field = h.get_by_role_and_label(Role::TextInput, question).rect();
     assert!(field.width() < 500.0);

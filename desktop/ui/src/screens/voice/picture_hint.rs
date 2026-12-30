@@ -190,6 +190,7 @@ fn quality(ui: &Ui, call: &Call, id: Id, button: Rect, pressed: bool) {
         let mut p = prefs::get(&ctx);
         let before = p.clone();
         let shown = Popover::new(id, button)
+            .padding(8.0)
             .above()
             .min_width(320.0)
             .show(&ctx, |ui| {

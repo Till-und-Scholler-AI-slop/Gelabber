@@ -18,7 +18,7 @@ use crate::screens::server_settings::roles::{dot, matches};
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
-use crate::widgets::{Avatar, Button, Checkbox, Link, Popover, TextField, eased};
+use crate::widgets::{Avatar, Button, Checkbox, Link, Popover, TextField, eased, float};
 
 /// Whom one of a channel's lists is limited to: its roles and, for who
 /// sees it, single members (GEL-99). Both empty leaves the owner and the
@@ -667,7 +667,7 @@ fn add_member_button(
         let chosen = Popover::new(id, button.rect)
             .min_width(280.0)
             .max_width(280.0)
-            .padding(12.0)
+            .padding(0.0)
             .show(ui.ctx(), |ui| {
                 member_search(ui, app, id, detail, value, query)
             });
@@ -719,54 +719,48 @@ fn member_search(
     value: &Selection,
     query: &mut String,
 ) -> Option<Uuid> {
-    let c = Theme::of(ui.ctx()).c;
-    ui.spacing_mut().item_spacing.y = 8.0;
+    ui.spacing_mut().item_spacing.y = 0.0;
     let search = settings_texts::roles_members_search();
     let out = TextField::new(id.with("search"), query)
         .name(search)
         .placeholder(search)
+        .search()
         .show(ui);
     crate::widgets::popover::autofocus(&out.response);
+    ui.add_space(4.0);
     let offered = addable(detail, value, query);
-    let width = ui.available_width();
     if offered.is_empty() {
-        let none = servers::channel_members_none();
-        let b = Block::wrapped(ui, none, text::META, c.muted, width - 8.0);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(width, b.height() + 8.0), Sense::hover());
-        b.paint(ui.painter(), rect.min + Vec2::splat(4.0));
-        crate::widgets::announce(&response, egui::Role::Label, none);
+        float::intro(ui, servers::channel_members_none());
+        ui.add_space(4.0);
         return None;
     }
     // Enter in an empty search names nobody.
     let mut chosen = (out.submitted && !query.trim().is_empty()).then(|| offered[0].user_id);
-    egui::ScrollArea::vertical()
-        .id_salt(id.with("results"))
-        .max_height((ui.ctx().content_rect().height() / 2.0).min(320.0))
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            for m in offered.iter().take(SHOWN_ROWS) {
-                let label = servers::channel_member_add(&m.name);
-                let id = id.with(("add", m.user_id));
-                if member_row(ui, app, id, width, m, &label).clicked() {
-                    chosen = Some(m.user_id);
-                }
+    let most = (ui.ctx().content_rect().height() / 2.0).min(320.0);
+    float::list(ui, id.with("results"), most, |ui| {
+        for m in offered.iter().take(SHOWN_ROWS) {
+            let label = servers::channel_member_add(&m.name);
+            let row = float::Row::new(&m.name)
+                .tall()
+                .lead(float::Lead::Own(24.0))
+                .role(egui::Role::Button)
+                .name(&label);
+            let response = row.show_as(ui, id.with(("add", m.user_id)));
+            Avatar::new(Some(m.user_id), &m.name)
+                .image(m.server_avatar(), app.images)
+                .size(crate::widgets::AvatarSize::Px(24))
+                .paint(ui, row.lead_rect(response.rect));
+            if response.clicked() {
+                chosen = Some(m.user_id);
             }
-            more(ui, offered.len());
-        });
+        }
+        if offered.len() > SHOWN_ROWS {
+            let rest = offered.len() - SHOWN_ROWS;
+            float::intro(ui, &servers::channel_seen_by_more(rest as u64));
+        }
+    });
+    ui.add_space(4.0);
     chosen
-}
-
-/// "und {n} weitere" under a list of `count` cut at [`SHOWN_ROWS`].
-fn more(ui: &mut Ui, count: usize) {
-    if count <= SHOWN_ROWS {
-        return;
-    }
-    let c = Theme::of(ui.ctx()).c;
-    let more = servers::channel_seen_by_more((count - SHOWN_ROWS) as u64);
-    let b = Block::wrapped(ui, &more, text::META, c.muted, ui.available_width());
-    crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &more);
 }
 
 /// How many single members the server takes for a channel (web
@@ -775,42 +769,6 @@ const MEMBERS_MAX: usize = 200;
 
 /// At most this many rows of a list of members; the rest is counted.
 const SHOWN_ROWS: usize = 50;
-
-/// A 40px row of the search's results: avatar 32 and the name, a button
-/// called `label`.
-fn member_row(
-    ui: &mut Ui,
-    app: &AppCtx,
-    id: Id,
-    width: f32,
-    member: &Member,
-    label: &str,
-) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let (row, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
-    let response = ui.interact(row, id, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if !ui.is_rect_visible(row) {
-        return response;
-    }
-    if response.hovered() {
-        crate::screens::shell::common::fill(ui.painter(), row, theme.radius.sm, c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), row, theme.radius.sm, &theme);
-    }
-    let mid = row.center().y;
-    let av = Rect::from_min_size(pos2(row.left() + 4.0, mid - 16.0), vec2(32.0, 32.0));
-    Avatar::new(Some(member.user_id), &member.name)
-        .image(member.server_avatar(), app.images)
-        .paint(ui, av);
-    let x = av.right() + 10.0;
-    let block = line(ui, &member.name, text::BODY, c.text, row.right() - 4.0 - x);
-    paint_mid(ui.painter(), &block, x, mid);
-    response
-}
 
 #[cfg(test)]
 mod tests {

@@ -39,7 +39,6 @@ crate::strings! {
     day_tomorrow = "Morgen" | "Tomorrow";
     delete_done = "Nachricht gelöscht." | "Message deleted.";
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
-    delete_skip_hint = "Mit Umschalt ohne Nachfrage." | "Shift skips this question.";
     // Pinned messages (GEL-116).
     pins_done = "Nachricht angepinnt." | "Message pinned.";
     pins_unpin = "Abpinnen" | "Unpin";
@@ -95,7 +94,7 @@ crate::strings! {
     forward_label = "Weitergeleitet" | "Forwarded";
     forward_dm = "Direktnachricht" | "Direct message";
     forward_open = "Zum Original" | "Go to original";
-    forward_title = "Nachricht weiterleiten" | "Forward message";
+    forward_title = "Weiterleiten" | "Forward";
     forward_search = "Kanal oder Person" | "Channel or person";
     forward_search_placeholder = "Kanal oder Person suchen" | "Search for a channel or person";
     forward_none = "Du kannst nirgends schreiben." | "There is nowhere you can write.";
@@ -128,7 +127,7 @@ crate::strings! {
     /// Who reacted (GEL-100).
     menu_copy_selection = "Auswahl kopieren" | "Copy selection";
     menu_later = "Später" | "Later";
-    menu_in_an_hour = "1 Std" | "1 hr";
+    menu_in_an_hour = "1 Std." | "1 hr";
     menu_tomorrow = "morgen" | "tomorrow";
     menu_more = "Mehr" | "More";
     menu_view_reactions = "Reaktionen ansehen" | "View reactions";

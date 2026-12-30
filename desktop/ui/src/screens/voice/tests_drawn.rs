@@ -1931,7 +1931,7 @@ fn the_call_settings_say_under_the_noise_filter_what_runs() {
     h.run_steps(4);
     let select = h.get_by_label("Rauschfilter").rect();
     let line = h.get_by_label(cost).rect();
-    assert_eq!(line.top() - select.bottom(), 6.0 + 37.0 + 6.0);
+    assert_eq!(line.top() - select.bottom(), 6.0 + 32.0 + 6.0);
     assert_eq!(line.left(), select.left());
     assert!(h.query_by_label(slow).is_none());
 

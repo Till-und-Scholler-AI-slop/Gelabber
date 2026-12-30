@@ -337,7 +337,9 @@ impl Webhooks {
             (common::delete(), Pick::Delete),
         ];
         let label = texts::more_actions_for(&webhook.name);
-        let picked = rows::more_menu(ui, ("webhook", webhook.id), place, &label, &items);
+        let picked = rows::more_menu(ui, ("webhook", webhook.id), place, &label, &items, |pick| {
+            matches!(pick, Pick::Delete)
+        });
         // One call at a time: its answer names the webhook the question was
         // about.
         if self.token.is_some() || self.deleting.is_some() {
@@ -528,7 +530,7 @@ impl Dialog {
 
     fn channel_field(&mut self, ui: &mut Ui, channels: &[&Channel]) {
         let label = texts::webhooks_channel_label();
-        text::label(ui, label, text::UI, Theme::of(ui.ctx()).c.text);
+        crate::widgets::field::label(ui, label);
         ui.add_space(6.0);
         let options: Vec<(String, String)> = channels
             .iter()

@@ -31,16 +31,19 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    fn height(self) -> f32 {
+    /// All alike on what floats ([`crate::theme::on_page`]).
+    fn height(self, theme: &Theme) -> f32 {
         match self {
+            _ if theme.floats => control::FLOAT,
             Self::Sm => control::SM,
             Self::Md => control::MD,
             Self::Lg => control::LG,
         }
     }
 
-    fn padding(self) -> f32 {
+    fn padding(self, theme: &Theme) -> f32 {
         match self {
+            _ if theme.floats => 12.0,
             Self::Sm => 12.0,
             Self::Md => 16.0,
             Self::Lg => 20.0,
@@ -207,7 +210,8 @@ impl<'a> Button<'a> {
     pub fn natural_width(&self, ui: &Ui) -> f32 {
         let label = self.pending.unwrap_or(self.label);
         let block = Block::single(ui, label, self.style(), Color32::WHITE);
-        block.width() + self.adornments_width() + 2.0 * self.size.padding() + 2.0
+        let padding = self.size.padding(&Theme::of(ui.ctx()));
+        block.width() + self.adornments_width() + 2.0 * padding + 2.0
     }
 
     /// The leading icon and the trailing mark, with their gaps.
@@ -260,6 +264,20 @@ fn outline(theme: &Theme) -> Color32 {
 fn look(theme: &Theme, variant: ButtonVariant) -> Look {
     let c = &theme.c;
     match variant {
+        // On what floats a button has an edge and no fill, and the one that
+        // calls off has neither.
+        ButtonVariant::Secondary | ButtonVariant::Outline if theme.floats => Look {
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.hover.into(),
+            border: c.rim,
+            text: c.text,
+        },
+        ButtonVariant::Ghost if theme.floats => Look {
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.hover.into(),
+            border: Color32::TRANSPARENT,
+            text: c.muted,
+        },
         ButtonVariant::Primary => Look {
             fill: theme.accent_fill(),
             hover_fill: theme.accent_fill().map(|c| brightness(c, 1.07)),
@@ -304,7 +322,8 @@ impl Widget for Button<'_> {
         let theme = Theme::of(ui.ctx());
         let style = self.style();
         let label = self.pending.unwrap_or(self.label);
-        let around = self.adornments_width() + 2.0 * self.size.padding() + 2.0;
+        let padding = self.size.padding(&theme);
+        let around = self.adornments_width() + 2.0 * padding + 2.0;
         let mut block = Block::single(ui, label, style, Color32::WHITE);
         if block.width() + around > self.max_width {
             block = text::line(ui, label, style, Color32::WHITE, self.max_width - around);
@@ -314,8 +333,7 @@ impl Widget for Button<'_> {
         let mut width = if self.fill_width {
             ui.available_width()
         } else {
-            self.width
-                .unwrap_or(content_w + 2.0 * self.size.padding() + 2.0)
+            self.width.unwrap_or(content_w + 2.0 * padding + 2.0)
         };
         let mut leaving = None;
         // The main button of a dialog says what came of the press: its word
@@ -325,7 +343,7 @@ impl Widget for Button<'_> {
             width = settle(ui.ctx(), id.with("width"), width, motion::FEEDBACK);
             leaving = last_word(ui.ctx(), id.with("word"), label);
         }
-        let height = self.height.unwrap_or_else(|| self.size.height());
+        let height = self.height.unwrap_or_else(|| self.size.height(&theme));
         let busy = self.pending.is_some();
         let enabled = !self.disabled && !busy;
         let sense = if enabled {
@@ -351,7 +369,11 @@ impl Widget for Button<'_> {
             look = Look {
                 fill: theme.c.surface.into(),
                 hover_fill: theme.c.surface.into(),
-                border: outline(&theme),
+                border: if theme.floats {
+                    Color32::TRANSPARENT
+                } else {
+                    outline(&theme)
+                },
                 text: theme.c.subtle,
             };
         }
@@ -569,7 +591,14 @@ impl Widget for IconButton<'_> {
                 ui.skip_ahead_auto_ids(1);
                 (rect, ui.interact(rect, id, sense))
             }
-            None => ui.allocate_exact_size(Vec2::splat(self.size), sense),
+            None => {
+                // Smaller on what floats, unless a place asks for its own.
+                let size = match self.size {
+                    control::MD if theme.floats => control::XS,
+                    size => size,
+                };
+                ui.allocate_exact_size(Vec2::splat(size), sense)
+            }
         };
         let response = response.on_hover_text(self.title.unwrap_or(self.label));
         super::popover::focus_first(&response);
@@ -581,7 +610,10 @@ impl Widget for IconButton<'_> {
         }
         let hovered = !self.disabled && response.hovered();
         let (rest_fill, rest_fg, border) = if self.secondary {
-            (Fill::from(raised(c).0), c.text, outline(&theme))
+            match theme.floats {
+                true => (Color32::TRANSPARENT.into(), c.text, c.rim),
+                false => (Fill::from(raised(c).0), c.text, outline(&theme)),
+            }
         } else {
             (Color32::TRANSPARENT.into(), c.muted, Color32::TRANSPARENT)
         };

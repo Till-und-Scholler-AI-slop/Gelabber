@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, id: &str, label: &str, value: &mut String, edit: &mut C
     }
     if edit.open {
         let mut color = current;
-        let popover = crate::widgets::Popover::new(("color-picker", id), swatch);
+        let popover = crate::widgets::Popover::new(("color-picker", id), swatch).padding(12.0);
         let shown = popover.show(&ctx, |ui| picker(ui, &mut color, &mut edit.picked));
         match shown {
             Some(true) => {

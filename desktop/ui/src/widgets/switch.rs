@@ -178,7 +178,7 @@ impl Widget for Checkbox<'_> {
             let (fill, border) = if *self.checked {
                 (c.text, c.text)
             } else {
-                (c.bg, c.border_strong)
+                (theme.field.bg, theme.field.border)
             };
             let radius = if self.radio {
                 self.size / 2.0

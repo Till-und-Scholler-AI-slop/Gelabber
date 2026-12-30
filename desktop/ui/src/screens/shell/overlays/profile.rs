@@ -33,10 +33,10 @@ use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::{hint, session, volume};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::Theme;
+use crate::theme::{Theme, control};
+use crate::widgets::popover::menu_item;
 use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, edge_v, hairline_h,
-    modal,
+    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, edge_v, hairline_h, modal,
 };
 
 pub struct MemberDialog {
@@ -358,7 +358,7 @@ fn friend_button(
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut picked = None;
             for act in &picks {
-                if member_menu_item(ui, act.label(), false).clicked() {
+                if menu_item(ui, None, act.label(), false).clicked() {
                     picked = Some(*act);
                 }
             }
@@ -841,7 +841,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 .as_ref()
                 .and_then(|shared| shared.show(ui, app.images));
             if !data.me || search_in.is_some() {
-                actions(ui, 36.0, |ui| {
+                actions(ui, control::FLOAT, |ui| {
                     if search_in.is_some() {
                         let label = members::profile_messages(&data.name);
                         let button = Button::new(&label).max_width(ui.max_rect().width());
@@ -851,11 +851,11 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                         let of = (d.member, Some(d.server));
                         let bot = data.person.bot;
                         if !bot {
-                            friend_button(ui, app, of, &data.name, 36.0);
+                            friend_button(ui, app, of, &data.name, control::FLOAT);
                         }
-                        block_button(ui, app, d.member, &data.name, 36.0);
+                        block_button(ui, app, d.member, &data.name, control::FLOAT);
                         if !bot {
-                            report_button(ui, of, &data.name, 36.0);
+                            report_button(ui, of, &data.name, control::FLOAT);
                         }
                     }
                 });
@@ -871,7 +871,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     None
                 };
                 let main = main.map(|button| ui.add(button.primary()));
-                let close = close_button(ui, 36.0);
+                let close = close_button(ui, control::FLOAT);
                 if first && data.place.is_none() {
                     main.as_ref().unwrap_or(&close).request_focus();
                 }
@@ -1057,38 +1057,6 @@ fn moderation(
     })
 }
 
-/// `.member-menu__item` of `MemberActionsMenu`: 36 high, padding 0 12,
-/// hover fill, danger text for "Sperren".
-pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let color = if danger { c.danger } else { c.text };
-    // A label with a name in it widens the menu, up to the popover's 360.
-    let block = common::line(ui, label, text::UI, color, 342.0 - 2.0 * 12.0);
-    let width = ui
-        .available_width()
-        .max(200.0)
-        .max(block.width() + 2.0 * 12.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered(),
-        egui::Color32::TRANSPARENT,
-        c.hover,
-    );
-    common::fill(ui.painter(), rect, theme.radius.sm, fill);
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-    }
-    common::paint_mid(ui.painter(), &block, rect.left() + 12.0, rect.center().y);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
-}
-
 /// What the body of `UserProfileDialog` shows of `user`: the card, the
 /// presence, the voice place and whether it is the viewer's own.
 struct UserBody {
@@ -1224,22 +1192,22 @@ fn user_body(
         .shared
         .as_ref()
         .and_then(|shared| shared.show(ui, app.images));
-    actions(ui, 36.0, |ui| {
+    actions(ui, control::FLOAT, |ui| {
         // My own card has nothing to do to myself.
         if !body.own {
             let bot = body.person.bot;
             if !bot {
-                friend_button(ui, app, (user, None), &body.person.name, 36.0);
+                friend_button(ui, app, (user, None), &body.person.name, control::FLOAT);
             }
-            block_button(ui, app, user, &body.person.name, 36.0);
+            block_button(ui, app, user, &body.person.name, control::FLOAT);
             if !bot {
-                report_button(ui, (user, None), &body.person.name, 36.0);
+                report_button(ui, (user, None), &body.person.name, control::FLOAT);
             }
         }
     });
     if close {
         modal::footer(ui, |ui| {
-            let button = close_button(ui, 36.0);
+            let button = close_button(ui, control::FLOAT);
             if first && body.place.is_none() {
                 button.request_focus();
             }
@@ -2040,13 +2008,13 @@ mod tests {
                 .map(|n| n.rect())
                 .collect::<Vec<_>>()
         };
-        // The header's ✕ is the square "Schließen", 12 in from the card.
+        // The header's ✕ is the square "Schließen", 8 in from the edge.
         let closes = button("Schließen");
         let x = closes
             .iter()
             .find(|r| (r.width() - r.height()).abs() < 0.5)
             .expect("the header's close");
-        let content_right = x.max.x + 12.0 - 1.0 - 24.0;
+        let content_right = x.max.x + 8.0 - 16.0;
         let footer = closes
             .iter()
             .find(|r| (r.width() - r.height()).abs() >= 0.5)

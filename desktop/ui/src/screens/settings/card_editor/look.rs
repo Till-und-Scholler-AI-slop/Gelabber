@@ -250,7 +250,9 @@ fn color_row(
         if let Some((of, panel)) = &mut state.picker
             && *of == field
         {
-            let popover = Popover::new(("card-color", field), swatch).align_end();
+            let popover = Popover::new(("card-color", field), swatch)
+                .padding(12.0)
+                .align_end();
             let shown = popover.show(ui.ctx(), |ui| panel.show(ui, label, value, unset));
             if shown.is_none() {
                 state.picker = None;

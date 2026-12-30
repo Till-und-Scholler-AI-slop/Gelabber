@@ -3,7 +3,7 @@
 //! muted, or a call in the text colour after the speaker or the LIVE tag,
 //! or the quietest in `subtle`. First hover waits 200ms (tooltipTiming.ts).
 
-use egui::{Align2, Id, Order, Pos2, Rect, Response, StrokeKind, Vec2, pos2};
+use egui::{Align2, Id, Order, Pos2, Rect, Response, Vec2, pos2};
 
 use super::motion::{self, Entrance};
 use crate::icons::{self, Icon};
@@ -199,14 +199,7 @@ impl<'a> Tooltip<'a> {
             let size = Vec2::new(inner_w + 22.0, inner_h + 16.0);
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let painter = ui.painter();
-            painter.add(theme.shadow_1.as_shape(rect, corner(theme.radius.sm)));
-            painter.rect(
-                rect,
-                corner(theme.radius.sm),
-                c.elevated,
-                crate::widgets::line(ui.ctx(), c.border),
-                StrokeKind::Inside,
-            );
+            super::float::frame(painter, &theme, rect, 1.0);
             let left = rect.left() + 11.0;
             let mut y = rect.top() + 8.0;
             title.paint(painter, Pos2::new(left, y));

@@ -570,7 +570,7 @@ fn tags(ui: &mut Ui, draft: &mut Draft, forum: &Channel) {
     let c = Theme::of(ui.ctx()).c;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        text::label(ui, texts::tags_label(), text::UI, c.text);
+        crate::widgets::field::label(ui, texts::tags_label());
         let chosen = chips::toggles(ui, texts::tags_label(), &forum.tags, &draft.tags);
         if let Some(tags) = chosen {
             draft.tags = tags;

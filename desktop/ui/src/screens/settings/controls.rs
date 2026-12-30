@@ -20,9 +20,10 @@ use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::crop::{CropDialog, CropRect, CropTarget, Outcome, PREVIEW_SIDE, Picture};
+use crate::widgets::field::field_height;
 use crate::widgets::{
-    Badge, Checkbox, InlineStatus, Popover, StatusTone, Switch, eased, focus_ring, keyboard_focus,
-    snap,
+    Badge, Checkbox, InlineStatus, Popover, StatusTone, Switch, eased, float, focus_ring,
+    keyboard_focus, snap,
 };
 
 /// The width of a settings area's rows and forms (`--settings-measure`).
@@ -893,7 +894,7 @@ pub fn chips_width(ui: &Ui, options: &[&str], selected: usize) -> f32 {
 
 /// `ChipGroup`: pills `gap 8` that go on in a new line where the width ends;
 /// returns the newly chosen index. Arrow keys move the choice while one has
-/// focus.
+/// focus. On what floats they are one joined [`float::strip`].
 pub fn chips(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -904,6 +905,10 @@ pub fn chips(
     let right = ui.cursor().left() + ui.available_width() + 0.5;
     const GAP: f32 = 8.0;
     let theme = Theme::of(ui.ctx());
+    if theme.floats {
+        let id = scoped(ui.ctx(), Id::unique(("gelabber-chips", id)));
+        return float::strip(ui, id, options, Some(selected));
+    }
     let c = &theme.c;
     let id = scoped(ui.ctx(), Id::unique(("gelabber-chips", id)));
     let mut chosen = None;
@@ -977,7 +982,8 @@ pub fn chips(
 // ------------------------------------------------------------ radio card
 
 /// `RadioCard`: border-strong card, radio + label/description; checked
-/// border accent on the selected fill.
+/// border accent on the selected fill. On what floats a plain row
+/// ([`float::choice`]).
 pub fn radio_card(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -986,6 +992,9 @@ pub fn radio_card(
     checked: bool,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
+    if theme.floats {
+        return float::choice(ui, label, Some(desc), checked, false);
+    }
     let c = &theme.c;
     let width = ui.available_width();
     let text_w = width - 2.0 - 24.0 - 20.0 - 12.0;
@@ -1099,7 +1108,8 @@ pub fn select_named(
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 37.0), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, field_height(&theme)), Sense::click());
     crate::widgets::popover::focus_first(&response);
     let open_id = scoped(ui.ctx(), Id::unique(("gelabber-select-open", id)));
     let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
@@ -1136,7 +1146,10 @@ pub fn select_named(
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 34.0, rect.bottom()));
     block.paint(
         &painter.with_clip_rect(clip),
-        pos2(rect.left() + 12.0, rect.top() + 8.0),
+        pos2(
+            rect.left() + 12.0,
+            (rect.center().y - block.height() / 2.0).floor(),
+        ),
     );
     icons::paint(
         painter,
@@ -1190,36 +1203,11 @@ pub fn select_list(
 }
 
 fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, label)
-    });
-    let fill = if response.hovered() {
-        c.hover
-    } else if selected {
-        c.selected
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter()
-        .rect_filled(rect, corner(theme.radius.sm), fill);
-    let style = if selected {
-        text::UI.weight(600.0)
-    } else {
-        text::UI
-    };
-    let block = Block::single(ui, label, style, c.text);
-    block.paint(
-        ui.painter(),
-        pos2(rect.left() + 10.0, rect.center().y - block.height() / 2.0),
-    );
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
+    float::Row::new(label)
+        .role(egui::Role::ListBoxOption)
+        .checked(selected)
+        .chosen(selected)
+        .show(ui)
 }
 
 // ---------------------------------------------------------------- slider

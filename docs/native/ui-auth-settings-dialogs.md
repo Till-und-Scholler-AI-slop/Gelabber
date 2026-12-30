@@ -220,6 +220,25 @@ Invisible for 150ms then fade in 180ms. Block: radius 5, bg surface with moving 
 
 ## 2. Overlays
 
+**Native (GEL-962):** the desktop app no longer draws the boxes of this
+section. All that floats looks like a window: the fill of the sidebars
+(`panel`), one edge (`rim`), inner lines in `border`, one shadow
+`0 8 24`, radius 6 / 10 / 0 (Clear / Soft / Terminal), rows and lines from
+edge to edge. The parts are in `desktop/ui/src/widgets`, and a screen draws
+no menu row, choice or dialog head of its own:
+
+| Part | For |
+|---|---|
+| `Popover`, `float::Row`, `float::rule`, `float::intro` | menus: rows 28 high, 12 at the sides, icon 16, groups by a line |
+| `Modal` (`about`, `rows`, `search`, `bare`), `modal::footer`, `modal::side` | dialogs: head 44 with the subject beside the title, 400 or 520 wide, buttons under a line |
+| `float::choice`, `Row::checked`, `float::list` | one or several of a list: rows 34 high, a band and a check mark |
+| `float::strip`, `float::strip_of`, `float::actions` | a few short values, or buttons, joined in one frame |
+| `TextField::search` | the search over a list: a row 46 high without a box |
+| `float::section`, `field::label` | the muted words over a part or a field |
+
+What follows describes the web client; behaviour and texts hold for both
+where nothing else is said.
+
 ### 2.1 Modal (`components/Modal.tsx:50-167`, `ui.css:737-870`)
 
 Native modal dialog, centred (`margin:auto`).

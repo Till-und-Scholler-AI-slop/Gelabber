@@ -47,6 +47,7 @@ pub(super) fn overlays(
         });
         let open = card.and_then(|(name, color, holders)| {
             crate::widgets::Popover::new(("role-card", role), anchor)
+                .padding(12.0)
                 .min_width(160.0)
                 .show(&ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);

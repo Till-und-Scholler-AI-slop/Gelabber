@@ -78,6 +78,7 @@ pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect, p
         return;
     }
     let shown = Popover::new("voice-quick", anchor)
+        .padding(8.0)
         .min_width(312.0)
         .align_end()
         .show(&ctx, |ui| content(ui, app, panel));
@@ -106,6 +107,7 @@ pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect) {
         return;
     }
     let shown = Popover::new("voice-sound", anchor)
+        .padding(8.0)
         .align_end()
         .min_width(264.0)
         .show(&ctx, |ui| {

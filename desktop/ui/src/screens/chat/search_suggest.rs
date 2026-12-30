@@ -260,13 +260,14 @@ impl Suggest {
                         }
                         let size = vec2(WIDTH - 10.0, rows.len() as f32 * suggest::ROW);
                         ui.allocate_rect(Rect::from_min_size(at, size), Sense::hover());
-                        self.open = Some(crate::widgets::popover::panel(ui.ctx()));
+                        self.open = Some(crate::widgets::float::panel(ui.ctx()));
                     });
             }
             Some(Shown::NoPeople) => {
                 Popover::new(("search", field), anchor)
                     .align_end()
                     .min_width(WIDTH)
+                    .padding(12.0)
                     .takes_focus(false)
                     .show(ctx, |ui| {
                         let color = Theme::of(ui.ctx()).c.muted;
@@ -286,10 +287,11 @@ impl Suggest {
                 let picked = Popover::new(("search-day", field), anchor)
                     .align_end()
                     .min_width(DAY_WIDTH)
+                    .padding(8.0)
                     .takes_focus(false)
                     .show(ctx, |ui| {
                         let picked = self.day_panel(ui, field, key);
-                        self.open = Some(crate::widgets::popover::panel(ui.ctx()));
+                        self.open = Some(crate::widgets::float::panel(ui.ctx()));
                         picked
                     });
                 match picked {

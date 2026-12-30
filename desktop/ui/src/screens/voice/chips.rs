@@ -272,6 +272,7 @@ fn view_menu(ui: &mut Ui, anchor: Rect, choices: &[(ViewChoice, bool)]) -> Optio
     let entries: Vec<Entry> = entries.chain(switches).collect();
     let last = entries.len() - 1;
     let shown = crate::widgets::popover::Popover::new("voice-stage-view-menu", anchor)
+        .padding(8.0)
         .align_end()
         .min_width(WIDTH)
         .show(&ctx, |ui| {

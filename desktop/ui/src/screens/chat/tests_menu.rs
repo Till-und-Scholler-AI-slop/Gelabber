@@ -141,6 +141,7 @@ fn the_menu_and_its_groups_fit_every_window() {
         let delete = shown(&h, "Löschen");
         // Down to the last line with the keyboard, which scrolls to it.
         h.get_by_role_and_label(Role::MenuItem, "Antworten").focus();
+        h.run_steps(2);
         for _ in 0..12 {
             h.key_press(Key::ArrowDown);
             h.run_steps(12);

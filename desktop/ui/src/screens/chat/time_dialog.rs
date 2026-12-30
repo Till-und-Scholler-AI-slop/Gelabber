@@ -11,10 +11,8 @@ use super::calendar;
 use super::markdown::TimeStyle;
 use super::suggest::Typed;
 use super::time::{format_clock, format_moment};
-use crate::screens::shell::overlays;
-use crate::text;
-use crate::theme::{Theme, space};
-use crate::widgets::{Button, TextField};
+use crate::theme::space;
+use crate::widgets::{Button, TextField, float};
 
 pub struct TimeDialog {
     /// What the time takes the place of.
@@ -101,10 +99,9 @@ pub fn show(ctx: &egui::Context, dialog: &mut TimeDialog) -> TimeOutcome {
 
 /// How the message writes it, each with what that reads like.
 fn styles(ui: &mut Ui, dialog: &mut TimeDialog) {
-    let color = Theme::of(ui.ctx()).c.text;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S2;
-        text::label(ui, texts::time_style(), text::UI, color);
+        crate::widgets::field::label(ui, texts::time_style());
         for (style, label) in [
             (TimeStyle::Clock, texts::time_clock()),
             (TimeStyle::Date, texts::time_style_date()),
@@ -114,7 +111,7 @@ fn styles(ui: &mut Ui, dialog: &mut TimeDialog) {
                 .at()
                 .map(|at| format_moment(at, style, chrono::Utc::now()));
             let checked = dialog.style == style;
-            if overlays::notify::radio_card(ui, label, example.as_deref(), checked, false) {
+            if float::choice(ui, label, example.as_deref(), checked, false) {
                 dialog.style = style;
             }
         }

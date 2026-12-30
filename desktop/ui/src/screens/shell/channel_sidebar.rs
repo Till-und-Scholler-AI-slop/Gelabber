@@ -32,6 +32,7 @@ use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::layout::ListSizes;
 use crate::theme::{Theme, corner, mix, motion};
+use crate::widgets::float;
 use crate::widgets::motion::presence_in;
 use crate::widgets::{
     AvatarFrame, Button, Popover, count_badge, hairline_h, mention_badge, tooltip,
@@ -1880,8 +1881,7 @@ struct ServerMenu {
     listed: Option<JoinMode>,
 }
 
-/// The server menu under the name (`.shell-menu`): 208 wide at least,
-/// 36px items with muted icons.
+/// The server menu under the name.
 fn server_menu(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -1902,6 +1902,16 @@ fn server_menu(
     const RULES: u8 = 11;
     const HIDE_MUTED: u8 = 12;
     const AVATARS_ONLY: u8 = 13;
+    /// What belongs together stands between two lines.
+    fn group(action: u8) -> u8 {
+        match action {
+            0 | JOIN_REQUESTS => 0,
+            1 | HIDE_MUTED | AVATARS_ONLY => 1,
+            PROFILE | ROLES | RULES => 2,
+            2 | 3 | SETTINGS | PAUSE => 3,
+            _ => 4,
+        }
+    }
     let account = app.client.with_state(|s| s.me().map(|me| me.id));
     let account = account.unwrap_or_default();
     let options = personal_list::options(ui.ctx(), account, server);
@@ -1925,6 +1935,9 @@ fn server_menu(
     if can_invite {
         items.push((Icon::Link, shell::server_menu_invite(), 0));
     }
+    if join_requests > 0 {
+        items.push((Icon::UserPlus, &requests_label, JOIN_REQUESTS));
+    }
     items.push((
         if muted { Icon::BellOff } else { Icon::Bell },
         shell::row_menu_notification_settings(),
@@ -1934,7 +1947,11 @@ fn server_menu(
         (shell::server_menu_hide_muted(), HIDE_MUTED),
         (shell::server_menu_avatars_only(), AVATARS_ONLY),
     ] {
-        items.push((Icon::Check, label, action));
+        let icon = match action {
+            HIDE_MUTED => Icon::EyeOff,
+            _ => Icon::Users,
+        };
+        items.push((icon, label, action));
     }
     if profile {
         items.push((Icon::Pencil, shell::server_menu_profile(), PROFILE));
@@ -1954,9 +1971,6 @@ fn server_menu(
     } else {
         items.push((Icon::Users, shell::server_menu_members(), SETTINGS));
     }
-    if join_requests > 0 {
-        items.push((Icon::UserPlus, &requests_label, JOIN_REQUESTS));
-    }
     if pauses {
         items.push((Icon::Lock, shell::server_menu_pause_joins(), PAUSE));
     }
@@ -1966,38 +1980,38 @@ fn server_menu(
     if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
     }
-    let widest = items
-        .iter()
-        .map(|(_, label, _)| Block::single(ui, label, text::UI, Color32::WHITE).width())
-        .fold(0.0, f32::max);
-    let width = anchor.width().max(208.0).max(widest + 60.0);
     let picked = Popover::new(("server-menu", server), anchor)
-        .min_width(width)
+        .min_width(anchor.width())
         .show(ui.ctx(), |ui| {
             let mut picked = None;
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(mode) = listed {
-                menu_note(
-                    ui,
-                    crate::screens::discover::listed_notice(mode),
-                    width - 18.0,
-                );
+                let words = crate::screens::discover::listed_notice(mode);
+                float::intro(ui, words);
+                float::rule(ui);
             }
-            for (icon, label, action) in &items {
+            for (i, (icon, label, action)) in items.iter().enumerate() {
+                if i > 0 && group(*action) != group(items[i - 1].2) {
+                    float::rule(ui);
+                }
                 let count = flags.filter(|_| *action == SETTINGS);
+                let end = count.map_or(0.0, |n| crate::widgets::count_width(ui, n));
+                let row = float::Row::new(label).icon(*icon).end(end);
                 let row = match *action {
-                    HIDE_MUTED => option_row(ui, label, width - 18.0, options.hide_muted),
-                    AVATARS_ONLY => option_row(ui, label, width - 18.0, options.avatars_only),
-                    _ => menu_row(ui, *icon, label, width - 18.0, *action == LEAVE),
+                    HIDE_MUTED => row.checked(options.hide_muted),
+                    AVATARS_ONLY => row.checked(options.avatars_only),
+                    LEAVE => row.danger(true),
+                    _ => row,
                 };
+                let role = match *action {
+                    HIDE_MUTED | AVATARS_ONLY => egui::Role::CheckBox,
+                    _ => egui::Role::Button,
+                };
+                let row = row.role(role).show(ui);
                 if let Some(n) = count {
-                    crate::widgets::count_badge(
-                        ui.painter(),
-                        ui,
-                        pos2(row.rect.right() - 10.0, row.rect.center().y + 9.0),
-                        n,
-                        None,
-                    );
+                    let right = row.rect.right() - float::ROW_SIDE;
+                    let at = pos2(right, row.rect.center().y + 9.0);
+                    crate::widgets::count_badge(ui.painter(), ui, at, n, None);
                     let said = gelabber_i18n::server_settings::flags_count(u64::from(n));
                     ui.ctx()
                         .accesskit_node_builder(row.id, |node| node.set_description(said));
@@ -2061,65 +2075,6 @@ fn server_menu(
             }
         }
     }
-}
-
-/// Text above a menu's entries, a rule under it (`.shell-row-menu-intro`).
-fn menu_note(ui: &mut Ui, words: &str, width: f32) {
-    let c = Theme::of(ui.ctx()).c;
-    let block = Block::wrapped(ui, words, text::META, c.muted, width - 20.0);
-    let size = Vec2::new(width, 4.0 + block.height() + 8.0 + 1.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    crate::widgets::announce(&response, egui::Role::Label, words);
-    block.paint(ui.painter(), rect.min + Vec2::new(10.0, 4.0));
-    let line = rect.bottom() - 1.0;
-    crate::widgets::rule_h(ui.painter(), c.border, rect.left()..=rect.right(), line);
-    ui.add_space(4.0);
-}
-
-/// `.shell-menu-item` of the server menu: min-height 36, padding 0 10,
-/// gap 10, radius 5, 16px icons; `danger` in red.
-fn menu_row(ui: &mut Ui, icon: Icon, label: &str, width: f32, danger: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let (icon_color, color) = if danger {
-        (theme.c.danger, theme.c.danger)
-    } else {
-        (theme.c.muted, theme.c.text)
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.sm, theme.c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    icons::paint(
-        ui.painter(),
-        icon,
-        pos2(rect.left() + 10.0, rect.center().y - 8.0),
-        16.0,
-        icon_color,
-    );
-    let block = Block::single(ui, label, text::UI, color);
-    paint_mid(ui.painter(), &block, rect.left() + 36.0, rect.center().y);
-    response
-}
-
-/// A [`menu_row`] that is on or off, with a tick while it is on.
-fn option_row(ui: &mut Ui, label: &str, width: f32, on: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let block = Block::wrapped(ui, label, text::UI, theme.c.text, width - 36.0 - 10.0);
-    let size = Vec2::new(width, block.height().max(36.0));
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
-    if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.sm, theme.c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if on {
-        let at = pos2(rect.left() + 10.0, rect.center().y - 8.0);
-        icons::paint(ui.painter(), Icon::Check, at, 16.0, theme.c.text);
-    }
-    paint_mid(ui.painter(), &block, rect.left() + 36.0, rect.center().y);
-    response
 }
 
 /// `SidebarPlaceholder`: the brand line, four pulsing bars while loading,
@@ -2965,11 +2920,7 @@ mod tests {
             h.get_by_role_and_label(Role::Button, "Plaudern")
                 .click_secondary();
             wait_for_label(&mut h, "Als gelesen markieren");
-            for entry in [
-                "Stummschalten",
-                "Benachrichtigen bei",
-                "Benachrichtigungseinstellungen…",
-            ] {
+            for entry in ["Stummschalten", "Benachrichtigen bei", "Mitteilungen…"] {
                 assert!(h.query_by_label_contains(entry).is_some(), "{entry}");
             }
             assert!(h.query_by_label("Kategorie löschen").is_none());

@@ -5,14 +5,17 @@
 
 use std::path::PathBuf;
 
-use egui::{Id, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Order, Pos2, Rect, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, Undo};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control};
 use crate::widgets::{Button, IconButton};
+
+/// The close button of a toast.
+const CLOSE: f32 = 28.0;
 
 /// `INFO_MS`, `ERROR_MS`.
 const INFO: f64 = 4.0;
@@ -437,6 +440,10 @@ impl Toasts {
     /// (auth pages), else 12px. Returns the action pressed this frame that
     /// the app carries out.
     pub fn show(&mut self, ui: &Ui, outside_workspace: bool) -> Option<Acted> {
+        crate::theme::on_page(ui.ctx(), || self.draw(ui, outside_workspace))
+    }
+
+    fn draw(&mut self, ui: &Ui, outside_workspace: bool) -> Option<Acted> {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         self.advance(now);
@@ -482,82 +489,46 @@ impl Toasts {
                 }
                 for toast in order.iter().rev() {
                     let left_pad = if toast.error {
-                        12.0 + 3.0 + 16.0 + 12.0
+                        13.0 + 16.0 + 10.0
                     } else {
                         13.0
                     };
-                    // `.ui-toast__action`: small ghost buttons in the accent's
-                    // text colour, 12px before the close button, 4px apart.
+                    // `.ui-toast__action`: ghost buttons 12px before the close
+                    // button, 4px apart.
                     let actions: Vec<(f32, &String, &Action)> = toast
                         .actions
                         .iter()
                         .map(|(label, action)| {
-                            let button =
-                                Button::new(label).ghost().small().text_color(c.accent_text);
+                            let button = Button::new(label).ghost().text_color(c.text);
                             (button.natural_width(ui), label, action)
                         })
                         .collect();
                     let action_w = actions.iter().map(|(w, _, _)| w + 4.0).sum::<f32>()
                         + if actions.is_empty() { 0.0 } else { 12.0 - 4.0 };
-                    let full_w = width - left_pad - 12.0 - 32.0 - 9.0;
+                    let full_w = width - left_pad - 12.0 - CLOSE - 9.0;
                     // Buttons that would leave the text too narrow (a saved
                     // file's two, GEL-267) go in a row below it.
                     let below = full_w - action_w < TEXT_MIN;
                     let text_w = if below { full_w } else { full_w - action_w };
                     let block = Block::wrapped(ui, &toast.text, text::BODY, c.text, text_w);
-                    // The 32px close button overhangs by 6px top and bottom.
-                    let text_h = block.height().max(32.0 - 12.0);
-                    let height = text_h + 24.0 + 2.0 + if below { 32.0 } else { 0.0 };
+                    // The close button overhangs by 4px top and bottom.
+                    let text_h = block.height().max(CLOSE - 8.0);
+                    let height = text_h + 20.0 + 2.0 + if below { 32.0 } else { 0.0 };
                     let rect = Rect::from_min_max(pos2(right - width, y - height), pos2(right, y));
                     // The text's and the close button's middle; the buttons'
                     // row is under it.
                     let middle = if below {
-                        rect.top() + 1.0 + 12.0 + text_h / 2.0
+                        rect.top() + 1.0 + 10.0 + text_h / 2.0
                     } else {
                         rect.center().y
                     };
                     let painter = ui.painter();
-                    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
-                    painter.rect(
-                        rect,
-                        corner(theme.radius.lg),
-                        c.elevated,
-                        Stroke::new(1.0, c.border),
-                        StrokeKind::Inside,
-                    );
+                    crate::widgets::float::frame(painter, &theme, rect, 1.0);
                     if toast.error {
-                        // `border-left: 3px` on a rounded card: the bar's inner
-                        // edge follows the corner, so it thins out at both ends.
-                        let r = theme.radius.lg;
-                        let end = painter.with_clip_rect(Rect::from_min_max(
-                            rect.min,
-                            pos2(rect.left() + r, rect.bottom()),
-                        ));
-                        end.rect_filled(rect, corner(r), c.danger);
-                        end.rect_filled(
-                            Rect::from_min_max(
-                                pos2(rect.left() + 3.0, rect.top() + 1.0),
-                                pos2(rect.right() - 1.0, rect.bottom() - 1.0),
-                            ),
-                            corner(r - 2.0),
-                            c.elevated,
-                        );
-                        // The top and bottom borders take over where the bar has thinned out.
-                        painter
-                            .with_clip_rect(Rect::from_min_max(
-                                pos2(rect.left() + 7.0, rect.top()),
-                                pos2(rect.left() + r, rect.bottom()),
-                            ))
-                            .rect_stroke(
-                                rect,
-                                corner(r),
-                                Stroke::new(1.0, c.border),
-                                StrokeKind::Inside,
-                            );
                         icons::paint(
                             painter,
                             Icon::Warning,
-                            Pos2::new(rect.left() + 15.0, middle - 8.0),
+                            Pos2::new(rect.left() + 13.0, middle - 8.0),
                             16.0,
                             c.danger,
                         );
@@ -585,12 +556,12 @@ impl Toasts {
                     ui.ctx()
                         .accesskit_node_builder(card.id, |node| node.set_live(live));
                     let close = Rect::from_min_size(
-                        pos2(rect.right() - 9.0 - 32.0, middle - 16.0),
-                        Vec2::splat(32.0),
+                        pos2(rect.right() - 9.0 - CLOSE, middle - CLOSE / 2.0),
+                        Vec2::splat(CLOSE),
                     );
                     let button = ui.add(
                         IconButton::new(Icon::Close, gelabber_i18n::common::close())
-                            .size(32.0)
+                            .size(CLOSE)
                             .at(close),
                     );
                     if button.clicked() {
@@ -599,21 +570,17 @@ impl Toasts {
                     let mut hover = button.hovered();
                     let mut focus = button.has_focus();
                     let (mut x, row) = if below {
-                        (close.right(), rect.bottom() - 1.0 - 8.0 - 32.0)
+                        (close.right(), rect.bottom() - 1.0 - 8.0 - control::FLOAT)
                     } else {
-                        (close.left() - 12.0, middle - 16.0)
+                        (close.left() - 12.0, middle - control::FLOAT / 2.0)
                     };
                     for (w, label, action) in actions.into_iter().rev() {
-                        let at = Rect::from_min_size(pos2(x - w, row), Vec2::new(w, 32.0));
+                        let at =
+                            Rect::from_min_size(pos2(x - w, row), Vec2::new(w, control::FLOAT));
                         x -= w + 4.0;
                         let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(at));
-                        let pressed = slot.add(
-                            Button::new(label)
-                                .ghost()
-                                .small()
-                                .width(w)
-                                .text_color(c.accent_text),
-                        );
+                        let pressed =
+                            slot.add(Button::new(label).ghost().width(w).text_color(c.text));
                         if pressed.clicked() {
                             match action {
                                 Action::Open(href) => acted = Some(Acted::Open(href.clone())),

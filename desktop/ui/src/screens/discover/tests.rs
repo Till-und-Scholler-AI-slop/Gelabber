@@ -291,7 +291,10 @@ fn a_request_is_sent_and_can_be_withdrawn() {
     let mut harness = launcher(&api, "/discover");
     wait_for_label(&mut harness, "Beitritt anfragen");
     click_role(&mut harness, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut harness, "Anfrage an Modellbau-Keller");
+    wait_for(&mut harness, "the dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+            .is_some()
+    });
     harness
         .query_all_by_label("Nachricht (optional)")
         .find(|n| n.accesskit_node().role() == Role::TextInput)
@@ -308,7 +311,8 @@ fn a_request_is_sent_and_can_be_withdrawn() {
         Some(r#"{"message":"Hallo!"}"#)
     );
     wait_for(&mut harness, "the dialog to close", |h| {
-        h.query_by_label("Anfrage an Modellbau-Keller").is_none()
+        h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+            .is_none()
     });
     assert_eq!(harness.query_all_by_label("Angefragt").count(), 2);
     click_role(&mut harness, Role::Button, "Mehr zu Modellbau-Keller");
@@ -345,7 +349,7 @@ fn a_report_needs_a_reason_and_for_other_details() {
             .is_none()
     );
     click_role(&mut harness, Role::MenuItem, "Melden");
-    wait_for_label(&mut harness, "Geht an den Betreiber.");
+    wait_for_label(&mut harness, "Was ist passiert?");
     click_role(&mut harness, Role::Button, "Melden");
     wait_for_label(&mut harness, "Bitte einen Grund wählen.");
     click_role(&mut harness, Role::RadioButton, "Sonstiges");
@@ -353,7 +357,7 @@ fn a_report_needs_a_reason_and_for_other_details() {
     click_role(&mut harness, Role::Button, "Melden");
     wait_until_idle(&mut harness);
     let details = harness
-        .query_all_by_label("Details")
+        .query_all_by_label("Was ist passiert? (nötig)")
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("details");
     assert_eq!(
@@ -363,7 +367,7 @@ fn a_report_needs_a_reason_and_for_other_details() {
     details.focus();
     harness.step();
     harness
-        .query_all_by_label("Details")
+        .query_all_by_label("Was ist passiert? (nötig)")
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("details")
         .type_text("Werbung");

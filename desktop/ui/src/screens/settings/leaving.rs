@@ -21,11 +21,10 @@ use crate::rules::{Failure, FormErrors, field_message, format_day};
 use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::screens::server_settings::transfer;
 use crate::screens::server_settings::typed_name::{DeleteAnswer, DeleteDialog};
-use crate::screens::shell::overlays::notify;
 use crate::task::Pending;
 use crate::text;
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, ButtonVariant, Link, Modal, TextField};
+use crate::widgets::{Button, ButtonVariant, Link, Modal, TextField, float};
 
 /// The open dialog of one of the two rows.
 #[derive(Default)]
@@ -588,11 +587,8 @@ fn messages_choice(ui: &mut Ui, keep: &mut bool) {
         (true, texts::delete_messages_keep()),
         (false, texts::delete_messages_delete()),
     ];
-    for (i, (value, label)) in choices.into_iter().enumerate() {
-        if i > 0 {
-            ui.add_space(crate::theme::space::S2);
-        }
-        if notify::radio_card(ui, label, None, *keep == value, false) {
+    for (value, label) in choices {
+        if float::choice(ui, label, None, *keep == value, false) {
             *keep = value;
         }
     }

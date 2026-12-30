@@ -105,7 +105,7 @@ crate::strings! {
     row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
     row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
     row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
-    row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
+    row_menu_notification_settings = "Mitteilungen…" | "Notifications…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     /// The channel menu's (GEL-182); the server is not asked.
@@ -137,12 +137,8 @@ crate::strings! {
         | "Server, channel, person or setting";
     switcher_placeholder = "Server, Kanal, Person oder Einstellung suchen"
         | "Search servers, channels, people or settings";
-    switcher_prefixes = "Beginne mit # für Textkanäle und Foren, ! für Sprachkanäle, * für Server oder @ für Personen."
-        | "Start with # for text channels and forums, ! for voice channels, * for servers or @ for people.";
     switcher_open_invite = "Einladung öffnen" | "Open invite";
     switcher_open_template = "Vorlage öffnen" | "Open template";
-    switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"
-        | "↑ ↓ select · Enter open · Esc close";
 
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";

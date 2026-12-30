@@ -11,13 +11,13 @@ use gelabber_i18n::{common, discovery as texts};
 use uuid::Uuid;
 
 use super::confirm::Question;
-use super::notify::radio_row;
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message};
+use crate::screens::settings::controls::{self, TextareaExtras};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, ButtonVariant, FormError, Modal};
+use crate::widgets::{Button, ButtonVariant, FormError, Modal, float};
 
 /// `REPORT_DETAILS_MAX` (operator's `reports::DETAILS_MAX`).
 const DETAILS_MAX: usize = 1000;
@@ -96,21 +96,32 @@ impl Target {
         }
     }
 
-    fn title(&self) -> String {
+    fn title(&self) -> &'static str {
         match self {
-            Self::Server { .. } => texts::report_title().to_owned(),
-            Self::Message { .. } => texts::report_title_message().to_owned(),
-            Self::Account { name, .. } => texts::report_title_account(name),
-            Self::Flag { .. } => texts::flag_title().to_owned(),
+            Self::Server { .. } => texts::report_title(),
+            Self::Message { .. } => texts::report_title_message(),
+            Self::Account { .. } => texts::report_title_account(),
+            Self::Flag { .. } => texts::flag_title(),
         }
     }
 
-    fn lead(&self) -> &'static str {
+    /// What the title is about.
+    fn subject(&self) -> &str {
         match self {
-            Self::Server { .. } => texts::report_lead(),
-            Self::Message { .. } => texts::report_lead_message(),
-            Self::Account { .. } => texts::report_lead_account(),
-            Self::Flag { .. } => texts::flag_lead(),
+            Self::Server { name, .. }
+            | Self::Message { name, .. }
+            | Self::Account { name, .. }
+            | Self::Flag { name, .. } => name,
+        }
+    }
+
+    /// Who sees what of someone's, under the form.
+    fn note(&self) -> Option<&'static str> {
+        match self {
+            Self::Server { .. } => None,
+            Self::Message { .. } => Some(texts::report_lead_message()),
+            Self::Account { .. } => Some(texts::report_lead_account()),
+            Self::Flag { .. } => Some(texts::flag_lead()),
         }
     }
 
@@ -233,10 +244,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut ReportDialog) -> bool {
     }
     let ctx = ui.ctx().clone();
     let mut done = false;
-    let output = Modal::new(("report", d.target.id()), &d.target.title()).show(
+    let target = d.target.clone();
+    let mut modal = Modal::new(("report", target.id()), target.title()).about(target.subject());
+    if !d.filed && target.quote().is_none() {
+        modal = modal.rows();
+    }
+    let output = modal.show(
         &ctx,
         |ui| {
-            ui.spacing_mut().item_spacing.y = space::S5;
+            ui.spacing_mut().item_spacing.y = space::S3;
             done = if d.filed {
                 thanks(ui, app, &d.target)
             } else {
@@ -285,65 +301,62 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let pending = d.pending.is_some();
-    lead(ui, d.target.lead());
     if let Some((name, excerpt)) = d.target.quote() {
         quote(ui, name, excerpt);
     }
+    let width = ui.available_width();
+    let small = |ui: &mut Ui, words: &str, color, role| {
+        let block = Block::wrapped(ui, words, text::META, color, width);
+        let (rect, response) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
+        block.paint(ui.painter(), rect.min);
+        crate::widgets::announce(&response, role, words);
+    };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let width = ui.available_width();
-        let legend = Block::single(ui, texts::report_reason(), text::UI, c.text);
-        let (rect, response) = ui.allocate_exact_size(vec2(width, legend.height()), Sense::hover());
-        legend.paint(ui.painter(), rect.min);
-        crate::widgets::announce(&response, egui::Role::Label, texts::report_reason());
         for reason in REASONS {
             let checked = d.reason == Some(reason);
-            if radio_row(ui, reason_label(reason), checked, false) {
+            if float::choice(ui, reason_label(reason), None, checked, false) {
                 d.reason = Some(reason);
                 d.errors.clear_field("details");
                 d.errors.clear_field("reason");
             }
         }
         if let Some(error) = d.errors.field("reason") {
-            let block = Block::wrapped(ui, error, text::META, c.danger, width);
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
-            block.paint(ui.painter(), rect.min);
-            crate::widgets::announce(&response, egui::Role::Alert, error);
+            ui.add_space(space::S1);
+            small(ui, error, c.danger, egui::Role::Alert);
         }
     });
-    // "Details": the label, the textarea (rows 3), the hint or error.
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S1_5;
-        let width = ui.available_width();
-        let label = Block::single(ui, texts::report_details(), text::UI, c.text);
-        let (rect, _) = ui.allocate_exact_size(vec2(width, label.height()), Sense::hover());
-        label.paint(ui.painter(), rect.min);
-        let error = d.errors.field("details").map(str::to_owned);
-        let response = crate::screens::settings::controls::textarea(
-            ui,
-            "report-details",
-            texts::report_details(),
-            &mut d.details,
-            88.0,
-            error.is_some(),
-        );
-        if response.changed() {
-            if d.details.chars().count() > DETAILS_MAX {
-                d.details = d.details.chars().take(DETAILS_MAX).collect();
-            }
-            d.errors.clear_field("details");
-        }
-        let (note, color) = match &error {
-            Some(error) => (error.as_str(), c.danger),
-            None => (texts::report_details_hint(), c.muted),
-        };
+    // "Sonstiges" says nothing without it.
+    let needed = d.reason == Some(ReportReason::Other);
+    let ask = match needed {
+        true => texts::report_details_needed(),
+        false => texts::report_details(),
+    };
+    let error = d.errors.field("details").map(str::to_owned);
+    let response = controls::textarea_with(
+        ui,
+        "report-details",
+        ask,
+        &mut d.details,
+        64.0,
+        error.is_some(),
+        TextareaExtras {
+            placeholder: Some(ask),
+            char_limit: Some(DETAILS_MAX),
+            ..TextareaExtras::default()
+        },
+    );
+    if response.changed() {
+        d.errors.clear_field("details");
+    }
+    if let Some(error) = &error {
         ui.ctx()
-            .accesskit_node_builder(response.id, |node| node.set_description(note));
-        let block = Block::wrapped(ui, note, text::META, color, width);
-        let (rect, _) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
-        block.paint(ui.painter(), rect.min);
-    });
+            .accesskit_node_builder(response.id, |node| node.set_description(error.as_str()));
+        small(ui, error, c.danger, egui::Role::Alert);
+    }
+    if let Some(note) = d.target.note() {
+        small(ui, note, c.muted, egui::Role::Label);
+    }
     form_error(ui, &d.errors);
     let cooldown = d.errors.cooldown();
     let (cancel, sent) = buttons(
@@ -359,30 +372,23 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
     cancel
 }
 
-/// The flagged message: its author over its text, in a box with a bar on
-/// the left, as a reply's quote.
+/// The flagged message: its author over its text, with a bar on the left as
+/// a quote has.
 fn quote(ui: &mut Ui, name: &str, excerpt: &str) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let inner = (width - 3.0 - 2.0 * space::S3).max(0.0);
+    let inner = (width - space::S3).max(0.0);
     let author = Block::single(ui, name, text::UI.weight(600.0), c.text);
     let body = Block::wrapped(ui, excerpt, text::BODY, c.muted, inner);
-    let height = space::S2 + author.height() + 2.0 + body.height() + space::S2;
+    let height = author.height() + 2.0 + body.height();
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, crate::theme::corner(theme.radius.sm), c.surface);
-    painter.rect_filled(
-        egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
-        0.0,
-        c.border,
-    );
-    let x = rect.left() + 3.0 + space::S3;
-    author.paint(painter, egui::pos2(x, rect.top() + space::S2));
-    body.paint(
-        painter,
-        egui::pos2(x, rect.top() + space::S2 + author.height() + 2.0),
-    );
+    let bar = rect.with_max_x(rect.left() + 2.0);
+    painter.rect_filled(bar, 1.0, c.border_strong);
+    let x = rect.left() + space::S3;
+    author.paint(painter, egui::pos2(x, rect.top()));
+    body.paint(painter, egui::pos2(x, rect.top() + author.height() + 2.0));
     crate::widgets::announce(&response, egui::Role::Label, &format!("{name}: {excerpt}"));
 }
 
@@ -726,7 +732,7 @@ mod tests {
         click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
         wait_for_label(&mut harness, "Server melden");
         click_role(&mut harness, Role::Button, "Server melden");
-        wait_for_label(&mut harness, "Geht an den Betreiber.");
+        wait_for_label(&mut harness, "Was ist passiert?");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");

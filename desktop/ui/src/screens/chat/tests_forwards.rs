@@ -23,7 +23,7 @@ const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
 const DM_MIA: &str = "00000000-0000-4000-8000-0000000000e5";
 const DM_JONAS: &str = "00000000-0000-4000-8000-0000000000e6";
 const DM_KURT: &str = "00000000-0000-4000-8000-0000000000e7";
-const DIALOG: &str = "Nachricht weiterleiten";
+const DIALOG: &str = "Weiterleiten";
 const SEARCH: &str = "Kanal oder Person suchen";
 
 /// What was posted: the channel and the body.
@@ -175,7 +175,10 @@ fn a_message_goes_to_the_chosen_conversations_with_the_comment() {
     let history = vec![message(1, MIA, "Hallo")];
     let (_config, _api, mut h, posts) = open("forward-send", history, takes_all);
     forward(&mut h, "Hallo");
-    assert!(h.query_by_label("Mia Hallo").is_some(), "what is forwarded");
+    assert!(
+        h.query_by_label("Mia: Hallo").is_some(),
+        "what is forwarded"
+    );
     assert_eq!(focused_label(&h).as_deref(), Some(SEARCH));
     // Enter takes the first hit, and the field is ready for the next name.
     h.get_by_label(SEARCH).type_text("mus");

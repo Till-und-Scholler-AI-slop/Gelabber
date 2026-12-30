@@ -18,26 +18,16 @@ use crate::screens::settings::search;
 use crate::screens::shell::dialogs::{ForeignInvite, InviteError, Linked, read_link};
 use crate::screens::shell::people::{self, Candidate};
 use crate::screens::shell::{channel_sidebar, common, state};
-use crate::text;
 use crate::theme::Theme;
 use crate::widgets::Modal;
 
+#[derive(Default)]
 pub struct Switcher {
     picker: PickerState,
     /// Server details were asked for once.
     loading: bool,
     /// The person picked: it stays open until their DM is there.
     waiting: Option<Uuid>,
-}
-
-impl Default for Switcher {
-    fn default() -> Self {
-        Self {
-            picker: PickerState::with_hint(shell::switcher_prefixes()),
-            loading: false,
-            waiting: None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -558,7 +548,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
     let output = Modal::new("quick-switcher", shell::switcher_title())
+        .bare()
         .quick()
+        .width(crate::widgets::ModalWidth::Wide)
         .show(
             &ctx,
             |ui| {
@@ -574,9 +566,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
                     &empty,
                     s.waiting.is_some(),
                 );
-                // The hint: body gap 20 + margin-top 12.
-                ui.add_space(32.0);
-                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
             },
             None,
         );

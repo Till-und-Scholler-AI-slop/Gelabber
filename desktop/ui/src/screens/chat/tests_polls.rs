@@ -379,7 +379,7 @@ fn the_count_shows_who_voted_with_blocked_people_folded() {
     let count = "2 Stimmen, 100 %, Stimmen für „Pizza“";
     click_role(&mut harness, Role::Button, count);
     wait_for_label(&mut harness, "Blockierte Person");
-    harness.get_by_role_and_label(Role::Heading, "Stimmen für „Pizza“");
+    harness.get_by_role_and_label(Role::Heading, "Stimmen");
     assert!(harness.query_by_label("Jonas").is_none());
     click(&mut harness, "Anzeigen");
     wait_for_label(&mut harness, "Jonas");

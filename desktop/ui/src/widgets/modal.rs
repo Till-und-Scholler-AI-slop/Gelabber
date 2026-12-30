@@ -1,6 +1,7 @@
-//! `Modal`: a centred card over the darkened page. The title and the
-//! buttons stay where they are, what lies between them scrolls between soft
-//! edges, and the card is never higher than the window.
+//! `Modal`: a centred window over the darkened page. Its head, with what it
+//! is about beside the title ([`Modal::about`]), and its foot stay where they
+//! are, what lies between them scrolls between soft edges, and it is never
+//! higher than the app's window.
 //!
 //! The buttons that end a dialog are [`buttons`], called from the body: they
 //! land in the footer, right-aligned, "Abbrechen" and then the main one. A
@@ -9,34 +10,35 @@
 
 use egui::layers::ShapeIdx;
 use egui::{
-    Id, Order, Rect, Response, Sense, Shape, StrokeKind, Ui, UiBuilder, UiKind, UiStackInfo, Vec2,
-    pos2,
+    Id, Margin, Order, Rect, Response, Sense, Shape, Ui, UiBuilder, UiKind, UiStackInfo, Vec2, pos2,
 };
 
+use super::float::{self, SIDE};
 use super::motion::{self, Entrance};
-use super::{Button, IconButton, scroll};
+use super::{Button, IconButton, hairline_h, scroll};
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, control, corner, motion as times, space};
+use crate::theme::{Theme, control, motion as times, space};
 
 /// Between the card and the window's edge.
 const WINDOW_GAP: f32 = 16.0;
-/// Beside the title, the body and the footer, border included.
-const SIDE: f32 = 25.0;
-/// How far of [`SIDE`] the scrolling part reaches out: focus rings and
-/// rows that bleed show in it, and the bar floats there.
-const BLEED: f32 = 12.0;
-/// Over and under the footer's buttons.
-const FOOTER_ABOVE: f32 = 12.0;
-const FOOTER_BELOW: f32 = 25.0;
-const FOOTER: f32 = FOOTER_ABOVE + control::MD + FOOTER_BELOW;
+/// The card's edge.
+const EDGE: f32 = 1.0;
+/// The head with the line under it.
+const HEAD: f32 = 44.0;
+/// Beside the title and what it is about.
+const HEAD_GAP: f32 = 8.0;
+/// Over and under the buttons of the foot.
+const FOOT_GAP: f32 = 12.0;
+/// The line, the buttons and the card's edge.
+const FOOT: f32 = 1.0 + FOOT_GAP + control::FLOAT + FOOT_GAP + EDGE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ModalWidth {
-    /// 448px.
+    /// 400px: a question, a choice.
     #[default]
     Default,
-    /// 512px.
+    /// 520px: a form.
     Wide,
     /// 640px.
     Large,
@@ -48,8 +50,8 @@ pub enum ModalWidth {
 impl ModalWidth {
     fn px(self) -> f32 {
         match self {
-            Self::Default => 448.0,
-            Self::Wide => 512.0,
+            Self::Default => 400.0,
+            Self::Wide => 520.0,
             Self::Large => 640.0,
             Self::Page => 1152.0,
         }
@@ -67,6 +69,9 @@ pub struct ModalOutput<R> {
 pub struct Modal<'a> {
     id: Id,
     title: &'a str,
+    about: Option<&'a str>,
+    padding: Margin,
+    bare: bool,
     width: ModalWidth,
     dirty: bool,
     covered: bool,
@@ -79,12 +84,56 @@ impl<'a> Modal<'a> {
         Self {
             id: Id::unique(("gelabber-modal", id)),
             title,
+            about: None,
+            padding: Margin::same(SIDE as i8),
+            bare: false,
             width: ModalWidth::Default,
             dirty: false,
             covered: false,
             quick: false,
             step: None,
         }
+    }
+
+    /// What it is about, muted beside the title: the channel, the person.
+    pub fn about(mut self, subject: &'a str) -> Self {
+        self.about = Some(subject).filter(|subject| !subject.is_empty());
+        self
+    }
+
+    /// Its body starts and ends with rows from edge to edge
+    /// ([`float::choice`]).
+    pub fn rows(mut self) -> Self {
+        self.padding.top = 6;
+        self.padding.bottom = 8;
+        self
+    }
+
+    /// Its body starts with the search over a list
+    /// ([`TextField::search`](super::TextField::search)).
+    pub fn search(mut self) -> Self {
+        self.padding.top = 0;
+        self.padding.bottom = 6;
+        self
+    }
+
+    /// A question that its title says: nothing between head and foot.
+    pub fn empty(mut self, empty: bool) -> Self {
+        if empty {
+            self.padding = Margin::ZERO;
+        }
+        self
+    }
+
+    /// Without a head and without a padding: the body starts with a search
+    /// field. The title is for screen readers.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self.padding = Margin {
+            bottom: 4,
+            ..Margin::ZERO
+        };
+        self
     }
 
     /// Opened by a shortcut to type into: it stands at once.
@@ -139,6 +188,7 @@ impl<'a> Modal<'a> {
     ) -> ModalOutput<R> {
         let theme = Theme::of(ctx);
         let c = theme.c;
+        let bare = self.bare;
         let screen = ctx.content_rect();
         let mut inner = None;
         // What it asks for, higher than the window or not, and whether it
@@ -171,7 +221,12 @@ impl<'a> Modal<'a> {
             let max_h = screen.height() - 2.0 * WINDOW_GAP;
             let page = self.width == ModalWidth::Page;
             let height = if page { max_h } else { wanted.min(max_h) };
-            let place = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            let mut place = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            if bare {
+                // A search stays where it is while its hits come and go.
+                let top = (screen.height() / 6.0).min(screen.height() - WINDOW_GAP - height);
+                place = place.translate(Vec2::new(0.0, screen.top() + top - place.top()));
+            }
             // A new height glides; the contents are laid out for the end.
             let card = motion::moved_rect(ctx, self.id.with("card"), place, times::PANEL);
             let card = super::snap(ctx, card);
@@ -182,39 +237,31 @@ impl<'a> Modal<'a> {
                 close = true;
             }
             let painter = ui.painter().clone();
-            painter.add(motion::faded(
-                theme
-                    .shadow_2
-                    .as_shape(card, corner(theme.radius.xl))
-                    .into(),
-                shown.surface,
-            ));
-            painter.rect(
-                card,
-                corner(theme.radius.xl),
-                c.elevated.gamma_multiply(shown.surface),
-                super::line(ctx, c.border.gamma_multiply(shown.surface)),
-                StrokeKind::Inside,
-            );
+            float::frame(&painter, &theme, card, shown.surface);
             ui.multiply_opacity(shown.content);
             let painter = ui.painter().clone();
-            let at = pos2(card.left() + SIDE, card.top() + 21.0);
-            // Room for "Schließen" beside it.
-            let title = Block::wrapped(ui, self.title, text::TITLE_SM, c.text, width - 90.0);
-            title.paint(&painter, at);
-            let heading = ui.interact(
-                Rect::from_min_size(at, title.size()),
-                ui.scope_id().with("modal-title"),
-                Sense::hover(),
-            );
-            super::announce(&heading, egui::Role::Heading, self.title);
+            let head = if bare {
+                // Its field stands for the title, but not for a screen reader.
+                let heading = ui.interact(
+                    Rect::from_min_size(card.min, Vec2::new(card.width(), 1.0)),
+                    ui.scope_id().with("modal-title"),
+                    Sense::hover(),
+                );
+                super::announce(&heading, egui::Role::Heading, self.title);
+                0.0
+            } else {
+                self.head(ui, &painter, card, width)
+            };
             let close_rect = Rect::from_min_size(
-                pos2(card.right() - 12.0 - control::MD, card.top() + 12.0),
-                Vec2::splat(control::MD),
+                pos2(
+                    card.right() - EDGE - 8.0 - control::XS,
+                    card.top() + EDGE + (HEAD - 1.0 - control::XS) / 2.0,
+                ),
+                Vec2::splat(control::XS),
             );
             let focus_before = ctx.memory(|m| m.focused());
-            let body_top = at.y + title.height() + 12.0;
-            let below = if has_footer { FOOTER } else { 1.0 };
+            let body_top = card.top() + EDGE + head;
+            let below = if has_footer { FOOT } else { EDGE };
             let outer = ctx.data_mut(|d| {
                 let outer = d.get_temp::<Slot>(slot_id());
                 d.insert_temp(slot_id(), Slot::new(card));
@@ -222,22 +269,19 @@ impl<'a> Modal<'a> {
             });
             // Ends where the shown card ends, also on the way to its height.
             let view = Rect::from_min_max(
-                pos2(card.left() + SIDE - BLEED, body_top),
-                pos2(card.right() - SIDE + BLEED, card.bottom() - below),
+                pos2(card.left() + EDGE, body_top),
+                pos2(card.right() - EDGE, card.bottom() - below),
             );
             let step = self.step;
             let step_id = self.id.with("step");
+            let widest = float::set_widest(ctx, 0.0);
             let mut content = 0.0;
             if page {
-                let room = Rect::from_min_max(
-                    pos2(card.left() + SIDE, body_top + 8.0),
-                    pos2(
-                        card.right() - SIDE,
-                        view.bottom() - if has_footer { 0.0 } else { 24.0 },
-                    ),
-                );
+                let room = view - self.padding;
                 ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
-                    inner = Some(motion::steps(ui, step_id, step, body));
+                    float::inside(ui, self.id, card, |ui| {
+                        inner = Some(motion::steps(ui, step_id, step, body));
+                    });
                 });
             } else {
                 // The height the body gets once the card stands.
@@ -252,20 +296,17 @@ impl<'a> Modal<'a> {
                     .max_height(room)
                     .min_scrolled_height(room)
                     .auto_shrink([false, true]);
-                let padding = egui::Margin {
-                    left: BLEED as i8,
-                    right: BLEED as i8,
-                    top: 8,
-                    bottom: if has_footer { 8 } else { 24 },
-                };
-                let out = scroll::soft(&mut area_ui, area, c.elevated, BLEED, |ui| {
-                    egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        inner = Some(motion::steps(ui, step_id, step, body));
+                let out = scroll::soft(&mut area_ui, area, c.elevated, 0.0, |ui| {
+                    float::inside(ui, self.id, card, |ui| {
+                        egui::Frame::NONE.inner_margin(self.padding).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            inner = Some(motion::steps(ui, step_id, step, body));
+                        });
                     });
                 });
                 content = out.content_size.y;
             }
+            float::set_widest(ctx, widest);
             if let Some(add) = footer {
                 self::footer(ui, |ui| add(ui));
             }
@@ -280,18 +321,23 @@ impl<'a> Modal<'a> {
                 slot
             });
             let filled = slot.is_some_and(|slot| slot.filled);
+            // A question that is all title needs one line, not two.
+            if filled && content > 1.0 || filled && page {
+                let y = card.bottom() - FOOT;
+                hairline_h(ui.painter(), &theme, view.x_range(), y);
+            }
             // Last in the Tab order, as it is last in the DOM; focused
             // first only when the dialog asked for nothing else.
-            let close_button = ui.add(
-                IconButton::new(Icon::Close, gelabber_i18n::common::close())
-                    .icon_size(icons::MD)
-                    .at(close_rect),
-            );
-            if first && ctx.memory(|m| m.focused()) == focus_before {
-                close_button.request_focus();
-            }
-            if close_button.clicked() {
-                close = true;
+            if !bare {
+                let close_button = ui.add(
+                    IconButton::new(Icon::Close, gelabber_i18n::common::close())
+                        .icon_size(icons::MD)
+                        .at(close_rect),
+                );
+                if first && ctx.memory(|m| m.focused()) == focus_before {
+                    close_button.request_focus();
+                }
+                close |= close_button.clicked();
             }
             let measured = body_top - card.top() + content + below;
             if (measured - wanted).abs() > 0.5 && !page || filled != has_footer {
@@ -327,6 +373,51 @@ impl<'a> Modal<'a> {
     }
 }
 
+impl Modal<'_> {
+    /// The title with what it is about beside it, and the line under them;
+    /// how high that is. A title too long for its line goes on in the next.
+    fn head(&self, ui: &Ui, painter: &egui::Painter, card: Rect, width: f32) -> f32 {
+        let theme = Theme::of(ui.ctx());
+        let c = theme.c;
+        let style = text::BODY.weight(600.0).line_height(1.3);
+        // Beside the close button.
+        let room = width - 2.0 * EDGE - SIDE - HEAD_GAP - control::XS - 8.0;
+        let title = match self.about {
+            Some(_) => text::line(ui, self.title, style, c.text, room),
+            None => Block::wrapped(ui, self.title, style, c.text, room),
+        };
+        let high = HEAD.max(title.height() + 25.0);
+        let left = card.left() + EDGE + SIDE;
+        let mid = card.top() + EDGE + (high - 1.0) / 2.0;
+        let at = pos2(left, mid - title.height() / 2.0);
+        title.paint(painter, at);
+        let heading = ui.interact(
+            Rect::from_min_size(at, title.size()),
+            ui.scope_id().with("modal-title"),
+            Sense::hover(),
+        );
+        super::announce(&heading, egui::Role::Heading, self.title);
+        let rest = room - title.width() - HEAD_GAP;
+        if let Some(about) = self.about.filter(|_| rest > 24.0) {
+            let block = text::line(ui, about, text::UI.weight(400.0), c.muted, rest);
+            let at = pos2(
+                left + title.width() + HEAD_GAP,
+                at.y + style.baseline() - text::UI.weight(400.0).baseline(),
+            );
+            block.paint(painter, at);
+            let subject = ui.interact(
+                Rect::from_min_size(at, block.size()),
+                ui.scope_id().with("modal-about"),
+                Sense::hover(),
+            );
+            super::announce(&subject, egui::Role::Label, about);
+        }
+        let y = card.top() + EDGE + high - 1.0;
+        hairline_h(painter, &theme, card.left() + EDGE..=card.right() - EDGE, y);
+        high
+    }
+}
+
 /// The footer of the dialog being drawn.
 #[derive(Clone, Copy)]
 struct Slot {
@@ -337,11 +428,12 @@ struct Slot {
 
 impl Slot {
     fn new(card: Rect) -> Self {
-        let bottom = card.bottom() - FOOTER_BELOW;
+        let bottom = card.bottom() - EDGE - FOOT_GAP;
+        let side = EDGE + SIDE;
         Self {
             row: Rect::from_min_max(
-                pos2(card.left() + SIDE, bottom - control::MD),
-                pos2(card.right() - SIDE, bottom),
+                pos2(card.left() + side, bottom - control::FLOAT),
+                pos2(card.right() - side, bottom),
             ),
             card,
             filled: false,

@@ -17,7 +17,9 @@ use crate::screens::chat::{mentions, poll, time};
 use crate::screens::shell::{channel_sidebar, common};
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{Avatar, AvatarSize, Button, IconButton, Modal, ModalWidth, mention_badge};
+use crate::widgets::{
+    Avatar, AvatarSize, Button, IconButton, Modal, ModalWidth, float, mention_badge,
+};
 
 /// What the open inbox shows: its tab, and on "Ungelesen" the one server
 /// it is filtered to, if any.
@@ -363,23 +365,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
 
 /// "Erwähnungen · Ungelesen".
 fn tabs(ui: &mut Ui, view: InboxView, act: &mut Option<Act>) {
-    super::row(ui, 32.0, 8.0, |ui| {
-        let unread = match view {
-            InboxView::Unread { .. } => view,
-            InboxView::Mentions => InboxView::Unread { server: None },
-        };
-        for (value, label) in [
-            (InboxView::Mentions, shell::inbox_tab_mentions()),
-            (unread, shell::inbox_tab_unread()),
-        ] {
-            let on = std::mem::discriminant(&value) == std::mem::discriminant(&view);
-            let button = Button::new(label).small();
-            let button = if on { button.primary() } else { button.ghost() };
-            if ui.add(button).clicked() && !on {
-                *act = Some(Act::Tab(value));
-            }
-        }
-    });
+    let names = [shell::inbox_tab_mentions(), shell::inbox_tab_unread()];
+    let at = usize::from(matches!(view, InboxView::Unread { .. }));
+    if let Some(i) = float::strip(ui, "inbox-tab", &names, Some(at)).filter(|i| *i != at) {
+        *act = Some(Act::Tab(match i {
+            0 => InboxView::Mentions,
+            _ => InboxView::Unread { server: None },
+        }));
+    }
 }
 
 /// A muted line where a list is empty or loads.
@@ -604,7 +597,7 @@ fn unread_tab(
             Some((_, name)) => name.as_str(),
             None => shell::rail_dms(),
         };
-        let block = Block::single(ui, &heading.to_uppercase(), text::CAPS, theme.c.muted);
+        let block = Block::single(ui, heading, text::GROUP, theme.c.muted);
         let (head, response) =
             ui.allocate_exact_size(vec2(width, block.height() + 6.0), Sense::hover());
         block.paint(ui.painter(), head.min);

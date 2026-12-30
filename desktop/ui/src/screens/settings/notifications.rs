@@ -723,7 +723,7 @@ mod tests {
         harness.get_by_label(change).scroll_to_me();
         wait_until_idle(&mut harness);
         click(&mut harness, change);
-        let title = "Benachrichtigungen: Wohnzimmer";
+        let title = "Mitteilungen";
         wait_for_label(&mut harness, title);
 
         // From the server's own page the link leads here.
