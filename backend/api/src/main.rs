@@ -3,7 +3,8 @@ use std::process::ExitCode;
 use tokio::net::TcpListener;
 use tracing::{error, info};
 
-use gelabber_api::{AppState, Config, app, telemetry};
+use gelabber_api::{AppState, Config, app};
+use gelabber_shared::telemetry;
 
 #[tokio::main]
 async fn main() -> ExitCode {

@@ -26,7 +26,6 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = "1.0.151"
 tower-http = { version = "0.7.1", features = ["trace"] }
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 # Password hashing (issue #3): Argon2id via RustCrypto, PHC string format.
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 # Wipes Argon2's reused working memory after each run (#614).
@@ -65,6 +64,8 @@ webauthn-rs = { version = "=0.6.3", default-features = false, features = ["condi
 gelabber-shared.workspace = true
 
 [dev-dependencies]
+# The log filter that tests/http.rs gives the logging subscriber.
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The unit and integration tests hash with the fast parameters above.
 gelabber-api = { path = ".", features = ["test-fast-password-hashing"] }
 # A paused clock for tests whose timers are the behaviour under test.
