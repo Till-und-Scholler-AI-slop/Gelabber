@@ -91,6 +91,27 @@ impl LimitScope {
 }
 
 impl ApiError {
+    /// The envelope `{error, message, fields}` without any of the extras
+    /// some refusals carry.
+    pub fn api(
+        status: u16,
+        code: &str,
+        message: impl Into<String>,
+        fields: serde_json::Value,
+    ) -> Self {
+        Self::Api {
+            status,
+            code: code.into(),
+            message: message.into(),
+            fields,
+            retry_after: None,
+            request_id: None,
+            scope: None,
+            limit: None,
+            measure: None,
+        }
+    }
+
     pub fn status(&self) -> Option<u16> {
         match self {
             Self::Api { status, .. } => Some(*status),
@@ -1009,17 +1030,12 @@ impl Http {
         if res.status().is_success() {
             Ok(())
         } else {
-            Err(ApiError::Api {
-                status: res.status().as_u16(),
-                code: "upload_failed".into(),
-                message: texts::error_upload_failed().into(),
-                fields: serde_json::Value::Null,
-                retry_after: None,
-                request_id: None,
-                scope: None,
-                limit: None,
-                measure: None,
-            })
+            Err(ApiError::api(
+                res.status().as_u16(),
+                "upload_failed",
+                texts::error_upload_failed(),
+                serde_json::Value::Null,
+            ))
         }
     }
 
@@ -1651,16 +1667,13 @@ mod tests {
 
     #[test]
     fn error_codes_map_like_the_web() {
-        let api = |code: &str| ApiError::Api {
-            status: 400,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::json!({"email": "invalid"}),
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
+        let api = |code: &str| {
+            ApiError::api(
+                400,
+                code,
+                String::new(),
+                serde_json::json!({"email": "invalid"}),
+            )
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -2238,17 +2251,7 @@ mod tests {
 
     #[test]
     fn sign_in_codes_are_known_with_their_copy() {
-        let api = |code: &str| ApiError::Api {
-            status: 409,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let api = |code: &str| ApiError::api(409, code, String::new(), serde_json::Value::Null);
         for code in [
             "oidc_unavailable",
             "oidc_email_unverified",
@@ -2277,17 +2280,7 @@ mod tests {
 
     #[test]
     fn operator_codes_are_known_with_their_copy() {
-        let api = |code: &str| ApiError::Api {
-            status: 403,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let api = |code: &str| ApiError::api(403, code, String::new(), serde_json::Value::Null);
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
             (
@@ -2526,17 +2519,7 @@ mod tests {
 
     #[test]
     fn account_codes_are_known_with_their_copy() {
-        let api = |code: &str| ApiError::Api {
-            status: 409,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let api = |code: &str| ApiError::api(409, code, String::new(), serde_json::Value::Null);
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");
         assert_eq!(
@@ -2555,17 +2538,12 @@ mod tests {
             assert_eq!(api(code).text(), "Dieses Konto ist deaktiviert.");
         }
         // GEL-311: a refused person is named in the server's own words.
-        let refused = ApiError::Api {
-            status: 403,
-            code: "group_member_refused".into(),
-            message: "Anna kann nicht hinzugefügt werden.".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        };
+        let refused = ApiError::api(
+            403,
+            "group_member_refused",
+            "Anna kann nicht hinzugefügt werden.",
+            serde_json::Value::Null,
+        );
         assert_eq!(refused.said(), "Anna kann nicht hinzugefügt werden.");
         assert_eq!(
             api("group_full").said(),

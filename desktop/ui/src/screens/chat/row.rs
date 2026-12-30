@@ -3317,17 +3317,12 @@ mod tests {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
         p.gif = Some(super::super::gif::tests::picked());
-        p.status = failed(gelabber_client::ApiError::Api {
-            status: 422,
-            code: "validation_failed".into(),
-            message: String::new(),
-            fields: serde_json::json!({"gif": "invalid"}),
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        });
+        p.status = failed(gelabber_client::ApiError::api(
+            422,
+            "validation_failed",
+            String::new(),
+            serde_json::json!({"gif": "invalid"}),
+        ));
         let failure = failure_line(&p);
         assert_eq!(failure.text, "Dieses GIF ist nicht mehr verfügbar.");
         assert!(!failure.retry, "the same GIF is refused again");
@@ -3380,17 +3375,12 @@ mod tests {
             voice: None,
             spoiler: false,
         }];
-        p.status = failed(gelabber_client::ApiError::Api {
-            status: 422,
-            code: "validation_failed".into(),
-            message: String::new(),
-            fields: serde_json::json!({"attachment_ids.0": "mismatch"}),
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        });
+        p.status = failed(gelabber_client::ApiError::api(
+            422,
+            "validation_failed",
+            String::new(),
+            serde_json::json!({"attachment_ids.0": "mismatch"}),
+        ));
         let failure = failure_line(&p);
         assert_eq!(
             failure.text,

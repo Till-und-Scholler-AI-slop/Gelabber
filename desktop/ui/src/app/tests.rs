@@ -265,17 +265,7 @@ fn a_toast_leaves_the_call_bar_free() {
     });
     app.client().fail_op(
         "server_update:1",
-        gelabber_client::ApiError::Api {
-            status: 403,
-            code: "forbidden".into(),
-            message: "x".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        },
+        gelabber_client::ApiError::api(403, "forbidden", "x", serde_json::Value::Null),
     );
     let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
         h.query_all_by_role(egui::accesskit::Role::Label)
