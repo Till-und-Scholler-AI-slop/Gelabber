@@ -1629,6 +1629,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         }
         return head.close_clicked || leave;
     }
+    let person = matches!(layout::asked(ui.ctx()), Some(layout::Right::Person { .. }));
+    if !overlay_open && person && take_escape(ui) {
+        layout::close_right(ui.ctx());
+        return head.close_clicked || leave;
+    }
     // Else it marks the conversation read; Shift+Esc the server, with the
     // menu's notice and its "Rückgängig" (GEL-225).
     if !overlay_open && conv.list_of_posts().is_none() {

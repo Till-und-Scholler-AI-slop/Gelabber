@@ -42,7 +42,20 @@ pub fn menu<R>(
 
 /// An entry of a [`menu`].
 pub fn entry(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
-    let entry = super::menu_item(ui, icon, label, false);
+    toned_entry(ui, icon, label, false)
+}
+
+/// The line between two groups of entries.
+pub fn divide(ui: &mut Ui) {
+    let theme = Theme::of(ui.ctx());
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
+    super::hairline_h(ui.painter(), &theme, rect.x_range(), rect.center().y);
+}
+
+/// [`entry`], in red with `danger`.
+pub fn toned_entry(ui: &mut Ui, icon: Option<Icon>, label: &str, danger: bool) -> Response {
+    let entry = super::menu_item(ui, icon, label, danger);
     ui.ctx().accesskit_node_builder(entry.id, |node| {
         node.set_role(egui::accesskit::Role::MenuItem);
     });

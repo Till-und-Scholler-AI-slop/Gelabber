@@ -39,6 +39,7 @@ crate::strings! {
     profile_friends_since = "Befreundet seit" | "Friends since";
     profile_mutual_servers = "Gemeinsame Server" | "Mutual servers";
     profile_mutual_friends = "Gemeinsame Freunde" | "Mutual friends";
+    profile_whole = "Ganzes Profil" | "Full profile";
     profile_edit_roles = "Rollen bearbeiten" | "Edit roles";
     profile_edit = "Profil bearbeiten" | "Edit profile";
     profile_message = "Nachricht senden" | "Send message";
@@ -188,6 +189,14 @@ pub fn profile_in_room(channel: &str) -> String {
     match get() {
         Locale::De => format!("In {channel}"),
         Locale::En => format!("In {channel}"),
+    }
+}
+
+/// Who sits there with them: "mit Mira und Tom".
+pub fn profile_with(names: &str) -> String {
+    match get() {
+        Locale::De => format!("mit {names}"),
+        Locale::En => format!("with {names}"),
     }
 }
 

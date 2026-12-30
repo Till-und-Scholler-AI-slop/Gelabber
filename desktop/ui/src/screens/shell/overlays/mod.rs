@@ -12,6 +12,7 @@ pub mod inbox;
 pub mod message_toasts;
 pub mod nickname;
 pub mod notify;
+pub mod person_card;
 pub mod picker;
 pub mod profile;
 pub mod reminder;
@@ -42,8 +43,7 @@ pub use notify::Target;
 pub enum Overlay {
     Switcher(switcher::Switcher),
     Shortcuts,
-    Member(profile::MemberDialog),
-    User(profile::UserDialog),
+    Person(Box<person_card::PersonCard>),
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
     Nickname(nickname::NicknameDialog),
@@ -101,8 +101,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
         Route::Dms | Route::Friends | Route::OperatorMessages | Route::Dm(_)
     );
     s.overlay = match s.overlay.take() {
-        Some(Overlay::Member(m)) if Some(m.server()) != server => None,
-        Some(Overlay::User(_)) if !matches!(route, Route::Dm(_)) => None,
+        Some(Overlay::Person(_)) => None,
         other => other,
     };
     drop(s);
@@ -226,17 +225,16 @@ pub fn open_reminder(ctx: &egui::Context, client: &gelabber_client::Client, mess
     open(ctx, Overlay::Reminder(dialog));
 }
 
-/// `MemberProfileDialog` for `member` of `server`.
+/// The card of `member` of `server`, at what was just clicked.
 pub fn open_member(ctx: &egui::Context, server: Uuid, member: Uuid) {
-    open(
-        ctx,
-        Overlay::Member(profile::MemberDialog::new(server, member)),
-    );
+    let card = person_card::PersonCard::new(ctx, member, Some(server));
+    open(ctx, Overlay::Person(Box::new(card)));
 }
 
-/// `UserProfileDialog` for a DM peer.
+/// The card of `user` outside a server.
 pub fn open_user(ctx: &egui::Context, user: Uuid) {
-    open(ctx, Overlay::User(profile::UserDialog::new(user)));
+    let card = person_card::PersonCard::new(ctx, user, None);
+    open(ctx, Overlay::Person(Box::new(card)));
 }
 
 /// `openListingCard`: `server`'s listing, in place of the overlay whose
@@ -412,8 +410,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let keep = match &mut overlay {
         Some(Overlay::Switcher(s)) => switcher::show(ui, app, s),
         Some(Overlay::Shortcuts) => shortcut_sheet::show(ui),
-        Some(Overlay::Member(m)) => profile::member_dialog(ui, app, m),
-        Some(Overlay::User(u)) => profile::user_dialog(ui, app, u),
+        Some(Overlay::Person(card)) => person_card::show(ui, app, card),
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
         Some(Overlay::Report(r)) => report::show(ui, app, r),
         Some(Overlay::Nickname(d)) => nickname::show(ui, app, d),

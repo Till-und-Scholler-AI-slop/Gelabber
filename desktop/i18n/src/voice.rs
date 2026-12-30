@@ -259,6 +259,8 @@ crate::strings! {
         | "Preview: voice channels can’t be joined.";
     /// The call of a DM or group (GEL-322): the header's button, the card of
     /// who is called, and the line of a running call.
+    come_along = "Dazukommen"
+        | "Join";
     call_start = "Anrufen"
         | "Call";
     call_accept = "Annehmen"

@@ -347,12 +347,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             edges::channels(ui, column, cols, !folded);
         }
         // Where the settings have their list as a page, "Zurück" stands here.
-        let full = place.filter(|place| place.full).map(|place| place.right);
-        if matches!(full, Some(Right::Lookup(_))) {
-            // It has its own beside its field.
-        } else if full.is_some() {
-            edges::back(ui, main_at.x, main_at.y);
-        } else if !bare && !(folded && lists_pages) {
+        // A view in the page's place has the way back there.
+        let full = place.is_some_and(|place| place.full);
+        if !full && !bare && !(folded && lists_pages) {
             edges::toggle(ui, main_at.x, main_at.y);
         }
         crate::app::content_anchor(ui, main_at);
@@ -527,6 +524,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // After the page: it follows the composer in Tab order.
     if let Some(place) = place {
         show_right(ui, app, &route, place);
+        if place.full && !matches!(place.right, Right::Lookup(_)) {
+            edges::back(ui, main_at.x, main_at.y);
+        }
+        // A chat beside it looks after its Esc itself.
+        let waits = crate::widgets::popover::any_open(ui.ctx())
+            || crate::widgets::modal::any_open(ui.ctx())
+            || overlays::is_open(ui.ctx());
+        let closes = match place.right {
+            Right::Lookup(_) => false,
+            Right::Person { .. } => true,
+            Right::Members | Right::Profile => place.full,
+        };
+        if closes && !waits && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            layout::close_right(ui.ctx());
+        }
     }
     if matches!(route, Route::Server(_) | Route::Channel(..)) && blocked_server.is_none() {
         let beside = place.is_some_and(|p| p.right == Right::Members && !p.full && right.is_some());
