@@ -21,6 +21,8 @@ import {
 import { CodeText } from "../messages/CodeText.tsx";
 import { codeTokens } from "../messages/codeTokens.ts";
 import { useAutoplay } from "../messages/displaySettings.ts";
+import { useAwaitsThumbnail } from "../messages/freshPictures.ts";
+import { localCopy, releaseCopy } from "../messages/pending.ts";
 import { useAttachmentText, useEditAltText } from "../messages/queries.ts";
 import { isPendingId } from "../servers/pendingId.ts";
 import { takeStamp } from "../auth/scope.ts";
@@ -474,7 +476,9 @@ function AttachmentImage({
   const thumbed =
     attachment.thumbnail === true &&
     (atRest || (!attachment.preview_url && !playsInline));
-  const src = thumbed ? thumbnailUrl(attachment.id, 400) : original;
+  const copy = localCopy(attachment.id);
+  const awaited = useAwaitsThumbnail(attachment) && !copy;
+  const src = thumbed ? thumbnailUrl(attachment.id, 400) : (copy ?? original);
   // The thumbnails are measured on the long edge, so each one's width
   // is the picture's share of it; and boxes are drawn with cover, so the
   // width the picture is drawn at is the box's, or more for a picture
@@ -517,36 +521,38 @@ function AttachmentImage({
     ...sized,
     ...(colour ? { backgroundColor: colour } : {}),
   };
-  const picture = withoutStill ? null : (
-    <img
-      key={attempt}
-      src={src}
-      srcSet={srcSet}
-      sizes={sizes}
-      alt={onReveal ? "" : (attachment.description ?? attachment.filename)}
-      decoding="async"
-      loading="lazy"
-      onLoad={(event) => {
-        if (knownImageSize(attachment)) return;
-        const { naturalWidth: width, naturalHeight: height } =
-          event.currentTarget;
-        if (width <= 0 || height <= 0) return;
-        rememberImageSize(attachment, { width, height });
-        setNatural((known) =>
-          known?.width === width && known.height === height
-            ? known
-            : { width, height },
-        );
-      }}
-      // A picture that cannot load (storage unreachable, link expired,
-      // file gone) says so instead of leaving an empty box (#348), after
-      // one more try of its own.
-      onError={() => {
-        if (attempt === 0) setAttempt(1);
-        else setFailed(true);
-      }}
-    />
-  );
+  const picture =
+    withoutStill || awaited ? null : (
+      <img
+        key={attempt}
+        src={src}
+        srcSet={srcSet}
+        sizes={sizes}
+        alt={onReveal ? "" : (attachment.description ?? attachment.filename)}
+        decoding="async"
+        loading="lazy"
+        onLoad={(event) => {
+          if (thumbed) releaseCopy(attachment.id);
+          if (knownImageSize(attachment)) return;
+          const { naturalWidth: width, naturalHeight: height } =
+            event.currentTarget;
+          if (width <= 0 || height <= 0) return;
+          rememberImageSize(attachment, { width, height });
+          setNatural((known) =>
+            known?.width === width && known.height === height
+              ? known
+              : { width, height },
+          );
+        }}
+        // A picture that cannot load (storage unreachable, link expired,
+        // file gone) says so instead of leaving an empty box (#348), after
+        // one more try of its own.
+        onError={() => {
+          if (attempt === 0) setAttempt(1);
+          else setFailed(true);
+        }}
+      />
+    );
   const overlays = (
     <>
       {more && moreCount > 0 ? (

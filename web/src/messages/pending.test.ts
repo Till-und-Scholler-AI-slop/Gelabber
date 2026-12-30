@@ -4,6 +4,9 @@ import {
   addPending,
   confirmPending,
   displayPending,
+  localCopy,
+  releaseCopy,
+  removePending,
   resetPendingMessages,
   usePendingMessages,
 } from "./pending.ts";
@@ -58,5 +61,43 @@ describe("pending overlay lifetime", () => {
     // The unconfirmed row still belongs to a recoverable attempt.
     expect(rows().map((m) => m.id)).toEqual(["tmp:failed"]);
     expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:image");
+  });
+});
+
+// The page's row has no preview of its own: it asks for the sender's copy.
+describe("the sender's copy of a sent picture (GEL-1022)", () => {
+  const send = () => {
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const hide = displayPending("c");
+    addPending("c", row("tmp:image", "blob:image"));
+    confirmPending("c", "tmp:image", row("server"));
+    // The page has the message now.
+    removePending("c", "server");
+    expect(localCopy("server-file")).toBe("blob:image");
+    expect(revoke).not.toHaveBeenCalled();
+    return { revoke, hide };
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it.each<[string, (hide: () => void) => void]>([
+    ["once its thumbnail shows", () => releaseCopy("server-file")],
+    ["on leaving the channel", (hide) => hide()],
+    ["on signing out", () => resetPendingMessages()],
+  ])("is released %s, once", (_, end) => {
+    const { revoke, hide } = send();
+    end(hide);
+    expect(localCopy("server-file")).toBeUndefined();
+    hide();
+    resetPendingMessages();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:image");
+  });
+
+  it("is released after a minute where no thumbnail comes", () => {
+    vi.useFakeTimers();
+    const { revoke, hide } = send();
+    vi.advanceTimersByTime(60_000);
+    expect(localCopy("server-file")).toBeUndefined();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:image");
+    hide();
   });
 });

@@ -67,10 +67,48 @@ export function isUploading(attempt: SendAttempt): boolean {
   );
 }
 
+/** The sender's own copies of pictures just sent, by the id the server gave
+ *  them (GEL-1022): shown in place of the original, which would be downloaded,
+ *  until the thumbnail shows. Released then, on leaving the channel, and at
+ *  the latest after COPY_KEPT_MS. */
+const copies = new Map<
+  string,
+  { url: string; channelId: string; timer: ReturnType<typeof setTimeout> }
+>();
+const COPY_KEPT_MS = 60_000;
+
+export function localCopy(attachmentId: string): string | undefined {
+  return copies.get(attachmentId)?.url;
+}
+
+export function releaseCopy(attachmentId: string): void {
+  const copy = copies.get(attachmentId);
+  if (!copy) return;
+  clearTimeout(copy.timer);
+  copies.delete(attachmentId);
+  URL.revokeObjectURL(copy.url);
+}
+
+function releaseCopies(channelId?: string): void {
+  for (const [id, copy] of copies)
+    if (channelId === undefined || copy.channelId === channelId)
+      releaseCopy(id);
+}
+
+/** Takes over the previews of `sent`, now that it is `message`. */
+function keepCopies(channelId: string, sent: Message, message: Message): void {
+  message.attachments.forEach(({ id, thumbnail, animated }, index) => {
+    const url = sent.attachments[index]?.preview_url;
+    if (!url?.startsWith("blob:") || thumbnail || animated) return;
+    const timer = setTimeout(() => releaseCopy(id), COPY_KEPT_MS);
+    copies.set(id, { url, channelId, timer });
+  });
+}
+
 function revoke(message: Message): void {
-  for (const attachment of message.attachments) {
-    if (attachment.preview_url?.startsWith("blob:"))
-      URL.revokeObjectURL(attachment.preview_url);
+  for (const { id, preview_url } of message.attachments) {
+    if (preview_url?.startsWith("blob:") && preview_url !== localCopy(id))
+      URL.revokeObjectURL(preview_url);
   }
 }
 
@@ -101,6 +139,7 @@ export function displayPending(channelId: string): () => void {
     displayed.delete(channelId);
     for (const row of usePendingMessages.getState().byChannel[channelId] ?? [])
       if (!row.id.startsWith("tmp:")) removePending(channelId, row.id);
+    releaseCopies(channelId);
   };
 }
 
@@ -150,6 +189,10 @@ export function confirmPending(
   tmpId: string,
   message: Message,
 ): void {
+  const sent = usePendingMessages
+    .getState()
+    .byChannel[channelId]?.find((row) => row.id === tmpId);
+  if (sent && displayed.has(channelId)) keepCopies(channelId, sent, message);
   usePendingMessages.setState((state) => ({
     byChannel: {
       ...state.byChannel,
@@ -277,6 +320,7 @@ export function resetPendingMessages(): void {
     attempt.controller.abort();
   for (const rows of Object.values(state.byChannel))
     for (const row of rows) revoke(row);
+  releaseCopies();
   usePendingMessages.setState({ byChannel: {}, attempts: {} });
 }
 
