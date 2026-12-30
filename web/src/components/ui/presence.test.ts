@@ -100,18 +100,13 @@ describe("mergePresence", () => {
     entries.map((entry) => `${entry.key}:${entry.state}`);
 
   it("opens what is there", () => {
-    expect(
-      states(mergePresence([], [{ id: 1 }, { id: 2 }], key, true)),
-    ).toEqual(["1:open", "2:open"]);
+    expect(states(mergePresence([], [{ id: 1 }, { id: 2 }], key, true))).toEqual(
+      ["1:open", "2:open"],
+    );
   });
 
   it("keeps a removed entry, closed, where it was", () => {
-    const next = mergePresence(
-      open(1, 2, 3),
-      [{ id: 1 }, { id: 3 }],
-      key,
-      true,
-    );
+    const next = mergePresence(open(1, 2, 3), [{ id: 1 }, { id: 3 }], key, true);
     expect(states(next)).toEqual(["1:open", "2:closed", "3:open"]);
     expect(next[1]!.item).toEqual({ id: 2 });
   });
@@ -134,9 +129,8 @@ describe("mergePresence", () => {
 
   it("opens an entry that comes back while leaving", () => {
     const leaving = mergePresence(open(1, 2), [{ id: 2 }], key, true);
-    expect(
-      states(mergePresence(leaving, [{ id: 1 }, { id: 2 }], key, true)),
-    ).toEqual(["1:open", "2:open"]);
+    expect(states(mergePresence(leaving, [{ id: 1 }, { id: 2 }], key, true)))
+      .toEqual(["1:open", "2:open"]);
   });
 
   it("drops removed entries at once with reduced motion", () => {

@@ -27,9 +27,9 @@ describe("samePicture", () => {
   });
 
   it("rejects a box or glyph that takes the fill", () => {
-    expect(samePicture(rgba([255, 0, 0, 255]), rgba([0, 0, 255, 255]))).toBe(
-      false,
-    );
+    expect(
+      samePicture(rgba([255, 0, 0, 255]), rgba([0, 0, 255, 255])),
+    ).toBe(false);
   });
 
   it("rejects nothing drawn at all", () => {
