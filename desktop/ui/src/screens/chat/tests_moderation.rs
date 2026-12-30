@@ -91,7 +91,7 @@ fn a_moderator_bans_the_account_of_a_former_member() {
     );
     let mut harness = channel(&api);
     harness.get_by_label("Schade").click_secondary();
-    open_group(&mut harness, "Mehr", "An Moderation melden");
+    open_group(&mut harness, "Mehr", "Melden");
     assert!(harness.query_by_label("Konto sperren").is_none(), "Mia");
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
@@ -124,7 +124,7 @@ fn only_moderators_ban_an_account_from_a_message() {
     harness
         .get_by_label("Ich bin dann mal weg")
         .click_secondary();
-    open_group(&mut harness, "Mehr", "An Moderation melden");
+    open_group(&mut harness, "Mehr", "Melden");
     assert!(harness.query_by_label("Konto sperren").is_none());
 }
 

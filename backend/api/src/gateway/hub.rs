@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::leases::{Occupied, SeatExit};
 use super::protocol::{
     CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, RemovalReason,
-    Roster, ServerFrame, SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
+    Roster, ServerFrame, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use super::whiteboard::{WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::EndReason;
@@ -476,32 +476,6 @@ impl ConnTable {
     }
 }
 
-impl VoiceRoster {
-    /// Fan-out a live signaling frame. No seq, no replay list.
-    pub async fn publish_sig(&self, event: SigEvent) -> Result<(), ApiError> {
-        self.connections.ensure_subscriber();
-        let raw = ServerFrame::sig(event.clone())
-            .to_json()
-            .map_err(|err| ApiError::Internal(format!("serialize sig: {err}")))?;
-        let channel = voice_redis_channel(event.c);
-        self.connections
-            .with_conn(|mut conn| {
-                let channel = channel.clone();
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(channel)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            })
-            .await
-            .map_err(redis_err)?;
-        Ok(())
-    }
-}
-
 impl Gateway {
     pub fn new(redis: redis::Client, replay: usize, presence_ttl: Duration) -> Self {
         let connections = ConnTable::new(redis);
@@ -820,16 +794,7 @@ impl Gateway {
         // and a slow Redis must not hold the response.
         let published = tokio::time::timeout(
             Duration::from_millis(500),
-            self.connections.with_conn(|mut conn| {
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(RECHECK_CHANNEL)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            }),
+            self.connections.publish(RECHECK_CHANNEL, &raw),
         )
         .await;
         match published {
@@ -1612,11 +1577,6 @@ impl Gateway {
             .await
     }
 
-    /// Fan-out a live signaling frame. No seq, no replay list.
-    pub async fn publish_sig(&self, event: SigEvent) -> Result<(), ApiError> {
-        self.voice.publish_sig(event).await
-    }
-
     pub async fn set_voice_watch(
         &self,
         id: ConnId,
@@ -1692,19 +1652,8 @@ impl Gateway {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
         self.connections.ensure_subscriber();
-        let channel = format!("{USER_PREFIX}{user}");
         self.connections
-            .with_conn(|mut conn| {
-                let channel = channel.clone();
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(channel)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            })
+            .publish(&format!("{USER_PREFIX}{user}"), &raw)
             .await
             .map_err(redis_err)
     }
@@ -1750,16 +1699,7 @@ impl Gateway {
         // response to a change that is committed already.
         let published = tokio::time::timeout(
             Duration::from_millis(500),
-            self.connections.with_conn(|mut conn| {
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(BROADCAST_CHANNEL)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            }),
+            self.connections.publish(BROADCAST_CHANNEL, &raw),
         )
         .await;
         match published {
@@ -1775,7 +1715,7 @@ pub fn voice_redis_channel(channel_id: Uuid) -> String {
 }
 
 /// The `vst` frames of a voice channel (GEL-162). Not on
-/// [`voice_redis_channel`], where every message is a [`SigEvent`].
+/// [`voice_redis_channel`], where every message is a [`super::protocol::SigEvent`].
 pub(super) const VOICE_STATUS_PREFIX: &str = "gb:vst:";
 
 pub(super) fn voice_status_channel(channel_id: Uuid) -> String {

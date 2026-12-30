@@ -166,7 +166,7 @@ impl TagsEdit {
         let c = theme.c;
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            text::label(ui, texts::tags_label(), text::UI, c.text);
+            crate::widgets::field::label(ui, texts::tags_label());
             let hint = texts::tags_hint(FORUM_TAGS_MAX);
             text::label(ui, &hint, text::META, c.muted);
             ui.add_space(2.0);

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::app::testkit::{
     ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, SPIELE, click, click_role, focused_label,
-    launcher, wait_for, wait_for_label, wait_until_idle, workspace,
+    launcher, painted_texts, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -355,18 +355,42 @@ fn the_author_ends_a_poll_after_a_question() {
     let mut harness = server.open(&api);
     let request = format!("POST /messages/{}/poll/end", id(1));
     click_role(&mut harness, Role::Button, "Umfrage beenden");
-    wait_for_label(&mut harness, "Danach kann niemand mehr abstimmen.");
+    wait_for_label(&mut harness, "Umfrage beenden?");
     press(&mut harness, egui::Key::Escape);
-    gone(&mut harness, "Danach kann niemand mehr abstimmen.");
+    gone(&mut harness, "Umfrage beenden?");
     assert!(!api.saw(&request));
 
     click_role(&mut harness, Role::Button, "Umfrage beenden");
-    wait_for_label(&mut harness, "Danach kann niemand mehr abstimmen.");
+    wait_for_label(&mut harness, "Umfrage beenden?");
     crate::app::testkit::click_last(&mut harness, Role::Button, "Umfrage beenden");
     wait_for_label(&mut harness, "Beendet, 1 Person hat abgestimmt");
     assert!(api.saw(&request));
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Umfrage beenden").is_none());
+}
+
+/// The pointer on an answer's share says how many chose it and who, without
+/// a click; it goes with the pointer.
+#[test]
+fn the_pointer_on_a_share_shows_who_voted() {
+    let _config = TempConfig::new("poll-peek");
+    let server = Server::new(vec![poll(1, JONAS, &[2], json!([0]))], ALL);
+    let api = server.start();
+    let mut harness = server.open(&api);
+    let count = "2 Stimmen, 100 %, Stimmen für „Pizza“";
+    let says = |h: &Harness<'_, Launcher>, words: &str| {
+        let texts = painted_texts(h);
+        texts.iter().any(|(text, _)| text.contains(words))
+    };
+    assert!(!says(&harness, "2 Stimmen"));
+    let share = harness.get_by_role_and_label(Role::Button, count).rect();
+    harness.hover_at(share.center());
+    wait_for(&mut harness, "the names", |h| {
+        says(h, "2 Stimmen") && says(h, "Jonas und")
+    });
+    assert!(harness.query_by_role(Role::Dialog).is_none());
+    harness.hover_at(egui::pos2(4.0, 4.0));
+    wait_for(&mut harness, "them to go", |h| !says(h, "2 Stimmen"));
 }
 
 #[test]
@@ -379,7 +403,7 @@ fn the_count_shows_who_voted_with_blocked_people_folded() {
     let count = "2 Stimmen, 100 %, Stimmen für „Pizza“";
     click_role(&mut harness, Role::Button, count);
     wait_for_label(&mut harness, "Blockierte Person");
-    harness.get_by_role_and_label(Role::Heading, "Stimmen für „Pizza“");
+    harness.get_by_role_and_label(Role::Heading, "Stimmen");
     assert!(harness.query_by_label("Jonas").is_none());
     click(&mut harness, "Anzeigen");
     wait_for_label(&mut harness, "Jonas");

@@ -141,6 +141,7 @@ fn the_menu_and_its_groups_fit_every_window() {
         let delete = shown(&h, "Löschen");
         // Down to the last line with the keyboard, which scrolls to it.
         h.get_by_role_and_label(Role::MenuItem, "Antworten").focus();
+        h.run_steps(2);
         for _ in 0..12 {
             h.key_press(Key::ArrowDown);
             h.run_steps(12);
@@ -152,11 +153,7 @@ fn the_menu_and_its_groups_fit_every_window() {
         assert!(more.bottom() <= delete.top(), "{size}: {more} {delete}");
         h.key_press(Key::ArrowRight);
         h.run_steps(20);
-        for label in [
-            "Erinnern…",
-            "Als ungelesen markieren",
-            "An Betreiber melden",
-        ] {
+        for label in ["Erinnern…", "Als ungelesen markieren", "Melden"] {
             shown(&h, label);
         }
         // Esc closes the group, then the menu.

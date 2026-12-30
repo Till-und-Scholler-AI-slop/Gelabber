@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
+use gelabber_api::{AppState, EventKind, publish_server};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
@@ -204,13 +205,8 @@ pub async fn server_deltas(
     ws: &mut Ws,
     s: uuid::Uuid,
 ) -> Vec<Value> {
-    let marker = uuid::Uuid::new_v4();
-    gelabber_api::publish_server(state, s, gelabber_api::EventKind::C, Some(marker), None)
-        .await
-        .expect("marker published");
-    let marker = marker.to_string();
+    let before = before_marker(state, ws, s).await;
     let s = s.to_string();
-    let (_, before) = until_skipping(ws, |f| f["op"] == "e" && f["i"] == marker.as_str()).await;
     before
         .into_iter()
         .filter(|f| f["op"] == "e" && f["s"] == s.as_str() && f.get("c").is_none())
@@ -292,6 +288,31 @@ pub fn close_frame(ws: &mut Ws) -> impl Future<Output = Option<(u16, String)>> +
             }
         }
     }
+}
+
+/// Follows the events of the channel `c` of server `s`.
+pub async fn subscribe(ws: &mut Ws, s: uuid::Uuid, c: uuid::Uuid) {
+    send(ws, json!({ "op": "s", "s": s, "c": c })).await;
+    until(ws, |f| f["op"] == "ok" && f["c"] == c.to_string()).await;
+}
+
+/// Publishes a marker on the topic of `server`, which `ws` follows, and
+/// returns the frames that reached `ws` before it. Events go out in the order
+/// they were published, so one published earlier for this socket is among them.
+pub async fn before_marker(state: &AppState, ws: &mut Ws, server: uuid::Uuid) -> Vec<Value> {
+    let marker = json!({ "marker": true });
+    publish_server(state, server, EventKind::C, None, Some(marker))
+        .await
+        .unwrap();
+    until_skipping(ws, |f| f["op"] == "e" && f["d"]["marker"] == true)
+        .await
+        .1
+}
+
+/// Joins the voice channel `c` of server `s` and waits for a join there.
+pub async fn voice_join(ws: &mut Ws, s: uuid::Uuid, c: uuid::Uuid) {
+    send(ws, json!({ "op": "sig", "t": "j", "s": s, "c": c })).await;
+    until(ws, |f| f["op"] == "sig" && f["t"] == "j").await;
 }
 
 /// Answers a heartbeat and waits for the server's next one. A socket that

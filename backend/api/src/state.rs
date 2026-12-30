@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -13,7 +13,7 @@ use gelabber_shared::ice::{self, IceServer};
 
 use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
-use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
+use crate::gateway::{ConnTable, EventLog, Gateway};
 use crate::gifs::Gifs;
 use crate::limits::{Limiter, Limits};
 use crate::metrics::HttpMetrics;
@@ -31,7 +31,7 @@ pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 /// reports the live state instead.
 #[derive(Clone)]
 pub struct AppState {
-    /// Connection pool for domain queries (later issues).
+    /// Connection pool for domain queries.
     pub db: PgPool,
     /// The gateway's per-socket session and access checks (every frame in
     /// but heartbeats and cursors, every delivered batch, the timers). A pool
@@ -57,8 +57,6 @@ pub struct AppState {
     pub connections: ConnTable,
     /// Sequenced chat log (`publish` / `catch_up_epoch`).
     pub events: EventLog,
-    /// Voice roster: seats and publications.
-    pub voice: VoiceRoster,
     pub ws_heartbeat: Duration,
     pub ws_dead: Duration,
     pub ws_idle: Duration,
@@ -454,7 +452,6 @@ impl AppState {
             session_idle: config.session_idle,
             connections: gateway.connections.clone(),
             events: gateway.events.clone(),
-            voice: gateway.voice.clone(),
             gateway,
             ws_heartbeat: config.ws_heartbeat,
             ws_dead: config.ws_dead,
@@ -524,6 +521,34 @@ impl AppState {
     /// once at boot, before the listener accepts traffic.
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
         crate::migrations::run(&self.db).await
+    }
+
+    /// Starts a background worker once per process: `pass` runs `every`
+    /// after the start and then after each pass, until the pool closes.
+    pub(crate) fn start_worker<F>(
+        &self,
+        every: Option<Duration>,
+        started: &AtomicBool,
+        pass: impl Fn(Self) -> F + Send + 'static,
+    ) where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let Some(every) = every else {
+            return;
+        };
+        if started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let state = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                if state.db.is_closed() {
+                    break;
+                }
+                pass(state.clone()).await;
+            }
+        });
     }
 
     /// Ticket ICE list. Static username/password unless `TURN_AUTH_SECRET`

@@ -5,6 +5,35 @@ use image::codecs::gif::{GifEncoder, Repeat};
 use image::codecs::webp::WebPEncoder;
 use image::{Delay, ExtendedColorType, Frame, Rgba, RgbaImage};
 
+use axum::http::{Method, StatusCode};
+use serde_json::json;
+
+use super::{Client, expect};
+
+/// The header of a 64×64 PNG, all that the check of an upload reads.
+pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
+
+/// An upload of `bytes` to `channel`, stored but not sent yet; its id.
+pub async fn upload(
+    client: &mut Client,
+    channel: &str,
+    name: &str,
+    kind: &str,
+    bytes: &[u8],
+) -> String {
+    let path = format!("/api/channels/{channel}/attachments");
+    let body = json!({ "filename": name, "content_type": kind, "size": bytes.len() });
+    let made = expect(client, StatusCode::CREATED, Method::POST, &path, Some(body)).await;
+    let id = made["id"].as_str().unwrap().to_owned();
+    let object = format!("att/{id}");
+    client
+        .store
+        .put(&object, kind, bytes.to_vec())
+        .await
+        .unwrap();
+    id
+}
+
 pub fn colour(frame: usize) -> Rgba<u8> {
     Rgba([(frame * 60 % 256) as u8, 200, 40, 255])
 }

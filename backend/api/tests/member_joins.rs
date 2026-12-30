@@ -2,7 +2,10 @@
 //! and only moderators read it at `GET /api/servers/{id}/members/joins`. And
 //! the line about it in the channel the server chose (GEL-138).
 
-use crate::common;
+use crate::common::{
+    self, PASSWORD, history as messages, invite, join_by_code as join_by_invite, list_in_directory,
+    new_channel, registered, text_channel_id,
+};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -15,22 +18,12 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
-
 /// The directory is on; the purge worker is off, so the test runs it.
 fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state.workers.account_purge = None;
     state
-}
-
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 fn id_of(client: &Client) -> Uuid {
@@ -45,42 +38,6 @@ async fn create_server(client: &mut Client, name: &str) -> Uuid {
     assert_eq!(status, StatusCode::CREATED);
     let server: Value = serde_json::from_slice(&body).unwrap();
     server["id"].as_str().unwrap().parse().unwrap()
-}
-
-async fn invite(client: &mut Client, server: Uuid) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["code"].as_str().unwrap().to_owned()
-}
-
-async fn join_by_invite(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-async fn list_in_directory(client: &mut Client, server: Uuid, join_mode: &str) {
-    let res = client
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{server}/listing"),
-            Some(json!({
-                "listed": true,
-                "description": "Kommt vorbei.",
-                "language": "de",
-                "topic": "other",
-                "join_mode": join_mode,
-            })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 async fn joins(client: &mut Client, server: Uuid) -> common::Response {
@@ -299,37 +256,12 @@ async fn change(client: &mut Client, server: Uuid, settings: Value) -> common::R
         .await
 }
 
-async fn new_channel(client: &mut Client, server: Uuid, name: &str, kind: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/channels"),
-            Some(json!({ "name": name, "kind": kind })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
-}
-
 /// The channel that gets the lines.
 async fn line_channel(client: &mut Client, server: Uuid) -> String {
     detail(client, server).await["system_channel_id"]
         .as_str()
         .expect("a channel for the lines")
         .to_owned()
-}
-
-/// The messages of `channel`, oldest first.
-async fn messages(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"].as_array().unwrap().clone()
 }
 
 /// Whose joining the messages of `channel` tell, in order.
@@ -369,15 +301,7 @@ async fn each_join_path_writes_one_line_in_the_starter_channel(pool: PgPool) {
     let mut dora = registered(&state, "dora@example.test", "Dora").await;
     let server = create_server(&mut ada, "Werkstatt").await;
     let created = detail(&mut ada, server).await;
-    let starter = created["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|channel| channel["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let starter = text_channel_id(&created);
     assert_eq!(created["system_channel_id"], json!(starter));
     let code = join_every_way(&mut ada, &mut bob, &mut cara, &mut dora, server).await;
     // A member who follows an invite again does not join again.

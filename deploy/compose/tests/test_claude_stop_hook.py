@@ -1,5 +1,4 @@
 """The Claude Code Stop hook that runs fast checks (.claude/hooks/fast_checks.py)."""
-import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -10,19 +9,13 @@ import unittest
 from unittest import mock
 
 from prerequisites import missing
+from script_module import load_script
 
 ROOT = Path(__file__).resolve().parents[3]
 HOOK = ROOT / '.claude/hooks/fast_checks.py'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('fast_checks', HOOK)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-hook = load()
+hook = load_script('fast_checks', HOOK)
 
 
 def git(repo, *args):
@@ -124,8 +117,7 @@ class Hook(unittest.TestCase):
             git(tmp, 'init', '-q')
             git(tmp, 'commit', '-q', '--allow-empty', '-m', 'x')
             git(tmp, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-            result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({'stop_hook_active': False}),
-                                    capture_output=True, text=True, env={'CLAUDE_PROJECT_DIR': tmp, 'PATH': '/usr/bin:/bin'})
+            result = self.run_hook(tmp, {'stop_hook_active': False})
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def failing_repo(self, tmp):
@@ -175,18 +167,8 @@ class T(unittest.TestCase):
 
     def test_a_failing_check_blocks_with_its_output(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            git(repo, 'init', '-q')
-            git(repo, 'commit', '-q', '--allow-empty', '-m', 'x')
-            git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-            tests = repo / 'deploy/compose/tests'
-            tests.mkdir(parents=True)
-            (tests / 'test_workflow_pins.py').write_text(
-                'import unittest\nclass T(unittest.TestCase):\n    def test(self):\n        self.fail("unpinned")\n')
-            (repo / '.github/workflows').mkdir(parents=True)
-            (repo / '.github/workflows/ci.yml').write_text('on: push\n')
-            result = subprocess.run([sys.executable, str(HOOK)], input='{}', capture_output=True, text=True,
-                                    env={'CLAUDE_PROJECT_DIR': tmp, 'PATH': '/usr/bin:/bin'})
+            self.failing_repo(tmp)
+            result = self.run_hook(tmp, {})
             self.assertEqual(result.returncode, 2)
             self.assertIn('workflows: action pins failed', result.stderr)
             self.assertIn('unpinned', result.stderr)

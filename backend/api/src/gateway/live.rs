@@ -22,14 +22,20 @@ pub struct Present {
     pub invisible: bool,
 }
 
-/// Set one connection's status, recompute the user aggregate.
+/// Set one connection's status, or drop the connection (empty status), and
+/// recompute the user aggregate.
 /// KEYS: conn, user, conn-index, mode. ARGV: status, ttl_ms, conn-key.
 /// Returns the previous and new aggregate and the manual mode (#590), read
 /// in the same step, so what others are shown follows from one state.
 const SET_PRESENCE_LUA: &str = r#"
-redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-redis.call('SADD', KEYS[3], ARGV[3])
-redis.call('PEXPIRE', KEYS[3], ARGV[2])
+if ARGV[1] == '' then
+  redis.call('DEL', KEYS[1])
+  redis.call('SREM', KEYS[3], ARGV[3])
+else
+  redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+  redis.call('SADD', KEYS[3], ARGV[3])
+  redis.call('PEXPIRE', KEYS[3], ARGV[2])
+end
 local prev = redis.call('GET', KEYS[2])
 if not prev then prev = 'x' end
 local members = redis.call('SMEMBERS', KEYS[3])
@@ -53,39 +59,6 @@ elseif online then
   agg = 'o'
 else
   redis.call('SET', KEYS[2], 'i', 'PX', ARGV[2])
-  agg = 'i'
-end
-return {prev, agg, redis.call('GET', KEYS[4]) or ''}
-"#;
-
-/// Drop one connection, recompute the user aggregate. KEYS as
-/// [`SET_PRESENCE_LUA`]; ARGV: ttl_ms, conn-key.
-const DROP_PRESENCE_LUA: &str = r#"
-redis.call('DEL', KEYS[1])
-redis.call('SREM', KEYS[3], ARGV[2])
-local prev = redis.call('GET', KEYS[2])
-if not prev then prev = 'x' end
-local members = redis.call('SMEMBERS', KEYS[3])
-local online = false
-local any = false
-for _, k in ipairs(members) do
-  local st = redis.call('GET', k)
-  if st then
-    any = true
-    if st == 'o' then online = true end
-  else
-    redis.call('SREM', KEYS[3], k)
-  end
-end
-local agg
-if not any then
-  redis.call('DEL', KEYS[2])
-  agg = 'x'
-elseif online then
-  redis.call('SET', KEYS[2], 'o', 'PX', ARGV[1])
-  agg = 'o'
-else
-  redis.call('SET', KEYS[2], 'i', 'PX', ARGV[1])
   agg = 'i'
 end
 return {prev, agg, redis.call('GET', KEYS[4]) or ''}
@@ -564,7 +537,7 @@ impl Gateway {
         if matches!(status, PresenceStatus::Offline) {
             return self.drop_conn_presence(id, user_id, &local).await;
         }
-        let agg = self.write_presence(user_id, id, status).await?;
+        let agg = self.write_presence(user_id, id, Some(status)).await?;
         if agg.prev != agg.now {
             let servers = self.presence_targets(user_id, &local).await?;
             self.broadcast_presence(user_id, agg.now, &servers).await?;
@@ -760,7 +733,7 @@ impl Gateway {
         };
         // Also for no server: the account's status exists from connect on.
         let agg = self
-            .write_presence(user_id, id, PresenceStatus::Online)
+            .write_presence(user_id, id, Some(PresenceStatus::Online))
             .await?;
         let added: Vec<i64> = if server_ids.is_empty() {
             Vec::new()
@@ -1177,7 +1150,7 @@ impl Gateway {
         user_id: Uuid,
         local: &HashSet<Uuid>,
     ) -> Result<PresenceStatus, ApiError> {
-        let agg = self.delete_presence(user_id, id).await?;
+        let agg = self.write_presence(user_id, id, None).await?;
         let servers = self.presence_targets(user_id, local).await?;
         if !agg.connected {
             self.forget_user_servers(user_id, &servers).await?;
@@ -1219,11 +1192,12 @@ impl Gateway {
             .collect())
     }
 
+    /// Stores the connection's status, or drops the connection (`None`).
     async fn write_presence(
         &self,
         user_id: Uuid,
         id: ConnId,
-        status: PresenceStatus,
+        status: Option<PresenceStatus>,
     ) -> Result<Aggregate, ApiError> {
         let ck = conn_key(user_id, id);
         let uk = user_key(user_id);
@@ -1241,35 +1215,7 @@ impl Gateway {
                         .key(uk)
                         .key(nk)
                         .key(mode_key(user_id))
-                        .arg(status.as_str())
-                        .arg(px)
-                        .arg(member)
-                        .invoke_async(&mut conn)
-                        .await
-                }
-            })
-            .await
-            .map_err(super::hub::redis_err)?;
-        Ok(Aggregate::from_script(result))
-    }
-
-    async fn delete_presence(&self, user_id: Uuid, id: ConnId) -> Result<Aggregate, ApiError> {
-        let ck = conn_key(user_id, id);
-        let uk = user_key(user_id);
-        let nk = conn_index_key(user_id);
-        let px = ttl_ms(self.presence_ttl());
-        let result: (String, String, String) = self
-            .with_redis(|mut conn| {
-                let ck = ck.clone();
-                let uk = uk.clone();
-                let nk = nk.clone();
-                let member = ck.clone();
-                async move {
-                    redis::Script::new(DROP_PRESENCE_LUA)
-                        .key(ck)
-                        .key(uk)
-                        .key(nk)
-                        .key(mode_key(user_id))
+                        .arg(status.map_or("", PresenceStatus::as_str))
                         .arg(px)
                         .arg(member)
                         .invoke_async(&mut conn)
@@ -1338,21 +1284,10 @@ impl Gateway {
         let raw = frame
             .to_json()
             .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))?;
-        let channel = topic.redis_channel();
-        self.with_redis(|mut conn| {
-            let channel = channel.clone();
-            let raw = raw.clone();
-            async move {
-                redis::cmd("PUBLISH")
-                    .arg(channel)
-                    .arg(raw)
-                    .query_async::<i64>(&mut conn)
-                    .await
-            }
-        })
-        .await
-        .map_err(super::hub::redis_err)?;
-        Ok(())
+        self.connections
+            .publish(&topic.redis_channel(), &raw)
+            .await
+            .map_err(super::hub::redis_err)
     }
 
     async fn expire_server_sets(

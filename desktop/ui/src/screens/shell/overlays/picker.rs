@@ -2,19 +2,20 @@
 //! field over a list to pick from. ↑ and ↓ move the highlight, Enter picks
 //! it, a click picks any row; the caller filters the rows by the query.
 
-use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
-use gelabber_i18n::shell;
+use egui::{Color32, Key, Modifiers, Rect, Response, Sense, Ui, Vec2, pos2};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::screens::shell::common::{self, line};
+use crate::screens::shell::common;
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
+use crate::widgets::field::{SEARCH, SEARCH_SIDE};
+use crate::widgets::float::{self, Lead, TALL};
 use crate::widgets::tooltip::Side;
-use crate::widgets::{self, TextField, Tooltip, count_badge};
+use crate::widgets::{self, TextField, Tooltip, count_width};
 
-/// What sits in a row's 28px icon box.
+/// What stands before a row's label.
 pub enum RowIcon {
     /// A person: picture or initials (11px) on their tint, with their
     /// presence dot when known.
@@ -23,7 +24,7 @@ pub enum RowIcon {
         id: Option<Uuid>,
         name: String,
         url: Option<String>,
-        presence: Option<crate::widgets::Presence>,
+        presence: Option<widgets::Presence>,
     },
     /// An 18px icon in muted.
     Glyph(Icon),
@@ -66,19 +67,16 @@ impl PickerState {
     }
 }
 
-/// `.shell-picker-list`: `min(360px, 55vh)`.
-const LIST_MAX: f32 = 360.0;
-const ROW_MIN: f32 = 44.0;
+/// Ten rows and a half: that it goes on is in sight.
+const LIST_MAX: f32 = 10.5 * TALL;
+/// A picture, a server's tile, the box of an icon.
+const LEAD: f32 = 20.0;
 
 /// How the list looks: in a dialog, or as the quick switcher.
 #[derive(Clone, Copy)]
 struct Look {
-    row: f32,
-    /// How far a row reaches out of the contents on both sides.
-    bleed: f32,
     max: f32,
-    /// The name and the detail in one line, and the key that opens the
-    /// highlighted row on it.
+    /// The key that opens the highlighted row stands on it.
     quick: bool,
 }
 
@@ -120,23 +118,11 @@ pub fn show(
 ) -> Option<usize> {
     let field_id = widgets::field::field_id(id);
     let moves = moves(ui.ctx(), field_id);
-    let before = state.query.clone();
-    let field = TextField::new(id, &mut state.query)
-        .placeholder(placeholder)
-        .autofocus(true)
-        .show(ui);
-    field.response.widget_info(|| {
-        egui::WidgetInfo::text_edit(true, before.clone(), state.query.clone(), label)
-    });
-    // No ✕ in the field (`.shell-picker` hides Chromium's): next to the
-    // dialog's close button a second ✕ read as another way out.
+    let typed = search(ui, id, state, label, placeholder, 0.0).1;
     let look = Look {
-        row: ROW_MIN,
-        bleed: 8.0,
         max: state.list_max.unwrap_or(LIST_MAX),
         quick: false,
     };
-    let typed = state.query != before;
     list(
         ui,
         images,
@@ -152,11 +138,36 @@ pub fn show(
     )
 }
 
+/// The field over the list, with `room` left at its end; its rect and
+/// whether something was typed. No ✕ in it (`.shell-picker` hides
+/// Chromium's): next to the dialog's close button a second ✕ read as
+/// another way out.
+fn search(
+    ui: &mut Ui,
+    id: &str,
+    state: &mut PickerState,
+    label: &str,
+    placeholder: &str,
+    room: f32,
+) -> (Rect, bool) {
+    let before = state.query.clone();
+    let field = TextField::new(id, &mut state.query)
+        .name(label)
+        .placeholder(placeholder)
+        .search()
+        .room(room)
+        .autofocus(true)
+        .show(ui);
+    field.response.widget_info(|| {
+        egui::WidgetInfo::text_edit(true, before.clone(), state.query.clone(), label)
+    });
+    (float::span(ui, field.rect), state.query != before)
+}
+
 /// A kind the quick switcher can be narrowed to: the character that does it
 /// at the start of what is typed, and its name.
 pub type Filter = (char, &'static str);
 
-const QUICK_FIELD: f32 = 48.0;
 const TOGGLE: f32 = control::XS;
 
 /// The quick switcher's field and list: the characters that narrow it are
@@ -179,58 +190,15 @@ pub fn show_quick(
     let c = theme.c;
     let field_id = widgets::field::field_id(id);
     let moves = moves(&ctx, field_id);
-    let before = state.query.clone();
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), QUICK_FIELD), Sense::hover());
-    let glass = Rect::from_center_size(
-        pos2(rect.left() + icons::LG / 2.0, rect.center().y),
-        Vec2::splat(icons::LG),
-    );
-    icons::paint_centered(ui.painter(), Icon::Search, glass, icons::MD, c.muted);
     let toggles = filters.len() as f32 * TOGGLE;
-    let edit = Rect::from_min_max(
-        pos2(glass.right() + space::S2, rect.top()),
-        pos2(rect.right() - toggles - space::S2, rect.bottom()),
-    );
-    let opened = widgets::field::mounted(&ctx, field_id.with("autofocus"));
-    if opened {
-        ctx.memory_mut(|m| m.request_focus(field_id));
-    }
-    let style = text::TITLE_SM.weight(400.0);
-    let mut layouter = |ui: &Ui, typed: &dyn egui::TextBuffer, _wrap: f32| {
-        let mut job =
-            egui::text::LayoutJob::single_section(typed.as_str().to_owned(), style.format(c.text));
-        job.keep_trailing_whitespace = true;
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
-    };
-    let typed = ui
-        .put(
-            edit,
-            egui::TextEdit::singleline(&mut state.query)
-                .id(field_id)
-                .frame(egui::Frame::NONE)
-                .align(egui::Align2::LEFT_CENTER)
-                .layouter(&mut layouter)
-                .hint_text(egui::text::LayoutJob::single_section(
-                    shell::switcher_placeholder().to_owned(),
-                    style.format(c.subtle),
-                ))
-                .desired_width(edit.width()),
-        )
-        .accessible_name(label);
-    // As in a `TextField`: the click that opened it takes the focus.
-    if opened && !typed.has_focus() {
-        typed.request_focus();
-    }
-    typed.widget_info(|| {
-        egui::WidgetInfo::text_edit(true, before.clone(), state.query.clone(), label)
-    });
+    let hint = gelabber_i18n::shell::switcher_placeholder();
+    let room = toggles + SEARCH_SIDE;
+    let (field, mut typed) = search(ui, id, state, label, hint, room);
+    let mid = field.top() + (SEARCH - 1.0) / 2.0;
+    let start = field.right() - room + 4.0;
     for (n, (sign, name)) in filters.iter().enumerate() {
         let at = Rect::from_center_size(
-            pos2(
-                rect.right() - toggles + (n as f32 + 0.5) * TOGGLE,
-                rect.center().y,
-            ),
+            pos2(start + (n as f32 + 0.5) * TOGGLE, mid),
             Vec2::splat(TOGGLE),
         );
         let on = state.query.starts_with(*sign);
@@ -259,6 +227,7 @@ pub fn show_quick(
         }
         Tooltip::new(name).on_hover_or_focus(&toggle, Side::Below);
         if toggle.clicked() {
+            typed = true;
             let word = state
                 .query
                 .strip_prefix(|c| filters.iter().any(|(sign, _)| *sign == c))
@@ -277,23 +246,18 @@ pub fn show_quick(
             ctx.memory_mut(|m| m.request_focus(field_id));
         }
     }
-    widgets::hairline_h(
-        ui.painter(),
-        &theme,
-        rect.left()..=rect.right(),
-        rect.bottom(),
-    );
     let look = Look {
-        row: control::LG - space::S1,
-        bleed: 12.0,
-        max: widgets::quick_height(&ctx) - QUICK_FIELD - 2.0 * space::S2 - 2.0,
+        // The field, the gaps around the list and the edge.
+        max: widgets::quick_height(&ctx) - SEARCH - 2.0 * GAP - 2.0,
         quick: true,
     };
-    let typed = state.query != before;
     list(
         ui, images, field_id, state, moves, typed, rows, headings, look, empty, busy,
     )
 }
+
+/// Over and under the list.
+const GAP: f32 = 4.0;
 
 /// Over the first row of a group.
 const HEADING: f32 = 28.0;
@@ -330,100 +294,66 @@ fn list(
     }
 
     if rows.is_empty() {
-        ui.add_space(8.0);
-        let width = ui.available_width();
+        let side = SEARCH_SIDE - (ui.max_rect().left() - float::span(ui, ui.max_rect()).left());
+        let width = ui.available_width() - 2.0 * side.max(0.0);
         let block = Block::wrapped(ui, empty, text::UI, c.muted, width);
         let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(width, block.height() + 32.0), Sense::hover());
+            ui.allocate_exact_size(Vec2::new(width, block.height() + 24.0), Sense::hover());
         // `role="status"`: read out as the list changes, why none matches.
-        crate::widgets::announce(&response, egui::Role::Status, empty);
+        widgets::announce(&response, egui::Role::Status, empty);
         polite(ui, response.id);
         block.paint(
             ui.painter(),
-            pos2(rect.center().x - block.width() / 2.0, rect.top() + 16.0),
+            pos2(rect.left() + side.max(0.0), rect.top() + 14.0),
         );
         state.active = 0;
         return None;
     }
 
-    ui.add_space(8.0);
-    // The list bleeds into the dialog's padding on both sides.
-    let outer = ui.available_rect_before_wrap();
-    let width = outer.width() + 2.0 * look.bleed;
-    let total = rows.len() as f32 * look.row + headings.len() as f32 * HEADING;
+    ui.add_space(GAP);
+    let total = rows.len() as f32 * TALL + headings.len() as f32 * HEADING;
     let mut height = total.min(look.max);
     if look.quick && height < total {
         // Half a row at the end shows that it goes on.
         let named = |at: usize| headings.iter().filter(|(row, _)| *row <= at).count() as f32;
-        let half = |at: usize| (at as f32 + 0.5) * look.row + named(at) * HEADING;
+        let half = |at: usize| (at as f32 + 0.5) * TALL + named(at) * HEADING;
         let most = (0..rows.len()).map(half).take_while(|end| *end <= height);
         height = most.last().unwrap_or(height);
     }
-    let (list, _) = ui.allocate_exact_size(Vec2::new(outer.width(), height), Sense::hover());
-    let list = Rect::from_min_size(
-        pos2(list.left() - look.bleed, list.top()),
-        Vec2::new(width, height),
-    );
+    let (list, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let list = float::span(ui, list);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
     let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO);
-    egui::ScrollArea::vertical()
+    let row_id = |i: usize| field_id.with(("row", i));
+    if moved
+        && let Some(at) = (0..rows.len()).find(|i| {
+            !rows[*i].disabled && ctx.read_response(row_id(*i)).is_some_and(|r| r.hovered())
+        })
+    {
+        active = at;
+    }
+    let area = egui::ScrollArea::vertical()
         .id_salt((field_id, "list"))
         .max_height(height)
-        .auto_shrink([false, true])
-        .show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // Less than the list's where a scroll bar takes room.
-            let width = ui.available_width();
-            for (i, row) in rows.iter().enumerate() {
-                let mut top = ui.cursor().top();
-                if let Some((_, name)) = headings.iter().find(|(at, _)| *at == i) {
-                    let (head, response) =
-                        ui.allocate_exact_size(Vec2::new(width, HEADING), Sense::hover());
-                    widgets::announce(&response, egui::Role::Heading, name);
-                    let name = Block::single(ui, name, text::GROUP, c.muted);
-                    let at = pos2(
-                        head.left() + look.bleed,
-                        head.bottom() - 6.0 - name.height(),
-                    );
-                    name.paint(ui.painter(), at);
-                    top = head.top();
-                }
-                let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(width, look.row), Sense::click());
-                let said = match &row.trailing {
-                    Some(trailing) => format!("{} {trailing}", row.label),
-                    None => row.label.clone(),
-                };
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::ListBoxOption,
-                        !row.disabled,
-                        row.checked.unwrap_or(i == active),
-                        &said,
-                    )
-                });
-                if response.hovered() && !row.disabled {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                    if moved {
-                        active = i;
-                    }
-                }
-                if response.clicked() && !busy && !row.disabled {
-                    picked = Some(i);
-                }
-                if step != 0 && i == active {
-                    // The first of a group brings its heading along.
-                    ui.scroll_to_rect(rect.with_min_y(top), None);
-                }
-                ui.scope(|ui| {
-                    if row.disabled {
-                        ui.set_opacity(0.5);
-                    }
-                    paint_row(ui, images, &theme, rect, row, i == active, look);
-                });
+        .auto_shrink([false, true]);
+    widgets::scroll::soft(&mut child, area, c.elevated, 0.0, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, row) in rows.iter().enumerate() {
+            let top = ui.cursor().top();
+            if let Some((_, name)) = headings.iter().find(|(at, _)| *at == i) {
+                heading(ui, &theme, name);
             }
-        });
+            let response = show_row(ui, images, &theme, row_id(i), row, i == active, look);
+            if response.clicked() && !busy && !row.disabled {
+                picked = Some(i);
+            }
+            if step != 0 && i == active {
+                // The first of a group brings its heading along.
+                ui.scroll_to_rect(response.rect.with_min_y(top), None);
+            }
+        }
+    });
     // The web's sr-only `role="status"` after the list: how many match.
     let count = ui.interact(
         Rect::from_min_size(
@@ -433,7 +363,7 @@ fn list(
         field_id.with("matches"),
         Sense::hover(),
     );
-    crate::widgets::announce(
+    widgets::announce(
         &count,
         egui::Role::Status,
         &gelabber_i18n::shell::picker_matches(rows.len() as u64),
@@ -450,24 +380,73 @@ fn polite(ui: &Ui, id: egui::Id) {
         .accesskit_node_builder(id, |n| n.set_live(egui::accesskit::Live::Polite));
 }
 
-fn paint_row(
-    ui: &Ui,
+/// What the rows under it have in common.
+fn heading(ui: &mut Ui, theme: &Theme, name: &str) {
+    let size = Vec2::new(ui.available_width(), HEADING);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    widgets::announce(&response, egui::Role::Heading, name);
+    let name = Block::single(ui, name, text::GROUP, theme.c.muted);
+    let rect = float::span(ui, rect);
+    let at = pos2(
+        rect.left() + SEARCH_SIDE,
+        rect.bottom() - 4.0 - name.height(),
+    );
+    name.paint(ui.painter(), at);
+}
+
+fn show_row(
+    ui: &mut Ui,
     images: &Images,
     theme: &Theme,
-    rect: Rect,
+    id: egui::Id,
     row: &Row,
     active: bool,
     look: Look,
-) {
+) -> Response {
     let c = &theme.c;
-    let painter = ui.painter();
-    if active {
-        common::fill(painter, rect, theme.radius.sm, c.selected);
+    let badge = row.badge;
+    let count = badge.count.min(u32::MAX as i64) as u32;
+    let enter = (look.quick && active).then(gelabber_i18n::shell::keys_enter);
+    let badge_width = match (count, badge.dot) {
+        (0, false) => 0.0,
+        (0, true) => 8.0,
+        _ => count_width(ui, count),
+    };
+    let key = enter.map_or(0.0, |enter| common::kbd_width(ui, enter));
+    let between = if badge_width > 0.0 && key > 0.0 {
+        space::S2
+    } else {
+        0.0
+    };
+    let end = badge_width + between + key;
+    let said = match &row.trailing {
+        Some(trailing) => format!("{} {trailing}", row.label),
+        None => row.label.clone(),
+    };
+    // Its sign stands before the name of a channel already.
+    let label = match row.icon {
+        RowIcon::Glyph(Icon::Hash) => row.label.strip_prefix('#').unwrap_or(&row.label),
+        _ => &row.label,
+    };
+    let mut entry = float::Row::new(label)
+        .name(&said)
+        .lead(Lead::Own(LEAD))
+        .side(SEARCH_SIDE)
+        .height(TALL)
+        .note(row.trailing.as_deref().or(row.detail.as_deref()))
+        .disabled(row.disabled)
+        .end(end);
+    if let Some(checked) = row.checked {
+        entry = entry.checked(checked);
     }
-    let icon = Rect::from_min_size(
-        pos2(rect.left() + look.bleed, rect.center().y - 14.0),
-        Vec2::splat(28.0),
-    );
+    let entry = entry.hit(active);
+    let response = entry.show_as(ui, id);
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let icon = entry.lead_rect(rect);
+    let painter = ui.painter();
     match &row.icon {
         RowIcon::Avatar {
             id,
@@ -475,6 +454,7 @@ fn paint_row(
             url,
             presence,
         } => {
+            let ground = if active { c.selected } else { c.elevated };
             common::avatar(
                 ui,
                 images,
@@ -482,77 +462,37 @@ fn paint_row(
                 *id,
                 name,
                 url.as_deref(),
-                11.0,
+                9.0,
                 1.0,
-                c.elevated,
+                ground,
             );
             if let Some(presence) = presence {
-                common::presence_dot(painter, theme, icon, *presence);
+                let at = icon.max - Vec2::splat(3.0);
+                presence.paint(painter, theme, at, 8.0, ground);
             }
         }
-        RowIcon::Glyph(glyph) => icons::paint_centered(painter, *glyph, icon, 18.0, c.muted),
+        RowIcon::Glyph(glyph) => {
+            let ink = if active { c.text } else { c.muted };
+            icons::paint_centered(painter, *glyph, icon, icons::MD, ink);
+        }
         RowIcon::Tile {
             initials,
             tint,
             url,
-        } => common::server_icon(ui, images, icon, url.as_deref(), initials, *tint, 12.0),
+        } => common::server_icon(ui, images, icon, url.as_deref(), initials, *tint, 9.0),
     }
-    // The trailing badge first: the text column ends before it.
-    let mut right = rect.right() - look.bleed;
-    if look.quick && active {
-        let enter = shell::keys_enter();
-        right = common::kbd(ui, painter, enter, right, rect.center().y, theme).left() - 10.0;
+    let mut right = rect.right() - SEARCH_SIDE;
+    if let Some(enter) = enter {
+        let key = common::kbd(ui, painter, enter, right, rect.center().y, theme);
+        right = key.left() - space::S2;
     }
-    let badge = row.badge;
-    if badge.count > 0 {
-        let pill = count_badge(
-            painter,
-            ui,
-            pos2(right, rect.center().y + 9.0),
-            badge.count.min(u32::MAX as i64) as u32,
-            None,
-        );
-        right = pill.left() - 10.0;
+    if count > 0 {
+        let at = pos2(right, rect.center().y + 9.0);
+        widgets::count_badge(painter, ui, at, count, None);
     } else if badge.dot {
         painter.circle_filled(pos2(right - 4.0, rect.center().y), 4.0, c.accent);
-        right -= 8.0 + 10.0;
     }
-    if row.checked == Some(true) {
-        let mark = pos2(right - 16.0, rect.center().y - 8.0);
-        icons::paint(painter, Icon::Check, mark, 16.0, c.text);
-        right -= 16.0 + 10.0;
-    }
-    if let Some(trailing) = &row.trailing {
-        let block = Block::single(ui, trailing, text::UI, c.text);
-        right -= block.width();
-        common::paint_mid(painter, &block, right, rect.center().y);
-        right -= 10.0;
-    }
-    let left = icon.right() + 10.0;
-    let width = (right - left).max(0.0);
-    if look.quick {
-        // The name first: the detail gets what is left.
-        let mid = rect.center().y;
-        let label = line(ui, &row.label, text::BODY, c.text, width);
-        common::paint_mid(painter, &label, left, mid);
-        let after = label.width() + space::S2;
-        if let Some(detail) = row.detail.as_deref().filter(|_| width - after > 40.0) {
-            let detail = line(ui, detail, text::META, c.muted, width - after);
-            common::paint_mid(painter, &detail, left + after, mid);
-        }
-        return;
-    }
-    let label = line(ui, &row.label, text::UI, c.text, width);
-    let detail = row
-        .detail
-        .as_deref()
-        .map(|d| line(ui, d, text::META, c.muted, width));
-    let h = label.height() + detail.as_ref().map_or(0.0, Block::height);
-    let mut top = rect.center().y - h / 2.0;
-    for block in std::iter::once(label).chain(detail) {
-        block.paint(painter, pos2(left, top));
-        top += block.height();
-    }
+    response
 }
 
 /// `normalise` of quickSwitch.ts: lower case, accents off, without a

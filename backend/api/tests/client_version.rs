@@ -6,7 +6,7 @@ use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::Client;
-use gelabber_api::client_version::{SERVER_VERSION, minor_of};
+use gelabber_api::{SERVER_VERSION, client_version::minor_of};
 use sqlx::PgPool;
 
 /// The oldest minor version this server supports, and the one before it.

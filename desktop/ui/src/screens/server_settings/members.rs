@@ -24,12 +24,13 @@ use crate::bot_label::{self, BotLabel};
 use crate::screens::settings::controls;
 use crate::screens::settings::me;
 use crate::screens::shell::member_messages;
-use crate::screens::shell::overlays::notify;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, space};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Avatar, Badge, BadgeTone, Button, Modal, Popover, Presence, TextField};
+use crate::widgets::{
+    Avatar, Badge, BadgeTone, Button, Modal, Popover, Presence, TextField, float,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Sort {
@@ -282,7 +283,9 @@ fn controls_bar(
             egui::Vec2::splat(size),
         );
         let id = ("members", detail.server.id);
-        task = more_menu(ui, id, at, texts::members_more(), &tasks);
+        task = more_menu(ui, id, at, texts::members_more(), &tasks, |task| {
+            matches!(task, Task::Prune)
+        });
         right = at.left() - space::S2;
     }
     if narrow {
@@ -303,6 +306,7 @@ fn controls_bar(
         if m.filtering {
             let query = &mut m.query;
             let shown = Popover::new("server-members-filters", at)
+                .padding(12.0)
                 .align_end()
                 .min_width(240.0)
                 .show(ui.ctx(), |ui| {
@@ -702,7 +706,9 @@ fn row(
         egui::Vec2::splat(control::SM),
     );
     let label = texts::moderation_menu_label(&m.name);
-    match more_menu(ui, ("member", m.user_id), at, &label, &items) {
+    match more_menu(ui, ("member", m.user_id), at, &label, &items, |pick| {
+        matches!(pick, Pick::Kick | Pick::Ban)
+    }) {
         Some(Pick::Messages) => {
             if let Some(channel) = search_in {
                 member_messages::open(ui.ctx(), app, server, channel, m);
@@ -788,7 +794,7 @@ impl LevelDialog {
                     (NotificationLevel::All, levels::level_all()),
                     (NotificationLevel::Mentions, levels::level_mentions()),
                 ] {
-                    if notify::radio_row(ui, label, shown == level, saving) {
+                    if float::choice(ui, label, None, shown == level, saving) {
                         self.pick = Some(level);
                         app.client.set_default_notify_level(server.id, level);
                     }

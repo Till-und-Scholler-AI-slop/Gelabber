@@ -210,8 +210,8 @@ fn name_field(ui: &mut Ui, dialog: &mut AltDialog) -> bool {
 fn alt_field(ui: &mut Ui, label: &str, text: &mut String, autofocus: bool) -> bool {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
-    let style = if autofocus { text::TITLE_SM } else { text::UI };
-    let title = Block::wrapped(ui, label, style, theme.c.text, width);
+    let (style, color) = crate::widgets::field::label_look(&theme);
+    let title = Block::wrapped(ui, label, style, color, width);
     let (rect, _) = ui.allocate_exact_size(vec2(width, title.height()), egui::Sense::hover());
     title.paint(ui.painter(), rect.min);
     let hint = Block::wrapped(ui, texts::alt_hint(), text::META, theme.c.muted, width);

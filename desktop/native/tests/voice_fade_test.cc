@@ -6,6 +6,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o fade_test tests/voice_fade_test.cc && ./fade_test
 #include "voice_fade.h"
+#include "expect.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -18,16 +19,6 @@ using gelabber::VoiceFade;
 namespace
 {
 	constexpr size_t kBlock = 480;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	// 10 ms of interleaved stereo, `left` and `right` throughout.
 	std::vector<int16_t> Play(VoiceFade& fade, int16_t left, int16_t right)

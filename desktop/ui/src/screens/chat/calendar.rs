@@ -32,26 +32,74 @@ pub fn on_the_clock<Tz: TimeZone>(local: NaiveDateTime, zone: &Tz) -> Option<Dat
         .or_else(|| skipped().earliest())
 }
 
-/// The month around `day`, whose days pick it, of those in `open`. The
-/// picked day takes the focus: the arrow keys go to the days and weeks
-/// beside it.
-pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
+/// The days shown at once: a month, or the five weeks from the first one
+/// that can be picked, which at the end of a month would else be nearly all
+/// past.
+#[derive(Clone, Copy, PartialEq)]
+struct Page {
+    from: NaiveDate,
+    /// The first day after it.
+    end: NaiveDate,
+}
+
+impl Page {
+    fn first(open: &RangeInclusive<NaiveDate>) -> Option<Self> {
+        let into = u64::from(open.start().weekday().num_days_from_monday());
+        let from = open.start().checked_sub_days(Days::new(into))?;
+        let end = from.checked_add_days(Days::new(35))?;
+        Some(Self { from, end })
+    }
+
+    fn month(day: NaiveDate) -> Self {
+        let from = day.with_day(1).unwrap_or(day);
+        let end = from.checked_add_months(Months::new(1)).unwrap_or(day);
+        Self { from, end }
+    }
+
+    fn holds(self, day: NaiveDate) -> bool {
+        (self.from..self.end).contains(&day)
+    }
+
+    fn of(day: NaiveDate, open: &RangeInclusive<NaiveDate>) -> Self {
+        let first = Self::first(open).filter(|first| first.holds(day));
+        first.unwrap_or_else(|| Self::month(day))
+    }
+
+    /// "Januar 2027", or "Dezember – Januar 2027".
+    fn title(self) -> String {
+        let last = self.end.pred_opt().unwrap_or(self.from);
+        let name = |day: NaiveDate| intl::month_name(day.month(), false);
+        if self.from.month() == last.month() {
+            return format!("{} {}", name(last), last.year());
+        }
+        format!("{} – {} {}", name(self.from), name(last), last.year())
+    }
+}
+
+/// The days around `day`, which pick it, of those in `open`. The picked day
+/// takes the focus: the arrow keys go to the days and weeks beside it.
+/// Whether one was pressed.
+pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
     let (head, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
-    let month = format!("{} {}", intl::month_name(day.month(), false), day.year());
+    // A press on a day leaves the page as it is.
+    let remembered = ui.scope_id().with("calendar-page");
+    let page = ui
+        .data(|d| d.get_temp::<Page>(remembered))
+        .filter(|page| page.holds(*day))
+        .unwrap_or_else(|| Page::of(*day, &open));
+    ui.data_mut(|d| d.insert_temp(remembered, page));
+    let month = page.title();
     let title = Block::single(ui, &month, text::UI, c.text);
     let left = head.left() + (width - title.width()) / 2.0;
     let at = pos2(left, head.center().y - title.height() / 2.0);
     title.paint(ui.painter(), at);
     let named = ui.interact(head, ui.scope_id().with("month"), Sense::hover());
     crate::widgets::announce(&named, egui::Role::Label, &month);
-    let first = day.with_day(1).unwrap_or(*day);
-    let days: Vec<NaiveDate> = first
-        .iter_days()
-        .take_while(|d| d.month() == first.month())
-        .collect();
+    let first = page.from;
+    let days: Vec<NaiveDate> = first.iter_days().take_while(|d| *d < page.end).collect();
     let button = |label, right: bool| {
         let x = if right {
             head.right() - 32.0
@@ -74,10 +122,14 @@ pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
         .add(button(texts::time_previous_month(), false))
         .clicked()
     {
-        to = day.checked_sub_months(Months::new(1));
+        to = day
+            .checked_sub_months(Months::new(1))
+            .map(|to| to.min(page.from.pred_opt().unwrap_or(to)));
     }
     if ui.add(button(texts::time_next_month(), true)).clicked() {
-        to = day.checked_add_months(Months::new(1));
+        to = day
+            .checked_add_months(Months::new(1))
+            .map(|to| to.max(page.end));
     }
 
     let lead = first.weekday().num_days_from_monday() as usize;
@@ -91,6 +143,7 @@ pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
         name.paint(ui.painter(), pos2(center - name.width() / 2.0, grid.top()));
     }
     let today = Local::now().date_naive();
+    let mut pressed = false;
     for (n, this) in days.iter().enumerate() {
         let (row, col) = ((lead + n) / 7, (lead + n) % 7);
         let center = pos2(
@@ -120,25 +173,26 @@ pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, on, picked, &name));
         let hovered = on && response.hovered();
         if picked || hovered {
-            let fill = if picked { c.accent } else { c.hover };
+            let fill = if picked { c.selected } else { c.hover };
             ui.painter()
                 .rect_filled(cell, corner(theme.radius.sm), fill);
         }
-        let color = if picked {
-            c.accent_ink
-        } else if !on {
-            c.subtle.gamma_multiply(0.55)
-        } else if *this == today {
-            c.accent_text
-        } else {
+        let color = if on {
             c.text
+        } else {
+            c.subtle.gamma_multiply(0.55)
         };
         let number = Block::single(ui, &this.day().to_string(), text::UI, color);
+        if *this == today {
+            let under = pos2(cell.center().x, cell.bottom() - 5.0);
+            ui.painter().circle_filled(under, 1.5, c.muted);
+        }
         number.paint(ui.painter(), cell.center() - number.size() / 2.0);
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if response.clicked() {
+            pressed = true;
             to = Some(*this);
         }
         if response.has_focus() {
@@ -158,6 +212,7 @@ pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
         *day = to.clamp(*open.start(), *open.end());
         ui.ctx().request_repaint();
     }
+    pressed
 }
 
 /// The day an arrow key goes to from `day`.

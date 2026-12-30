@@ -16,7 +16,7 @@ use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::screens::voice;
+use crate::screens::{layout, voice};
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block};
 use crate::theme::Theme;
@@ -267,12 +267,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
 
     // Heading: "Mitglieder" and the count.
     let title = Block::single(ui, members::panel_title(), text::TITLE_SM, c.text);
-    paint_mid(
-        &painter,
-        &title,
-        rect.left() + 1.0 + 16.0,
-        rect.top() + 25.5,
-    );
+    // In the page's place the way back stands before it.
+    let lead = if layout::right_full(ui.ctx()) {
+        layout::HEADER_LEAD + 20.0
+    } else {
+        1.0 + 16.0
+    };
+    paint_mid(&painter, &title, rect.left() + lead, rect.top() + 25.5);
     let n = Block::single(ui, &count.to_string(), text::META, c.muted);
     // Beside the call one is in, more people come in from here.
     let call = channel.map(|channel| (server, channel));

@@ -472,7 +472,7 @@ fn icon() -> String {
 mod tests {
     use super::*;
     use crate::platform::notify::Backend as _;
-    use crate::platform::testing::{Daemon, private_bus};
+    use gelabber_testing::{Daemon, private_bus};
     use std::sync::atomic::AtomicU32;
     use zbus::blocking::Connection;
 

@@ -10,7 +10,7 @@ use gelabber_i18n::{voice as texts, voice_settings as settings_texts};
 use uuid::Uuid;
 
 use super::live_sound::Sound;
-use super::{levels, look, menu, quick, session, volume};
+use super::{levels, look, quick, session, volume};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::controls::{self, Fader};
@@ -19,7 +19,7 @@ use crate::screens::shell::common::{self, line, paint_mid};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, motion as times, space};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{motion, popover};
+use crate::widgets::{float, motion, popover};
 
 const ROW: f32 = 40.0;
 const AVATAR: f32 = 24.0;
@@ -298,8 +298,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, state: &CallState) {
     let Some((server, channel)) = session::joined(state) else {
         return;
     };
+    float::inset(ui, |ui| panel(ui, app, state, server, channel));
+}
+
+fn panel(ui: &mut Ui, app: &mut AppCtx, state: &CallState, server: Uuid, channel: Uuid) {
     let ctx = ui.ctx().clone();
     ui.spacing_mut().item_spacing = Vec2::ZERO;
+    ui.add_space(space::S1);
     if popover::opening(&ctx) {
         app.call.refresh_devices();
     }
@@ -331,7 +336,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, state: &CallState) {
         .map(|p| (Source::Voice(p.id), p));
     let rows: Vec<(Source, &InCall)> = lives.chain(voices).collect();
     if !rows.is_empty() {
-        menu::rule(ui);
+        float::rule(ui);
     }
     // Who comes while the panel is open opens their row; what is there as
     // it opens stands.

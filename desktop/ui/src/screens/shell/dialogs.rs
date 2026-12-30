@@ -3,7 +3,7 @@
 //! the invite link, channel and category forms, delete confirmations and
 //! "Neue Nachricht". One is open at a time; [`show`] draws it.
 
-use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, Category, Channel, Client, Invite, OpState, PostCard};
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
 use super::channel_dialog::{self, CategoryForm, ChannelForm};
-use super::common::{self, paint_mid};
+use super::common::paint_mid;
 use super::invite_roles;
 use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
@@ -20,14 +20,14 @@ use super::people::Candidate;
 pub use super::state::InviteState;
 use super::state::{self, Created, Dialog, NewMessage, Terms};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::route::Route;
 use crate::rules;
 use crate::screens::chat::forum;
 use crate::task::Pending;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField};
+use crate::theme::{Theme, control, corner, space};
+use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField, float};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
     (servers::terms_expiry_hour, Some(1)),
@@ -594,8 +594,9 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
         .as_ref()
         .map(|(i, _)| app.client.http().invite_link(&i.code))
         .unwrap_or_default();
-    let title = servers::invite_title(&s.name);
-    let output = Modal::new(("invite", s.server), &title).show(
+    let name = s.name.clone();
+    let modal = Modal::new(("invite", s.server), shell::server_menu_invite()).about(&name);
+    let output = modal.show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
@@ -615,12 +616,11 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             // The link and "Link kopieren".
             let row_w = ui.available_width();
             let copy_label = servers::invite_copy();
-            let copy_w = Block::single(ui, copy_label, text::UI.weight(600.0), c.text).width()
-                + 16.0
-                + 8.0
-                + 34.0;
-            let (row, _) = ui.allocate_exact_size(Vec2::new(row_w, 36.0), egui::Sense::hover());
-            let field = Rect::from_min_size(row.min, Vec2::new(row_w - copy_w - 8.0, 36.0));
+            let copy_button = Button::new(copy_label).primary().icon(Icon::Copy);
+            let copy_w = copy_button.natural_width(ui);
+            let high = control::FLOAT;
+            let (row, _) = ui.allocate_exact_size(Vec2::new(row_w, high), egui::Sense::hover());
+            let field = Rect::from_min_size(row.min, Vec2::new(row_w - copy_w - 8.0, high));
             let shown = if creating {
                 servers::invite_making()
             } else {
@@ -629,10 +629,10 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             link_box(ui, field, shown);
             let copy_rect = Rect::from_min_size(
                 pos2(field.right() + 8.0, row.top()),
-                Vec2::new(copy_w, 36.0),
+                Vec2::new(copy_w, high),
             );
             let mut copy = ui.new_child(egui::UiBuilder::new().max_rect(copy_rect));
-            let copy_button = copy.add(Button::new(copy_label).primary().icon(Icon::Copy));
+            let copy_button = copy.add(copy_button);
             // `initialFocus` on "Link kopieren".
             if crate::widgets::field::mounted(ui.ctx(), Id::unique("gelabber-invite-open")) {
                 copy_button.request_focus();
@@ -650,17 +650,26 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     s.status = Some((message, tone));
                 }
             }
-            match &s.status {
+            // What holds for the link, and "Neuer Link": one with the terms
+            // chosen here, whatever the member made before.
+            let (line, _) = ui.allocate_exact_size(Vec2::new(row_w, high), egui::Sense::hover());
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            let mut line = ui.new_child(egui::UiBuilder::new().max_rect(line).layout(layout));
+            let fresh = Button::new(servers::invite_fresh())
+                .ghost()
+                .disabled(creating);
+            if s.invite.is_some() && line.add(fresh).clicked() {
+                s.creating = Some(create_invite(app, s, s.terms.clone()));
+            }
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            line.with_layout(layout, |ui| match &s.status {
                 Some((message, tone)) => {
                     ui.add(InlineStatus::new(Some(message), *tone));
                 }
                 None => {
-                    let (r, _) =
-                        ui.allocate_exact_size(Vec2::new(row_w, 20.0), egui::Sense::hover());
-                    let block = Block::single(ui, &link_line(s, s.opened_at), text::META, c.muted);
-                    paint_mid(ui.painter(), &block, r.left(), r.center().y);
+                    text::label(ui, &link_line(s, s.opened_at), text::META, c.muted);
                 }
-            }
+            });
             if s.error.is_some() && s.invite.is_some() {
                 text::label(ui, servers::invite_replace_failed(), text::META, c.danger);
             }
@@ -674,52 +683,12 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 let shown = text::label(ui, note, text::META, c.muted);
                 crate::widgets::announce(&shown, egui::Role::Label, note);
             }
-            // "Neuer Link": a new link with the chips' terms, whatever the
-            // member made before.
-            if s.invite.is_some()
-                && ui
-                    .add(
-                        Button::new(servers::invite_fresh())
-                            .small()
-                            .disabled(creating),
-                    )
-                    .clicked()
-            {
-                s.creating = Some(create_invite(app, s, s.terms.clone()));
-            }
-            // "Link-Optionen ändern".
-            ui.add_space(4.0);
-            let (r, _) =
-                ui.allocate_exact_size(Vec2::new(row_w, 1.0 + 12.0 + 32.0), egui::Sense::hover());
-            crate::widgets::hairline_h(ui.painter(), &theme, r.left()..=r.right(), r.top());
-            let label = Block::single(ui, servers::invite_terms_editor(), text::UI, c.muted);
-            let summary_rect = Rect::from_min_size(
-                pos2(r.left(), r.top() + 13.0),
-                Vec2::new(label.width() + 4.0 + 14.0, 32.0),
-            );
-            let response = common::click(ui, summary_rect, Id::unique("invite-terms"));
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, servers::invite_terms_editor())
-            });
-            let color = if response.hovered() { c.text } else { c.muted };
-            paint_mid(
-                ui.painter(),
-                &label,
-                summary_rect.left(),
-                summary_rect.center().y,
-            );
-            // The chevron points right while closed (`rotate: -90deg`).
-            let chevron = pos2(summary_rect.right() - 14.0, summary_rect.center().y - 7.0);
-            let turn = if s.terms_open { 0 } else { 3 };
-            icons::paint_turned(ui.painter(), Icon::Chevron, chevron, 14.0, color, turn);
-            if response.clicked() {
+            let terms = float::Row::new(servers::invite_terms_editor()).tall();
+            if terms.fold(s.terms_open).show(ui).clicked() {
                 s.terms_open = !s.terms_open;
             }
             if s.terms_open {
-                // Column gap 8, margin-top 8; each heading 8 more (the
-                // panel's 12 after the summary already counts).
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.spacing_mut().item_spacing.y = space::S1_5;
                 let mut changed = None;
                 for (n, (heading, options, current, which)) in [
                     (
@@ -741,14 +710,11 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     if n > 0 {
                         ui.add_space(8.0);
                     }
-                    text::label(ui, heading, text::GROUP, c.muted);
-                    super::overlays::row(ui, 32.0, 8.0, |ui| {
-                        for (i, option) in options.iter().enumerate() {
-                            if chip(ui, option, i == current).clicked() && i != current {
-                                changed = Some((which, i));
-                            }
-                        }
-                    });
+                    float::section(ui, heading);
+                    let picked = float::strip(ui, heading, &options, Some(current));
+                    if let Some(i) = picked.filter(|i| *i != current) {
+                        changed = Some((which, i));
+                    }
                 }
                 let offered = invite_roles::offered(app, s.server);
                 let toggled = if offered.is_empty() {
@@ -807,8 +773,8 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
     ui.painter().rect(
         field,
         corner(theme.radius.sm),
-        c.surface,
-        Stroke::new(1.0, c.border_strong),
+        if theme.floats { c.elevated } else { c.surface },
+        Stroke::new(1.0, if theme.floats { c.rim } else { c.border_strong }),
         StrokeKind::Inside,
     );
     // `ui-monospace` 13px.
@@ -824,43 +790,6 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
     };
     let block = Block::new(ui, job, mono);
     paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
-}
-
-/// `.ui-chip`: 32 tall, pill, accent border and selected fill when chosen.
-pub(crate) fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let style = if selected {
-        text::UI.weight(600.0)
-    } else {
-        text::UI
-    };
-    let block = Block::single(ui, label, style, c.text);
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(block.width() + 26.0, 32.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-    let fill = if selected {
-        c.selected
-    } else if response.hovered() {
-        c.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect(
-        rect,
-        corner(theme.radius.full),
-        fill,
-        Stroke::new(1.0, if selected { c.text } else { c.border_strong }),
-        StrokeKind::Inside,
-    );
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.full, &theme);
-    }
-    paint_mid(ui.painter(), &block, rect.left() + 13.0, rect.center().y);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
 }
 
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you
@@ -1030,7 +959,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             .pending(busy.then_some(label));
         go |= ui.add(button).clicked() && ready && !busy;
     };
-    let output = Modal::new("new-message", dms::new_message()).show(
+    let output = Modal::new("new-message", dms::new_message()).search().show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1582,7 +1511,7 @@ mod tests {
         wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 
-    /// Decision 7: a link from before states what is left of it, a link
+    /// A link from before states what is left of it, a link
     /// made here its terms.
     #[test]
     fn a_link_from_before_says_what_is_left() {

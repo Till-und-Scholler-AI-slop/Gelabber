@@ -63,14 +63,16 @@ crate::strings! {
         | "Only shows “New message from …”.";
     privacy_failed = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
 
+    dialog_title = "Mitteilungen" | "Notifications";
+    /// Behind the level that holds without a choice.
+    level_standard = "Standard" | "Default";
     dialog_gone = "Nicht mehr verfügbar." | "No longer available.";
     dialog_not_saved = "Nicht gespeichert. Versuch es noch einmal." | "Not saved. Try again.";
     dialog_mute = "Stummschalten" | "Mute";
     /// The mute field while nothing is muted.
-    mute_off = "Nein" | "No";
+    mute_off = "Aus" | "Off";
     dialog_category_muted = "Die ganze Kategorie ist gerade stumm." | "The whole category is muted right now.";
     dialog_server_muted = "Der ganze Server ist gerade stumm." | "The whole server is muted right now.";
-    dialog_level_legend = "Benachrichtigen bei" | "Notify me about";
     voice_call = "Push, wenn ein Anruf beginnt" | "Push when a call begins";
     dialog_mark_read = "Als gelesen markieren" | "Mark as read";
     suppress_everyone = "@everyone und @here ignorieren" | "Ignore @everyone and @here";
@@ -85,13 +87,13 @@ crate::strings! {
     servers_none = "Noch keine Ausnahmen." | "No exceptions yet.";
     servers_change = "Ändern" | "Change";
 
-    mute_quarter_hour = "15 Minuten" | "15 minutes";
-    mute_hour = "1 Stunde" | "1 hour";
-    mute_three_hours = "3 Stunden" | "3 hours";
-    mute_eight_hours = "8 Stunden" | "8 hours";
-    mute_day = "24 Stunden" | "24 hours";
+    mute_quarter_hour = "15 Min." | "15 min";
+    mute_hour = "1 Std." | "1 h";
+    mute_three_hours = "3 Std." | "3 h";
+    mute_eight_hours = "8 Std." | "8 h";
+    mute_day = "1 Tag" | "1 day";
     mute_three_days = "3 Tage" | "3 days";
-    mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
+    mute_forever = "Immer" | "Always";
 
     level_all = "Alle Nachrichten" | "All messages";
     level_mentions = "Nur @Erwähnungen" | "Only @mentions";
@@ -172,14 +174,6 @@ pub fn reminder_sentence(author: &str) -> String {
     }
 }
 
-/// "Benachrichtigungen: {name}".
-pub fn dialog_title_for(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Benachrichtigungen: {name}"),
-        Locale::En => format!("Notifications: {name}"),
-    }
-}
-
 /// A listed channel's "Zurücksetzen", by name: "{name} zurücksetzen".
 pub fn dialog_channel_reset_label(name: &str) -> String {
     match get() {
@@ -219,14 +213,6 @@ pub fn level_server_default(level: &str) -> String {
     match get() {
         Locale::De => format!("Server-Standard: {level}"),
         Locale::En => format!("Server default: {level}"),
-    }
-}
-
-/// The level that holds without a choice: "{level} (Standard)".
-pub fn level_standard(level: &str) -> String {
-    match get() {
-        Locale::De => format!("{level} (Standard)"),
-        Locale::En => format!("{level} (default)"),
     }
 }
 

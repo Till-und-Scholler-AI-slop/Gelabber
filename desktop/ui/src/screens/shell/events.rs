@@ -25,6 +25,7 @@ use crate::screens::settings::controls;
 use crate::screens::voice::session;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, space};
+use crate::widgets::field::field_height;
 use crate::widgets::{Button, FormError, Modal, TextField, announce};
 
 /// The server's limits.
@@ -32,9 +33,9 @@ const TITLE_MAX: usize = 100;
 const DESCRIPTION_MAX: usize = 1000;
 const AHEAD_DAYS: u64 = 366;
 
-const HEADING: TextStyle = text::BODY.weight(600.0);
-const TITLE: TextStyle = text::BODY.weight(600.0);
-const META: TextStyle = text::UI.weight(400.0);
+const HEADING: TextStyle = text::BODY.weight(600.0).line_height(1.3);
+const TITLE: TextStyle = HEADING;
+const META: TextStyle = text::UI.weight(400.0).line_height(1.4);
 const BUTTON: f32 = 32.0;
 const AVATAR: f32 = 24.0;
 const ACTION_GAP: f32 = 8.0;
@@ -284,7 +285,7 @@ fn lay_out(
         .then(|| Block::wrapped(ui, &event.description, META, c.text, text_w));
     let going = (event.going_count > 0).then(|| {
         let count = texts::events_going_count(event.going_count);
-        Block::single(ui, &count, text::META, c.muted)
+        Block::single(ui, &count, text::META.line_height(1.3), c.muted)
     });
     let text_height = title.height()
         + 4.0
@@ -737,15 +738,16 @@ impl EventDialog {
         label(ui, name);
         let error = self.problem(field);
         let width = ui.available_width();
-        let row = Rect::from_min_size(ui.cursor().min, vec2(width, 37.0));
+        let height = field_height(&Theme::of(ui.ctx()));
+        let row = Rect::from_min_size(ui.cursor().min, vec2(width, height));
         let clock_w = 104.0;
         let words = intl::format_date(&calendar::date_fields(day), intl::DateStyle::Full);
         let said = format!("{day_name}: {words}");
         let button = Button::new(&words)
             .name(&said)
-            .height(37.0)
+            .height(height)
             .width(width - clock_w - space::S2);
-        let slot = Rect::from_min_size(row.min, vec2(width - clock_w - space::S2, 37.0));
+        let slot = Rect::from_min_size(row.min, vec2(width - clock_w - space::S2, height));
         let picker = ui.put(slot, button);
         let open = self.calendar == Some(edge);
         ui.ctx()
@@ -781,7 +783,7 @@ impl EventDialog {
 }
 
 fn label(ui: &mut Ui, words: &str) {
-    text::label(ui, words, text::UI, Theme::of(ui.ctx()).c.text);
+    crate::widgets::field::label(ui, words);
     ui.add_space(space::S1_5);
 }
 
@@ -814,6 +816,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
     let (mut close, mut submit, mut cancel) = (false, false, false);
     controls::select_takes_escape(&ctx, CHANNEL);
     let output = Modal::new("event-dialog", heading)
+        .width(crate::widgets::ModalWidth::Wide)
         .dirty(dialog.form != dialog.first)
         .covered(dialog.cancelling)
         .show(

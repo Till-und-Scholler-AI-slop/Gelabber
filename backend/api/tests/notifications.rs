@@ -1,5 +1,5 @@
 //! Mentions in the unread rows (#241) and notification settings (#242).
-use crate::common;
+use crate::common::{self, create_server, join, post_message as post, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use common::{Client, ws};
@@ -37,45 +37,14 @@ async fn setup_with(mut a: Client, mut b: Client) -> World {
         .await;
     assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
     let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = b
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let cid = text_channel_id(&server.body);
+    join(&mut a, &mut b, &sid).await;
     World {
         a,
         b,
         server: sid,
         channel: cid,
     }
-}
-
-async fn post(client: &mut Client, channel: &str, text: &str) -> Value {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content":text})),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body
 }
 
 async fn row(client: &mut Client, channel: &str) -> Value {
@@ -196,7 +165,7 @@ async fn everyone_needs_the_right_and_stays_rare(pool: PgPool) {
     assert_eq!(row(&mut a, &channel).await["mention_count"], 2);
 }
 
-/// Decision: an edit names its mentions anew. Adding one to an unread
+/// An edit names its mentions anew. Adding one to an unread
 /// message counts it, removing it takes the count back.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_changes_what_a_message_mentions(pool: PgPool) {
@@ -243,10 +212,7 @@ async fn joined(pool: &PgPool, world: &mut World, email: &str, name: &str) -> Cl
         )
         .await;
     let code = invite.body["code"].as_str().unwrap();
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(&mut client, code).await;
     client
 }
 
@@ -385,17 +351,11 @@ async fn a_role_mention_needs_a_mentionable_role_or_the_right(pool: PgPool) {
     assert_eq!(row(&mut cara, &channel).await["mention_count"], 2);
 
     // A role of another server is text here, the right or not.
-    let elsewhere = a
-        .send(Method::POST, "/api/servers", Some(json!({"name":"Anders"})))
-        .await;
-    assert_eq!(elsewhere.status, StatusCode::CREATED, "{}", elsewhere.body);
+    let elsewhere = create_server(&mut a, "Anders").await;
     let foreign = a
         .send(
             Method::POST,
-            &format!(
-                "/api/servers/{}/roles",
-                elsewhere.body["id"].as_str().unwrap()
-            ),
+            &format!("/api/servers/{}/roles", elsewhere["id"].as_str().unwrap()),
             Some(json!({"name": "Fremd", "color": "green", "mentionable": true})),
         )
         .await;
@@ -873,12 +833,9 @@ async fn deleting_a_server_or_channel_forgets_its_settings(pool: PgPool) {
         }
     }
     // Another server of Ada's keeps its settings throughout.
-    let other = a
-        .send(Method::POST, "/api/servers", Some(json!({"name":"Andere"})))
-        .await;
-    assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
-    let other_server = other.body["id"].as_str().unwrap().to_owned();
-    let other_channel = other.body["channels"][0]["id"].as_str().unwrap().to_owned();
+    let other = create_server(&mut a, "Andere").await;
+    let other_server = other["id"].as_str().unwrap().to_owned();
+    let other_channel = other["channels"][0]["id"].as_str().unwrap().to_owned();
     for path in [
         format!("/api/servers/{other_server}/notification-settings"),
         format!("/api/channels/{other_channel}/notification-settings"),
@@ -1017,32 +974,10 @@ async fn a_server_setting_holds_the_live_choice(pool: PgPool) {
 
 /// A server of Ada's own with its text channel, Bob a member of it.
 async fn second_server(a: &mut Client, b: &mut Client) -> (String, String) {
-    let server = a
-        .send(Method::POST, "/api/servers", Some(json!({"name":"Zwei"})))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = b
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let server = create_server(a, "Zwei").await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    let cid = text_channel_id(&server);
+    join(a, b, &sid).await;
     (sid, cid)
 }
 

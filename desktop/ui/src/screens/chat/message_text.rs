@@ -39,6 +39,9 @@ pub struct Look<'a> {
     pub field: &'static str,
     pub label: &'a str,
     pub hint: &'a str,
+    /// Written where it will stand: no box, the label in it while it is
+    /// empty, and the length is its caller's to show.
+    pub bare: bool,
     pub max: i64,
     /// Between the label and the field.
     pub gap: f32,
@@ -55,6 +58,8 @@ pub struct Shown {
     /// Why `wire` cannot be sent.
     pub code: Option<&'static str>,
     pub edited: bool,
+    /// How many characters `wire` has.
+    pub length: usize,
 }
 
 impl MessageText {
@@ -106,8 +111,11 @@ impl MessageText {
 
         let c = Theme::of(ui.ctx()).c;
         let at = ui.cursor().min;
-        controls::paint(ui, at, look.label, text::UI, c.text);
-        ui.add_space(layout_unit(text::UI.line_px()) + look.gap);
+        if !look.bare {
+            let (style, color) = crate::widgets::field::label_look(&Theme::of(ui.ctx()));
+            controls::paint(ui, at, look.label, style, color);
+            ui.add_space(layout_unit(style.line_px()) + look.gap);
+        }
         let invalid = refused.is_some()
             || check(&wire(ui.ctx(), &draft, members, &self.ui), look.max).is_some();
         self.field(ui, images, look, me, members, invalid, &mut draft);
@@ -121,7 +129,8 @@ impl MessageText {
         let error = code
             .map(|code| field_message(look.field, code))
             .or_else(|| refused.filter(|_| !edited).map(str::to_owned));
-        let count = texts::directory_description_count(wire.chars().count(), look.max as usize);
+        let length = wire.chars().count();
+        let count = texts::directory_description_count(length, look.max as usize);
         let note = error.as_deref().unwrap_or(look.hint);
         ui.ctx().accesskit_node_builder(look.id, |node| {
             node.set_label(look.label);
@@ -130,7 +139,7 @@ impl MessageText {
         let width = ui.available_width();
         // The length stands at the label's end once it nears the limit.
         let long = code == Some("too_long");
-        if wire.chars().count() * 5 >= look.max as usize * 4 {
+        if !look.bare && length * 5 >= look.max as usize * 4 {
             let color = if long { c.danger } else { c.muted };
             let block = Block::single(ui, &count, text::META, color);
             let down = (text::UI.line_px() - block.height()) / 2.0;
@@ -147,6 +156,7 @@ impl MessageText {
             wire,
             code,
             edited,
+            length,
         }
     }
 
@@ -224,6 +234,7 @@ impl MessageText {
                 autofocus: std::mem::take(&mut self.focus),
                 ui: &mut self.ui,
                 enter: Enter::Breaks,
+                bare: look.bare.then_some(look.label),
             },
             names,
         );
@@ -252,10 +263,13 @@ impl MessageText {
             .fade_in(false)
             .show(ui.ctx(), |ui| {
                 ui.allocate_rect(rect, Sense::hover());
-                list_box(ui, rect);
-                let ground = Theme::of(ui.ctx()).c.elevated;
-                self.ui
-                    .show_list(ui, images, look.id, rect, ground, list, draft, me);
+                crate::theme::on_page(&ui.ctx().clone(), || {
+                    let theme = Theme::of(ui.ctx());
+                    crate::widgets::float::frame(ui.painter(), &theme, rect, 1.0);
+                    let ground = theme.c.elevated;
+                    self.ui
+                        .show_list(ui, images, look.id, rect, ground, list, draft, me);
+                });
             });
     }
 }

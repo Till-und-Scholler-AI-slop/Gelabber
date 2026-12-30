@@ -4,7 +4,7 @@
 //! not holding up sending, removal by the author and the off switch. Each
 //! link's outcome is counted for `/metrics` (#349).
 
-use crate::common;
+use crate::common::{self, create_server, post_message as post, registered, text_channel_id};
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +26,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
+use common::ws;
 
 const VIDEO: &str = "dQw4w9WgXcQ";
 
@@ -290,56 +291,15 @@ async fn signed_in(pool: PgPool, previews: Option<LinkPreviews>) -> (Client, Str
 }
 
 async fn signed_in_with(state: AppState) -> (Client, String) {
-    let mut client = Client::from_state(state);
-    client.bootstrap().await;
-    let res = client
-        .register("ada@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let channel = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let mut client = registered(&state, "ada@example.com", "Ada").await;
+    let res = create_server(&mut client, "Team").await;
+    let channel = text_channel_id(&res);
     (client, channel)
 }
 
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
 async fn message(client: &mut Client, channel: &str, id: &str) -> Value {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    messages
         .iter()
         .find(|m| m["id"] == id)
         .cloned()
@@ -406,6 +366,29 @@ async fn a_link_behind_its_own_text_gets_a_card(pool: PgPool) {
     assert_eq!(previews.len(), 1);
     assert_eq!(previews[0]["url"], url);
     assert_eq!(previews[0]["title"], "Kaffee & Kuchen");
+}
+
+/// Whoever has the channel open gets the card as an edit of the message.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_card_reaches_an_open_channel_as_an_edit(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let mut state = common::ws_state(pool);
+    state.previews = Some(LinkPreviews::with_policy(policy));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut ada, "Team").await;
+    let channel = text_channel_id(&server);
+    let mut socket = ws::connect(addr, &ada).await;
+    let server_id = server["id"].as_str().unwrap().parse().unwrap();
+    ws::subscribe(&mut socket, server_id, channel.parse().unwrap()).await;
+    let text = format!("schau: {}/page", site.origin);
+    let sent = post(&mut ada, &channel, &text).await;
+    let edit = ws::until(&mut socket, |f| {
+        f["op"] == "e" && f["i"] == sent["id"] && f["d"].get("previews").is_some()
+    })
+    .await;
+    assert_eq!(edit["d"]["content"], text);
+    assert_eq!(edit["d"]["previews"][0]["title"], "Kaffee & Kuchen");
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -566,7 +549,7 @@ async fn further_images_stop_at_the_links_limits(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     let (site, policy) = serve_site().await;
-    let mut state = common::state(pool);
+    let mut state = common::state(pool.clone());
     state.previews = Some(LinkPreviews::with_policy(policy));
     // Nothing listens on port 1.
     state.store = ObjectStore::from_minio(Some(&MinioConfig {
@@ -592,6 +575,15 @@ async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     assert_eq!(card["title"], "Kaffee & Kuchen");
     assert_eq!(card["description"], "Alles über <b>Kuchen</b>.");
     assert!(card.get("image").is_none(), "{card}");
+    // The store may have kept the image after all: the cleanup worker
+    // still knows it.
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM storage_cleanup WHERE object_key LIKE 'previews/%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 1);
 
     let text = metrics(&mut client).await;
     for line in [
@@ -1265,12 +1257,7 @@ async fn strangers_cannot_remove_previews(pool: PgPool) {
     let sent = post(&mut ada, &channel, &format!("{}/page", site.origin)).await;
     let id = sent["id"].as_str().unwrap();
 
-    let mut bob = Client::new(pool);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut bob = registered(&common::state(pool), "bob@example.com", "Bob").await;
     let res = bob
         .send(
             Method::DELETE,
@@ -1306,27 +1293,11 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
     let (mut ada, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
     let servers = ada.send(Method::GET, "/api/servers", None).await;
     let server = servers.body[0]["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
+    let code = common::invite(&mut ada, &server).await;
     let mut state = common::state(pool);
     state.previews = Some(previews.clone());
-    let mut bob = Client::from_state(state);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut bob = registered(&state, "bob@example.com", "Bob").await;
+    common::join_by_code(&mut bob, &code).await;
     let res = ada
         .send(
             Method::PATCH,

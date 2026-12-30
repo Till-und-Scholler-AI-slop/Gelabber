@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, LENA, Reply, click, click_role, launcher, lena, wait_for, wait_for_path,
+    Dropped, FakeApi, LENA, Reply, click, click_role, launcher, lena, wait_for, wait_for_path,
     wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -16,17 +16,6 @@ use crate::screens::auth::tests::{input, type_into, value};
 use crate::screens::settings::controls;
 
 type Harness<'a> = egui_kittest::Harness<'a, crate::Launcher>;
-
-#[derive(Debug)]
-struct Dropped(std::path::PathBuf);
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("read on the UI thread")
-    }
-}
 
 const PICTURE: &str = "Bild hinzufügen";
 const BANNER: &str = "Banner hinzufügen";
@@ -975,7 +964,7 @@ fn the_status_saves_with_the_end_picked() {
         .scroll_to_me();
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::ComboBox, "Status entfernen");
-    click_role(&mut harness, Role::ListBoxOption, "1 Stunde");
+    click_role(&mut harness, Role::ListBoxOption, "1 Std.");
     let before = chrono::Utc::now();
     save(&mut harness);
     let after = chrono::Utc::now();
@@ -1238,8 +1227,11 @@ fn a_refused_text_keeps_the_rest_of_the_save() {
     wait_for(&mut harness, "the picture", |h| {
         h.query_by_label("Bild ändern").is_some()
     });
+    // The closing dialog gives the focus back, away from what is typed.
+    wait_until_idle(&mut harness);
     type_into(&mut harness, "Benutzername", "2");
     wait_until_idle(&mut harness);
+    assert_eq!(value(&harness, "Benutzername"), "lena2");
     click_role(&mut harness, Role::Button, "Speichern");
     wait_for(&mut harness, "the refusal", |h| {
         input(h, "Benutzername")

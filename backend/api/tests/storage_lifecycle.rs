@@ -1,5 +1,6 @@
 //! Real DB quotas/cascades, plus a local S3 failure proxy backed by real MinIO.
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, create_server, registered, text_channel_id};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,33 +28,10 @@ fn state(pool: PgPool, quota: u64) -> AppState {
 }
 
 async fn owner(state: &AppState) -> (Client, Value, String) {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    assert_eq!(
-        client
-            .register("ada@example.com", "test-pass-123", "Ada")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let server = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name":"Storage"})),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED);
-    let channel = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    (client, server.body, channel)
+    let mut client = registered(state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut client, "Storage").await;
+    let channel = text_channel_id(&server);
+    (client, server, channel)
 }
 
 async fn presign(client: &mut Client, channel: &str) -> Value {
@@ -71,10 +49,6 @@ async fn presign_named(client: &mut Client, channel: &str, filename: &str) -> Va
     assert_eq!(res.status, StatusCode::CREATED);
     res.body
 }
-
-/// Smallest bytes that pass the content check for `image/png` (#255).
-/// A PNG header declaring 64×64; the rest is never decoded.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 
 /// A picture: shown inline, unlike the text files the quota tests use.
 async fn presign_png(client: &mut Client, channel: &str, filename: &str) -> Value {
@@ -570,15 +544,7 @@ async fn valid_and_foreign_pending_objects_survive_failed_attachment_bind(pool: 
     assert_eq!(state.store.head(&goodkey).await.unwrap().size, 4);
     deleted(&state, &badkey).await;
     message(&mut client, &channel, good["id"].as_str().unwrap()).await;
-    let mut other = Client::from_state(state.clone());
-    other.bootstrap().await;
-    assert_eq!(
-        other
-            .register("bob@example.com", "test-pass-123", "Bob")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
+    let mut other = registered(&state, "bob@example.com", "Bob").await;
     let invite = client
         .send(
             Method::POST,
@@ -1118,6 +1084,73 @@ async fn real_minio_proxy_delivery_never_needs_the_public_endpoint(pool: PgPool)
     assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(headers[CONTENT_RANGE], format!("bytes */{}", PNG.len()));
     state.store.delete(&format!("att/{id}")).await.unwrap();
+}
+
+/// Behind proxy delivery, a range past the end of an export or a feedback
+/// image says how long the object is, as an attachment's does.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn real_minio_names_the_size_for_a_range_past_an_export_or_feedback_image(pool: PgPool) {
+    use axum::http::header::{CONTENT_RANGE, RANGE};
+    let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
+    let mut config = minio_config(&endpoint);
+    config.delivery = gelabber_api::config::AttachmentDelivery::Proxy;
+    let operators = [("API_OPERATOR_EMAILS", "lena@example.test")];
+    let mut state = common::state_with(pool.clone(), &operators);
+    state.store = ObjectStore::from_minio(Some(&config)).unwrap();
+    state.store.ensure_ready().await.unwrap();
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let ada_id: Uuid = ada.user_id().parse().unwrap();
+    let key = format!("feedback/{ada_id}/{}", Uuid::new_v4());
+    let put = state.store.put(&key, "image/png", PNG.to_vec()).await;
+    put.unwrap();
+    let size = PNG.len() as i64;
+    let entry: Uuid = sqlx::query_scalar(
+        "INSERT INTO feedback (kind, user_id, client, os, app_version, page, locale, body, \
+                               image_key, image_type, image_bytes) \
+         VALUES ('idea', $1, 'web', 'linux', '0.34.0', '/', 'de', 'x', $2, 'image/png', $3) \
+         RETURNING id",
+    )
+    .bind(ada_id)
+    .bind(&key)
+    .bind(size as i32)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO account_exports (user_id, state, finished_at, expires_at, object_key, size_bytes) \
+         VALUES ($1, 'ready', now(), now() + interval '1 day', $2, $3)",
+    )
+    .bind(ada_id)
+    .bind(&key)
+    .bind(size)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for path in [
+        format!("/api/feedback/{entry}/image"),
+        "/api/me/export/download".to_owned(),
+    ] {
+        let past = |b: &mut axum::http::request::Builder| {
+            let headers = b.headers_mut().unwrap();
+            headers.insert(RANGE, "bytes=500-".parse().unwrap());
+        };
+        let (status, headers, _) = ada.send_raw_with(Method::GET, &path, None, past).await;
+        assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE, "{path}");
+        assert_eq!(headers[CONTENT_RANGE], format!("bytes */{size}"), "{path}");
+    }
+    state.store.delete(&key).await.unwrap();
+}
+
+#[tokio::test]
+async fn real_minio_says_that_an_object_is_not_there() {
+    let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
+    let store = ObjectStore::from_minio(Some(&minio_config(&endpoint))).unwrap();
+    store.ensure_ready().await.unwrap();
+    let gone = format!("att/{}", Uuid::new_v4());
+    let first = store.prefix(&gone, 16).await;
+    assert!(matches!(first, Err(StoreError::NotFound)), "{first:?}");
+    let whole = store.fetch(&gone).await;
+    assert!(matches!(whole, Err(StoreError::NotFound)), "{whole:?}");
 }
 
 #[tokio::test]

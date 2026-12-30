@@ -51,9 +51,7 @@ crate::strings! {
     code_regenerate_failed = "Kein neuer Code erstellt." | "No new code created.";
     code_loading = "Code wird geladen …" | "Loading code …";
     card_add = "Freund hinzufügen" | "Add friend";
-    card_pending = "Anfrage gesendet" | "Request sent";
     card_incoming = "Anfrage annehmen" | "Accept request";
-    card_friends = "Befreundet" | "Friends";
     requests_open = "Ansehen" | "View";
     requests_load_failed = "Anfragen nicht geladen." | "Requests not loaded.";
     /// The toast after declining a request (GEL-318).

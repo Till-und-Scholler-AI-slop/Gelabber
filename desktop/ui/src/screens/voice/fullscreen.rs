@@ -83,6 +83,13 @@ pub(super) fn close(ctx: &egui::Context) {
     set(ctx, next);
 }
 
+/// Out of it altogether: something is to show in the window.
+pub(crate) fn leave(ctx: &egui::Context) {
+    if is_open(ctx) {
+        set(ctx, None);
+    }
+}
+
 fn set(ctx: &egui::Context, now: Option<Fullscreen>) {
     ctx.data_mut(|d| {
         if let Some(now) = now {
@@ -401,7 +408,9 @@ fn strip(ui: &mut Ui, app: &mut AppCtx, room: &Room, pic: Option<&Picture>, scre
     let exit = Block::single(ui, texts::tile_exit_fullscreen(), text::UI, white);
     // Someone else's Live has its sound here, the whole stage that of all.
     let sound = pic.map_or(room.watching_any, Picture::watched_live);
-    let buttons = 3 + usize::from(sound) + usize::from(pic.is_some());
+    // Your own camera's menu would be empty.
+    let menu = pic.filter(|pic| !pic.own || pic.id.kind == stage::Kind::Live);
+    let buttons = 3 + usize::from(sound) + usize::from(menu.is_some());
     let has = fit(screen.width(), buttons, whole, exit.width(), sound);
     let min = pos2(
         screen.center().x - has.width / 2.0,
@@ -465,7 +474,7 @@ fn strip(ui: &mut Ui, app: &mut AppCtx, room: &Room, pic: Option<&Picture>, scre
             next(live_sound::STRIP_SLIDER);
         }
     }
-    if let Some(pic) = pic {
+    if let Some(pic) = menu {
         let name = texts::tile_more_actions();
         let more = button(ui, next(BUTTON), "more", Icon::More, name, false);
         Tooltip::new(name).on_hover(&more, Side::Above);

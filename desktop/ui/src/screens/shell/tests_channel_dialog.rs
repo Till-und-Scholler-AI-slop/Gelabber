@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::dialogs::{open_category, open_channel};
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, click, click_role, launcher,
-    lena, wait_for, wait_for_label, wait_until_idle, workspace,
+    wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -34,12 +34,6 @@ fn server(adapt: impl Fn(&mut Value) + Send + Sync + 'static) -> (FakeApi, Log) 
     let sent = Log::default();
     let log = sent.clone();
     let api = FakeApi::start(true, move |method, path, body| {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         let detail = format!("/servers/{HOME}");
         if method != "GET" || path == detail {
             log.lock()

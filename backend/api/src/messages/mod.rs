@@ -84,7 +84,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, patch};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -103,6 +103,7 @@ use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::servers::safety::{self, Safety};
+use crate::servers::stats;
 use crate::state::AppState;
 
 use self::forwards::Forward;
@@ -749,7 +750,7 @@ async fn check_draft(
             "SELECT id FROM attachments WHERE id = ANY($1) AND content_type = ANY($2)",
         )
         .bind(&attachment_ids)
-        .bind(attachments::PICTURE_TYPES)
+        .bind(&attachments::validate::IMAGE_TYPES[..])
         .fetch_all(&state.db)
         .await?;
         if descriptions.iter().any(|(id, _)| !pictures.contains(id)) {
@@ -852,6 +853,11 @@ pub(crate) async fn send_message(
     };
 
     let mut tx = state.db.begin().await?;
+    // Read before the channel lock, which everyone who writes here waits for.
+    let activity = match access.server_id() {
+        Some(server) => stats::due(&mut tx, server, user.id).await?,
+        None => stats::Due::default(),
+    };
     let access = lock_access(&mut tx, channel_id, user.id).await?;
     match sending {
         Sending::Post(_) => access.require_post()?,
@@ -903,11 +909,16 @@ pub(crate) async fn send_message(
         }
         _ => channel_id,
     };
+    // Before the message draws its revision: the list has the DM again when
+    // the message comes.
+    if let MessagingChannel::Dm { .. } = &access {
+        crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
+    }
     let row = sqlx::query_as::<_, MessageInsert>(
         concat!(
             "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
-                  forward_channel_id, forward_message_id, forward_created_at, suppress_embeds, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, ", sent_now!(), ") \
+                  forward_channel_id, forward_message_id, forward_created_at, suppress_embeds, revision, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, nextval('gateway_revision_seq'), ", sent_now!(), ") \
              RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles"
         ),
     )
@@ -967,11 +978,15 @@ pub(crate) async fn send_message(
         due.remove(&mut tx).await?;
     }
     if let MessagingChannel::Server { member, channel } = &access {
-        crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
+        if activity.touch {
+            membership::touch(&mut tx, member.server.id, user.id).await?;
+        }
         // The statistics count people (GEL-292).
         if !user.bot {
-            let counted = channel.parent_id.unwrap_or(channel.id);
-            crate::servers::stats::message(&mut tx, member.server.id, counted, user.id).await?;
+            if activity.active {
+                stats::active(&mut tx, member.server.id, user.id).await?;
+            }
+            stats::message(&mut tx, channel.parent_id.unwrap_or(channel.id)).await?;
         }
     }
     let mut message = row.into_message(&user);
@@ -989,9 +1004,6 @@ pub(crate) async fn send_message(
         });
     }
     message.sender_only = sender_only;
-    if let MessagingChannel::Dm { .. } = &access {
-        crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
-    }
     let follows = match sending {
         Sending::Post(new) => {
             posts::insert(&mut tx, new, &message).await?;
@@ -1000,7 +1012,11 @@ pub(crate) async fn send_message(
         _ if access.post().is_some() => posts::replied(&mut tx, &message).await?,
         _ => Follows::default(),
     };
-    persist_event(
+    // It has its revision, and neither reactions nor link previews yet.
+    if reply_to.is_some() {
+        replies::for_messages(&mut *tx, std::slice::from_mut(&mut message), None).await?;
+    }
+    enqueue_event(
         &mut tx,
         access.event_server_id(),
         EventKind::C,
@@ -1874,6 +1890,7 @@ pub(crate) async fn delete_written_in_server(
     Ok(())
 }
 
+/// Gives `message` a new revision and queues it as everyone reads it now.
 async fn persist_event(
     db: &mut sqlx::PgConnection,
     server: Uuid,
@@ -1882,6 +1899,26 @@ async fn persist_event(
     reader: Option<Reader>,
 ) -> Result<(), ApiError> {
     reactions::populate(db, message).await?;
+    // The quote as everyone reads it; the answer's below (GEL-21).
+    replies::for_messages(&mut *db, std::slice::from_mut(message), None).await?;
+    previews::for_messages(&mut *db, std::slice::from_mut(message)).await?;
+    message.revision = delivery::revision(db).await?;
+    sqlx::query("UPDATE messages SET revision=$2 WHERE id=$1")
+        .bind(message.id)
+        .bind(message.revision)
+        .execute(&mut *db)
+        .await?;
+    enqueue_event(db, server, kind, message, reader).await
+}
+
+/// Queues `message`, complete and with its revision, for the sockets.
+async fn enqueue_event(
+    db: &mut sqlx::PgConnection,
+    server: Uuid,
+    kind: EventKind,
+    message: &mut Message,
+    reader: Option<Reader>,
+) -> Result<(), ApiError> {
     // A sender-only message (#619) is read by its author alone, in a DM,
     // which shows its whole history.
     let reader = if message.sender_only {
@@ -1892,15 +1929,6 @@ async fn persist_event(
     } else {
         reader
     };
-    // The quote as everyone reads it; the answer's below (GEL-21).
-    replies::for_messages(&mut *db, std::slice::from_mut(message), None).await?;
-    previews::for_messages(&mut *db, std::slice::from_mut(message)).await?;
-    message.revision = delivery::revision(db).await?;
-    sqlx::query("UPDATE messages SET revision=$2 WHERE id=$1")
-        .bind(message.id)
-        .bind(message.revision)
-        .execute(&mut *db)
-        .await?;
     let mut shared = message.clone();
     // Whether a reader sees the original's channel is theirs alone: each
     // socket is given its own ([`forwards::origins`]).
@@ -1997,12 +2025,22 @@ pub(crate) async fn write_line(
     .bind(sqlx::types::Json(line))
     .fetch_one(&mut *db)
     .await?;
+    let mut message = stored(db, id, None).await?;
+    persist_event(db, server, EventKind::C, &mut message, None).await
+}
+
+/// Message `id` as `viewer` reads it, or everyone, without its attachments.
+async fn stored(
+    tx: &mut PgConnection,
+    id: Uuid,
+    viewer: Option<Uuid>,
+) -> Result<Message, ApiError> {
     let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
         .bind(id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *db)
+        .bind(viewer)
+        .fetch_one(&mut *tx)
         .await?;
-    persist_event(db, server, EventKind::C, &mut Message::from(row), None).await
+    Ok(Message::from(row))
 }
 
 /// GEL-21: puts what everyone reads on `message` (text, edit time, alt
@@ -2128,12 +2166,7 @@ async fn suppress_previews(
     }
     if removed {
         // Read again under the lock: an edit may have landed since `current`.
-        let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-            .bind(message_id)
-            .bind(None::<Uuid>)
-            .fetch_one(&mut *tx)
-            .await?;
-        let mut message = Message::from(row);
+        let mut message = stored(&mut tx, message_id, None).await?;
         message.attachments = attachments::for_message(&mut *tx, message_id).await?;
         persist_event(
             &mut tx,
@@ -2197,12 +2230,7 @@ pub(crate) async fn attach_previews(
         .execute(&mut *tx)
         .await?;
     }
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(job.message_id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *tx)
-        .await?;
-    let mut message = Message::from(row);
+    let mut message = stored(&mut tx, job.message_id, None).await?;
     message.attachments = attachments::for_message(&mut *tx, job.message_id).await?;
     persist_event(&mut tx, job.server_id, EventKind::E, &mut message, None).await?;
     tx.commit().await?;
@@ -2447,16 +2475,28 @@ pub(crate) async fn lock_access(
     channel_id: Uuid,
     user_id: Uuid,
 ) -> Result<MessagingChannel, ApiError> {
-    sqlx::query(
+    let server: Option<Uuid> = sqlx::query_scalar(
         "SELECT s.id FROM servers s JOIN channels c ON c.server_id=s.id WHERE c.id=$1 FOR SHARE OF s",
     )
     .bind(channel_id)
     .fetch_optional(&mut *tx)
     .await?;
+    // A server channel's lists and its deletion need the server row
+    // exclusively, so it is read before the lock, which others wait for. A
+    // post's title and deletion need only the channel lock.
+    let settled = match server {
+        Some(_) => channel::get(&mut *tx, channel_id)
+            .await?
+            .filter(|channel| channel.kind != ChannelKind::Post),
+        None => None,
+    };
     delivery::lock_channel(&mut *tx, channel_id).await?;
-    let channel = channel::get(&mut *tx, channel_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let channel = match settled {
+        Some(channel) => channel,
+        None => channel::get(&mut *tx, channel_id)
+            .await?
+            .ok_or(ApiError::NotFound)?,
+    };
     if let Some(server) = channel.server_id {
         let member = membership::load(&mut *tx, server, user_id).await?;
         return server_channel(member, channel);

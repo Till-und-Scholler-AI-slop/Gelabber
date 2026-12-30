@@ -10,8 +10,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::common::{self, Client, Response, pictures};
-use crate::server_audit::{join, server_with};
+use crate::common::{self, Client, Response, join, member_row as row, person as user, pictures};
+use crate::server_audit::server_with;
 use gelabber_api::AppState;
 use gelabber_api::attachments::cleanup;
 use gelabber_api::image_size::fixtures;
@@ -21,16 +21,6 @@ fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.workers.storage_cleanup = None;
     state
-}
-
-/// Everyone shares `state`, and with it the object store in memory.
-async fn user(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.com", name.to_lowercase());
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 fn own(server: &str, field: &str) -> String {
@@ -72,20 +62,6 @@ async fn card(viewer: &mut Client, target: &str, server: &str) -> Value {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     res.body
-}
-
-/// The member list's row of `user` as `viewer` reads it.
-async fn row(viewer: &mut Client, server: &str, user: &str) -> Value {
-    let res = viewer
-        .send(Method::GET, &format!("/api/servers/{server}"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let members = res.body["members"].as_array().unwrap();
-    members
-        .iter()
-        .find(|member| member["user_id"] == user)
-        .cloned()
-        .unwrap()
 }
 
 async fn stored(state: &AppState, url: &str) -> bool {

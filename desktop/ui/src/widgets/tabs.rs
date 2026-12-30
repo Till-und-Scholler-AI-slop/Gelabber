@@ -26,7 +26,11 @@ pub fn tabs(
         ui.cursor().min,
         vec2(ui.available_width(), control::MD + 1.0),
     );
-    rule_h(ui.painter(), c.border, row.x_range(), row.bottom() - 1.0);
+    let across = match theme.floats {
+        true => super::float::span(ui, row),
+        false => row,
+    };
+    rule_h(ui.painter(), c.border, across.x_range(), row.bottom() - 1.0);
     let mut chosen = None;
     let mut focused = None;
     let strong = |on: bool| text::UI.weight(if on { 600.0 } else { 400.0 });
@@ -57,6 +61,8 @@ pub fn tabs(
                 response
                     .widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, *label));
                 if response.clicked() {
+                    // The arrows go on from here.
+                    response.request_focus();
                     chosen = Some(i);
                 }
                 if response.has_focus() {

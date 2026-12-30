@@ -3,7 +3,7 @@
 //! with the one in use, signing out ends only the account in use, and
 //! "Sign out of all accounts" ends every one. At most five.
 
-use crate::common;
+use crate::common::{self, registered};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -12,11 +12,7 @@ use sqlx::PgPool;
 use common::{Client, SESSION};
 
 async fn signed_in(pool: PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool);
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(&common::state(pool), email, name).await
 }
 
 async fn add_account(client: &mut Client, email: &str, name: &str) -> String {

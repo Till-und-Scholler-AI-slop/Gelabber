@@ -172,18 +172,12 @@ fn start(codec: VideoCodec, limits: VideoSinkLimits) -> Option<(VideoDecoder, Re
     });
     match VideoDecoder::new(codec, limits, sink) {
         Ok(decoder) => Some((decoder, pictures)),
-        Err(error) if codec == VideoCodec::H264 && !h264_demanded() => {
+        Err(error) if codec == VideoCodec::H264 && common::h264_demanded().is_none() => {
             eprintln!("skipped: no H264 decoder on this system ({error})");
             None
         }
         Err(error) => panic!("{codec:?} decoder: {error}"),
     }
-}
-
-fn h264_demanded() -> bool {
-    let var = |name| std::env::var(name).ok();
-    let decoder = var("GELABBER_EXPECT_ENCODER").or_else(|| var("GELABBER_EXPECT_DECODER"));
-    common::h264_demanded_by(var("GELABBER_EXPECT_H264").as_deref(), decoder.as_deref()).is_some()
 }
 
 /// Decodes `units` (fixture indices) with their timestamps, then the
@@ -351,7 +345,7 @@ fn a_dropped_decoder_calls_its_sink_no_more() {
         });
         let mut decoder = match VideoDecoder::new(codec, VideoSinkLimits::default(), sink) {
             Ok(decoder) => decoder,
-            Err(_) if codec == VideoCodec::H264 && !h264_demanded() => continue,
+            Err(_) if codec == VideoCodec::H264 && common::h264_demanded().is_none() => continue,
             Err(error) => panic!("{codec:?} decoder: {error}"),
         };
         let data = fixture(codec);

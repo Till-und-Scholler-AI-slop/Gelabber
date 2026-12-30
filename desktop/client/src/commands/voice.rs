@@ -68,22 +68,13 @@ impl Client {
                     // server (GEL-145): the gateway's echo says them again.
                     let held = s.voice.get(&server).and_then(|r| r.get(&me)).copied();
                     s.apply_sig(&SigFrame {
-                        t: SigKind::J,
-                        s: server,
                         c: Some(channel),
                         u: Some(me),
-                        k: None,
-                        on: None,
                         m: Some(announced),
                         d: Some(current.deafened),
-                        snap: None,
-                        calls: None,
-                        replay: false,
                         sm: held.is_some_and(|o| o.moderator_muted),
                         sd: held.is_some_and(|o| o.moderator_deafened),
-                        w: None,
-                        seat: None,
-                        r: None,
+                        ..SigFrame::new(SigKind::J, server)
                     });
                 }
             });
@@ -283,22 +274,9 @@ impl Client {
                 };
                 if let Some(me) = me {
                     st.apply_sig(&SigFrame {
-                        t: SigKind::L,
-                        s,
                         c: Some(c),
                         u: Some(me),
-                        k: None,
-                        on: None,
-                        m: None,
-                        d: None,
-                        snap: None,
-                        calls: None,
-                        replay: false,
-                        sm: false,
-                        sd: false,
-                        w: None,
-                        seat: None,
-                        r: None,
+                        ..SigFrame::new(SigKind::L, s)
                     });
                 }
             });

@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -85,21 +85,6 @@ async fn row_of<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
         .bind(hash)
         .fetch_optional(db)
         .await?)
-}
-
-/// Resolves a raw cookie token to its user. Expired rows are treated as
-/// absent; the next sign-in sweeps them ([`sweep_expired`]). So is any session
-/// of a disabled account (#517) or a deactivated one (GEL-287), whose rows
-/// disabling and deactivating remove. Read-only: the
-/// request extractors renew the session on top ([`touch`]).
-pub async fn resolve<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
-    db: E,
-    raw: &str,
-) -> Result<Option<User>, ApiError> {
-    if !token::is_valid(raw) {
-        return Ok(None);
-    }
-    Ok(row_of(db, &token::hash(raw)).await?.map(|row| row.user))
 }
 
 /// Where a session used now should expire: `idle` from now, but never past
@@ -395,7 +380,7 @@ impl CurrentSession {
         Ok(exists.map(|_| tx))
     }
 
-    /// The account is checked too, like in [`resolve`]: a disabled or
+    /// The account is checked too, like in [`lookup`]: a disabled or
     /// deactivated one ends its sockets and voice leases even with session
     /// rows left (#694). Only
     /// the session row is locked: disabling and deletion lock the user row
@@ -431,8 +416,10 @@ impl FromRequestParts<AppState> for CurrentSession {
 }
 
 /// The live session behind a raw cookie token, or `None`. Expired rows are
-/// treated as absent, like in [`resolve`]; a cookie no token can have costs
-/// no query.
+/// treated as absent; the next sign-in sweeps them ([`sweep_expired`]). So is
+/// any session of a disabled account (#517) or a deactivated one (GEL-287),
+/// whose rows disabling and deactivating remove. A cookie no token can have
+/// costs no query.
 pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, ApiError> {
     if !token::is_valid(raw) {
         return Ok(None);
@@ -447,6 +434,25 @@ pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, Ap
         use_unrecorded: row.use_unrecorded,
         bot: None,
     }))
+}
+
+/// A new account `name` and its session, which lives for `ttl`.
+#[cfg(test)]
+pub(crate) async fn signed_in(db: &PgPool, name: &str, ttl: Duration) -> CurrentSession {
+    let user = crate::auth::user::insert(
+        db,
+        &format!("{name}@example.test"),
+        name,
+        "unused",
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let raw = create(db, user.id, ttl, Device::UNKNOWN).await.unwrap();
+    lookup(db, &raw)
+        .await
+        .unwrap()
+        .expect("the session is live")
 }
 
 /// The session `limits::gate` looked up for this request, `None` when the
@@ -732,6 +738,18 @@ async fn close(state: &AppState, hashes: &[Vec<u8>], reason: EndReason) {
         state.gateway.revoke_session(&key, reason).await;
         crate::media::cleanup_session(state.redis.clone(), key).await;
     }
+}
+
+/// Deletes every session of the account in the caller's transaction and
+/// returns their hashes for [`end`].
+pub(crate) async fn delete_all(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> sqlx::Result<Vec<Vec<u8>>> {
+    sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
+        .bind(user_id)
+        .fetch_all(conn)
+        .await
 }
 
 /// Delete first, then notify only sockets/tickets bound to that session hash.

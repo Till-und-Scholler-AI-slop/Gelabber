@@ -20,18 +20,20 @@ use super::{
 };
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::screens::shell::row_menu::{self, RowLook};
+use crate::screens::shell::row_menu;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Popover, eased, popover, scroll};
+use crate::widgets::float::{self, Row, rule};
+use crate::widgets::{Popover, popover, scroll};
 
-/// The menu's inner width, with six reactions and "more".
-const WIDTH: f32 = 280.0;
+/// The menu's width, with six reactions and "more".
+const WIDTH: f32 = 244.0;
 const REACTIONS: usize = 6;
-const CELL: f32 = 36.0;
-const CELL_GAP: f32 = (WIDTH - 7.0 * CELL) / 6.0;
-/// A popover's padding and border, on both sides together.
-const INSET: f32 = 18.0;
+/// Beside the reactions, and how high each is.
+const REACTIONS_SIDE: f32 = 8.0;
+const CELL: f32 = 30.0;
+/// The padding over and under the entries, with the borders.
+const INSET: f32 = 10.0;
 /// The line between groups, with its room.
 const LINE: f32 = 9.0;
 /// The numbers (`row_menu::item_id`) of the reminders beside "Später", of
@@ -121,8 +123,6 @@ pub(super) fn show(
     // follow (GEL-272).
     let counts = client.with_state(|s| s.post_place(channel).is_none() || s.follows(channel));
     let can_report = !mine && !conv.preview;
-    // To the server's moderators: server channels only (GEL-136).
-    let can_flag = can_report && conv.server.is_some();
     // A former member's account (GEL-121): one whose messages stay
     // after they left or were removed, and who could come back.
     let ban_server = conv.server.filter(|server| {
@@ -152,7 +152,6 @@ pub(super) fn show(
             reactions: !shown.is_empty(),
             text: !message.content.is_empty(),
             report: can_report,
-            flag: can_flag,
             ban: ban_server.is_some(),
             pinned,
             saved,
@@ -277,23 +276,18 @@ pub(super) fn show(
             client.mark_unread(channel, id);
         }
         MenuChoice::Entry(MenuEntry::Report) => {
-            chat.requests.push(super::ChatRequest::Report {
-                message: id,
-                author: message.author.id,
-                name: message.author.shown_name().to_owned(),
-            });
-        }
-        MenuChoice::Entry(MenuEntry::Flag) => {
             let text = if message.content.is_empty() {
                 let names = message.attachments.iter().map(|f| f.shown_name());
                 names.collect::<Vec<_>>().join(", ")
             } else {
-                written(&message, conv)
+                super::markdown::plain_lines(&written(&message, conv)).join(" ")
             };
-            chat.requests.push(super::ChatRequest::Flag {
+            chat.requests.push(super::ChatRequest::Report {
                 message: id,
+                author: message.author.id,
                 name: message.author.shown_name().to_owned(),
-                excerpt: gelabber_client::store::excerpt(&text),
+                excerpt: gelabber_client::store::plain_excerpt(&text),
+                moderated: conv.server.is_some(),
             });
         }
         MenuChoice::Entry(MenuEntry::BanAccount) => {
@@ -373,17 +367,17 @@ impl Menu<'_> {
         let stays = Popover::new(("message-menu", id), anchor)
             .takes_focus(keyboard)
             .align_end()
-            .min_width(WIDTH + INSET)
+            .min_width(WIDTH)
             .also_inside(open.and_then(|sub| sub.rect))
             .show(&ctx, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 match (*open, entries) {
                     (Some(sub), Some(entries)) if inside => {
-                        if back(ui) {
+                        if back(ui, self.lines[sub.line].look(None).1) {
                             turn = Some(None);
                         }
                         rule(ui);
-                        chosen = self.group(ui, entries, sub.focus, WIDTH);
+                        chosen = self.group(ui, entries, sub.focus);
                     }
                     _ => (chosen, turn) = self.lines(ui, *open),
                 }
@@ -392,16 +386,14 @@ impl Menu<'_> {
         if let Some(sub) = open.as_mut().filter(|_| !inside)
             && let Some(entries) = entries
         {
-            let width = self.group_width(ui, entries);
             let mut rect = None;
             let picked = Popover::new(("message-menu-group", id, sub.line), sub.row)
                 .beside(sub.menu)
                 .takes_focus(sub.focus)
-                .min_width(width + INSET)
                 .show(&ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    rect = Some(popover::panel(ui.ctx()));
-                    self.group(ui, entries, sub.focus, width)
+                    rect = Some(float::panel(ui.ctx()));
+                    self.group(ui, entries, sub.focus)
                 });
             if sub.rect != rect {
                 sub.rect = rect;
@@ -475,7 +467,7 @@ impl Menu<'_> {
     /// Whether the group has room right or left of the menu.
     fn fits_beside(&self, ui: &Ui, sub: Open) -> bool {
         let entries = self.lines.get(sub.line).and_then(Line::entries);
-        let width = self.group_width(ui, entries.unwrap_or_default()) + INSET + 4.0;
+        let width = self.group_width(ui, entries.unwrap_or_default()) + 6.0;
         let room = ui.ctx().content_rect().shrink(8.0);
         sub.menu.right() + width <= room.right() || sub.menu.left() - width >= room.left()
     }
@@ -484,16 +476,13 @@ impl Menu<'_> {
         let wide = |e: &MenuEntry| {
             Block::single(ui, e.in_group().1, text::UI, egui::Color32::PLACEHOLDER).width()
         };
-        (38.0 + entries.iter().map(wide).fold(0.0, f32::max) + 14.0).ceil()
+        let around = 2.0 * float::ROW_SIDE + crate::icons::MD + 10.0;
+        (around + entries.iter().map(wide).fold(0.0, f32::max))
+            .ceil()
+            .max(200.0)
     }
 
-    fn group(
-        &self,
-        ui: &mut Ui,
-        entries: &[MenuEntry],
-        focus: bool,
-        width: f32,
-    ) -> Option<MenuChoice> {
+    fn group(&self, ui: &mut Ui, entries: &[MenuEntry], focus: bool) -> Option<MenuChoice> {
         let mut chosen = None;
         for (i, entry) in entries.iter().enumerate() {
             let id = row_menu::item_id(1, i);
@@ -501,7 +490,7 @@ impl Menu<'_> {
                 ui.memory_mut(|m| m.request_focus(id));
                 crate::widgets::set_keyboard_focus(ui.ctx(), true);
             }
-            if row_menu::row(ui, id, entry_look(entry.in_group()), width).clicked() {
+            if entry_row(entry.in_group()).show_as(ui, id).clicked() {
                 chosen = Some(MenuChoice::Entry(*entry));
             }
         }
@@ -524,16 +513,16 @@ impl Menu<'_> {
         }
         let above = ui.cursor().top() - top;
         let below = if self.delete.is_some() {
-            LINE + CELL
+            LINE + float::ROW
         } else {
             0.0
         };
-        let window = ui.ctx().content_rect().height() - 16.0 - 2.0 * INSET;
-        let room = (window - above - below).max(2.0 * CELL);
-        let menu = popover::panel(ui.ctx());
+        let window = ui.ctx().content_rect().height() - 16.0 - INSET;
+        let room = (window - above - below).max(2.0 * float::ROW);
+        let menu = float::panel(ui.ctx());
         let area = ScrollArea::vertical().max_height(room).id_salt("lines");
         let elevated = Theme::of(ui.ctx()).c.elevated;
-        scroll::soft(ui, area, elevated, 8.0, |ui| {
+        scroll::soft(ui, area, elevated, 0.0, |ui| {
             let mut after_target = false;
             for (i, line) in self.lines.iter().enumerate() {
                 if after_target && !line.of_target() {
@@ -544,7 +533,7 @@ impl Menu<'_> {
                 let mut on = false;
                 let response = match line {
                     Line::Entry(entry) => {
-                        let response = row_menu::row(ui, id, entry.row(self.file), WIDTH);
+                        let response = entry.row(self.file).show_as(ui, id);
                         if response.clicked() {
                             chosen = Some(MenuChoice::Entry(*entry));
                         }
@@ -557,13 +546,8 @@ impl Menu<'_> {
                     }
                     Line::Group(..) => {
                         on = open.is_some_and(|sub| sub.line == i);
-                        let look = RowLook {
-                            expanded: Some(on),
-                            icon: Some(line.look(self.file).0),
-                            label: line.look(self.file).1,
-                            ..RowLook::default()
-                        };
-                        let response = row_menu::row(ui, id, look, WIDTH);
+                        let row = entry_row(line.look(self.file)).submenu(on);
+                        let response = row.show_as(ui, id);
                         let sub = Open {
                             line: i,
                             focus: false,
@@ -593,15 +577,12 @@ impl Menu<'_> {
         });
         if let Some(asks) = self.delete {
             rule(ui);
-            let look = RowLook {
-                label: common::delete(),
-                icon: Some(Icon::Trash),
+            let row = Row::new(common::delete())
+                .icon(Icon::Trash)
                 // Held, it skips the question.
-                aside: asks.then(shell::keys_shift),
-                danger: true,
-                ..RowLook::default()
-            };
-            let response = row_menu::row(ui, row_menu::item_id(0, DELETE), look, WIDTH);
+                .note(asks.then(shell::keys_shift))
+                .danger(true);
+            let response = row.show_as(ui, row_menu::item_id(0, DELETE));
             if response.clicked() {
                 chosen = Some(MenuChoice::Entry(MenuEntry::Delete));
             } else if moved && response.hovered() && open.is_some() {
@@ -614,19 +595,21 @@ impl Menu<'_> {
     fn reactions(&self, ui: &mut Ui) -> Option<MenuChoice> {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
-        let (line, _) = ui.allocate_exact_size(vec2(WIDTH, CELL), Sense::hover());
+        let (line, _) = ui.allocate_exact_size(vec2(1.0, CELL + 2.0), Sense::hover());
+        let line = float::span(ui, line).shrink2(vec2(REACTIONS_SIDE, 0.0));
+        let width = line.width() / (self.quick.len() + 1) as f32;
         let mut chosen = None;
         for i in 0..=self.quick.len() {
-            let left = line.left() + i as f32 * (CELL + CELL_GAP);
-            let cell = Rect::from_min_size(pos2(left, line.top()), vec2(CELL, CELL));
+            let left = line.left() + i as f32 * width;
+            let cell = Rect::from_min_size(pos2(left, line.top()), vec2(width, CELL));
             let response = ui.interact(cell, row_menu::item_id(0, i), Sense::click());
             let quick = self.quick.get(i);
             let given = quick.is_some_and(|(_, given)| *given);
-            let rest = if given { c.selected } else { c.elevated };
             let on = response.hovered();
-            let fill = eased(ui.ctx(), response.id.with("fill"), on, rest, c.hover);
-            ui.painter()
-                .rect_filled(cell, corner(theme.radius.sm), fill);
+            if on || given {
+                ui.painter()
+                    .rect_filled(cell, corner(theme.radius.sm), c.selected);
+            }
             if on {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -642,7 +625,7 @@ impl Menu<'_> {
             }
             match quick {
                 Some((emoji, given)) => {
-                    let glyph = Block::single(ui, emoji, text::glyph(20.0), c.text);
+                    let glyph = Block::single(ui, emoji, text::glyph(17.0), c.text);
                     glyph.paint(ui.painter(), cell.center() - glyph.size() / 2.0);
                     if response.clicked() {
                         chosen = Some(MenuChoice::React(emoji.clone(), !given));
@@ -665,13 +648,24 @@ impl Menu<'_> {
 /// "Später": a click saves the message or takes it out again, a button
 /// beside it saves it with a reminder.
 fn later(ui: &mut Ui, id: Id, saved: Saved, soon: &[Soon]) -> (egui::Response, Option<MenuChoice>) {
-    let look = RowLook {
-        label: texts::menu_later(),
-        icon: Some(Icon::Bookmark),
-        checked: (saved != Saved::No).then_some(true),
-        ..RowLook::default()
-    };
-    let response = row_menu::row(ui, id, look, WIDTH);
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let cells: Vec<(Block, f32)> = soon
+        .iter()
+        .map(|(_, short, _)| {
+            let label = Block::single(ui, short, text::META, c.muted);
+            let width = (label.width() + 2.0 * float::ROW_SIDE).ceil();
+            (label, width)
+        })
+        .collect();
+    let row = Row::new(texts::menu_later())
+        .icon(Icon::Bookmark)
+        .cells(cells.iter().map(|(_, width)| width).sum());
+    let response = row.show_as(ui, id);
+    if saved != Saved::No {
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_toggled(egui::accesskit::Toggled::True));
+    }
     let mut chosen = None;
     if response.clicked() {
         let entry = if saved == Saved::No {
@@ -681,66 +675,45 @@ fn later(ui: &mut Ui, id: Id, saved: Saved, soon: &[Soon]) -> (egui::Response, O
         };
         chosen = Some(MenuChoice::Entry(entry));
     }
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let high = 24.0;
-    let mut right = response.rect.right() - 6.0;
-    for (n, (name, short, at)) in soon.iter().enumerate().rev() {
-        let label = Block::single(ui, short, text::META, c.text);
-        let size = vec2(label.width() + 16.0, high);
-        let place = pos2(right - size.x, response.rect.center().y - high / 2.0);
-        let button = Rect::from_min_size(place, size);
-        let on = ui.interact(button, row_menu::item_id(0, SOON + n), Sense::click());
+    // The rest of the line, in cells of their own.
+    let mut left = response.rect.right();
+    for (n, ((name, _, at), (label, width))) in soon.iter().zip(&cells).enumerate() {
+        let cell = response.rect.with_min_x(left).with_max_x(left + width);
+        let on = ui.interact(cell, row_menu::item_id(0, SOON + n), Sense::click());
         crate::widgets::announce(&on, egui::Role::MenuItem, name);
-        let fill = if on.hovered() { c.selected } else { c.elevated };
-        ui.painter().rect(
-            button,
-            corner(theme.radius.sm),
-            fill,
-            crate::widgets::line(ui.ctx(), c.border),
-            egui::StrokeKind::Inside,
-        );
-        label.paint(ui.painter(), button.center() - label.size() / 2.0);
+        float::band(ui, &on, cell, false);
+        crate::widgets::hairline_v(ui.painter(), &theme, cell.left(), cell.y_range());
+        let ink = on.hovered().then_some(c.text);
+        label.paint_tinted(ui.painter(), cell.center() - label.size() / 2.0, ink);
         if on.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if on.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring_edge(ui.painter(), button, theme.radius.sm, &theme);
         }
         if on.clicked() {
             chosen = Some(MenuChoice::Remind(*at));
         }
-        right = button.left() - 6.0;
+        left += width;
+    }
+    if saved != Saved::No {
+        let mark = Rect::from_center_size(
+            pos2(
+                response.rect.right() - float::ROW_SIDE - crate::icons::MD / 2.0,
+                response.rect.center().y,
+            ),
+            egui::Vec2::splat(crate::icons::MD),
+        );
+        crate::icons::paint_centered(ui.painter(), Icon::Check, mark, crate::icons::MD, c.text);
     }
     (response, chosen)
 }
 
-/// Back from a group that took the menu's place.
-fn back(ui: &mut Ui) -> bool {
-    let look = RowLook {
-        label: common::back(),
-        // Keeps the icon's room.
-        checked: Some(false),
-        ..RowLook::default()
-    };
-    let response = row_menu::row(ui, row_menu::item_id(1, BACK), look, WIDTH);
-    crate::widgets::announce(&response, egui::Role::MenuItem, common::back());
-    let size = crate::icons::MD;
-    let at = pos2(
-        response.rect.left() + 10.0,
-        response.rect.center().y - size / 2.0,
-    );
-    let muted = Theme::of(ui.ctx()).c.muted;
-    crate::icons::paint_turned(ui.painter(), Icon::Chevron, at, size, muted, 1);
+/// Back from the group `name`, which took the menu's place.
+fn back(ui: &mut Ui, name: &str) -> bool {
+    let id = row_menu::item_id(1, BACK);
+    let row = Row::new(name).lead(float::Lead::Icon(Icon::Back));
+    let response = row.show_as(ui, id);
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_description(common::back()));
     response.clicked()
-}
-
-/// The line between two groups.
-fn rule(ui: &mut Ui) {
-    let (line, _) = ui.allocate_exact_size(vec2(WIDTH, LINE), Sense::hover());
-    let theme = Theme::of(ui.ctx());
-    let across = line.x_range();
-    crate::widgets::hairline_h(ui.painter(), &theme, across, line.top() + 4.0);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -772,9 +745,8 @@ pub(super) enum MenuEntry {
     /// For the whole conversation (GEL-116).
     Pin,
     Unpin,
-    /// Someone else's message to the server's moderators (GEL-136).
-    Flag,
-    /// Someone else's message to the operator (GEL-131).
+    /// Someone else's message, to the server's moderators (GEL-136) or the
+    /// operator (GEL-131): the dialog asks which.
     Report,
     /// The account of a former member, for a moderator (GEL-121).
     BanAccount,
@@ -823,7 +795,6 @@ impl MenuEntry {
             Self::ChangeReminder => (Icon::Clock, texts::bookmarks_change_reminder()),
             Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
-            Self::Flag => (Icon::Warning, texts::menu_flag()),
             Self::BanAccount => (Icon::Lock, texts::menu_ban_account()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
@@ -837,17 +808,13 @@ impl MenuEntry {
         }
     }
 
-    fn row(self, file: Option<&Attachment>) -> RowLook<'static> {
-        entry_look(self.look(file))
+    fn row(self, file: Option<&Attachment>) -> Row<'static> {
+        entry_row(self.look(file))
     }
 }
 
-fn entry_look((icon, label): (Icon, &'static str)) -> RowLook<'static> {
-    RowLook {
-        icon: Some(icon),
-        label,
-        ..RowLook::default()
-    }
+fn entry_row((icon, label): (Icon, &'static str)) -> Row<'static> {
+    Row::new(label).icon(icon)
 }
 
 fn is_picture(file: &Attachment) -> bool {
@@ -920,7 +887,6 @@ pub(super) struct MenuRights {
     /// The message has text to copy.
     pub text: bool,
     pub report: bool,
-    pub flag: bool,
     pub ban: bool,
     /// Whether the message is pinned; `None` where it cannot be changed.
     pub pinned: Option<bool>,
@@ -962,7 +928,6 @@ pub(super) fn menu_lines(target: &row::MenuTarget, rights: MenuRights) -> Vec<Li
         (rights.reactions, MenuEntry::ViewReactions),
         (rights.pinned == Some(false), MenuEntry::Pin),
         (rights.pinned == Some(true), MenuEntry::Unpin),
-        (rights.flag, MenuEntry::Flag),
         (rights.report, MenuEntry::Report),
         (rights.ban, MenuEntry::BanAccount),
     ]);

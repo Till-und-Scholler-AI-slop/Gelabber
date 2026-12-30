@@ -123,24 +123,27 @@ fn with_reduced_motion_the_columns_are_there_at_once() {
     assert!(h.query_by_label(&owner()).is_none());
 }
 
-/// A narrow window lays both lists over the page: a click beside them and
-/// Esc close them (sh28).
+/// A narrow window lays the channel list over the page, where a click beside
+/// it closes it, and gives the member list the page's place, with a way
+/// back. Esc closes both (sh28).
 #[test]
-fn a_click_beside_a_drawer_and_escape_close_it() {
+fn a_narrow_window_closes_its_lists_by_click_and_by_escape() {
     let (_config, _api, mut h) = app("columns-drawers", 640.0, 480.0);
     let list = shell::channel_list_toggle();
-    let page = egui::pos2(RAIL_WIDTH + 60.0, 240.0);
-    let cases: [(&str, String, egui::Pos2); 2] = [
-        (chat::header_members_show(), owner(), page),
-        (list, "musik".to_owned(), egui::pos2(600.0, 240.0)),
+    let cases = [
+        (chat::header_members_show(), owner(), None),
+        (list, "musik".to_owned(), Some(egui::pos2(600.0, 240.0))),
     ];
     for (button, inside, beside) in cases {
         press(&mut h, button, 1);
         wait_until_idle(&mut h);
         assert!(h.query_by_label(&inside).is_some(), "{button} opens");
-        press_at(&mut h, beside);
+        match beside {
+            Some(beside) => press_at(&mut h, beside),
+            None => h.get_by_label("Zurück").click(),
+        }
         wait_until_idle(&mut h);
-        assert!(h.query_by_label(&inside).is_none(), "a click beside");
+        assert!(h.query_by_label(&inside).is_none(), "a click");
 
         press(&mut h, button, 1);
         wait_until_idle(&mut h);

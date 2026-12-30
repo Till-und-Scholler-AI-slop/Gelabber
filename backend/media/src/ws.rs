@@ -127,9 +127,6 @@ impl ParseError {
     }
 }
 fn parse_frame(text: &str) -> Result<ClientFrame, ParseError> {
-    if text.len() > MAX_FRAME {
-        return Err(ParseError { id: None });
-    }
     let value: Value = serde_json::from_str(text).map_err(|_| ParseError { id: None })?;
     let id = value
         .get("id")
@@ -439,14 +436,6 @@ mod tests {
             parse_frame("not-json"),
             Err(ParseError { id: None })
         ));
-    }
-    #[test]
-    fn oversized_frames_are_bounded_before_decode() {
-        // Valid but for its length: blanks may follow the frame.
-        let join = r#"{"op":"j","tk":"abcdefghjkmn"}"#;
-        let fits = join.to_owned() + &" ".repeat(MAX_FRAME - join.len());
-        assert!(parse_frame(&fits).is_ok());
-        assert!(parse_frame(&(fits + " ")).is_err());
     }
     #[test]
     fn legacy_join_is_decodable_but_terminal() {

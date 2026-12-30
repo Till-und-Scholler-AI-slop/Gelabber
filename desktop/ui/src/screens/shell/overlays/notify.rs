@@ -4,7 +4,7 @@
 //! choices and share what is here.
 
 use chrono::{DateTime, Datelike, Local, Utc};
-use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
+use egui::{Id, Rect, Sense, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
     Channel, ChannelKind, ModeDuration, NotificationLevel, NotificationSetting,
     NotificationSettingBody, OpState, ReadScope, ReadTarget, SettingScope, SettingTarget,
@@ -13,13 +13,13 @@ use gelabber_i18n::{Locale, Text, common as common_texts, intl, notifications as
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
 use crate::screens::chat::time::format_o_clock;
-use crate::screens::settings::controls::{self, place, radio_mark};
-use crate::screens::shell::common::{self, paint_mid};
+use crate::screens::settings::controls::{self, place};
+use crate::screens::shell::common;
 use crate::text::{self, Block};
-use crate::theme::{Theme, control, corner, space};
-use crate::widgets::{Button, ButtonSize, Modal, eased, focus_ring, keyboard_focus, snap, unfold};
+use crate::theme::{Theme, space};
+use crate::widgets::float;
+use crate::widgets::{Button, ButtonSize, Modal, unfold};
 
 /// `NotificationTarget`.
 #[derive(Clone, Debug, PartialEq)]
@@ -682,22 +682,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let content = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         if !target.dm {
-            legend(ui, texts::dialog_level_legend());
             let inherited = follows.map(Follows::level);
             let shown = own.level.or(inherited).unwrap_or_default();
             for (level, name) in LEVELS {
                 let standard = inherited == Some(level);
-                let label = match standard {
-                    true => texts::level_standard(name()),
-                    false => name().to_owned(),
-                };
-                if radio_row(ui, &label, shown == level, saving) {
+                let about = standard.then(texts::level_standard);
+                if float::choice(ui, name(), about, shown == level, saving) {
                     // The standard goes on following what it comes from.
                     let level = (!standard).then_some(level);
                     choice.save = Some(own.with_level(level, now));
                 }
             }
-            ui.add_space(space::S4);
+            ui.add_space(space::S3);
         }
         if let Some(body) = mute_field(ui, &own, now, saving) {
             choice.save = Some(body);
@@ -711,8 +707,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
             text::label(ui, note, text::META, c.muted);
         }
         if server_scope {
-            ui.add_space(space::S3);
-            more_row(ui, &mut d.more);
+            ui.add_space(space::S2);
+            let row = float::Row::new(common_texts::more()).tall().fold(d.more);
+            if row.show(ui).clicked() {
+                d.more = !d.more;
+            }
             unfold(ui, Id::unique("notify-more"), d.more, |ui| {
                 let default = follows.map_or(NotificationLevel::All, Follows::level);
                 let live = own.live_shown(account_live, default);
@@ -725,17 +724,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
             let shown = text::show(ui, &block);
             crate::widgets::announce(&shown, egui::Role::Alert, error);
         }
-        // Like the row menu's entry, it is there for something unread.
-        if unread {
-            ui.add_space(space::S4);
-            let mark = Button::new(texts::dialog_mark_read()).small();
-            choice.mark = ui.add(mark.disabled(d.marking)).clicked();
-        }
+        ui.add_space(space::S2);
+        crate::widgets::modal::footer(ui, |ui| {
+            let done = Button::new(common_texts::done()).primary();
+            choice.done = ui.add(done).clicked();
+            // Like the row menu's entry, it is there for something unread.
+            if unread {
+                let mark = Button::new(texts::dialog_mark_read()).ghost();
+                let mark = mark.disabled(d.marking);
+                choice.mark = crate::widgets::modal::side(ui, mark).clicked();
+            }
+        });
     };
-    let title = texts::dialog_title_for(&target.name);
-    let modal = Modal::new("notification-settings", &title);
-    controls::select_takes_escape(&ctx, MUTE);
-    let keep = !modal.show(&ctx, content, None).close_requested;
+    let subject = target.name.trim_start_matches('#');
+    let modal = Modal::new("notification-settings", texts::dialog_title())
+        .about(subject)
+        .rows();
+    let keep = !modal.show(&ctx, content, None).close_requested && !choice.done;
     if choice.mark {
         app.client.mark_target_read(MARK_OP, read_target(&target));
         d.marking = true;
@@ -759,99 +764,51 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     keep && !choice.to_settings
 }
 
-/// The field "Stummschalten".
-const MUTE: &str = "notify-mute";
-
 /// What was pressed.
 #[derive(Default)]
 struct Choice {
     save: Option<NotificationSettingBody>,
     reset: Option<SettingTarget>,
     mark: bool,
+    done: bool,
     to_settings: bool,
 }
 
-fn legend(ui: &mut Ui, title: &str) {
-    let c = Theme::of(ui.ctx()).c;
-    text::label(ui, title, text::UI.weight(600.0), c.text);
-    ui.add_space(space::S1);
-}
-
-/// "Stummschalten": off, the end of a running mute, or for how long.
+/// "Stummschalten": off, or for how long. The words over it say the end of
+/// a running mute.
 fn mute_field(
     ui: &mut Ui,
     own: &Setting,
     now: DateTime<Utc>,
     saving: bool,
 ) -> Option<NotificationSettingBody> {
-    const OFF: &str = "off";
-    const NOW: &str = "now";
-    let muted = own.is_muted(now);
-    let mut options = vec![(OFF.to_owned(), texts::mute_off().to_owned())];
-    if muted {
-        options.push((NOW.to_owned(), muted_line(own.until)));
-    }
-    options.extend(
-        MUTES
-            .iter()
-            .enumerate()
-            // Muted until lifted, it cannot be so again.
-            .filter(|(_, (_, minutes))| !muted || own.until.is_some() || minutes.is_some())
-            .map(|(i, (name, _))| (i.to_string(), name().to_owned())),
-    );
-    legend(ui, texts::dialog_mute());
-    let mut picked = if muted { NOW } else { OFF }.to_owned();
-    let changed = ui
+    let until = own.until.filter(|_| own.is_muted(now));
+    let words = match until {
+        Some(until) => muted_line(Some(until)),
+        None => texts::dialog_mute().to_owned(),
+    };
+    float::section(ui, &words);
+    ui.add_space(space::S1_5);
+    let mut names = vec![texts::mute_off()];
+    names.extend(MUTES.iter().map(|(name, _)| name()));
+    let chosen = match (own.is_muted(now), until) {
+        (false, _) => Some(0),
+        (true, None) => Some(MUTES.len()),
+        // It has run a while: none of the lengths is left.
+        (true, Some(_)) => None,
+    };
+    let picked = ui
         .add_enabled_ui(!saving, |ui| {
-            controls::select_named(ui, MUTE, Some(texts::dialog_mute()), &options, &mut picked)
+            float::strip(ui, "notify-mute", &names, chosen)
         })
-        .inner;
-    if !changed {
+        .inner?;
+    if Some(picked) == chosen {
         return None;
     }
-    match picked.parse::<usize>() {
-        Ok(i) => Some(own.mute(MUTES[i].1)),
-        Err(_) => (picked == OFF).then(|| own.unmute()),
-    }
-}
-
-/// "Mehr", which unfolds what is under it.
-fn more_row(ui: &mut Ui, open: &mut bool) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let size = Vec2::new(ui.available_width(), control::MD);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let label = common_texts::more();
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, true, *open, label)
-    });
-    let shown = rect.expand2(Vec2::new(space::S2, 0.0));
-    let none = egui::Color32::TRANSPARENT;
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered(),
-        none,
-        c.hover,
-    );
-    ui.painter()
-        .rect_filled(shown, corner(theme.radius.sm), fill);
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring_inset(ui.painter(), shown, theme.radius.sm, &theme);
-    }
-    let block = Block::single(ui, label, text::UI.weight(600.0), c.text);
-    paint_mid(ui.painter(), &block, rect.left(), rect.center().y);
-    let at = Rect::from_center_size(pos2(rect.right() - 8.0, rect.center().y), Vec2::splat(16.0));
-    match *open {
-        true => icons::paint_rotated(ui.painter(), Icon::Chevron, at.min, 16.0, c.muted),
-        false => icons::paint(ui.painter(), Icon::Chevron, at.min, 16.0, c.muted),
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.clicked() {
-        *open = !*open;
-    }
+    Some(match picked.checked_sub(1) {
+        Some(i) => own.mute(MUTES[i].1),
+        None => own.unmute(),
+    })
 }
 
 /// What only a server has: the switch for `@everyone` and `@here`
@@ -883,7 +840,8 @@ fn server_extras(
     }
     if !inside.is_empty() {
         ui.add_space(space::S3);
-        legend(ui, texts::dialog_channels_legend());
+        float::section(ui, texts::dialog_channels_legend());
+        ui.add_space(space::S1);
         for row in inside {
             let name = texts::dialog_channel_reset_label(&row.name);
             let button = Button::new(texts::dialog_channel_reset())
@@ -955,113 +913,6 @@ pub(crate) fn own_setting_row(
     place(ui, at, |ui| ui.add(button).clicked())
 }
 
-/// A `RadioCard` whose description is optional.
-pub(crate) fn radio_card(
-    ui: &mut Ui,
-    label: &str,
-    desc: Option<&str>,
-    checked: bool,
-    disabled: bool,
-) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let width = ui.available_width();
-    let text_w = width - 2.0 - 24.0 - 20.0 - 12.0;
-    let l = Block::wrapped(ui, label, text::UI, c.text, text_w);
-    let d = desc.map(|d| Block::wrapped(ui, d, text::META, c.muted, text_w));
-    let text_h = l.height() + d.as_ref().map_or(0.0, |d| 2.0 + d.height());
-    // The radio sits 1px down; the row is as tall as the taller column.
-    let h = 2.0 + 24.0 + text_h.max(21.0);
-    let sense = if disabled {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, h.max(44.0)), sense);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, checked, label)
-    });
-    if let Some(desc) = desc {
-        ui.ctx()
-            .accesskit_node_builder(response.id, |node| node.set_description(desc));
-    }
-    let hover = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered() && !disabled,
-        c.panel,
-        c.hover,
-    );
-    let (fill, border) = if checked {
-        (c.selected, c.text)
-    } else {
-        (hover, c.border_strong)
-    };
-    let alpha = if disabled { 0.6 } else { 1.0 };
-    let painter = ui.painter().clone();
-    let shown = snap(ui.ctx(), rect);
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(&painter, shown, theme.radius.sm, &theme);
-    }
-    painter.rect(
-        shown,
-        corner(theme.radius.sm),
-        fill.gamma_multiply(alpha),
-        Stroke::new(1.0, border.gamma_multiply(alpha)),
-        StrokeKind::Inside,
-    );
-    radio_mark(ui, pos2(rect.left() + 13.0, rect.top() + 14.0), checked);
-    l.paint(&painter, pos2(rect.left() + 45.0, rect.top() + 13.0));
-    if let Some(d) = d {
-        d.paint(
-            &painter,
-            pos2(rect.left() + 45.0, rect.top() + 13.0 + l.height() + 2.0),
-        );
-    }
-    if response.hovered() && !disabled {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked() && !checked
-}
-
-/// A radio in a plain list: the label after its mark, without a box. True
-/// when it was chosen.
-pub(crate) fn radio_row(ui: &mut Ui, label: &str, checked: bool, disabled: bool) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let width = ui.available_width();
-    let inset = 20.0 + space::S3;
-    let l = Block::wrapped(ui, label, text::UI, c.text, width - inset - space::S2);
-    let height = (l.height() + 2.0 * space::S2).max(control::MD);
-    let sense = if disabled {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, checked, label)
-    });
-    let shown = snap(ui.ctx(), rect.expand2(Vec2::new(space::S2, 0.0)));
-    let over = response.hovered() && !disabled;
-    let none = egui::Color32::TRANSPARENT;
-    let fill = eased(ui.ctx(), response.id.with("hover"), over, none, c.hover);
-    let painter = ui.painter().clone();
-    painter.rect_filled(shown, corner(theme.radius.sm), fill);
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring_inset(&painter, shown, theme.radius.sm, &theme);
-    }
-    radio_mark(ui, pos2(rect.left(), rect.center().y - 10.0), checked);
-    l.paint(
-        &painter,
-        pos2(rect.left() + inset, rect.center().y - l.height() / 2.0),
-    );
-    if over {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked() && !checked
-}
-
 /// `formatUntil`: "14:30 Uhr" today, else "Mi., 5. Nov., 14:30 Uhr"
 /// ("14:30", "Wed 5 Nov, 14:30" in English), on a 12-hour clock "2:30 PM".
 fn format_until(until: DateTime<Utc>) -> String {
@@ -1127,8 +978,17 @@ mod tests {
     /// Chooses `length` in "Stummschalten".
     fn mute(h: &mut egui_kittest::Harness<'_, crate::Launcher>, length: &str) {
         use egui::accesskit::Role;
-        click_role(h, Role::ComboBox, "Stummschalten");
-        click_role(h, Role::ListBoxOption, length);
+        click_role(h, Role::RadioButton, length);
+    }
+
+    /// The levels in the open dialog that say they are the standard.
+    fn standard(h: &egui_kittest::Harness<'_, crate::Launcher>) -> Vec<String> {
+        use egui_kittest::kittest::Queryable as _;
+        h.query_all_by_role(egui::accesskit::Role::RadioButton)
+            .map(|node| node.accesskit_node())
+            .filter(|node| node.description().as_deref() == Some("Standard"))
+            .filter_map(|node| node.label())
+            .collect()
     }
 
     /// A level a newer server stored is never saved back: the client
@@ -1146,7 +1006,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         open_channel(&mut harness);
-        mute(&mut harness, "15 Minuten");
+        mute(&mut harness, "15 Min.");
         wait_for_text(&mut harness, "Diese Stufe ist zu neu für deine Version.");
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
     }
@@ -1198,14 +1058,12 @@ mod tests {
         wait_for_label(&mut harness, "Nachschlagen");
         let home = HOME.parse().expect("id");
         open_notifications(&harness.ctx, Target::server(home, "Wohnzimmer"));
-        wait_for_label(&mut harness, "Nur @Erwähnungen (Standard)");
+        wait_for_label(&mut harness, "Nur @Erwähnungen");
+        assert_eq!(standard(&harness), ["Nur @Erwähnungen"]);
         let toggled = |h: &egui_kittest::Harness<'_, _>, label: &str| {
             h.get_by_label(label).accesskit_node().toggled()
         };
-        assert_eq!(
-            toggled(&harness, "Nur @Erwähnungen (Standard)"),
-            Some(Toggled::True)
-        );
+        assert_eq!(toggled(&harness, "Nur @Erwähnungen"), Some(Toggled::True));
         assert_eq!(toggled(&harness, "Alle Nachrichten"), Some(Toggled::False));
         click(&mut harness, "Alle Nachrichten");
         crate::app::testkit::wait_for(&mut harness, "the level to be saved", |h| {
@@ -1213,7 +1071,7 @@ mod tests {
                 .is_some_and(|n| n.accesskit_node().toggled() == Some(Toggled::True))
         });
         assert_eq!(*stored.lock().expect("lock"), serde_json::json!("all"));
-        let standard = "Nur @Erwähnungen (Standard)";
+        let standard = "Nur @Erwähnungen";
         assert_eq!(toggled(&harness, standard), Some(Toggled::False));
         click(&mut harness, standard);
         crate::app::testkit::wait_for(&mut harness, "the default again", |h| {
@@ -1497,7 +1355,8 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         open_channel(&mut harness);
-        wait_for_label(&mut harness, "Nur @Erwähnungen (Standard)");
+        wait_for_label(&mut harness, "Nur @Erwähnungen");
+        assert_eq!(standard(&harness), ["Nur @Erwähnungen"]);
     }
 
     /// The read row of #allgemein: `unread` unread messages.
@@ -1513,7 +1372,7 @@ mod tests {
     }
 
     /// What the open menu always has.
-    const OPEN: &str = "Alle Nachrichten (Standard)";
+    const OPEN: &str = "Alle Nachrichten";
 
     /// "Als gelesen markieren" is there for something unread; the bell opens
     /// and closes its menu.

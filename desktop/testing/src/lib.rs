@@ -5,10 +5,21 @@
 //! but "", "0" or "false" (GitHub Actions sets "true").
 //!
 //! ```text
-//! let Some(bus) = private_bus() else {
+//! let Some((_daemon, address)) = gelabber_testing::private_bus("name") else {
 //!     return gelabber_testing::missing("dbus-daemon");
 //! };
 //! ```
+//!
+//! Also what tests of several crates start: a session bus and people in a
+//! call.
+
+#[cfg(target_os = "linux")]
+mod bus;
+mod people;
+
+#[cfg(target_os = "linux")]
+pub use bus::{Daemon, private_bus};
+pub use people::{People, parity_dir};
 
 /// Call where `what` is missing, then return from the test. Panics in CI.
 #[track_caller]

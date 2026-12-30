@@ -4,7 +4,6 @@ doubt (.github/workflows/scripts/rust_tests.py, GEL-393).
 The crates and their dependencies come from the repository's own manifests,
 so these tests follow the workspace when a crate gains a dependency.
 """
-import importlib.util
 import io
 import os
 from pathlib import Path
@@ -17,20 +16,14 @@ import tomllib
 import unittest
 from unittest import mock
 
+from script_module import load_script
 import workflow_data
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/rust_tests.py'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('rust_tests', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-rust_tests = load()
+rust_tests = load_script('rust_tests', SCRIPT)
 WORKSPACE = rust_tests.crates()
 
 

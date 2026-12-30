@@ -31,7 +31,7 @@ pub struct TextStyle {
     pub italic: bool,
 }
 
-// The scale: 11, 12, 13, 14, 16 and 22 in the weights 400, 500 and 600.
+// The scale: 11, 12, 13, 14, 15, 16 and 22 in the weights 400, 500 and 600.
 // Nothing outside this file makes a size of its own (`the_scale_is_all`).
 
 /// The word "LIVE". Nothing else is set in capitals.
@@ -46,6 +46,8 @@ pub const GROUP: TextStyle = TextStyle::new(12.0, 500.0, 1.3);
 pub const UI: TextStyle = TextStyle::new(13.0, 500.0, 1.35);
 /// What people write and read.
 pub const BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
+/// What is typed into the search row of a menu or dialog.
+pub const SEARCH: TextStyle = TextStyle::new(15.0, 400.0, 1.6);
 /// The title of a dialog, a card, a section.
 pub const TITLE_SM: TextStyle = TextStyle::new(16.0, 600.0, 1.3);
 /// The title of a page.
@@ -680,10 +682,7 @@ mod tests {
 
     /// Files that still set sizes, radii or capitals of their own. Whoever
     /// moves one of them to the scale takes it off; nothing is added.
-    const NOT_YET: &[&str] = &[
-        "screens/shell/overlays/inbox.rs",
-        "screens/shell/overlays/profile.rs",
-    ];
+    const NOT_YET: &[&str] = &[];
 
     /// Sizes and weights come from the scale above, radii from the theme,
     /// and only "LIVE" is set in capitals.

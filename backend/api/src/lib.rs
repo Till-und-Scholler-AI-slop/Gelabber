@@ -44,10 +44,10 @@ pub mod request_id;
 pub mod servers;
 pub mod state;
 pub mod storage;
-pub mod telemetry;
 pub mod themes;
 pub mod token;
 pub mod typing_style;
+mod upstream;
 pub mod webhooks;
 
 use axum::Router;

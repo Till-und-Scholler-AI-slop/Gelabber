@@ -1,37 +1,28 @@
 //! Deleting an account (#519): `DELETE /api/me`, the grace period after
 //! it (GEL-291) and the purge that leaves a tombstone.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{
+    self, PASSWORD, create_server, invite, join_by_code as join, mails, registered as signed_up,
+    text_channel_id,
+};
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use futures_util::SinkExt;
 use gelabber_api::AppState;
 use gelabber_api::account::deletion::{self, Purge};
 use gelabber_api::mail::Mailer;
 use gelabber_api::storage::StoreError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 use common::Client;
 use common::ws::{self, connect, until};
 
 use crate::account_export::{built, download, json_entry};
-
-const PASSWORD: &str = "test-pass-123";
-
-async fn signed_up(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// A second browser signed in to the same account.
 async fn signed_in(state: &AppState, email: &str) -> Client {
@@ -51,47 +42,8 @@ async fn delete_me(client: &mut Client, mut body: Value) -> common::Response {
     client.send(Method::DELETE, "/api/me", Some(body)).await
 }
 
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
-async fn invite(client: &mut Client, server_id: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["code"].as_str().unwrap().to_owned()
-}
-
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
 fn id_of(value: &Value) -> String {
     value["id"].as_str().unwrap().to_owned()
-}
-
-fn text_channel_id(server: &Value) -> String {
-    server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
 }
 
 async fn post(client: &mut Client, channel_id: &str, body: Value) -> Value {
@@ -136,20 +88,6 @@ fn ws_state(pool: PgPool) -> AppState {
 async fn serve(pool: PgPool) -> (std::net::SocketAddr, AppState) {
     let state = ws_state(pool);
     (common::serve_ws_state(state.clone()).await, state)
-}
-
-/// Waits until `mailer` has taken `count` mails, and returns them.
-async fn mails(mailer: &Mailer, count: usize) -> Vec<gelabber_api::mail::Sent> {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while mailer.outbox().len() < count {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("{count} mails expected: {:?}", mailer.outbox()));
-    let sent = mailer.outbox();
-    assert_eq!(sent.len(), count, "{sent:?}");
-    sent
 }
 
 /// One purge pass leaves only the account's tombstone: its id and dates,
@@ -300,12 +238,7 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
     let ada_id = ada.user_id().to_owned();
 
     let mut bob_ws = connect(addr, &bob).await;
-    bob_ws
-        .send(Message::Text(
-            json!({ "op": "s", "s": server_id }).to_string().into(),
-        ))
-        .await
-        .unwrap();
+    ws::send(&mut bob_ws, json!({ "op": "s", "s": server_id })).await;
     until(&mut bob_ws, |f| f["op"] == "ok").await;
     let mut phone_ws = connect(addr, &ada_phone).await;
     until(&mut phone_ws, |f| f["op"] == "h").await;
@@ -359,7 +292,6 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
     let state = state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
@@ -563,6 +495,12 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
+        .bind(ada_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0, "sessions end at once, not with the purge");
     purged(&state, ada_id).await;
     nothing_refers_to(&pool, ada_id).await;
 
@@ -730,10 +668,7 @@ async fn invites_go_at_once_and_the_address_is_free_after_the_purge(pool: PgPool
         .send(Method::POST, &format!("/api/invites/{hers}/join"), None)
         .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
-    let res = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(&mut cara, &code).await;
 
     purged(&state, ada_id).await;
     let mut again = Client::from_state(state.clone());
@@ -1162,11 +1097,7 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
     .unwrap();
 
     let mut ada_ws = connect(addr, &ada).await;
-    ada_ws
-        .send(Message::Text(json!({ "op": "h" }).to_string().into()))
-        .await
-        .unwrap();
-    until(&mut ada_ws, |f| f["op"] == "h").await;
+    ws::registered(&mut ada_ws).await;
     let res = lena
         .send(
             Method::POST,
@@ -1428,7 +1359,6 @@ async fn signing_in_during_the_grace_period_restores_everything(pool: PgPool) {
 /// avatar, also in replies and in the DM the peer keeps.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn after_the_grace_period_kept_messages_show_a_deleted_user(pool: PgPool) {
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
     let state = grace_state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;

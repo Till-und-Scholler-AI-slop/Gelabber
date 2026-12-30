@@ -10,8 +10,9 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::common::{Client, Response};
-use crate::server_audit::{entries, join, server_with, user};
+use crate::common::{Client, Response, give_role, join, set_roles};
+use crate::roles::user;
+use crate::server_audit::{entries, server_with};
 
 async fn set(client: &mut Client, server_id: &str, nickname: Value) -> Response {
     client
@@ -47,39 +48,6 @@ async fn listed(client: &mut Client, server_id: &str, user_id: &str) -> Value {
         .cloned()
         .unwrap_or_else(|| panic!("{user_id} not listed: {}", res.body));
     member["nickname"].clone()
-}
-
-/// A new role `name` with `permissions`, below the roles before it, given
-/// to `member`; its id.
-async fn give_role(
-    owner: &mut Client,
-    server_id: &str,
-    member: &str,
-    name: &str,
-    permissions: Value,
-) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/roles"),
-            Some(json!({ "name": name, "color": "blue", "permissions": permissions })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let role = res.body["id"].as_str().unwrap().to_owned();
-    set_roles(owner, server_id, member, json!([role])).await;
-    role
-}
-
-async fn set_roles(owner: &mut Client, server_id: &str, member: &str, roles: Value) {
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{server_id}/members/{member}/roles"),
-            Some(json!({ "role_ids": roles })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

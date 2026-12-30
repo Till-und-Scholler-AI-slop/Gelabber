@@ -222,15 +222,8 @@ fn a_ban_sends_the_reason_typed_and_the_messages_chosen() {
         .expect("the reason")
         .type_text("Spam");
     harness.run_steps(2);
-    click(&mut harness, "Nachrichten löschen");
-    click_role(&mut harness, A11y::ListBoxOption, "Letzte 24 Stunden");
+    click_role(&mut harness, A11y::RadioButton, "Letzte 24 Stunden");
     harness.run_steps(2);
-    assert!(
-        harness
-            .query_by_role_and_label(A11y::ListBoxOption, "Keine")
-            .is_none(),
-        "the list closed"
-    );
     click_role(&mut harness, A11y::Button, "Sperren");
     wait_for(&mut harness, "the ban", |_| !sent.lock().is_empty());
     let body: serde_json::Value = serde_json::from_str(&sent.lock()[0]).unwrap();
@@ -258,12 +251,6 @@ fn a_timeout_is_given_and_lifted_from_the_menu() {
     let api = FakeApi::start(true, move |method, path, body| {
         let timeout = format!("/servers/{HOME}/members/{JONAS}/timeout");
         match (method, path) {
-            ("GET", "/auth/session") => {
-                return Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             ("PUT", p) if p == timeout => {
                 log.lock().push((method.to_owned(), body.to_owned()));
                 let at = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();

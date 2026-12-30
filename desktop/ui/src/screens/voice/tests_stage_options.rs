@@ -11,7 +11,9 @@ use gelabber_i18n::voice as texts;
 use super::drawn::{H, harness, offline};
 use super::{JONAS, MIRA, SERVER, SOFA, joined, state};
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::layout;
 use crate::screens::settings::prefs;
+use crate::screens::shell::overlays::person_card::{self, Who};
 use crate::screens::voice::{fullscreen, page, session, stage};
 
 const OPTIONS: &str = "Ansicht";
@@ -155,6 +157,32 @@ fn people_without_a_picture_are_left_out_and_counted() {
     h.run_steps(4);
     assert!(says(&h, mira) && says(&h, "Optionen für Jonas"));
     assert!(!says(&h, "1 Person ohne Bild ausgeblendet"));
+}
+
+/// The whole profile stands beside the page, not behind the full screen it
+/// was asked for in.
+#[test]
+fn the_whole_profile_leaves_the_full_screen() {
+    let _config = TempConfig::new("stage-fullscreen-profile");
+    let (mut h, _call) = sofa();
+    click(&mut h, Role::Button, OPTIONS);
+    click(&mut h, Role::MenuItem, FULL);
+    assert!(fullscreen::is_stage(&h.ctx));
+    let who = Who {
+        user: JONAS,
+        server: Some(SERVER),
+    };
+    person_card::show_whole(&h.ctx, who);
+    h.run_steps(4);
+    assert!(!fullscreen::is_open(&h.ctx));
+    assert_eq!(
+        layout::asked(&h.ctx),
+        Some(layout::Right::Person {
+            server: Some(SERVER),
+            user: JONAS,
+        })
+    );
+    assert!(says(&h, OPTIONS), "the page is there again");
 }
 
 #[test]

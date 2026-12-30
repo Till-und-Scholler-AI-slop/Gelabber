@@ -28,10 +28,11 @@ use super::suggest::{self, Suggestions, Took};
 use super::tray::{self, Tray};
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::screens::shell::row_menu::{self, RowLook};
+use crate::screens::shell::row_menu;
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::float::Row;
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Button, Popover};
 
@@ -42,7 +43,6 @@ const DRAFT: TextStyle = crate::text::BODY;
 const ROW_PAD: f32 = 5.0 + 5.0;
 /// A row of the paperclip's menu: the popover's least width inside its
 /// padding and border.
-const ATTACH_ROW: f32 = 180.0 - 18.0;
 /// The draft's field: one line and its padding, the least it is.
 const DRAFT_MIN: f32 = 34.0;
 /// The draft's limit on phones (chat.css), the least it is beside a mouse.
@@ -309,9 +309,10 @@ pub struct ComposerInput<'a> {
     pub channel: Uuid,
     /// `#allgemein` / `@Jonas` for the placeholder.
     pub placeholder: String,
-    /// A voice channel's chat: its column is narrow, so the hint says only
-    /// "Nachricht"; the accessible name keeps the channel (GEL-512).
-    pub voice: bool,
+    /// The hint in place of "Nachricht an …", which stays the accessible
+    /// name: "Nachricht" in the narrow column of a voice channel's chat
+    /// (GEL-512), "Antworten" in a post.
+    pub hint: Option<&'static str>,
     /// The space under the field: [`BOTTOM`], or 12 in a voice chat beside
     /// its stage, whose sides are 12 too (`.voice-chat-column.is-column
     /// .lr-composer`: `0 12 12`; the caller widens the pane by 4 a side).
@@ -904,10 +905,9 @@ fn typed_only(
 
 /// The hint in the empty field: the web's placeholder.
 fn hint_text(input: &ComposerInput) -> String {
-    if input.voice {
-        texts::composer_message().to_owned()
-    } else {
-        texts::composer_message_to(&input.placeholder)
+    match input.hint {
+        Some(hint) => hint.to_owned(),
+        None => texts::composer_message_to(&input.placeholder),
     }
 }
 
@@ -2151,7 +2151,7 @@ impl Entry {
         }
     }
 
-    fn look(&self) -> RowLook<'static> {
+    fn row(&self) -> Row<'static> {
         let (icon, label) = match self.what {
             Added::File => (Icon::Paperclip, polls::attach_file()),
             Added::Poll => (Icon::Poll, polls::poll()),
@@ -2159,13 +2159,10 @@ impl Entry {
             Added::Later => (Icon::Clock, texts::schedule_open()),
             Added::Send => (Icon::Send, texts::composer_send()),
         };
-        RowLook {
-            label,
-            icon: Some(icon),
-            hint: self.why,
-            disabled: self.off,
-            ..RowLook::default()
-        }
+        Row::new(label)
+            .icon(icon)
+            .about(self.why)
+            .disabled(self.off)
     }
 }
 
@@ -2203,9 +2200,9 @@ fn attach_button(
     let popover = Popover::new(id, rect).above().show(ui.ctx(), |ui| {
         let name = ui.interact(ui.max_rect(), id.with("menu"), Sense::hover());
         crate::widgets::announce(&name, egui::Role::Menu, label);
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
         for (i, entry) in entries.iter().enumerate() {
-            let row = row_menu::row(ui, row_menu::item_id(0, i), entry.look(), ATTACH_ROW);
+            let row = entry.row().show_as(ui, row_menu::item_id(0, i));
             if row.clicked() && !entry.off {
                 picked = Some(entry.what);
             }
@@ -2318,6 +2315,7 @@ pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: eg
 mod tests {
     use super::super::gif::tests::picked;
     use super::*;
+    use crate::app::testkit::{Dropped, right_click_at};
     use crate::screens::shell::overlays::shortcut_sheet::{Row, keys_of};
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
@@ -2341,7 +2339,7 @@ mod tests {
                 let input = ComposerInput {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
-                    voice: false,
+                    hint: None,
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
@@ -2717,17 +2715,6 @@ mod tests {
         dir
     }
 
-    #[derive(Debug)]
-    struct Dropped(std::path::PathBuf);
-    impl egui::DroppedFile for Dropped {
-        fn path(&self) -> &std::path::Path {
-            &self.0
-        }
-        fn bytes(&self) -> Result<Vec<u8>, String> {
-            panic!("read on the UI thread")
-        }
-    }
-
     /// Files dragged over the window: the composer says where they go;
     /// dropped, the ones it would refuse are named and left out.
     #[test]
@@ -2928,7 +2915,7 @@ mod tests {
                 let input = ComposerInput {
                     channel: Uuid::nil(),
                     placeholder: "#allgemein".into(),
-                    voice: false,
+                    hint: None,
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
@@ -3205,22 +3192,6 @@ mod tests {
         assert!(state.borrow().reply.is_some());
         key(&mut harness, on[0]);
         assert!(state.borrow().reply.is_none());
-    }
-
-    /// The right button pressed and let go at `pos`, as a mouse does.
-    fn right_click_at<S>(harness: &mut egui_kittest::Harness<'_, S>, pos: egui::Pos2) {
-        harness.hover_at(pos);
-        harness.step();
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        harness.run_steps(2);
     }
 
     /// Picks `label` in the open menu; what it asks the window for.
@@ -3565,7 +3536,7 @@ mod tests {
         let mut input = input_for(&[], 400.0);
         assert_eq!(hint_text(&input), "Nachricht an #allgemein");
         input.placeholder = "Wohnzimmer".into();
-        input.voice = true;
+        input.hint = Some(texts::composer_message());
         assert_eq!(hint_text(&input), "Nachricht");
     }
 
@@ -3573,7 +3544,7 @@ mod tests {
         ComposerInput {
             channel: Uuid::nil(),
             placeholder: "#allgemein".into(),
-            voice: false,
+            hint: None,
             bottom: BOTTOM,
             can_send: true,
             only_roles: None,

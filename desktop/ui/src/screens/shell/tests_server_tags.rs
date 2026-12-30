@@ -16,6 +16,7 @@ use crate::app::testkit::{
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::route::Route;
+use crate::screens::shell::overlays::person_card::testing::whole;
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 /// Writes with their bodies.
@@ -148,15 +149,22 @@ fn a_members_tag_opens_the_listing_and_the_name_the_profile() {
     press_at(&mut harness, name + vec2(10.0, 0.0));
     wait_for_label(&mut harness, "@jonas");
     assert!(!shows(&harness, CARD));
-    // The message's tag is under the dialog; the card's comes last.
-    wait_for(&mut harness, "the card's tag", |h| {
+    // The message has the tag too; the whole profile's comes last.
+    whole(&mut harness);
+    wait_for(&mut harness, "the profile's tag", |h| {
         h.query_all_by_label(TAG).count() == 2
     });
     click_node(&mut harness, TAG, |h| {
         h.query_all_by_label(TAG).last().map(id_of)
     });
     wait_for_label(&mut harness, "Filmclub");
-    assert!(shows(&harness, CARD) && !shows(&harness, "@jonas"));
+    assert!(shows(&harness, CARD));
+}
+
+/// Whether the request dialog is open.
+fn asks(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
+    h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+        .is_some()
 }
 
 /// Escape closes the request dialog and leaves the card, whose button says
@@ -170,16 +178,14 @@ fn a_request_is_sent_from_the_card() {
     click_tag(&mut harness);
     wait_for_label(&mut harness, "Beitritt anfragen");
     click_role(&mut harness, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut harness, "Anfrage an Filmclub");
+    wait_for(&mut harness, "the dialog", asks);
     harness.key_press(Key::Escape);
-    wait_for(&mut harness, "the dialog to close", |h| {
-        !shows(h, "Anfrage an Filmclub")
-    });
+    wait_for(&mut harness, "the dialog to close", |h| !asks(h));
     assert!(shows(&harness, CARD));
     assert!(sent.lock().is_empty());
 
     click_role(&mut harness, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut harness, "Anfrage an Filmclub");
+    wait_for(&mut harness, "the dialog", asks);
     click_role(&mut harness, Role::Button, "Anfrage senden");
     wait_for_label(&mut harness, "Angefragt");
     assert!(shows(&harness, CARD));

@@ -335,14 +335,6 @@ pub fn channel_saved_as(name: &str) -> String {
     }
 }
 
-/// "Zu {server} einladen".
-pub fn invite_title(server: &str) -> String {
-    match get() {
-        Locale::De => format!("Zu {server} einladen"),
-        Locale::En => format!("Invite to {server}"),
-    }
-}
-
 /// "Neuer Link, {terms}".
 pub fn invite_new_link(terms: &str) -> String {
     match get() {

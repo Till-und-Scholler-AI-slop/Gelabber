@@ -600,7 +600,9 @@ fn request_row(
         (texts::join_requests_ask(), Pressed::Ask),
         (moderation::moderation_ban(), Pressed::Reply(Reply::Ban)),
     ];
-    if let Some(action) = more_menu(ui, ("join-request", user), more, &label, &rest) {
+    if let Some(action) = more_menu(ui, ("join-request", user), more, &label, &rest, |action| {
+        matches!(action, Pressed::Reply(Reply::Ban))
+    }) {
         pressed = Some(action);
     }
     for ((button, action), place) in buttons.into_iter().zip(places) {

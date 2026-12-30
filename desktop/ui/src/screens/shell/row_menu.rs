@@ -23,7 +23,6 @@ use gelabber_i18n::{dms, notifications, servers, shell, voice};
 use uuid::Uuid;
 
 use super::call_status;
-use super::common::{self, paint_mid};
 use super::overlays::notify::{MutedAbove, muted_above};
 use super::overlays::shortcut_sheet::{self, Row};
 use super::overlays::{self, Target, notify};
@@ -33,12 +32,12 @@ use super::{rail, state, user_panel};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::chat::forum::menu::{self as post_menu, PostAct};
-use crate::screens::server_settings::roles::{self, color_name};
-use crate::text::{self, Block};
-use crate::theme::{Theme, motion as times};
-use crate::widgets::{
-    Button, Popover, Presence, Switch, hairline_h, motion, popover, row_fill, set_keyboard_focus,
-};
+use crate::screens::server_settings::roles::color_name;
+use crate::screens::shell::common::{self, paint_mid};
+use crate::text;
+use crate::theme::{Theme, control, motion as times};
+use crate::widgets::float::{self, Lead, ROW_SIDE};
+use crate::widgets::{Button, Popover, Presence, motion, popover, set_keyboard_focus};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
 #[derive(Clone, Debug)]
@@ -1436,6 +1435,7 @@ fn room_head(
     width: f32,
 ) -> Option<egui::Response> {
     const FACE: f32 = 26.0;
+    const SIDE: f32 = 8.0;
     const STEP: f32 = 20.0;
     const FACES: usize = 5;
     let theme = Theme::of(ui.ctx());
@@ -1445,7 +1445,7 @@ fn room_head(
         let count = shell::row_menu_in_room(people.len() as u64);
         let said = format!("{count}: {}", names.join(", "));
         crate::widgets::announce(&response, egui::Role::Label, &said);
-        let mut x = row.left() + 6.0;
+        let mut x = row.left() + ROW_SIDE;
         for person in people.iter().take(FACES) {
             let rect = Rect::from_min_size(pos2(x, row.top() + 2.0), Vec2::splat(FACE));
             let center = rect.center();
@@ -1465,18 +1465,28 @@ fn room_head(
             x += STEP;
         }
         x += FACE - STEP + 8.0;
-        let count = text::line(ui, &count, text::UI, theme.c.text, row.right() - x);
+        let count = text::line(
+            ui,
+            &count,
+            text::UI,
+            theme.c.text,
+            row.right() - ROW_SIDE - x,
+        );
         paint_mid(ui.painter(), &count, x, row.top() + 2.0 + FACE / 2.0);
     }
     let button = joins.then(|| {
-        ui.add(
+        let size = vec2(width - 2.0 * SIDE, control::FLOAT);
+        let (place, _) = ui.allocate_exact_size(vec2(width, size.y + 8.0), Sense::hover());
+        let at = Rect::from_min_size(place.min + vec2(SIDE, 4.0), size);
+        ui.put(
+            at,
             Button::new(voice::room_join())
                 .primary()
                 .icon(Icon::Phone)
-                .width(width),
+                .width(size.x),
         )
     });
-    ui.add_space(4.0);
+    float::rule(ui);
     button
 }
 
@@ -1485,6 +1495,8 @@ struct Level<'a> {
     level: usize,
     entries: &'a [Entry],
     width: f32,
+    /// See [`row`].
+    column: bool,
     fold: Option<Fold>,
     /// The open submenu's entry.
     sub: Option<usize>,
@@ -1519,12 +1531,11 @@ impl Level<'_> {
                 times::SMALL_EXIT,
             );
             if share > 0.0 {
-                let gap = ui.spacing().item_spacing.y;
-                let full = entries.len() as f32 * (ROW + gap) - gap;
+                let full = entries.len() as f32 * float::ROW;
                 let size = vec2(self.width, full * share);
                 let (space, _) = ui.allocate_exact_size(size, Sense::hover());
                 let inner = Rect::from_min_size(space.min, vec2(self.width, full));
-                let mut inside = text::clipped(ui, space.expand2(vec2(4.0, 0.0)));
+                let mut inside = text::clipped(ui, float::span(ui, space));
                 let mut inside = inside.new_child(egui::UiBuilder::new().max_rect(inner));
                 for (i, entry) in entries.iter().enumerate() {
                     let id = item_id(self.level, index + i);
@@ -1545,45 +1556,11 @@ impl Level<'_> {
         entry: &Entry,
         triggers: &mut Vec<(usize, Rect)>,
     ) -> Option<Pick> {
-        let look = match entry {
-            Entry::Separator => {
-                separator(ui, self.width);
-                return None;
-            }
-            Entry::Item(item) => item.look(),
-            Entry::Choice { item, checked } => RowLook {
-                checked: Some(*checked),
-                ..item.look()
-            },
-            Entry::Radio {
-                label,
-                checked,
-                swatch,
-                ..
-            } => RowLook {
-                label,
-                checked: Some(*checked),
-                swatch: *swatch,
-                ..RowLook::default()
-            },
-            Entry::Switch { label, on, .. } => RowLook {
-                label,
-                on: Some(*on),
-                ..RowLook::default()
-            },
-            Entry::Fold {
-                key, item, checked, ..
-            } => RowLook {
-                checked: *checked,
-                unfolded: Some(self.fold == Some(*key)),
-                ..item.look()
-            },
-            Entry::Sub { item, .. } => RowLook {
-                expanded: Some(self.sub == Some(index)),
-                ..item.look()
-            },
+        let Some(look) = look(entry, Some(self.sub == Some(index)), self.fold) else {
+            float::rule(ui);
+            return None;
         };
-        let response = row(ui, id, look, self.width);
+        let response = row(ui, id, look, self.column);
         // A pointer at rest opens and closes nothing: the keys, or an Esc
         // over the entry, have the word.
         let pointed = response.hovered() && ui.input(|input| input.pointer.delta() != Vec2::ZERO);
@@ -1620,14 +1597,6 @@ impl Level<'_> {
             _ => (pointed && self.sub.is_some()).then_some(Pick::CloseSub),
         }
     }
-}
-
-/// `hr`: a hairline, 4 above and below.
-fn separator(ui: &mut Ui, width: f32) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(width, 9.0), Sense::hover());
-    let theme = Theme::of(ui.ctx());
-    let across = r.left() + 6.0..=r.right() - 6.0;
-    hairline_h(ui.painter(), &theme, across, r.top() + 4.0);
 }
 
 /// Draws the open menu, if any, and does what is picked. Call before the
@@ -1756,12 +1725,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     }
     let mut heads = Vec::new();
     let shown = menu.show(&ctx, |ui| {
-        let panel = popover::panel(ui.ctx());
+        let panel = float::panel(ui.ctx());
         menu_rect = Some(panel);
         // `role="menu"` named by its row.
         let named = ui.interact(panel, Id::unique("row-menu-name"), Sense::hover());
         crate::widgets::announce(&named, egui::Role::Menu, &menu_label);
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.set_min_width(width);
         let step = Some(usize::from(inside));
         motion::steps(ui, ("row-menu-steps", key), step, |ui| {
             if let (true, Some(sub), Some((label, own))) = (inside, open.sub, own) {
@@ -1771,15 +1741,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     ..RowLook::default()
                 };
                 let id = item_id(1, BACK);
-                let back = row(ui, id, back, width);
+                let back = row(ui, id, back, true);
                 let hint = shell::row_menu_back();
                 ui.ctx()
                     .accesskit_node_builder(id, |node| node.set_description(hint));
-                separator(ui, width);
+                float::rule(ui);
                 let level = Level {
                     level: 1,
                     entries: own,
                     width,
+                    column: column(own),
                     fold: open.fold,
                     sub: None,
                     focus: sub.focus,
@@ -1793,7 +1764,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             if let Some(Above(draw)) = &open.above {
                 left |= draw(ui, width);
-                separator(ui, width);
+                float::rule(ui);
             }
             let mut picked = None;
             match &head {
@@ -1812,6 +1783,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 level: 0,
                 entries: &entries,
                 width,
+                column: column(&entries),
                 fold: None,
                 sub: open.sub.map(|sub| sub.index),
                 focus: false,
@@ -1841,6 +1813,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             level: 1,
             entries: own,
             width: sub_width,
+            column: column(own),
             fold: open.fold,
             sub: None,
             focus: sub.focus,
@@ -1850,11 +1823,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             .takes_focus(false)
             .still(sub.focus || open.still)
             .show(&ctx, |ui| {
-                let panel = popover::panel(ui.ctx());
+                let panel = float::panel(ui.ctx());
                 sub_rect = Some(panel);
                 let named = ui.interact(panel, Id::unique("row-submenu-name"), Sense::hover());
                 crate::widgets::announce(&named, egui::Role::Menu, label);
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.set_min_width(sub_width);
                 level.show(ui, &mut Vec::new())
             });
         if let Some(Some(picked)) = shown {
@@ -2191,220 +2165,144 @@ impl Item {
     }
 }
 
-/// An entry's height with one line.
-const ROW: f32 = 32.0;
-/// Where the label starts, on the grid of the channel list: 10, the icon's
-/// 16, and 10.
-const LABEL: f32 = 36.0;
-/// A popover's padding and border, left and right.
-const POPOVER_INSET: f32 = 18.0;
-
-/// An entry: 32 high (more with a second line), its icon at 10, the label at
-/// 36, a tick before the one chosen, and at the end what is set, a switch or
-/// the arrow of what it opens. A disabled one is subtle, without hover, and
-/// still takes the arrow keys.
-pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
+/// An entry as [`float::Row`] draws it: at its left the icon, a presence or a
+/// colour, then the label, and at the right what is set, the tick of the one
+/// that holds, a switch or the arrow of what it opens. With `column` it
+/// starts where the others do, after their icons. A disabled one still takes
+/// the arrow keys.
+pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, column: bool) -> egui::Response {
     let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let color = if look.disabled {
-        c.subtle
-    } else if look.danger {
-        c.danger
-    } else {
-        c.text
-    };
-    let inset = look.inset();
-    let aside = look
-        .aside
-        .map(|aside| Block::single(ui, aside, text::META, c.muted));
-    let end = look.end(aside.as_ref().map(Block::width));
-    let room = (width - inset - end).max(40.0);
-    let label = text::line(ui, look.label, text::UI, color, room);
-    let hint = look
-        .hint
-        .map(|h| text::line(ui, h, text::META, c.muted, room));
-    let height = match &hint {
-        Some(h) => (6.0 + label.height() + h.height() + 6.0).max(ROW),
-        None => ROW,
-    };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let response = ui.interact(rect, id, Sense::click());
-    let role = if look.on.is_some() {
-        egui::Role::MenuItemCheckBox
-    } else if look.checked.is_some() {
-        egui::Role::MenuItemRadio
-    } else {
-        egui::Role::MenuItem
-    };
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(role, !look.disabled, look.label);
-        info.selected = look.checked.or(look.on);
-        info
-    });
-    if let Some(open) = look.expanded.or(look.unfolded) {
-        ui.ctx()
-            .accesskit_node_builder(id, |node| node.set_expanded(open));
-    }
-    // The hint is the entry's description (`aria-describedby`), not its name.
-    let outside = look.outside.then(gelabber_i18n::app::opens_in_browser);
-    let said: Vec<&str> = [look.hint.or(look.aside), outside]
-        .into_iter()
-        .flatten()
-        .collect();
-    if !said.is_empty() {
+    let entry = look.entry(ui, &theme, column);
+    let response = entry.show_as(ui, id);
+    if look.outside {
+        let browser = gelabber_i18n::app::opens_in_browser();
+        let said = [look.hint.or(look.aside), Some(browser)];
+        let said: Vec<&str> = said.into_iter().flatten().collect();
         ui.ctx()
             .accesskit_node_builder(id, |node| node.set_description(said.join(", ")));
     }
-    popover::focus_first(&response);
-    let painter = ui.painter();
-    let fill = if look.expanded == Some(true) {
-        c.hover
-    } else if look.disabled {
-        egui::Color32::TRANSPARENT
-    } else {
-        row_fill(&response, false)
-    };
-    common::fill(painter, rect, theme.radius.sm, fill);
-    if response.hovered() && !look.disabled {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    common::focus_visible(ui, &response, rect, theme.radius.sm);
-    let mid = rect.center().y;
-    let icon_color = if look.disabled || look.danger {
-        color
-    } else if look.checked == Some(true) {
-        c.text
-    } else {
-        c.muted
-    };
-    let icon = match look.checked {
-        Some(true) => Some(Icon::Check),
-        Some(false) => None,
-        None => look.icon,
-    };
-    if let Some(icon) = icon {
-        let at = pos2(rect.left() + 10.0, mid - icons::MD / 2.0);
-        icons::paint(painter, icon, at, icons::MD, icon_color);
-    }
-    let mut x = rect.left() + inset;
-    if let Some(swatch) = look.swatch {
-        let center = pos2(x - 10.0 - SWATCH / 2.0, mid);
-        roles::dot(painter, center, theme.role_color(swatch), &theme);
-    }
     if let Some(presence) = look.presence {
-        // Without a tick's column the dot stands where the icon would.
-        let center = if look.checked.is_some() {
-            pos2(x - 10.0 - SWATCH / 2.0, mid)
-        } else {
-            pos2(rect.left() + 10.0 + icons::MD / 2.0, mid)
-        };
-        let under = if fill == egui::Color32::TRANSPARENT {
-            c.elevated
-        } else {
-            c.hover
-        };
-        presence.paint(painter, &theme, center, SWATCH + 2.0, under);
-    }
-    match hint {
-        Some(h) => {
-            let top = rect.top() + 6.0;
-            label.paint(painter, pos2(x, top));
-            h.paint(painter, pos2(x, top + label.height()));
-        }
-        None => paint_mid(painter, &label, x, mid),
-    }
-    x = rect.right() - 10.0;
-    if let Some(open) = look.expanded.or(look.unfolded) {
-        x -= icons::MD;
-        let turned = if look.unfolded.is_some() {
-            2.0 * motion::toggled(ui.ctx(), ("menu-chevron", id), open)
-        } else {
-            3.0
-        };
-        let at = pos2(x + 4.0, mid - icons::MD / 2.0);
-        icons::paint_spun(painter, Icon::Chevron, at, icons::MD, c.muted, turned);
-    }
-    if let Some(aside) = aside {
-        paint_mid(painter, &aside, x - aside.width(), mid);
-    }
-    if let Some(mut on) = look.on {
-        let size = vec2(38.0, 22.0);
-        let at = Rect::from_min_size(pos2(rect.right() - 6.0 - size.x, mid - 11.0), size);
-        let mut end = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt(id));
-        end.add(Switch::new(&mut on).decorative());
+        let at = entry.lead_rect(response.rect).center();
+        let lit = response.hovered() || response.has_focus() || look.expanded == Some(true);
+        let under = if lit { theme.c.hover } else { theme.c.elevated };
+        presence.paint(ui.painter(), &theme, at, SWATCH, under);
     }
     response
 }
 
 impl RowLook<'_> {
-    /// Where the label starts: after the icon's column, or at the padding
-    /// where there is none (a length).
-    fn inset(&self) -> f32 {
-        let column = self.icon.is_some() || self.checked.is_some() || self.presence.is_some();
-        let dot = self.swatch.is_some() || (self.presence.is_some() && self.checked.is_some());
-        let start = if column { LABEL } else { 10.0 };
-        start + if dot { SWATCH + 10.0 } else { 0.0 }
+    fn leads(&self) -> bool {
+        self.icon.is_some() || self.presence.is_some() || self.swatch.is_some()
     }
 
-    /// What stands after the label, with its distance to it.
-    fn end(&self, aside: Option<f32>) -> f32 {
-        let chevron = self.expanded.is_some() || self.unfolded.is_some();
-        10.0 + if chevron { 10.0 + icons::MD - 4.0 } else { 0.0 }
-            + aside.map_or(0.0, |aside| 16.0 + aside)
-            + if self.on.is_some() { 38.0 + 10.0 } else { 0.0 }
+    fn entry(&self, ui: &Ui, theme: &Theme, column: bool) -> float::Row<'_> {
+        let lead = match (self.icon, self.swatch) {
+            (Some(icon), _) => Lead::Icon(icon),
+            (_, Some(of)) => Lead::Dot(theme.role_color(of).unwrap_or(theme.c.muted)),
+            _ if self.presence.is_some() => Lead::Own(icons::MD),
+            _ if column => Lead::Room,
+            _ => Lead::Nothing,
+        };
+        let mut row = float::Row::new(self.label)
+            .lead(lead)
+            .danger(self.danger)
+            .disabled(self.disabled);
+        if let Some(checked) = self.checked {
+            row = row.checked(checked);
+        }
+        if let Some(on) = self.on {
+            row = row.switch(on);
+        }
+        if let Some(open) = self.expanded {
+            row = row.submenu(open);
+        }
+        if let Some(open) = self.unfolded {
+            row = row.unfolds(open);
+        }
+        // At the end of its line, or under the label where that would make
+        // the menu wide.
+        let beside = row.note(self.aside.or(self.hint));
+        if self.aside.is_none() && beside.width(ui) > ONE_LINE {
+            row.under(self.hint)
+        } else if self.aside.is_some() {
+            beside.under(self.hint)
+        } else {
+            beside
+        }
     }
 }
 
-/// Wide enough for the longest entry, unfolded or not, and at least the
-/// popover's 180.
+/// The width of a menu up to which an entry keeps to one line.
+const ONE_LINE: f32 = 280.0;
+
+/// Whether an entry has something before its label: the others leave the
+/// room for it.
+fn column(entries: &[Entry]) -> bool {
+    numbered(entries, None)
+        .iter()
+        .any(|(_, entry, _)| look(entry, None, None).is_some_and(|look| look.leads()))
+}
+
+/// How `entry` looks (`None`: a line), with the open submenu `sub` and what
+/// is unfolded.
+fn look(entry: &Entry, expanded: Option<bool>, fold: Option<Fold>) -> Option<RowLook<'_>> {
+    Some(match entry {
+        Entry::Separator => return None,
+        Entry::Item(item) => item.look(),
+        Entry::Choice { item, checked } => RowLook {
+            checked: Some(*checked),
+            ..item.look()
+        },
+        Entry::Radio {
+            label,
+            checked,
+            swatch,
+            ..
+        } => RowLook {
+            label,
+            checked: Some(*checked),
+            swatch: *swatch,
+            ..RowLook::default()
+        },
+        Entry::Switch { label, on, .. } => RowLook {
+            label,
+            on: Some(*on),
+            ..RowLook::default()
+        },
+        Entry::Fold {
+            key, item, checked, ..
+        } => RowLook {
+            checked: *checked,
+            unfolded: Some(fold == Some(*key)),
+            ..item.look()
+        },
+        Entry::Sub { item, .. } => RowLook {
+            expanded: Some(expanded == Some(true)),
+            ..item.look()
+        },
+    })
+}
+
+/// Wide enough for the longest entry, unfolded or not.
 fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
-    let w = |s: &str, style| Block::single(ui, s, style, egui::Color32::WHITE).width();
-    let item = |look: RowLook<'_>| {
-        let label = w(look.label, text::UI);
-        let label = look.hint.map_or(label, |h| label.max(w(h, text::META)));
-        look.inset() + label + look.end(look.aside.map(|a| w(a, text::META)))
-    };
-    let widest = numbered(entries, None)
+    let theme = Theme::of(ui.ctx());
+    let column = column(entries);
+    numbered(entries, None)
         .into_iter()
-        .map(|(_, entry, _)| match entry {
-            Entry::Separator => 0.0,
-            Entry::Item(own) => item(own.look()),
-            Entry::Choice { item: own, checked } => item(RowLook {
-                checked: Some(*checked),
-                ..own.look()
-            }),
-            Entry::Radio { label, swatch, .. } => item(RowLook {
-                label,
-                checked: Some(false),
-                swatch: *swatch,
-                ..RowLook::default()
-            }),
-            Entry::Switch { label, on, .. } => item(RowLook {
-                label,
-                on: Some(*on),
-                ..RowLook::default()
-            }),
-            Entry::Fold {
-                item: own, checked, ..
-            } => item(RowLook {
-                checked: *checked,
-                unfolded: Some(false),
-                ..own.look()
-            }),
-            Entry::Sub { item: own, .. } => item(RowLook {
-                expanded: Some(false),
-                ..own.look()
-            }),
-        })
-        .fold(0.0, f32::max);
-    widest.ceil().max(180.0 - POPOVER_INSET)
+        .filter_map(|(_, entry, _)| look(entry, None, None))
+        .map(|look| look.entry(ui, &theme, column).width(ui))
+        .fold(LEAST, f32::max)
+        .ceil()
 }
 
+/// The least width of a menu.
+const LEAST: f32 = 180.0;
 /// The least width of a menu with something over its entries.
 const ABOVE: f32 = 280.0;
-
-/// `.role-dot`.
-const SWATCH: f32 = 10.0;
+/// A popover's edge, left and right.
+const POPOVER_INSET: f32 = 2.0;
+/// A presence before a label.
+const SWATCH: f32 = 11.0;
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -2732,7 +2630,8 @@ pub(super) mod tests {
     #[test]
     fn notifications_offer_levels_muting_and_the_rest() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        const MUTE: &str = "Stumm für ▾ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte";
+        const MUTE: &str =
+            "Stumm für ▾ 15 Min. | 1 Std. | 3 Std. | 8 Std. | 1 Tag | 3 Tage | Immer";
         let now = chrono::Utc::now();
         let server = Uuid::from_u128(1);
         let menu = |target: &Target, own, follows| {
@@ -2854,7 +2753,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             text(Act::Mute(Some(60))),
-            "#spiele für 1 Stunde stummgeschaltet"
+            "#spiele für 1 Std. stummgeschaltet"
         );
         assert_eq!(
             text(Act::Mute(None)),

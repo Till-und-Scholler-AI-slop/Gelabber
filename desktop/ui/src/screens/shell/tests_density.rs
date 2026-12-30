@@ -7,7 +7,9 @@ use egui_kittest::kittest::Queryable;
 use gelabber_i18n::members;
 use serde_json::json;
 
-use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_until_idle, workspace};
+use crate::app::testkit::{
+    ALLGEMEIN, FakeApi, HOME, Reply, add_members, launcher, wait_until_idle, workspace,
+};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs::{self, Density};
 use crate::setup::Launcher;
@@ -27,18 +29,12 @@ fn server(method: &str, path: &str) -> Option<Reply> {
         second["name"] = json!("Spieleabend");
         servers.push(second);
     } else if path == format!("/servers/{HOME}") {
-        let members = reply.body["members"].as_array_mut().expect("members");
-        for (id, name) in [ADA, &ADA.replace("a1", "a2"), &ADA.replace("a1", "a3")]
-            .into_iter()
-            .zip(["Ada", "Ben", "Cem"])
-        {
-            let mut member = members[0].clone();
-            member["user_id"] = json!(id);
-            member["name"] = json!(name);
-            member["username"] = json!(name.to_lowercase());
-            member["role"] = json!("member");
-            members.push(member);
-        }
+        let ids = [
+            ADA.to_owned(),
+            ADA.replace("a1", "a2"),
+            ADA.replace("a1", "a3"),
+        ];
+        add_members(&mut reply.body, ids.into_iter().zip(["Ada", "Ben", "Cem"]));
     }
     Some(reply)
 }

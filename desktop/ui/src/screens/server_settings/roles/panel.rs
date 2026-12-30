@@ -205,7 +205,9 @@ fn head_row(
                 pos2(right - control::SM, middle - control::SM / 2.0),
                 egui::Vec2::splat(control::SM),
             );
-            act = more_menu(ui, "role", at, texts::roles_more(), &items);
+            act = more_menu(ui, "role", at, texts::roles_more(), &items, |act| {
+                matches!(act, Act::Delete)
+            });
             right = at.left() - space::S2;
         }
         if wide {

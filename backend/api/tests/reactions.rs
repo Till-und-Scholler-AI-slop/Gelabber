@@ -1,5 +1,5 @@
 //! Idempotency, permission loss and reaction/edit/delete serialization.
-use crate::common;
+use crate::common::{self, create_server, post_message as said, registered, text_channel_id};
 use axum::http::{Method, StatusCode};
 use common::Client;
 use gelabber_api::{AppState, Config};
@@ -46,24 +46,9 @@ async fn users(pool: &PgPool, offline: bool) -> (Client, Client) {
     (a, b)
 }
 async fn channel(a: &mut Client, b: &mut Client) -> (String, String) {
-    let server = a
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name":"Reactions"})),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED);
-    let id = server.body["id"].as_str().unwrap().to_owned();
-    let text = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let server = create_server(a, "Reactions").await;
+    let id = server["id"].as_str().unwrap().to_owned();
+    let text = text_channel_id(&server);
     let invite = a
         .send(
             Method::POST,
@@ -85,17 +70,6 @@ async fn channel(a: &mut Client, b: &mut Client) -> (String, String) {
         StatusCode::OK
     );
     (id, text)
-}
-async fn message(a: &mut Client, channel: &str) -> Value {
-    let res = a
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content":"original"})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
-    res.body
 }
 fn path(m: &Value, emoji: &str) -> String {
     // Percent-encode UTF-8, including selectors and ZWJ, as the web client does.
@@ -121,7 +95,7 @@ fn same_session(pool: &PgPool, original: &Client) -> Client {
 async fn idempotent_canonical_votes_preserve_content_and_edit_time(pool: PgPool) {
     let (mut a, mut b) = users(&pool, true).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let read = b
         .send(
             Method::PUT,
@@ -202,7 +176,7 @@ async fn idempotent_canonical_votes_preserve_content_and_edit_time(pool: PgPool)
 async fn removal_requires_read_but_does_not_require_write(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (server, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     assert_eq!(
         b.send(Method::PUT, &path(&m, "😀"), None).await.status,
         StatusCode::OK
@@ -246,7 +220,7 @@ async fn removal_requires_read_but_does_not_require_write(pool: PgPool) {
 async fn reacting_needs_add_reactions_and_not_send_messages(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (server, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let base = async |a: &mut Client, flags: Value| {
         let res = a
             .send(
@@ -307,7 +281,7 @@ async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
         .await;
     assert_eq!(dm.status, StatusCode::CREATED);
     let ch = dm.body["id"].as_str().unwrap();
-    let m = message(&mut a, ch).await;
+    let m = said(&mut a, ch, "original").await;
     let reacted = b.send(Method::PUT, &path(&m, "👩‍💻"), None).await;
     assert_eq!(reacted.status, StatusCode::OK);
     let mut other = offline_client(pool.clone());
@@ -356,7 +330,7 @@ async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
 async fn simultaneous_votes_edits_and_delete_keep_canonical_revisions(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let mut duplicate = same_session(&pool, &b);
     let heart = path(&m, "❤️");
     let thumb = path(&m, "👍");
@@ -421,7 +395,7 @@ async fn simultaneous_votes_edits_and_delete_keep_canonical_revisions(pool: PgPo
 async fn in_flight_reaction_rechecks_membership_after_the_writer_lock(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (server, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let server: Uuid = server.parse().unwrap();
     let member: Uuid = b.user_id().parse().unwrap();
     let mut removal = pool.begin().await.unwrap();
@@ -461,7 +435,7 @@ async fn in_flight_reaction_rechecks_membership_after_the_writer_lock(pool: PgPo
 async fn concurrent_new_emojis_cannot_exceed_twenty_and_existing_votes_still_work(pool: PgPool) {
     let (mut a, mut b) = users(&pool, true).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let emojis = [
         "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃", "😉", "😌", "🥰",
         "😗", "😙", "😚", "😋",
@@ -505,7 +479,7 @@ async fn concurrent_new_emojis_cannot_exceed_twenty_and_existing_votes_still_wor
 async fn a_vote_that_changes_nothing_still_returns_the_previews(pool: PgPool) {
     let (mut a, mut b) = users(&pool, true).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     sqlx::query(
         "WITH p AS (INSERT INTO link_previews (url_hash, url, status, title) \
          VALUES (sha256('https://example.org/'), 'https://example.org/', 'ok', 'Beispiel') RETURNING id) \
@@ -554,8 +528,8 @@ async fn moderators_remove_one_members_reaction_or_all_of_one_emoji(pool: PgPool
     c.bootstrap().await;
     let registered = c.register("c@test.invalid", "test-pass-123", "Cleo").await;
     assert_eq!(registered.status, StatusCode::CREATED);
-    crate::server_audit::join(&mut a, &mut c, &server).await;
-    let m = message(&mut a, &ch).await;
+    common::join(&mut a, &mut c, &server).await;
+    let m = said(&mut a, &ch, "original").await;
     for (client, emoji) in [(&mut b, "😀"), (&mut c, "😀")] {
         let res = client.send(Method::PUT, &path(&m, emoji), None).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -641,7 +615,7 @@ async fn nobody_removes_someone_elses_reaction_in_a_dm(pool: PgPool) {
         )
         .await;
     assert_eq!(dm.status, StatusCode::CREATED);
-    let m = message(&mut a, dm.body["id"].as_str().unwrap()).await;
+    let m = said(&mut a, dm.body["id"].as_str().unwrap(), "original").await;
     let reacted = b.send(Method::PUT, &path(&m, "😀"), None).await;
     assert_eq!(reacted.status, StatusCode::OK);
     let bob = b.user_id().to_owned();
@@ -682,15 +656,11 @@ async fn notices(pool: PgPool) -> Notices {
         ("b@test.invalid", "Bob"),
         ("c@test.invalid", "Cara"),
     ] {
-        let mut client = Client::from_state(state.clone());
-        client.bootstrap().await;
-        let res = client.register(email, "test-pass-123", name).await;
-        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-        clients.push(client);
+        clients.push(registered(&state, email, name).await);
     }
     let [mut ada, mut bob, mut cara] = clients.try_into().ok().unwrap();
     let (server, channel) = channel(&mut ada, &mut bob).await;
-    crate::server_audit::join(&mut ada, &mut cara, &server).await;
+    common::join(&mut ada, &mut cara, &server).await;
     ada.befriend(bob.user_id()).await;
     let dm = ada
         .send(
@@ -712,18 +682,6 @@ async fn notices(pool: PgPool) -> Notices {
         dm: dm.body["id"].as_str().unwrap().to_owned(),
         ws,
     }
-}
-
-async fn said(client: &mut Client, channel: &str, text: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content": text})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn react(client: &mut Client, m: &Value, emoji: &str) {

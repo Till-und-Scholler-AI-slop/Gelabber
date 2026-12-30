@@ -4,7 +4,9 @@
 //! (`send_role_ids`, GEL-92). Single members and the explicit flags
 //! (`member_ids`, `limited`, `send_limited`, GEL-99).
 
-use crate::common;
+use crate::common::{
+    self, create_server, join, person as register, redis_get, set_roles, ticket_claim,
+};
 
 use std::time::Duration;
 
@@ -16,17 +18,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
-use common::ws::{self, Ws, connect, send, until};
-
-async fn register(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
+use common::ws::{self, Ws, connect, send, subscribe, until, voice_join};
 
 fn id(value: &Value) -> Uuid {
     value.as_str().unwrap().parse().unwrap()
@@ -46,26 +38,12 @@ async fn team(state: &AppState) -> Team {
     let mut ada = register(state, "ada").await;
     let mut bob = register(state, "bob").await;
     let mut cara = register(state, "cara").await;
-    let res = ada
-        .send(Method::POST, "/api/servers", Some(json!({"name": "Team"})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let sid = id(&res.body["id"]);
-    let text = id(&res.body["channels"][0]["id"]);
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap().to_owned();
+    let res = create_server(&mut ada, "Team").await;
+    let sid = id(&res["id"]);
+    let text = id(&res["channels"][0]["id"]);
+    let code = common::invite(&mut ada, sid).await;
     for client in [&mut bob, &mut cara] {
-        let res = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        common::join_by_code(client, &code).await;
     }
     Team {
         ada,
@@ -88,25 +66,8 @@ async fn role(owner: &mut Client, sid: Uuid, name: &str) -> Uuid {
     id(&res.body["id"])
 }
 
-async fn set_roles(owner: &mut Client, sid: Uuid, user: &str, roles: Value) {
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{sid}/members/{user}/roles"),
-            Some(json!({"role_ids": roles})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
 async fn patch_access(client: &mut Client, channel: Uuid, roles: Value) -> common::Response {
-    client
-        .send(
-            Method::PATCH,
-            &format!("/api/channels/{channel}"),
-            Some(json!({"role_ids": roles})),
-        )
-        .await
+    patch(client, channel, json!({"role_ids": roles})).await
 }
 
 async fn create_channel(client: &mut Client, sid: Uuid, body: Value) -> common::Response {
@@ -563,29 +524,11 @@ async fn quiet(ws: &mut Ws, channel: Uuid) {
     assert_eq!(got, None, "event in a hidden channel");
 }
 
-async fn subscribe(ws: &mut Ws, sid: Uuid, cid: Uuid) {
-    send(ws, json!({"op": "s", "s": sid, "c": cid})).await;
-    until(ws, |f| f["op"] == "ok" && f["c"] == cid.to_string()).await;
-}
-
 async fn not_found(ws: &mut Ws, frame: Value, cid: Uuid) {
     send(ws, frame).await;
     let err = until(ws, |f| f["op"] == "err").await;
     assert_eq!(err["e"], "not_found", "{err}");
     assert_eq!(err["c"], cid.to_string(), "{err}");
-}
-
-async fn redis_get(key: String) -> Option<String> {
-    let mut redis = redis::Client::open(common::redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("GET")
-        .arg(key)
-        .query_async(&mut redis)
-        .await
-        .unwrap()
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -604,12 +547,7 @@ async fn the_socket_loses_a_channel_once_it_is_limited(pool: PgPool) {
 
     let mut ws = connect(addr, &bob).await;
     subscribe(&mut ws, sid, text).await;
-    send(
-        &mut ws,
-        json!({"op": "sig", "t": "j", "s": sid, "c": voice}),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    voice_join(&mut ws, sid, voice).await;
     let ticket = bob
         .send(
             Method::POST,
@@ -920,23 +858,6 @@ async fn the_voice_roster_leaves_out_hidden_rooms(pool: PgPool) {
     assert!(seated(&roster, ada.user_id()), "{roster}");
 }
 
-/// The claim of a media ticket for `room`, read back from Redis.
-async fn ticket_claim(client: &mut Client, room: Uuid) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{room}/media-ticket"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let ticket = res.body["ticket"].as_str().unwrap();
-    let raw = redis_get(gelabber_shared::ticket::redis_key(ticket))
-        .await
-        .expect("ticket in Redis");
-    serde_json::from_str(&raw).unwrap()
-}
-
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn go_live_through_a_role_reaches_the_ticket_and_the_gateway(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
@@ -1206,16 +1127,7 @@ async fn an_administrator_sees_every_channel(pool: PgPool) {
     let regulars = role(&mut ada, sid, "Stammgäste").await;
     let res = patch_access(&mut ada, text, json!([regulars])).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let admins = role(&mut ada, sid, "Admins").await;
-    let res = ada
-        .send(
-            Method::PATCH,
-            &format!("/api/roles/{admins}"),
-            Some(json!({"permissions": ["administrator"]})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    set_roles(&mut ada, sid, bob.user_id(), json!([admins])).await;
+    let admins = make_admin(&mut ada, sid, &bob).await;
 
     assert!(has(&detail(&mut bob, sid).await["channels"], text));
     let res = bob
@@ -1273,17 +1185,11 @@ async fn an_administrator_sees_every_channel(pool: PgPool) {
 }
 
 async fn patch_talk(client: &mut Client, channel: Uuid, roles: Value) -> common::Response {
-    client
-        .send(
-            Method::PATCH,
-            &format!("/api/channels/{channel}"),
-            Some(json!({"send_role_ids": roles})),
-        )
-        .await
+    patch(client, channel, json!({"send_role_ids": roles})).await
 }
 
 /// The channel `cid` as the server detail shows it to `client`.
-async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
+pub async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
     detail(client, sid).await["channels"]
         .as_array()
         .unwrap()
@@ -1533,16 +1439,7 @@ async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
         "You need the send_messages permission."
     );
 
-    let admins = role(&mut ada, sid, "Admins").await;
-    let res = ada
-        .send(
-            Method::PATCH,
-            &format!("/api/roles/{admins}"),
-            Some(json!({"permissions": ["administrator"]})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    set_roles(&mut ada, sid, bob.user_id(), json!([admins])).await;
+    make_admin(&mut ada, sid, &bob).await;
     let res = post(&mut bob, text, "als Admin").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
@@ -1983,7 +1880,8 @@ async fn read(client: &mut Client, channel: Uuid) -> StatusCode {
 }
 
 /// Gives `client` a role with `administrator`.
-async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) {
+/// Makes `client` an administrator through a role of its own; the role.
+async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) -> Uuid {
     let admins = role(owner, sid, "Admins").await;
     let res = owner
         .send(
@@ -1994,6 +1892,7 @@ async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     set_roles(owner, sid, client.user_id(), json!([admins])).await;
+    admins
 }
 
 /// GEL-99: a limited channel opened to a single member is theirs to see,
@@ -2087,19 +1986,7 @@ async fn a_single_member_loses_the_channel_on_leave_and_a_rejoin_does_not_restor
         "still limited, to the owner alone"
     );
 
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut ada, &mut bob, &sid).await;
     assert!(!has(&detail(&mut bob, sid).await["channels"], secret));
     assert_eq!(read(&mut bob, secret).await, StatusCode::NOT_FOUND);
 }

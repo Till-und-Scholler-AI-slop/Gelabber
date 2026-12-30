@@ -2,12 +2,17 @@
 //! values; it draws no menu, dialog, scroll edge or movement of its own.
 //!
 //! - **Menus**: [`Popover`] stays inside the window, scrolls when it is
-//!   higher, grows out of the control's corner and fades out. Nothing to
-//!   switch on. Rows: [`menu_item`].
+//!   higher, comes from its control and fades out. Nothing to switch on.
+//!   Rows: [`float::Row`], from edge to edge; groups by [`float::rule`].
 //! - **Dialogs**: [`Modal`] keeps its title and its footer in place and
 //!   scrolls what lies between. Buttons that end a dialog go in the footer
 //!   through [`modal::buttons`], never in the body. A dialog of several
 //!   steps says which one it shows ([`Modal::step`]).
+//!   What it is about goes beside the title ([`Modal::about`]).
+//! - **Choices** in a menu or dialog: [`float::choice`] and [`float::list`]
+//!   for rows with a check mark, [`float::strip`] for a few short values;
+//!   no radio circles, cards or single pills. A search over a list is
+//!   [`TextField::search`].
 //! - **Scrolling**: a plain `egui::ScrollArea` on the page or a sidebar has
 //!   soft edges already; on a card use [`scroll::soft`].
 //! - **Movement**: [`motion`], with the times of [`crate::theme::motion`].
@@ -33,6 +38,7 @@ pub mod crop;
 pub mod empty;
 pub mod external;
 pub mod field;
+pub mod float;
 #[cfg(test)]
 mod gallery;
 pub mod glide;
@@ -58,7 +64,7 @@ pub mod unfold;
 
 pub use avatar::{Avatar, AvatarSize, Presence};
 pub use avatar_frame::{AvatarFrame, framed};
-pub use badge::{Badge, BadgeTone, count_badge, mention_badge};
+pub use badge::{Badge, BadgeTone, count_badge, count_width, mention_badge};
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
 pub use empty::empty;
 pub use field::{FieldOutput, TextField};

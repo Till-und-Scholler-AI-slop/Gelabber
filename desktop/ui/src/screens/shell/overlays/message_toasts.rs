@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
     ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal, RequestEvent, State,
@@ -27,8 +27,8 @@ use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
 use crate::screens::voice::{chat as chat_panel, fullscreen, hint, ring, ring_card, session};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix, space};
-use crate::widgets::{Button, IconButton};
+use crate::theme::{Theme, control, mix, space};
+use crate::widgets::{Button, IconButton, float};
 
 /// `TOAST_HOLD_MS`, `MENTION_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`,
 /// `RELEASE_MIN_MS`.
@@ -1115,15 +1115,8 @@ pub(crate) fn paint_card(
     mentioned: bool,
 ) -> egui::Color32 {
     let c = theme.c;
-    let (fill, border) = card_colors(theme, hover, mentioned);
-    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
-    painter.rect(
-        rect,
-        corner(theme.radius.lg),
-        fill,
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
+    let fill = card_fill(theme, hover, mentioned);
+    float::frame_of(painter, theme, rect, fill, 1.0);
     if mentioned {
         let r = theme.radius.lg;
         painter.rect_filled(
@@ -1138,20 +1131,14 @@ pub(crate) fn paint_card(
     fill
 }
 
-/// A card's fill and border ([`paint_card`]).
-fn card_colors(theme: &Theme, hover: bool, mentioned: bool) -> (egui::Color32, egui::Color32) {
+/// A card's fill ([`paint_card`]).
+fn card_fill(theme: &Theme, hover: bool, mentioned: bool) -> egui::Color32 {
     let c = theme.c;
     match (mentioned, hover) {
-        (true, true) => (
-            mix(c.elevated, c.warning, 0.13),
-            mix(c.border, c.warning, 0.4),
-        ),
-        (true, false) => (
-            mix(c.elevated, c.warning, 0.09),
-            mix(c.border, c.warning, 0.4),
-        ),
-        (false, true) => (mix(c.elevated, c.text, 0.08), c.border),
-        (false, false) => (c.elevated, c.border),
+        (true, true) => mix(c.elevated, c.warning, 0.13),
+        (true, false) => mix(c.elevated, c.warning, 0.09),
+        (false, true) => c.hover,
+        (false, false) => c.elevated,
     }
 }
 
@@ -1168,6 +1155,10 @@ const DOT_EDGE: f32 = space::S4;
 /// Shows the messages in the column of the notices. Behind a dialog they
 /// wait, and in full screen they are a dot; a ring does neither.
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
+    crate::theme::on_page(ui.ctx(), || draw(ui, app, toasts));
+}
+
+fn draw(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
         return;
     }
@@ -1314,8 +1305,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let label = hint::watch_label(joined, toast.server, toast.channel);
                 let w = Block::single(ui, label, text::UI, c.text).width() + 2.0 * 12.0 + 2.0;
                 let r = Rect::from_min_size(
-                    pos2(rect.right() - 13.0 - w, rect.bottom() - 13.0 - 32.0),
-                    Vec2::new(w, 32.0),
+                    pos2(
+                        rect.right() - 13.0 - w,
+                        rect.bottom() - 13.0 - control::FLOAT,
+                    ),
+                    Vec2::new(w, control::FLOAT),
                 );
                 (live, label, r)
             });
@@ -1504,12 +1498,12 @@ fn actions(
     other: Button<'_>,
     text: &str,
 ) -> (bool, bool) {
-    let top = rect.bottom() - 13.0 - 32.0;
+    let top = rect.bottom() - 13.0 - control::FLOAT;
     let mut x = rect.right() - 13.0;
     let mut place = |ui: &Ui, button: &Button| {
         let w = button.natural_width(ui);
         x -= w;
-        let r = Rect::from_min_size(pos2(x, top), Vec2::new(w, 32.0));
+        let r = Rect::from_min_size(pos2(x, top), Vec2::new(w, control::FLOAT));
         x -= 8.0;
         r
     };
@@ -1623,15 +1617,12 @@ mod tests {
     fn a_mentions_card_takes_the_mention_colour() {
         for theme in [Theme::dark(), Theme::light()] {
             let c = theme.c;
-            assert_eq!(card_colors(&theme, false, false), (c.elevated, c.border));
-            let (fill, border) = card_colors(&theme, false, true);
+            assert_eq!(card_fill(&theme, false, false), c.elevated);
+            let fill = card_fill(&theme, false, true);
             assert_eq!(fill, mix(c.elevated, c.warning, 0.09));
             assert_ne!(fill, c.elevated);
-            assert_ne!(border, c.border);
-            assert_eq!(
-                card_colors(&theme, true, true).0,
-                mix(c.elevated, c.warning, 0.13)
-            );
+            let hovered = card_fill(&theme, true, true);
+            assert_eq!(hovered, mix(c.elevated, c.warning, 0.13));
         }
     }
 

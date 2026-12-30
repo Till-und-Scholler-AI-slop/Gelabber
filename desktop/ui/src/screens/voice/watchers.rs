@@ -115,6 +115,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     }
 }
 
+const SIDE: f32 = crate::widgets::float::ROW_SIDE;
+
 /// Who watches `owner`'s Live, over `anchor`. `None` once it should close
 /// (Esc, a press outside).
 fn list(ui: &Ui, app: &AppCtx, room: &Room, owner: Uuid, anchor: Rect) -> Option<()> {
@@ -127,7 +129,7 @@ fn list(ui: &Ui, app: &AppCtx, room: &Room, owner: Uuid, anchor: Rect) -> Option
     popover.show(&ctx, |ui| {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
-        let width = WIDTH - 18.0;
+        let width = WIDTH - 2.0;
         ui.set_width(width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         // The head: padding 6 8 8, the title and where it runs.
@@ -140,13 +142,19 @@ fn list(ui: &Ui, app: &AppCtx, room: &Room, owner: Uuid, anchor: Rect) -> Option
                 .map_or(texts::people_member().to_owned(), |p| p.name.clone());
             texts::watchers_subtitle(&name, &room.channel_name)
         };
-        let strong = line(ui, &heading, text::UI.weight(600.0), c.text, width - 16.0);
-        let small = line(ui, &place, text::META, c.muted, width - 16.0);
+        let strong = line(
+            ui,
+            &heading,
+            text::UI.weight(600.0),
+            c.text,
+            width - 2.0 * SIDE,
+        );
+        let small = line(ui, &place, text::META, c.muted, width - 2.0 * SIDE);
         let (head, _) = ui.allocate_exact_size(
             vec2(width, 6.0 + strong.height() + 2.0 + small.height() + 8.0),
             Sense::hover(),
         );
-        let at = head.min + vec2(8.0, 6.0);
+        let at = head.min + vec2(SIDE, 6.0);
         strong.paint(ui.painter(), at);
         let below = at + vec2(0.0, strong.height() + 2.0);
         small.paint(ui.painter(), below);
@@ -183,7 +191,7 @@ fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, width: f32) {
     };
     let (row, response) = ui.allocate_exact_size(vec2(width, 8.0 + 24.0 + 8.0), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
-    let avatar = Rect::from_min_size(pos2(row.left() + 8.0, row.top() + 8.0), Vec2::splat(24.0));
+    let avatar = Rect::from_min_size(pos2(row.left() + SIDE, row.top() + 8.0), Vec2::splat(24.0));
     common::avatar(
         ui,
         app.images,
@@ -200,7 +208,7 @@ fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, width: f32) {
         &label,
         text::UI,
         c.text,
-        row.right() - 8.0 - (avatar.right() + 10.0),
+        row.right() - SIDE - (avatar.right() + 10.0),
     );
     common::paint_mid(ui.painter(), &name, avatar.right() + 10.0, row.center().y);
 }

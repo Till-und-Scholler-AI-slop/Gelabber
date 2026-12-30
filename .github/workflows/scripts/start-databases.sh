@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Starts the Postgres and Redis that deploy/compose/compose.yaml pins on
-# 127.0.0.1:5432 and 127.0.0.1:6379 and waits until both answer
-# (e2e-extended.yml's jobs). A step, not `services:`: the runner pulls those
-# from one registry only, and fails the job when it refuses (GEL-752).
+# 127.0.0.1:5432 and 127.0.0.1:6379 and waits until both answer (the jobs of
+# ci.yml and e2e-extended.yml). A step, not `services:`: the runner pulls
+# those from one registry only, and fails the job when it refuses (GEL-752).
 #
 # The containers are gelabber-e2e-postgres and gelabber-e2e-redis.
 set -euo pipefail

@@ -1,7 +1,7 @@
 //! Raid protection (GEL-157): the waiting period for new members and the
 //! pause of joins and new DMs. Time passes by moving the rows' timestamps.
 
-use crate::common;
+use crate::common::{self, create_server, invite, registered as user};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -10,30 +10,11 @@ use sqlx::PgPool;
 
 use common::Client;
 
-const PASSWORD: &str = "test-pass-123";
-
 /// With the directory on, for the joins through it.
 pub(crate) fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
-}
-
-pub(crate) async fn user(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-/// A new server's detail.
-pub(crate) async fn create_server(owner: &mut Client, name: &str) -> Value {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 pub(crate) fn id(server: &Value) -> String {
@@ -50,18 +31,6 @@ pub(crate) fn channel(server: &Value, kind: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-pub(crate) async fn invite(owner: &mut Client, server_id: &str) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["code"].as_str().unwrap().to_owned()
 }
 
 pub(crate) async fn join(client: &mut Client, code: &str) -> common::Response {

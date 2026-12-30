@@ -191,7 +191,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::platform::testing::private_bus;
+    use gelabber_testing::private_bus;
 
     struct Portal;
 

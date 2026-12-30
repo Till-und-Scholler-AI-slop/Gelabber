@@ -1565,13 +1565,6 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("audit-section");
         let api = FakeApi::start(true, |method, path, _| {
-            // The audit log came with v0.20 (GEL-140).
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             // The flags stand above the log (GEL-136); an error there would
             // grow that section after the jump.
             if (method, path) == ("GET", &*format!("/servers/{HOME}/flags")) {

@@ -6,6 +6,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o raw_fallback_test tests/raw_fallback_test.cc && ./raw_fallback_test
 #include "raw_fallback.h"
+#include "expect.h"
 
 #include <cstdio>
 #include <string>
@@ -14,16 +15,6 @@ using gelabber::RawFallback;
 
 namespace
 {
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		++failures;
-		std::printf("FAILED: %s\n", what.c_str());
-	}
-
 	// CaptureRawMicrophone returns null, and the device module opens it.
 	void OneWithoutRawModeIsRefusedAtTheStart()
 	{

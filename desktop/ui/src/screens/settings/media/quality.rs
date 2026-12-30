@@ -125,10 +125,13 @@ pub(crate) fn live_quality(ui: &mut Ui, call: &Call, p: &mut Prefs) {
     let muted = Theme::of(ui.ctx()).c.muted;
     for (i, (label, options, mut now)) in lists(value).0.into_iter().enumerate() {
         if i > 0 {
-            ui.add_space(6.0);
+            ui.add_space(space::S2);
         }
         let width = ui.available_width();
-        let (row, _) = ui.allocate_exact_size(vec2(width, FIELD), egui::Sense::hover());
+        let (row, _) = ui.allocate_exact_size(
+            vec2(width, crate::theme::control::FLOAT_FIELD),
+            egui::Sense::hover(),
+        );
         let block = Block::single(ui, label, HINT, muted);
         let at = pos2(row.left(), row.center().y - block.height() / 2.0);
         block.paint(ui.painter(), at);

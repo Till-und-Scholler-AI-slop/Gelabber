@@ -1116,7 +1116,7 @@ async fn leave_server(
         .execute(&mut *tx)
         .await?;
     stats::count(&mut tx, server_id, Tally::Leave, 1).await?;
-    moderation::after_removal(&state, &mut tx, server_id, user.id, "not_found").await?;
+    moderation::after_removal(&state, &mut tx, server_id, &[user.id], "not_found").await?;
     publish_left(&state, server_id, user.id).await;
     tx.commit().await?;
     state.gateway.announce_recheck(Recheck::User(user.id)).await;
@@ -1202,17 +1202,10 @@ pub(crate) async fn hand_over(
     server_id: Uuid,
     target_id: Uuid,
 ) -> Result<Option<ServerRow>, ApiError> {
-    let is_member: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2)",
-    )
-    .bind(server_id)
-    .bind(target_id)
-    .fetch_one(&mut *tx)
-    .await?;
     // An account under deletion has left every server already; one that is
     // being deleted right now is waited for. A disabled account cannot sign
     // in to manage the server, so it is refused like a non-member.
-    if !is_member {
+    if !directory::is_member(tx, server_id, target_id).await? {
         return Ok(None);
     }
     match account_usable(tx, target_id).await? {

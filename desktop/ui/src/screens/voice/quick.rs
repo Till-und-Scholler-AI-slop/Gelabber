@@ -15,7 +15,7 @@ use crate::screens::settings::prefs::Prefs;
 use crate::screens::settings::{controls, prefs};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
-use crate::widgets::Popover;
+use crate::widgets::{Popover, float};
 
 /// The device choices: the system default, then what the call lists. The
 /// desktop app names the default "Systemstandard" (`deviceChoices`), with
@@ -59,6 +59,7 @@ pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect) {
     }
     let shown = Popover::new("voice-quick", anchor)
         .min_width(312.0)
+        .max_width(312.0)
         .align_end()
         .show(&ctx, |ui| content(ui, app));
     match shown {
@@ -72,11 +73,7 @@ pub fn button(ui: &mut Ui, app: &mut AppCtx, response: Response, anchor: Rect) {
 /// Its fields; returns true once the way to the settings was pressed,
 /// which closes the popover.
 fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let ctx = ui.ctx().clone();
-    let width = 312.0 - 18.0 - 12.0;
-    ui.set_width(312.0 - 18.0);
     let mut p = prefs::get(&ctx);
     let before = p.clone();
     // The device lists as the system has them now.
@@ -84,23 +81,15 @@ fn content(ui: &mut Ui, app: &mut AppCtx) -> bool {
         app.call.refresh_devices();
     }
     let devices = app.call.with_state(|s| s.devices.clone());
-    let rect = Rect::from_min_size(ui.cursor().min + vec2(6.0, 6.0), vec2(width, 800.0));
-    let mut settings = false;
-    let used = controls::place(ui, UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    float::inset(ui, |ui| {
+        ui.add_space(space::S2);
+        let width = ui.available_width();
         call_fields(ui, app, &mut p, &devices, width);
-        ui.add_space(14.0);
-        let top = ui.cursor().min;
-        // Full width under one rule, square, the label at the start.
-        crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
-        let label = texts::quick_audio_settings();
-        settings = super::chips::ghost_row(ui, label, top.x, width).clicked();
-        ui.min_rect()
+        ui.add_space(space::S1);
     });
-    ui.allocate_exact_size(
-        vec2(312.0 - 18.0, used.height() + 6.0 + 2.0),
-        Sense::hover(),
-    );
+    float::rule(ui);
+    let settings = menu::action(ui, Icon::Gear, texts::quick_audio_settings(), false);
     if p != before {
         prefs::update(&ctx, |q| *q = p);
     }
@@ -268,26 +257,29 @@ pub fn input(ui: &mut Ui, app: &mut AppCtx) -> bool {
     let state = app.call.state();
     let mut p = prefs::get(&ctx);
     let before = p.clone();
-    if controls::select_named(
-        ui,
-        "quick-mic",
-        Some(texts::input_microphone()),
-        &device_options(&state.devices.inputs),
-        &mut p.audio_input_id,
-    ) {
-        app.call
-            .set_input(Some(p.audio_input_id.clone()).filter(|s| !s.is_empty()));
-    }
-    let width = ui.available_width();
-    if state.mic_silent {
-        ui.add_space(space::S2);
-        warning(ui, texts::quick_no_signal(), width, egui::Role::Label);
-    }
-    if state.status == CallStatus::Connected && !state.muted && state.mic == MicStatus::Live {
-        ui.add_space(space::S2);
-        send_level(ui, app, width);
-    }
-    ui.add_space(space::S2);
+    float::inset(ui, |ui| {
+        ui.add_space(space::S1);
+        if controls::select_named(
+            ui,
+            "quick-mic",
+            Some(texts::input_microphone()),
+            &device_options(&state.devices.inputs),
+            &mut p.audio_input_id,
+        ) {
+            app.call
+                .set_input(Some(p.audio_input_id.clone()).filter(|s| !s.is_empty()));
+        }
+        let width = ui.available_width();
+        if state.mic_silent {
+            ui.add_space(space::S2);
+            warning(ui, texts::quick_no_signal(), width, egui::Role::Label);
+        }
+        if state.status == CallStatus::Connected && !state.muted && state.mic == MicStatus::Live {
+            ui.add_space(space::S2);
+            send_level(ui, app, width);
+        }
+    });
+    ui.add_space(space::S1);
     let filters = p.processing_mode != UNFILTERED;
     if menu::switch(ui, None, texts::quick_noise_filter(), filters) {
         let last = Id::unique("gelabber-last-noise-filter");
@@ -303,7 +295,10 @@ pub fn input(ui: &mut Ui, app: &mut AppCtx) -> bool {
     // (GEL-233).
     if let Some(mismatch) = super::diagnostics::filter_mismatch(&p.processing_mode, &state) {
         let words = mismatch.text(&p.processing_mode);
-        warning(ui, &words, width, egui::Role::Status);
+        float::inset(ui, |ui| {
+            let width = ui.available_width();
+            warning(ui, &words, width, egui::Role::Status);
+        });
         if mismatch.retry() && menu::action(ui, Icon::Mic, shared::try_again(), false) {
             app.call.retry_noise_filter();
         }
@@ -314,7 +309,7 @@ pub fn input(ui: &mut Ui, app: &mut AppCtx) -> bool {
     if state.rights.push_to_talk(p.voice_input == "ptt") {
         crate::screens::settings::shortcuts::push_to_talk_key(ui);
     }
-    menu::rule(ui);
+    float::rule(ui);
     let settings = menu::action(ui, Icon::Gear, texts::quick_audio_settings(), false);
     if settings {
         open_settings(&ctx);
