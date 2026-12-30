@@ -1035,11 +1035,11 @@ async fn coming_online_publishes_one_presence_frame(pool: PgPool) {
     )
     .await;
     until(&mut member_ws, |f| {
-        f["op"] == "ok" && f["c"] == channel_id.to_string()
+        f["op"] == "p" && f.get("snap").is_some()
     })
     .await;
     until(&mut member_ws, |f| {
-        f["op"] == "p" && f.get("snap").is_some()
+        f["op"] == "ok" && f["c"] == channel_id.to_string()
     })
     .await;
     send(&mut member_ws, json!({ "op": "p", "st": "i" })).await;
