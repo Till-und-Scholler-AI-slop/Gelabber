@@ -714,6 +714,7 @@ pub(crate) struct Inner {
     programs: Mutex<program_volumes::Wanted>,
     /// The last measured level per person, 0..1 RMS.
     levels: Mutex<HashMap<Uuid, f32>>,
+    live_sound_levels: Mutex<HashMap<Uuid, f32>>,
     requests: Mutex<HashMap<VideoKey, VideoRequest>>,
     /// Keys no tile shows any more: their sinks drop frames until asked
     /// again, the last picture kept.
@@ -1012,10 +1013,12 @@ impl Inner {
         frames.clear();
         self.released.lock().clear();
         self.levels.lock().clear();
+        self.live_sound_levels.lock().clear();
     }
 
-    pub(crate) fn set_levels(&self, levels: HashMap<Uuid, f32>) {
-        *self.levels.lock() = levels;
+    pub(crate) fn set_levels(&self, voices: HashMap<Uuid, f32>, lives: HashMap<Uuid, f32>) {
+        *self.levels.lock() = voices;
+        *self.live_sound_levels.lock() = lives;
     }
 
     pub(crate) fn gate_open(&self) -> bool {
@@ -1184,6 +1187,7 @@ impl Call {
                 sinks: Mutex::new(HashMap::new()),
                 programs: Mutex::new(program_volumes::Wanted::NOTHING),
                 levels: Mutex::new(HashMap::new()),
+                live_sound_levels: Mutex::new(HashMap::new()),
                 requests: Mutex::new(HashMap::new()),
                 released: Mutex::new(HashSet::new()),
                 notices: Mutex::new(Vec::new()),
@@ -2204,6 +2208,17 @@ impl Call {
     /// meters and diagnostics. `speaking` in the state is what tiles show.
     pub fn levels(&self) -> HashMap<Uuid, f32> {
         self.inner.levels.lock().clone()
+    }
+
+    /// The same for the sound of each watched Live, by who sends it.
+    pub fn live_sound_levels(&self) -> HashMap<Uuid, f32> {
+        self.inner.live_sound_levels.lock().clone()
+    }
+
+    /// Replaces the measured levels, of voices and of Lives (interface tests).
+    #[cfg(feature = "testing")]
+    pub fn set_levels(&self, voices: HashMap<Uuid, f32>, lives: HashMap<Uuid, f32>) {
+        self.inner.set_levels(voices, lives);
     }
 
     /// The newest picture of `key`, if any arrived.

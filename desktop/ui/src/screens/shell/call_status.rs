@@ -315,10 +315,7 @@ mod tests {
         api.gateway.push(json!({
             "op": "err", "e": "rate_limited", "r": "voice_status", "s": HOME, "c": LOUNGE
         }));
-        wait_for_label(
-            &mut h,
-            "Der Kanalstatus wurde gerade zu oft geändert. Warte einen Moment.",
-        );
+        wait_for_label(&mut h, "Zu oft geändert. Warte kurz.");
         let call = h.state_mut().app().expect("the app").call().clone();
         assert_eq!(call.state().status, CallStatus::Connected);
     }

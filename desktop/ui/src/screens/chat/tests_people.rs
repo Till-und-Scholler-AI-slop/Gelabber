@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_role, launcher, wait_for, wait_for_label,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, choose, click_role, launcher, wait_for, wait_for_label,
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -151,8 +151,7 @@ fn a_right_click_on_the_author_opens_the_person_menu() {
             "Nachricht",
             "Erwähnen",
             "Freund hinzufügen",
-            "Blockieren",
-            "Melden"
+            "Mehr"
         ]
     );
     harness.key_press(egui::Key::Escape);
@@ -199,7 +198,7 @@ fn a_bot_is_labelled_and_takes_no_messages() {
         .get_by_role_and_label(Role::Link, "Jonas, Bot")
         .click_secondary();
     wait_for_label(&mut harness, "Erwähnen");
-    assert_eq!(menu_items(&harness), ["Profil", "Erwähnen", "Blockieren"]);
+    assert_eq!(menu_items(&harness), ["Profil", "Erwähnen", "Mehr"]);
     harness.key_press(egui::Key::Escape);
     wait_for(&mut harness, "the menu to close", |h| {
         h.query_by_label("Erwähnen").is_none()
@@ -380,7 +379,8 @@ fn a_nickname_names_the_author_and_a_mention_keeps_the_account_name() {
     harness
         .get_by_role_and_label(Role::Link, "Jojo")
         .click_secondary();
-    wait_for_label(&mut harness, "Erwähnen");
+    choose(&mut harness, &["Mehr"]);
+    wait_for_label(&mut harness, "Spitzname festlegen");
     let items = menu_items(&harness);
     for item in [
         "Freund entfernen",
@@ -416,6 +416,7 @@ fn a_nickname_is_set_from_the_person_menu() {
     harness
         .get_by_role_and_label(Role::Link, "Jonas")
         .click_secondary();
+    choose(&mut harness, &["Mehr"]);
     wait_for_label(&mut harness, "Spitzname festlegen");
     assert!(harness.query_by_label("Spitzname entfernen").is_none());
     click_role(&mut harness, Role::MenuItem, "Spitzname festlegen");

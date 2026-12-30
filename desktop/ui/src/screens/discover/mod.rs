@@ -1047,15 +1047,6 @@ pub fn preview(ui: &mut Ui, app: &AppCtx, listing: &Listing, languages: &[Direct
     });
 }
 
-/// What members read about their own server while strangers find it in the
-/// directory (GEL-168).
-pub fn listed_notice(mode: JoinMode) -> &'static str {
-    match mode {
-        JoinMode::Open => texts::listed_open(),
-        JoinMode::Request => texts::listed_request(),
-    }
-}
-
 /// The languages `GET /api/directory` names, once it answered.
 pub fn languages(ctx: &egui::Context, app: &AppCtx) -> Vec<DirectoryLanguage> {
     enabled(ctx, app);

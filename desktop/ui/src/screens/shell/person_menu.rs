@@ -128,6 +128,19 @@ impl Act {
         }
     }
 
+    /// Not needed every day: a menu keeps it under "Mehr".
+    pub fn rare(self) -> bool {
+        matches!(
+            self,
+            Self::Unfriend
+                | Self::SetNickname
+                | Self::RemoveNickname
+                | Self::Block
+                | Self::Unblock
+                | Self::Report
+        )
+    }
+
     /// Drawn in the danger colour, as the profile's buttons are.
     pub fn danger(self) -> bool {
         matches!(self, Self::Kick | Self::Ban)

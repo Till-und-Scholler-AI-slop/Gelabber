@@ -86,11 +86,12 @@ pub fn person(ui: &mut Ui, app: &mut AppCtx, server: Uuid, p: &Person, at: At, l
     let state = ui.interact(name, id.with("name"), Sense::hover());
     let said = texts::place_state(&shown_name(p), &p.status());
     widgets::announce(&state, egui::Role::Label, &said);
-    tile::avatar_button(ui, app, at.circle, tile::avatar_id(p.id), server, p);
+    let face = tile::avatar_button(ui, app, at.circle, tile::avatar_id(p.id), server, p);
     if p.member && !p.me {
         let min = pos2(at.place.right() - 28.0, at.place.top());
         let more = Rect::from_min_size(min, Vec2::splat(28.0));
-        tile::person_more(ui, p, more, &body, at.place);
+        let asked = body.secondary_clicked() || face.secondary_clicked();
+        tile::person_more(ui, p, more, at.place, asked);
     }
 }
 
@@ -113,7 +114,7 @@ pub fn paint(ui: &mut Ui, app: &AppCtx, p: &Person, at: At, light: Light) -> Rec
         let r = circle.width() / 2.0 + CUSHION;
         ui.painter().circle_filled(circle.center(), r, c.selected);
     }
-    let voice = look::speaking(ui, (Some(p.id), &p.account), p.speaking);
+    let voice = look::speaking(ui, (Some(p.id), &p.account), Some(p.id), p.speaking);
     let ink = widgets::lerp(c.muted, c.text, light.room);
     let name = crate::name::Name::new(ui, &p.name_style, name_style(circle));
     let name = name.line(ui, &shown_name(p), ink, at.place.width());
@@ -121,9 +122,9 @@ pub fn paint(ui: &mut Ui, app: &AppCtx, p: &Person, at: At, light: Light) -> Rec
     if visible <= 0.0 {
         return name;
     }
-    glow(ui, circle, voice);
+    glow(ui, circle, voice.light());
     let dim = egui::lerp(DIM..=1.0, light.room);
-    let back = 1.0 - BACK * light.voices * (1.0 - voice);
+    let back = 1.0 - BACK * light.voices * (1.0 - voice.share);
     look::avatar(
         &child(ui, dim * back),
         app.images,
@@ -269,7 +270,11 @@ pub fn invite(ui: &mut Ui, app: &AppCtx, at: At, guest: &Guest) -> bool {
     };
     body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !asked, &said));
     let ui = &mut child(ui, at.shown);
-    let pulse = if asked { look::glow_opacity(ui) } else { 0.0 };
+    let pulse = if asked {
+        look::waiting_opacity(ui)
+    } else {
+        0.0
+    };
     waiting(ui, app, at.circle, guest, body.hovered(), pulse);
     let width = at.place.width();
     let name = text::line(ui, &guest.name, text::META.weight(600.0), c.muted, width);
@@ -329,7 +334,7 @@ fn hand(ui: &Ui, response: &Response) {
 /// How much anyone in the channel speaks, for [`Light::voices`].
 pub fn voices(ui: &Ui, channel: Uuid, people: &[Person]) -> f32 {
     let someone = people.iter().any(|p| p.speaking);
-    look::speaking(ui, ("anyone", channel), someone)
+    look::speaking(ui, ("anyone", channel), None, someone).share
 }
 
 /// The light in the channel: on in 200 ms as one joins, off in 150 ms.

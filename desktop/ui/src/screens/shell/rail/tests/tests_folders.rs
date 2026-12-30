@@ -2,7 +2,9 @@
 //! ServerRail.folders.browser.test.tsx.
 
 use super::*;
-use crate::app::testkit::{LENA, click_role, focused_label, wait_for_label, wait_until_idle};
+use crate::app::testkit::{
+    LENA, choose, click_role, focused_label, wait_for_label, wait_until_idle,
+};
 use gelabber_call::{CallState, CallStatus};
 
 const FOLDER: &str = "00000000-0000-4000-8000-0000000003f1";
@@ -52,6 +54,9 @@ fn drop_at(h: &mut Harness<'_>, name: &str, y: f32) {
 fn open_menu(h: &mut Harness<'_>, role: Role, name: &str) {
     wait_until_idle(h);
     h.get_by_role_and_label(role, name).click_secondary();
+    if role == Role::Link {
+        choose(h, &["Mehr"]);
+    }
     wait_for(h, "the menu", |h| {
         h.query_by_role_and_label(Role::MenuItem, "Nach oben")
             .is_some()
@@ -70,10 +75,10 @@ fn tiles_go_into_a_folder_and_out_of_it() {
     let held = carry(&mut h, "Server 00", at);
     let ring = tile_rect(&h, "Server 02").expect("tile").left_center() - egui::vec2(3.5, 0.0);
     let image = h.render().expect("render");
-    let accent = crate::theme::Theme::dark().c.accent;
+    let text = crate::theme::Theme::dark().c.text;
     assert_eq!(
         image.get_pixel(ring.x as u32, ring.y as u32).0[..3],
-        accent.to_array()[..3],
+        text.to_array()[..3],
         "the ring around the tile that takes it in"
     );
     hold(&mut h, held, false);
@@ -193,8 +198,7 @@ fn the_menu_puts_servers_into_folders() {
     let _config = TempConfig::new("rail-folder-menu");
     let (mut h, rail) = rail_with(&[alone(0), alone(1), alone(2), alone(3)]);
     open_menu(&mut h, Role::Link, "Server 01");
-    click_role(&mut h, Role::MenuItem, "Zu Ordner hinzufügen…");
-    click_role(&mut h, Role::MenuItem, "Neuer Ordner");
+    choose(&mut h, &["Zu Ordner hinzufügen…", "Neuer Ordner"]);
     wait_for_label(&mut h, "Zusammen mit Server 01");
     let create = |h: &Harness<'_>| {
         h.get_by_role_and_label(Role::Button, "Ordner erstellen")
@@ -215,8 +219,11 @@ fn the_menu_puts_servers_into_folders() {
     h.get_by_role_and_label(Role::MenuItem, "Zu Ordner hinzufügen…")
         .focus();
     h.run_steps(2);
+    // It unfolds in place.
     h.key_press(egui::Key::ArrowRight);
-    wait_for(&mut h, "the submenu", |h| {
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowDown);
+    wait_for(&mut h, "its folders", |h| {
         focused_label(h).as_deref() == Some("Spiele")
     });
     h.key_press(egui::Key::Enter);

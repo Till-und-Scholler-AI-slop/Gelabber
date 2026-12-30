@@ -552,6 +552,7 @@ crate::strings! {
     upload_quota_title = "Uploads" | "Uploads";
     upload_quota_kept = "Gelöschte Dateien zählen weiter mit." | "Deleted files still count.";
     upload_quota_load_failed = "Heutige Uploads nicht geladen." | "Today’s uploads not loaded.";
+    media_ptt_press = "Taste drücken" | "Press a key";
 }
 
 /// The preferred codec is not one everyone in the call receives.

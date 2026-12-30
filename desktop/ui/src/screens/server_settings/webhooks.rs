@@ -899,7 +899,7 @@ mod tests {
         harness
             .get_by_role_and_label(Role::Link, "allgemein")
             .click_secondary();
-        click_last(&mut harness, Role::MenuItem, "Kanal bearbeiten");
+        crate::app::testkit::choose(&mut harness, &["Kanal verwalten", "Bearbeiten"]);
         click_last(&mut harness, Role::Tab, "Webhooks");
         wait_for_label(&mut harness, "CI, Erstellt von Lena am 01.12.2026");
         assert!(harness.query_by_label_contains("Spielstand").is_none());

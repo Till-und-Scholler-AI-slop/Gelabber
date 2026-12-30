@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(fault, NetworkFault::Unreachable);
         assert_eq!(
             fault.text(),
-            "The server can’t be reached. Check the connection."
+            "Server can’t be reached. Check your connection."
         );
         let detail = detail(&error);
         assert!(detail.to_lowercase().contains("refused"), "{detail}");

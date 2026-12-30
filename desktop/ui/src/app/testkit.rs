@@ -1298,7 +1298,7 @@ pub fn account_button<'a>(
         .max_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y))
 }
 
-/// Opens the account popover from `name`'s avatar, once it is drawn.
+/// Opens the account's menu from `name`'s avatar, once it is drawn.
 pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     wait_for(harness, "the user panel", |h| {
         account_button(h, name).is_some()
@@ -1306,7 +1306,24 @@ pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     click_node(harness, "the avatar", |h| {
         account_button(h, name).map(|n| n.accesskit_node().locate().0)
     });
-    wait_for_label(harness, "Abmelden");
+    wait_for_label(harness, "Anwesenheit");
+}
+
+/// Chooses from the open menu: every label but the last opens its submenu
+/// or unfolds.
+pub fn choose(harness: &mut Harness<'_, Launcher>, path: &[&str]) {
+    use egui::accesskit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
+    for label in path {
+        click_node(harness, label, |h| {
+            [MenuItem, MenuItemCheckBox, MenuItemRadio]
+                .into_iter()
+                .find_map(|role| {
+                    h.query_by_role_and_label(role, label)
+                        .map(|n| n.accesskit_node().locate().0)
+                })
+        });
+        harness.run_steps(3);
+    }
 }
 
 /// Two answers without content on one connection stay apart: the first

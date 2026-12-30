@@ -105,8 +105,6 @@ pub struct InviteState {
     pub opened_at: f64,
     /// The friends the link goes to with one click.
     pub friends: super::invite_friends::InviteFriends,
-    /// "Rollen vergeben" (GEL-127).
-    pub roles: super::invite_roles::InviteRoles,
 }
 
 impl InviteState {
@@ -127,7 +125,6 @@ impl InviteState {
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
             friends: Default::default(),
-            roles: Default::default(),
         }
     }
 
@@ -296,19 +293,12 @@ pub struct ShellState {
     pub account: Option<Uuid>,
     pub memory: HashMap<Uuid, Memory>,
     pub dialog: Option<Dialog>,
-    pub server_menu: bool,
     /// channel → the overview card's messages.
     pub missed: HashMap<Uuid, Missed>,
     /// server → the overview's shared files.
     pub shared: HashMap<Uuid, SharedFiles>,
     /// server → how its welcome text shows.
     pub welcome: HashMap<Uuid, super::welcome::View>,
-    /// channel → the text in the overview's reply field.
-    pub replies: HashMap<Uuid, String>,
-    /// A picture of the overview's cards shown large.
-    pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
-    /// A text file of the overview's cards opened large.
-    pub text_view: Option<crate::screens::chat::text_file::TextView>,
     /// The channel asked for last (GEL-178), until the server has it.
     pub creating_channel: Option<super::new_channel::Creating>,
     /// The new voice channel whose row is still to be shown.

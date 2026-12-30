@@ -18,14 +18,15 @@ use super::common::{self, line, paint_mid};
 use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use crate::app::AppCtx;
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::route::Route;
 use crate::screens::chat::mentions::{self, Channels};
 use crate::screens::chat::{markdown, time};
 use crate::text;
 use crate::theme::{Theme, mix};
 use crate::widgets::{
-    AvatarFrame, IconButton, TYPING_DOTS, count_badge, framed, hairline_h, typing_dots,
+    AvatarFrame, IconButton, TYPING_DOTS, count_badge, framed, hairline_h, row_fill, row_fill_held,
+    typing_dots,
 };
 
 const SLOT: f32 = 48.0;
@@ -161,7 +162,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
         return;
     }
 
-    let style = text::TITLE_SM.size(15.0);
+    let style = text::TITLE_SM;
     // `gap: 2px` between the title and the two buttons.
     let button = |right: f32| {
         let corner = pos2(right - 32.0, rect.top() + 25.5 - 16.0);
@@ -327,21 +328,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         s.me().map(|u| u.id),
                     )
                 });
-                // Hover wins over active for DM rows (rule order).
                 let lit = response.hovered() || ui.rect_contains_pointer(row) || menu_open;
-                let fill = if lit {
-                    c.hover
-                } else if is_active {
-                    c.selected
-                } else {
-                    Color32::TRANSPARENT
-                };
+                let fill = row_fill_held(&response, is_active, lit);
                 common::fill(ui.painter(), row, theme.radius.sm, fill);
-                let under = if fill == Color32::TRANSPARENT {
-                    c.panel
-                } else {
-                    fill
-                };
+                let under = c.panel.blend(fill);
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::Role::Link,
@@ -413,9 +403,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     right = r.left() - 10.0;
                 }
                 if conversation.pinned_at().is_some() {
-                    let pin =
-                        Rect::from_min_size(pos2(right - 13.0, first_y - 6.5), Vec2::splat(13.0));
-                    crate::icons::paint(ui.painter(), Icon::Pin, pin.min, 13.0, c.muted);
+                    let pin = Rect::from_min_size(
+                        pos2(right - icons::SM, first_y - icons::SM / 2.0),
+                        Vec2::splat(icons::SM),
+                    );
+                    icons::paint(ui.painter(), Icon::Pin, pin.min, icons::SM, c.muted);
                     let mark = ui.interact(pin, item.with("pinned"), egui::Sense::hover());
                     crate::widgets::announce(&mark, egui::Role::Label, dm_texts::row_pinned());
                     mark.on_hover_text(dm_texts::row_pinned());
@@ -427,15 +419,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 }
                 if drafts.contains(&id) && !is_active {
                     // `.channel-row-draft` as in the channel list.
-                    let pencil =
-                        Rect::from_min_size(pos2(right - 13.0, first_y - 6.5), Vec2::splat(13.0));
-                    crate::icons::paint(
-                        ui.painter(),
-                        crate::icons::Icon::Pencil,
-                        pencil.min,
-                        13.0,
-                        c.muted,
+                    let pencil = Rect::from_min_size(
+                        pos2(right - icons::SM, first_y - icons::SM / 2.0),
+                        Vec2::splat(icons::SM),
                     );
+                    icons::paint(ui.painter(), Icon::Pencil, pencil.min, icons::SM, c.muted);
                     let mark = ui.interact(pencil, item.with("draft"), egui::Sense::hover());
                     crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
                     mark.on_hover_text(shell::channel_draft());
@@ -500,7 +488,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         pos2(row.right() - 3.0, row.center().y + 13.0),
                     );
                     ui.painter()
-                        .rect_filled(actions, crate::theme::corner(theme.radius.sm), fill);
+                        .rect_filled(actions, crate::theme::corner(theme.radius.sm), under);
                     let more = Rect::from_min_size(
                         pos2(actions.left() + 6.0, actions.top()),
                         Vec2::splat(26.0),
@@ -615,14 +603,12 @@ fn friend_nav(ui: &mut Ui, app: &mut AppCtx, rect: Rect) -> f32 {
     );
     let response = ui.interact(row, Id::unique("dm-nav"), egui::Sense::click());
     let lit = response.hovered();
-    let fill = if lit {
-        c.hover
-    } else if active {
-        c.selected
-    } else {
-        Color32::TRANSPARENT
-    };
-    common::fill(ui.painter(), row, theme.radius.sm, fill);
+    common::fill(
+        ui.painter(),
+        row,
+        theme.radius.sm,
+        row_fill(&response, active),
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
     let mut right = row.right() - NAV_INSET;
     if count > 0 {

@@ -74,7 +74,6 @@ pub(in crate::screens::shell) fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Ed
             ui.spacing_mut().item_spacing.y = 20.0;
             let field = TextField::new("rail-folder-name", &mut edit.name)
                 .label(shell::rail_folder_name())
-                .hint(Some(shell::rail_folder_name_hint()))
                 .autofocus(true)
                 .char_limit(FOLDER_NAME_MAX)
                 .show(ui);
