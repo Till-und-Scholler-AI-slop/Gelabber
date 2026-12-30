@@ -1,7 +1,7 @@
 //! The conversation header (chat.css `.lr-channel-header`,
 //! MessagePane.tsx, ChannelPage.tsx, DmChannelPage.tsx): the title, the
-//! search field with its Strg F hint, the bell and the member toggle, or
-//! in a DM the profile's.
+//! search field with its Strg F hint, the details and the member toggle,
+//! or in a DM the call, the details and the profile's.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
 use gelabber_client::ChannelKind;
@@ -233,17 +233,15 @@ pub fn show(
         )
         .then_some(Toggle::Members))
         .map(|toggle| (toggle, take(32.0)));
-    let close_rect = close.then(|| take(32.0));
-    if let Some(sent) = sent {
-        out.details_clicked = details_button(ui, take(32.0), sent, details_id(channel)).clicked();
-        if sent.call {
-            let label = gelabber_i18n::voice::call_start();
-            let at = take(32.0);
-            let button = header_icon(ui, at, Icon::Phone, 16.0, false, label, call_id(channel));
-            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-            out.call_clicked = button.clicked();
-        }
-    }
+    let close = close.then(|| take(32.0));
+    let sent = sent.map(|sent| (sent, take(32.0)));
+    let call = sent.filter(|(sent, _)| sent.call).map(|_| take(32.0));
+    let ends = Ends {
+        call,
+        sent,
+        close,
+        toggle,
+    };
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
@@ -668,7 +666,7 @@ pub fn show(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
-        return finish(ui, out, id, toggle, close_rect);
+        return finish(ui, out, channel, ends);
     }
     let color = c.text;
     let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
@@ -724,25 +722,38 @@ pub fn show(
     }
     Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
 
-    finish(ui, out, id, toggle, close_rect)
+    finish(ui, out, channel, ends)
 }
 
-/// The buttons at the end (`.lr-header-icon`): the close button of a voice
-/// channel's chat, and the member or profile toggle.
-fn finish(
-    ui: &mut Ui,
-    mut out: HeaderOut,
-    id: egui::Id,
+/// The buttons at the end (`.lr-header-icon`) and their places, from left to
+/// right.
+struct Ends {
+    call: Option<Rect>,
+    sent: Option<(Sent, Rect)>,
+    /// The close button of a voice channel's chat.
+    close: Option<Rect>,
     toggle: Option<(Toggle, Rect)>,
-    close_rect: Option<Rect>,
-) -> HeaderOut {
-    if let Some(r) = close_rect {
+}
+
+/// Draws them last, so Tab goes from the name over the search to them.
+fn finish(ui: &mut Ui, mut out: HeaderOut, channel: uuid::Uuid, ends: Ends) -> HeaderOut {
+    let id = search_id(channel);
+    if let Some(r) = ends.call {
+        let label = gelabber_i18n::voice::call_start();
+        let button = header_icon(ui, r, Icon::Phone, 16.0, false, label, call_id(channel));
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        out.call_clicked = button.clicked();
+    }
+    if let Some((sent, r)) = ends.sent {
+        out.details_clicked = details_button(ui, r, sent, details_id(channel)).clicked();
+    }
+    if let Some(r) = ends.close {
         let label = texts::voice_chat_close();
         let button = header_icon(ui, r, Icon::Close, 18.0, false, label, close_id());
         button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         out.close_clicked = button.clicked();
     }
-    match toggle {
+    match ends.toggle {
         Some((Toggle::Members, r)) => {
             members_toggle(ui, r, id.with("members"));
         }
