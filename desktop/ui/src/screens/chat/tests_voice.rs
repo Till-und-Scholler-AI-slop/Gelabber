@@ -413,6 +413,22 @@ fn a_voice_message_plays_pauses_and_seeks() {
     assert!(!bench.speakers.is_playing(), "paused, it waits there");
 }
 
+/// ← goes back in the voice message and leaves the focus on its slider.
+#[test]
+fn the_arrows_seek_in_a_voice_message_and_keep_the_focus() {
+    let mut bench = Bench::open("voice-arrows", history());
+    bench.play(0);
+    bench.speakers.heard(2_000);
+    wait_until_place(&mut bench, "0:02");
+    click(&mut bench.app, PAUSE);
+    bench.slider().focus();
+    bench.app.run_steps(2);
+    bench.app.key_press(egui::Key::ArrowLeft);
+    wait_until_place(&mut bench, "0:00");
+    bench.app.run_steps(2);
+    assert_eq!(focused_label(&bench.app).as_deref(), Some("Position"));
+}
+
 fn wait_until_place(bench: &mut Bench, place: &str) {
     let what = format!("the place {place}");
     wait_until(&mut bench.app, &what, |app| {
