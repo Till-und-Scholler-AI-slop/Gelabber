@@ -612,16 +612,17 @@ describe("a read under way when the page first connects (GEL-1011)", () => {
       off();
       observer.destroy();
     });
-    const attach = () => {
+    const attach = (readySpreadMs = 0) => {
       const detach = attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
-        readySpreadMs: 0,
+        readySpreadMs,
       });
       cleanups.push(detach);
       return detach;
     };
     const land = () =>
       held.resolve(json({ messages: rows(1), has_more: false }));
-    return { ws, sockets, signals, shown, attach, land };
+    const fail = () => held.resolve(json({}, 503));
+    return { ws, sockets, signals, shown, attach, land, fail };
   }
   const settled = () => new Promise((done) => setTimeout(done));
 
@@ -650,6 +651,112 @@ describe("a read under way when the page first connects (GEL-1011)", () => {
     attach();
     land();
     await vi.waitFor(() => expect(shown).toEqual([["m001"], ["m001", "m002"]]));
+  });
+
+  it("sends one that failed once more, for the round and the subscribe together", async () => {
+    const { ws, sockets, signals, shown, attach, fail } = await opening();
+    attach();
+    ws.start();
+    sockets[0]!.emit("open");
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await settled();
+    fail();
+    await vi.waitFor(() => expect(shown).toEqual([["m001", "m002"]]));
+    await settled();
+    expect(signals).toHaveLength(2);
+  });
+
+  it("sends one that failed before once, in the round, though a subscribe comes first", async () => {
+    const { ws, sockets, signals, shown, attach, fail } = await opening();
+    fail();
+    await settled();
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    attach(READY_SPREAD_MS);
+    ws.start();
+    sockets[0]!.emit("open");
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await vi.advanceTimersByTimeAsync(READY_SPREAD_MS);
+    expect(shown).toEqual([["m001", "m002"]]);
+    expect(signals).toHaveLength(2);
+  });
+
+  it("does not send one again for a later subscribe alone", async () => {
+    const { ws, sockets, signals, attach, fail } = await opening();
+    ws.start();
+    sockets[0]!.emit("open");
+    // After the round of the connection.
+    attach();
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    fail();
+    await settled();
+    await settled();
+    expect(signals).toHaveLength(1);
+  });
+
+  describe("of a server that tries again by itself (GEL-1015)", () => {
+    /** The detail, read up to three times, which the test answers. */
+    async function reading() {
+      const queryClient = client();
+      const { gateway: ws, sockets } = fakeGateway();
+      gateways.push(ws);
+      const answers: ((ok: boolean) => void)[] = [];
+      install(
+        () =>
+          new Promise((resolve) =>
+            answers.push((ok) =>
+              resolve(ok ? json({ id: "server" }) : json({}, 503)),
+            ),
+          ),
+      );
+      await login(ada.email, "password123");
+      vi.useFakeTimers();
+      cleanups.push(() => vi.useRealTimers());
+      const observer = new QueryObserver(queryClient, {
+        queryKey: serverKeys.detail(ada.id, takeStamp()!.generation, "server"),
+        queryFn: ({ signal }) => api("/servers/server", { signal }),
+        retry: 2,
+      });
+      cleanups.push(observer.subscribe(() => {}));
+      cleanups.push(
+        attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
+          readySpreadMs: 0,
+        }),
+      );
+      const answer = async (ok = false) => {
+        answers.at(-1)!(ok);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      const connect = async () => {
+        ws.start();
+        sockets[0]!.emit("open");
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      return { observer, answers, answer, connect };
+    }
+
+    it("leaves it at its own tries when it fails after the connection", async () => {
+      const { observer, answers, answer, connect } = await reading();
+      await connect();
+      for (const wait of [1_000, 2_000, 60_000]) {
+        await answer();
+        await vi.advanceTimersByTimeAsync(wait);
+      }
+      expect(answers).toHaveLength(3);
+      expect(observer.getCurrentResult().status).toBe("error");
+    });
+
+    it("starts over at once when the connection comes between two tries", async () => {
+      const { observer, answers, answer, connect } = await reading();
+      await answer();
+      await connect();
+      expect(answers).toHaveLength(2);
+      await answer(true);
+      expect(observer.getCurrentResult().status).toBe("success");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(answers).toHaveLength(2);
+    });
   });
 
   it("gives it up after a reconnect, whose lost socket may have hidden events", async () => {

@@ -233,21 +233,35 @@ export function attachRealtimeRecovery(
   let discoveryVersion = 0;
   const pendingDms = new Set(gateway.dmDiscoveries());
   const alive = () => active && stampHolds(stamp);
-  const landing = new Map<Query, Promise<void>>();
+  const landing = new Map<Query, { round: boolean; done: Promise<void> }>();
   /**
    * Reads a query again once the read under way has landed. On the page's
    * first connection that read missed no more than its successor will bring:
    * cancelling it only shows the content later (GEL-1011). The round and the
    * first subscribe of a topic share the second read.
+   *
+   * One that failed is sent again only by the round, and only if it was not
+   * tried again since: the page's own tries are bounded (GEL-1015).
    */
-  const readAfterLanding = (query: Query): Promise<void> => {
+  const readAfterLanding = (query: Query, round: boolean): Promise<void> => {
     const waiting = landing.get(query);
-    if (waiting) return waiting;
-    const again = (async () => {
+    if (waiting) {
+      waiting.round ||= round;
+      return waiting.done;
+    }
+    const wait = { round, done: Promise.resolve() };
+    landing.set(query, wait);
+    wait.done = (async () => {
       await query.promise?.catch(() => undefined);
       landing.delete(query);
       // Navigation may have replaced the bridge; the second read is still due.
       if (!stampHolds(stamp)) return;
+      const { status, data, fetchFailureCount } = query.state;
+      if (
+        status === "error" &&
+        (fetchFailureCount > 1 || (!wait.round && data === undefined))
+      )
+        return;
       await client.invalidateQueries(
         {
           queryKey: query.queryKey,
@@ -257,8 +271,7 @@ export function attachRealtimeRecovery(
         { cancelRefetch: true, throwOnError: false },
       );
     })();
-    landing.set(query, again);
-    return again;
+    return wait.done;
   };
   const schedule = (newConnection = false) => {
     if (!alive()) return;
@@ -322,10 +335,16 @@ export function attachRealtimeRecovery(
             ? client
                 .getQueryCache()
                 .findAll({ ...filters, fetchStatus: "fetching" })
-                .filter((query) => !skipped(query))
+                // One between two tries has nothing to show: it starts over.
+                .filter(
+                  (query) =>
+                    !skipped(query) && query.state.fetchFailureCount === 0,
+                )
             : [],
         );
-        const landed = Promise.all([...underWay].map(readAfterLanding));
+        const landed = Promise.all(
+          [...underWay].map((query) => readAfterLanding(query, true)),
+        );
         // Cancel initial reads too: invalidateQueries alone shares a pending
         // request without data, which may have started before the gap.
         await client.cancelQueries({
@@ -504,13 +523,21 @@ export function attachRealtimeRecovery(
       channel,
     );
     const query = client.getQueryCache().find({ queryKey, exact: true });
+    const under = query?.state.fetchStatus === "fetching";
+    const failed =
+      !under &&
+      query?.state.status === "error" &&
+      query.state.data === undefined;
     const read =
-      query?.state.fetchStatus === "fetching" && !gateway.reconnected
-        ? readAfterLanding(query)
-        : client.invalidateQueries(
-            { queryKey, refetchType: "active" },
-            { cancelRefetch: true, throwOnError: false },
-          );
+      under && !gateway.reconnected
+        ? readAfterLanding(query, false)
+        : failed && spreading && running
+          ? // The round about to start reads it, and once is enough.
+            running.catch(() => undefined)
+          : client.invalidateQueries(
+              { queryKey, refetchType: "active" },
+              { cancelRefetch: true, throwOnError: false },
+            );
     void read.then(() => {
       if (alive()) announceRead({ channel });
     });

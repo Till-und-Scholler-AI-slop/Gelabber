@@ -433,6 +433,21 @@ export function useMessages(channelId: string | undefined, enabled: boolean) {
   });
 }
 
+/** Reads the newest messages before their pane is there. Nobody shows them
+ * yet, so a failed read waits for the pane, and the gateway's recovery leaves
+ * it alone as any history that is not on screen (GEL-1015). */
+export function usePreloadMessages(channelId: string, wanted: boolean): void {
+  const client = useQueryClient();
+  const userId = useSession((state) => state.user)?.id ?? "";
+  const generation = scopeGeneration();
+  useEffect(() => {
+    if (wanted && userId)
+      void client.prefetchInfiniteQuery(
+        messageQueryOptions(client, userId, generation, channelId),
+      );
+  }, [client, userId, generation, channelId, wanted]);
+}
+
 /** `next`, or `previous` when it holds the same objects in the same order. */
 function keepList<T>(previous: T[] | undefined, next: T[]): T[] {
   return previous?.length === next.length &&
