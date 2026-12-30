@@ -46,7 +46,9 @@ export function useMessageScroll({
   hasOlder,
   loadingOlder,
   reading,
+  hasNewer = false,
   onLoadOlder,
+  onLoadNewer,
   ready,
   saved = false,
   loadError,
@@ -65,6 +67,9 @@ export function useMessageScroll({
   items: Message[];
   newAfter: ReadMark | null | undefined;
   hasOlder: boolean;
+  /** The last row is not the conversation's newest (GEL-1045): nothing is
+   * read there, and the list does not follow its end. */
+  hasNewer?: boolean;
   loadingOlder: boolean;
   /** A read of the history is in flight: an older page, or the loaded pages
    * read again (a gap, a reconnect). Older pages wait for it. A read again
@@ -73,11 +78,12 @@ export function useMessageScroll({
    * asks again (GEL-507). */
   reading: boolean;
   onLoadOlder: () => void;
+  onLoadNewer?: () => void;
   ready: boolean;
   /** The rows are what this device kept (GEL-339). Where the list opens is
    * decided when the server's replace them. */
   saved?: boolean;
-  loadError: "history" | "paging" | null;
+  loadError: "history" | "paging" | "newer" | null;
   /** The list opened and stands at the newest message: it counts as read. */
   onAtLatest: (value: boolean) => void;
   /** Whether it stands there, also while it waits for the read state. */
@@ -164,8 +170,8 @@ export function useMessageScroll({
   const handledRestore = useRef(restoreRequest?.n);
   // The height of all rows as of the last layout pass.
   const lastTotal = useRef(0);
-  // Whether the last render drew the list for its end.
-  const drawnAtEnd = useRef(false);
+  // Whether the last render drew the list where the layout pass will put it.
+  const drawnAhead = useRef(false);
   const [, redraw] = useReducer((count: number) => count + 1, 0);
 
   // Not on the React Compiler; the warning is about memoising its return value.
@@ -191,7 +197,21 @@ export function useMessageScroll({
       totalSize - (virtualizer.scrollRect?.height ?? window.innerHeight);
     if ((virtualizer.scrollOffset ?? 0) < end) {
       virtualizer.scrollOffset = end;
-      drawnAtEnd.current = true;
+      drawnAhead.current = true;
+    }
+  }
+  // Likewise the stretch around the first unread row, which the layout pass
+  // puts a third of the way down: from its top, older pages would load.
+  if (hasNewer && ready && newAfter && opening.current !== "done") {
+    const first = unreadAnchor(items, newAfter, hasOlder);
+    const start =
+      first.kind === "row"
+        ? virtualizer.measurementsCache[first.index]?.start
+        : undefined;
+    if (start !== undefined) {
+      const viewport = virtualizer.scrollRect?.height ?? window.innerHeight;
+      virtualizer.scrollOffset = Math.max(0, start - viewport / 3);
+      drawnAhead.current = true;
     }
   }
 
@@ -231,6 +251,7 @@ export function useMessageScroll({
       // the last recording (a keyboard that closed before its
       // ResizeObserver ran): a move up leaves the end even so.
       if (readerIntent !== undefined) stickToBottom.current = readerIntent;
+      if (hasNewer) stickToBottom.current = false;
       lastPosition.current = position;
       // The row at the top and its offset as of the last scroll or resize:
       // what a prepend or a vanished row must not move. From the
@@ -255,7 +276,7 @@ export function useMessageScroll({
       onAtEnd?.(atEnd);
       onAtLatest(atEnd && opening.current === "done");
     },
-    [active, onAtLatest, onAtEnd, placeRef, virtualizer],
+    [active, hasNewer, onAtLatest, onAtEnd, placeRef, virtualizer],
   );
 
   // Whether the list is still pinned after a move since the last recording.
@@ -373,7 +394,8 @@ export function useMessageScroll({
         seekPages.current += 1;
       if (arrived || lost) seekingFrom.current = null;
     }
-    if (unreadJump !== lastJump.current) {
+    const jumped = unreadJump !== lastJump.current;
+    if (jumped) {
       lastJump.current = unreadJump;
       if (newAfter) {
         opening.current = "seek";
@@ -429,7 +451,8 @@ export function useMessageScroll({
         // they are all in view and get marked read.
         if (
           start !== undefined &&
-          virtualizer.getTotalSize() - start - inset > (viewport * 2) / 3
+          (hasNewer ||
+            virtualizer.getTotalSize() - start - inset > (viewport * 2) / 3)
         ) {
           stickToBottom.current = false;
           // Row offsets count from the rows' box, below the paging line.
@@ -511,6 +534,13 @@ export function useMessageScroll({
       } else {
         scrollRef.current.scrollTop = top;
         heldTop.current = scrollRef.current.scrollTop;
+        // In WebKit the virtual list writes the corrections it held during
+        // wheel input when that ends, from the offset it knows. Before the
+        // scroll event of a jump that is the old one: back to there.
+        if (toHold && jumped) {
+          virtualizer.scrollOffset = heldTop.current;
+          redraw();
+        }
         heldLanded.current = Math.abs(heldTop.current - top) < 1;
         // Rows vanished (or one was folded) and the browser clamps the held
         // position: the list stands at its end, and nothing is left to hold.
@@ -531,11 +561,11 @@ export function useMessageScroll({
     }
 
     updateLatest();
-    // Drawn for its end, the list went elsewhere (to the first unread row).
+    // Drawn ahead, the list went elsewhere (to the first unread row).
     // The scroll event tells the virtual list, except where the list already
     // stood there.
     if (
-      drawnAtEnd.current &&
+      drawnAhead.current &&
       !stickToBottom.current &&
       topBefore !== undefined &&
       scrollRef.current?.scrollTop === topBefore
@@ -543,7 +573,7 @@ export function useMessageScroll({
       virtualizer.scrollOffset = topBefore;
       redraw();
     }
-    drawnAtEnd.current = false;
+    drawnAhead.current = false;
     lastTotal.current = totalSize;
     lastCount.current = items.length;
     lastFirst.current = items[0]?.id;
@@ -562,6 +592,7 @@ export function useMessageScroll({
     ready,
     saved,
     hasOlder,
+    hasNewer,
     reading,
     loadError,
     onOpened,
@@ -699,6 +730,13 @@ export function useMessageScroll({
     ready,
     loadError,
   ]);
+
+  // Near the last row, the page below it; again if that left it near.
+  const lastVisible = virtualizer.getVirtualItems().at(-1)?.index ?? 0;
+  useEffect(() => {
+    if (!active || !ready || reading || loadError) return;
+    if (lastVisible >= items.length - 5) onLoadNewer?.();
+  }, [active, ready, reading, loadError, lastVisible, items, onLoadNewer]);
 
   return {
     scrollRef,

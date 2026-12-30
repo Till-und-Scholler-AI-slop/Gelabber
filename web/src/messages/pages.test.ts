@@ -185,7 +185,11 @@ describe("read mark", () => {
   };
 
   it("is the last read message", () => {
-    expect(readMarkOf(row, 2)).toEqual({ id: "m1", order: 10 });
+    expect(readMarkOf(row, 2)).toEqual({
+      id: "m1",
+      at: row.read_at,
+      order: 10,
+    });
   });
 
   it("is nothing when nothing is unread", () => {

@@ -202,7 +202,7 @@ export function applyAccountDeleted(
 export const READY_SPREAD_MS = 1_000;
 
 const isHistory = (query: { queryKey: readonly unknown[] }) =>
-  query.queryKey[3] === "messages";
+  query.queryKey[3] === "messages" || query.queryKey[3] === "message-window";
 
 /**
  * Says on the window that a read the gateway started has landed: a recovery
@@ -314,7 +314,8 @@ export function attachRealtimeRecovery(
       const filters = {
         queryKey: ["user", stamp.userId, stamp.generation],
         predicate: (query: { queryKey: readonly unknown[] }) =>
-          ["messages", "servers", "dms"].includes(String(query.queryKey[3])),
+          isHistory(query) ||
+          ["servers", "dms"].includes(String(query.queryKey[3])),
       };
       const request = (async () => {
         // Every client of a restarted server reconnects within about a
@@ -549,6 +550,11 @@ export function attachRealtimeRecovery(
               { queryKey, refetchType: "active" },
               { cancelRefetch: true, throwOnError: false },
             );
+    for (const window of client.getQueryCache().findAll({
+      queryKey: messageKeys.window(stamp.userId, stamp.generation, channel),
+      type: "active",
+    }))
+      void readAfterLanding(window, false);
     void read.then(() => {
       if (alive()) announceRead({ channel });
     });

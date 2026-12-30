@@ -65,10 +65,12 @@ import {
 } from "./uploads.ts";
 import {
   applyMessageChanges,
+  chronological,
   combineMessageChange,
   encodeCursor,
   olderCursor,
   refreshReplies,
+  snapshotStart,
   stampOlder,
   type MessageChange,
 } from "./pages.ts";
@@ -105,6 +107,15 @@ import { asPreviewList, asReply } from "./types.ts";
 export const messageKeys = {
   channel: (userId: string, generation: number, channelId: string) =>
     ["user", userId, generation, "messages", channelId] as const,
+  /** The stretch around the first unread message (unreadWindow.ts), or with
+   * no `mark` all of them of a channel. */
+  window: (
+    userId: string,
+    generation: number,
+    channelId: string,
+    ...mark: [] | [string | null]
+  ) =>
+    ["user", userId, generation, "message-window", channelId, ...mark] as const,
 };
 
 /** Mentions asked for per page of the inbox (GEL-221). */
@@ -154,8 +165,9 @@ export function useAttachmentText(attachmentId: string, enabled: boolean) {
 }
 
 type Cache = InfiniteData<MessagePage, string | undefined>;
+export type MessageHistory = InfiniteData<MessagePage>;
 
-const STALE_MS = 30_000;
+export const STALE_MS = 30_000;
 
 function tmpId(): string {
   return `tmp:${randomUuid()}`;
@@ -346,6 +358,7 @@ function patchPages(
   channelId: string,
   update: (pages: MessagePage[]) => MessagePage[],
 ): void {
+  patchWindows(client, userId, generation, channelId, update);
   const key = messageKeys.channel(userId, generation, channelId);
   const query = client.getQueryCache().find({ queryKey: key, exact: true });
   const previous = query?.state;
@@ -371,6 +384,108 @@ function patchPages(
       refetchType: "none",
     });
   }
+}
+
+/** The windows around first unread messages show the same changes, but no
+ * new message: between it and their last row there are others. */
+function patchWindows(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  update: (pages: MessagePage[]) => MessagePage[],
+): void {
+  for (const query of client.getQueryCache().findAll({
+    queryKey: messageKeys.window(userId, generation, channelId),
+  })) {
+    const { data, dataUpdatedAt, isInvalidated } = query.state;
+    if (!data) continue;
+    const { pages, pageParams } = data as Cache;
+    const had = new Set(pages.flatMap((page) => page.messages.map(idOf)));
+    client.setQueryData<Cache>(
+      query.queryKey,
+      {
+        pageParams,
+        pages: update(pages).map((page) =>
+          page.messages.every((row) => had.has(row.id))
+            ? page
+            : {
+                ...page,
+                messages: page.messages.filter((row) => had.has(row.id)),
+              },
+        ),
+      },
+      { updatedAt: dataUpdatedAt },
+    );
+    if (isInvalidated)
+      void client.invalidateQueries({
+        queryKey: query.queryKey,
+        exact: true,
+        refetchType: "none",
+      });
+  }
+}
+
+const idOf = (row: { id: string }) => row.id;
+
+/** A window's answer with the changes that are newer than it. */
+export function shareWindow(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  previous: unknown,
+  next: unknown,
+): unknown {
+  const data = next as Cache;
+  const floors = channelEntities(client, userId, generation, channelId);
+  return shareHistory(previous as Cache | undefined, {
+    ...data,
+    pages: applyMessageChanges(data.pages, floors.values()),
+  });
+}
+
+/** Puts the rows of a window that meets the loaded history above it, as if
+ * they had been paged in. */
+export function joinHistory(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  window: readonly MessagePage[],
+): void {
+  const key = messageKeys.channel(userId, generation, channelId);
+  const state = client.getQueryState<Cache>(key);
+  const oldest = state?.data?.pages.at(-1);
+  if (!state?.data || !oldest?.has_more || state.fetchStatus !== "idle") return;
+  const start = snapshotStart(oldest);
+  if (!start) return;
+  const above: MessagePage[] = [];
+  for (const { messages, has_more, older } of window) {
+    const rows = messages.filter((row) => chronological(row, start) < 0);
+    if (rows.length > 0 || above.length > 0)
+      above.push({ messages: rows, has_more, older });
+  }
+  if (above.length === 0) return;
+  const pages = [...state.data.pages, ...above];
+  writeByHand(client, key, () => {
+    client.setQueryData<Cache>(
+      key,
+      {
+        pages,
+        pageParams: pages.map((_, at) =>
+          at === 0 ? undefined : olderCursor(pages[at - 1]!),
+        ),
+      },
+      { updatedAt: state.dataUpdatedAt },
+    );
+  });
+  if (state.isInvalidated)
+    void client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
 }
 
 /**
@@ -1296,14 +1411,16 @@ export function dropAuthorMessages(
   authorId: string,
 ): void {
   for (const channelId of channelIds) {
-    const cached = client.getQueryData<Cache>(
-      messageKeys.channel(userId, generation, channelId),
-    );
-    if (!cached) continue;
-    const ids = cached.pages.flatMap((page) =>
-      page.messages
+    const ids = new Set(
+      [
+        messageKeys.channel(userId, generation, channelId),
+        messageKeys.window(userId, generation, channelId),
+      ]
+        .flatMap((queryKey) => client.getQueriesData<Cache>({ queryKey }))
+        .flatMap(([, data]) => data?.pages ?? [])
+        .flatMap((page) => page.messages)
         .filter((message) => message.author.id === authorId)
-        .map((message) => message.id),
+        .map(idOf),
     );
     for (const id of ids)
       applyMessageDeleted(client, userId, generation, channelId, id);
@@ -1341,16 +1458,19 @@ export function applyAuthorProfile(
           }
         : message.reply,
   });
-  for (const query of client.getQueryCache().findAll({
-    queryKey: ["user", userId, generation, "messages"],
-  })) {
-    const channelId = query.queryKey[4];
-    const cached = query.state.data as Cache | undefined;
-    if (
-      typeof channelId !== "string" ||
-      !cached?.pages.some((page) => page.messages.some(stale))
-    )
-      continue;
+  const channelIds = new Set(
+    ["messages", "message-window"]
+      .flatMap((kind) =>
+        client.getQueriesData<Cache>({
+          queryKey: ["user", userId, generation, kind],
+        }),
+      )
+      .filter(([, data]) =>
+        data?.pages.some((page) => page.messages.some(stale)),
+      )
+      .map(([key]) => String(key[4])),
+  );
+  for (const channelId of channelIds) {
     patchPages(client, userId, generation, channelId, (pages) =>
       pages.map((page) =>
         page.messages.some(stale)
@@ -1485,6 +1605,9 @@ export function deleteMessageOptions(client: QueryClient, channelId: string) {
       void client.invalidateQueries({
         queryKey: messageKeys.channel(ctx.userId, ctx.generation, channelId),
         exact: true,
+      });
+      void client.invalidateQueries({
+        queryKey: messageKeys.window(ctx.userId, ctx.generation, channelId),
       });
       notifyError(error, translate(chat, "delete.failed"));
     },
