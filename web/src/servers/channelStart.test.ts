@@ -1,20 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { setLocale } from "../i18n/locale.ts";
-import { channelStart } from "./channelStart.ts";
-import type {
-  Channel,
-  Member,
-  Permission,
-  ServerDetail,
-  ServerRole,
-} from "./types.ts";
-import {
-  fakeChannel,
-  fakeMember,
-  fakeRole,
-  fakeServerDetail,
-} from "./fixtures.testing.ts";
+import { startInvites } from "./channelStart.ts";
+import type { Member, Permission, ServerDetail, ServerRole } from "./types.ts";
+import { fakeMember, fakeRole, fakeServerDetail } from "./fixtures.testing.ts";
 
 const role = (id: string, name: string, position: number): ServerRole =>
   fakeRole(id, name, { position });
@@ -35,88 +23,28 @@ const server = (
     // Out of position order on purpose.
     roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
   });
-const channel = (
-  access: Partial<Pick<Channel, "limited" | "role_ids" | "member_ids">> = {},
-): Channel => fakeChannel("c1", { name: "planung", ...access });
-const audience = (c: Channel) => channelStart(server([]), c, false).audience;
-
-afterEach(() => setLocale("de"));
-
-describe("channelStart (GEL-103)", () => {
+describe("startInvites (GEL-103)", () => {
   it("claims nothing about people while members are on their way (GEL-1013)", () => {
     const partial: ServerDetail = {
       ...server(["create_invites"], [member("lena", "Lena")]),
       members_left_out: true,
     };
-    const forJonas = channel({ limited: true, member_ids: ["jonas"] });
-    expect(channelStart(partial, forJonas, true)).toEqual({
-      audience: null,
-      edit: false,
-      invite: false,
-    });
-  });
-
-  it("names the roles in position order, then the single members", () => {
-    expect(
-      audience(
-        channel({
-          limited: true,
-          role_ids: ["r-team", "r-mod"],
-          member_ids: ["jonas"],
-        }),
-      ),
-    ).toBe("Dieser Kanal ist für Moderation, Team, Jonas.");
-  });
-
-  it("says only the owner where no role or member is left", () => {
-    expect(audience(channel({ limited: true }))).toBe(
-      "Dieser Kanal ist nur für den Inhaber.",
-    );
-    // A deleted role and a member who left are skipped.
-    expect(
-      audience(
-        channel({ limited: true, role_ids: ["r-gone"], member_ids: ["x"] }),
-      ),
-    ).toBe("Dieser Kanal ist nur für den Inhaber.");
-  });
-
-  it("says nothing about who an open channel is for", () => {
-    expect(audience(channel())).toBeNull();
-  });
-
-  it("is in English too", () => {
-    setLocale("en");
-    expect(audience(channel({ limited: true, role_ids: ["r-mod"] }))).toBe(
-      "This channel is for Moderation.",
-    );
-    expect(audience(channel({ limited: true }))).toBe(
-      "This channel is only for the owner.",
-    );
-  });
-
-  it("offers Kanal bearbeiten to who manages channels, the owner included", () => {
-    expect(
-      channelStart(server(["manage_channels"]), channel(), false).edit,
-    ).toBe(true);
-    expect(channelStart(server([]), channel(), true).edit).toBe(false);
-    const owned = { ...server([]), role: "owner" as const };
-    expect(channelStart(owned, channel(), false).edit).toBe(true);
+    expect(startInvites(partial, true)).toBe(false);
   });
 
   it("offers Leute einladen in an empty channel of a server with nobody else", () => {
     const alone = server(["create_invites"], [member("jonas", "Jonas")]);
-    expect(channelStart(alone, channel(), true).invite).toBe(true);
+    expect(startInvites(alone, true)).toBe(true);
     // Messages written, someone else there, or no right to invite: not.
-    expect(channelStart(alone, channel(), false).invite).toBe(false);
-    expect(
-      channelStart(server(["create_invites"]), channel(), true).invite,
-    ).toBe(false);
-    const lone = server([], [member("jonas", "Jonas")]);
-    expect(channelStart(lone, channel(), true).invite).toBe(false);
+    expect(startInvites(alone, false)).toBe(false);
+    expect(startInvites(server(["create_invites"]), true)).toBe(false);
+    expect(startInvites(server([], [member("jonas", "Jonas")]), true)).toBe(
+      false,
+    );
     const owner = {
       ...server([], [member("lena", "Lena")]),
       role: "owner" as const,
     };
-    expect(channelStart(owner, channel(), true).invite).toBe(true);
+    expect(startInvites(owner, true)).toBe(true);
   });
 });

@@ -253,7 +253,7 @@ function NewMessageBody({
               {error}
             </p>
           ) : null}
-          <div className="shell-picker-actions">
+          <div className="dialog-foot">
             <Button
               variant="primary"
               disabled={nameTooLong}

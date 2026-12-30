@@ -115,6 +115,8 @@ it("opens the profile of who asked, with how old the account is", async () => {
   await show();
   await page.getByRole("button", { name: /^Kai.*Hallo von Kai$/ }).click();
   const profile = page.getByRole("dialog");
+  await profile.getByRole("button", { name: "Mehr" }).click();
+  await profile.getByRole("button", { name: "Ganzes Profil" }).click();
   await expect.element(profile.getByText("Konto erstellt")).toBeVisible();
   await expect.element(profile.getByText("04.03.2026")).toBeVisible();
 });

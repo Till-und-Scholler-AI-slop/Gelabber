@@ -12,21 +12,14 @@ import { T, useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
 import { LivePreviewThumb } from "./LivePreview.tsx";
-import { liveSentence, nameList, youName } from "./roomSummary.ts";
+import { liveSentence, youName } from "./roomSummary.ts";
 import { EMPTY_LIVE, useVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
 import { useMediaSettings } from "./settings.ts";
 import { currentCall, joinToWatch, watchLabel } from "./watchLive.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 
-export function LiveHint({
-  server,
-  variant = "strip",
-}: {
-  server: ServerDetail;
-  /** `pill`: compact, in the channel header on wide screens. */
-  variant?: "strip" | "pill";
-}) {
+export function LiveHint({ server }: { server: ServerDetail }) {
   const t = useT(voice);
   const me = useSession((s) => s.user?.id);
   const lives = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
@@ -47,27 +40,29 @@ export function LiveHint({
     ]),
   );
   const channels = new Map(server.channels.map((c) => [c.id, c]));
-  const entries = Object.entries(lives).map(([channelId, people]) => {
-    const ids = Object.keys(people);
-    const self = me !== undefined && ids.includes(me);
-    return {
-      channelId,
-      name: channels.get(channelId)?.name ?? null,
-      self,
-      // You first, as German says it.
-      who: [
-        ...(self ? [youName()] : []),
-        ...ids
-          .filter((id) => id !== me)
-          .map((id) => names.get(id) ?? t("people.someone")),
-      ],
-      // Only someone else's Live is worth coming along for.
-      others: ids.filter((id) => id !== me),
-      here: call === `${server.id}/${channelId}`,
-    };
-  });
-  const [first] = entries;
-  if (!first) return null;
+  const entries = Object.entries(lives)
+    // The stage of the channel on the page shows its Lives itself.
+    .filter(([channelId]) => channelId !== shown)
+    .map(([channelId, people]) => {
+      const ids = Object.keys(people);
+      const self = me !== undefined && ids.includes(me);
+      return {
+        channelId,
+        name: channels.get(channelId)?.name ?? null,
+        self,
+        // You first, as German says it.
+        who: [
+          ...(self ? [youName()] : []),
+          ...ids
+            .filter((id) => id !== me)
+            .map((id) => names.get(id) ?? t("people.someone")),
+        ],
+        // Only someone else's Live is worth coming along for.
+        others: ids.filter((id) => id !== me),
+        here: call === `${server.id}/${channelId}`,
+      };
+    });
+  if (entries.length === 0) return null;
 
   const openChannel = (channelId: string) =>
     void navigate({
@@ -115,45 +110,20 @@ export function LiveHint({
     return null;
   };
 
-  if (variant === "pill") {
-    const more = entries.length - 1;
-    const [named] = first.others;
-    const sentence = liveSentence(first.who, first.self);
-    const who = nameList(first.who);
-    return (
-      <div className="lr-live-pill">
-        <span className="lr-live-badge">{t("live.badge")}</span>
-        <LivePreviewThumb
-          server={server}
-          person={
-            named && !first.self
-              ? { userId: named, channelId: first.channelId }
-              : null
-          }
-        />
-        <Link
-          to="/s/$serverId/c/$channelId"
-          params={{ serverId: server.id, channelId: first.channelId }}
-          title={
-            first.name
-              ? t("hint.in", { what: sentence, channel: first.name })
-              : sentence
-          }
-        >
-          {first.name ? t("hint.in", { what: who, channel: first.name }) : who}
-          {more > 0 ? ` +${more}` : ""}
-        </Link>
-        {action(first)}
-      </div>
-    );
-  }
-
   return (
     <div className="lr-live-hint">
       {entries.map((entry) => (
         <div key={entry.channelId}>
+          <span className="lr-live-badge">{t("live.badge")}</span>
+          <LivePreviewThumb
+            server={server}
+            person={
+              entry.others[0] && !entry.self
+                ? { userId: entry.others[0], channelId: entry.channelId }
+                : null
+            }
+          />
           <p>
-            <span className="lr-live-badge">{t("live.badge")}</span>
             {entry.name ? (
               <T
                 catalog={voice}

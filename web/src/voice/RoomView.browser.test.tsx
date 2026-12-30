@@ -100,7 +100,7 @@ const room = () => page.getByRole("list", { name: "Plätze im Raum" });
 const onSeats = () =>
   [...room().element().children].map(
     (seat) =>
-      seat.querySelector(".voice-room-profile-name")?.firstChild?.textContent ??
+      seat.querySelector(".voice-person-profile")?.firstChild?.textContent ??
       seat.textContent,
   );
 const free = (...seats: number[]) => seats.map((n) => `Platz ${n} nehmen`);
@@ -123,13 +123,19 @@ afterEach(() => {
   useVoice.setState(useVoice.getInitialState());
 });
 
+/** "Raum" in the header's menu. */
+const pick = async () => {
+  await page.getByRole("button", { name: "Ansicht" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Raum" }).click();
+};
+
 describe("the room view", () => {
   it("seats everyone clockwise around the table once it is picked", async () => {
     await show(1000);
     await expect
-      .element(page.getByRole("radio", { name: "Raster" }))
-      .toBeChecked();
-    await page.getByRole("radio", { name: "Raum" }).click();
+      .element(page.getByRole("list", { name: "Bühne" }))
+      .toBeVisible();
+    await pick();
     expect(onSeats()).toEqual([
       "Rafi",
       "Mia",
@@ -143,23 +149,21 @@ describe("the room view", () => {
     expect(at(9).right).toBeLessThan(at(11).left);
   });
 
-  it("plays each voice from its seat, and from the centre in the list (GEL-194)", async () => {
+  it("plays each voice from its seat (GEL-194)", async () => {
     const pans = () => useVoicePlaces.getState().pans;
-    const { rerender } = await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await show(1000);
+    await pick();
     await expect.poll(() => pans().mia).toBeGreaterThan(0);
     expect(pans().ben).toBeGreaterThan(pans().mia!);
     // The seat at the left end of the table.
     moves("mia", 9);
     await expect.poll(() => pans().mia).toBeLessThan(-0.4);
     expect(pans().ben).toBeGreaterThan(0);
-    await rerender(sofa(560));
-    await expect.poll(pans).toEqual({});
   });
 
   it("draws an avatar's frame, until the speaking ring takes its place (GEL-335)", async () => {
     await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await pick();
     const avatar = (name: string) =>
       page
         .getByRole("button", { name: `Profil von ${name}`, exact: true })
@@ -174,13 +178,13 @@ describe("the room view", () => {
     await expect.poll(() => mia.closest(".gel-deco-ring")).toBeNull();
     // The same picture, so it does not load again.
     expect(avatar("Mia")).toBe(mia);
-    expect(mia.classList).toContain("is-speaking");
+    expect(mia.closest(".voice-person.is-speaking")).not.toBeNull();
     expect(mia.getBoundingClientRect().width).toBe(width);
   });
 
   it("shows who speaks and who is muted, and opens a person's menu", async () => {
     await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await pick();
     useSpeakingStore.setState({
       call: "s1/sofa",
       users: { mia: true },
@@ -198,13 +202,13 @@ describe("the room view", () => {
     await expect.element(seats.nth(2)).toMatchTextContent("Stumm");
     await page.getByRole("button", { name: "Optionen für Ben" }).click();
     await expect
-      .element(page.getByRole("button", { name: "Profil", exact: true }))
+      .element(page.getByRole("menuitem", { name: "Profil", exact: true }))
       .toBeVisible();
   });
 
   it("asks for a free seat by key and follows what the server says", async () => {
     await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await pick();
     page.getByRole("button", { name: "Platz 8 nehmen" }).element().focus();
     await userEvent.keyboard("{Enter}");
     expect(gateway.send.mock.calls).toEqual([
@@ -226,7 +230,7 @@ describe("the room view", () => {
   ] as const)("moves people as motion is wanted: %o", async (each) => {
     useInterfacePreferences.setState({ motion: each.motion });
     await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await pick();
     let gliding = 0;
     const seats = new MutationObserver(() => {
       gliding += room().element().children[5]!.getAnimations().length;
@@ -239,14 +243,13 @@ describe("the room view", () => {
 
   it("makes way for a camera and comes back after it", async () => {
     await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await pick();
     useVoice.setState({
       participants: { mia: { pubs: ["v"] } },
     } as unknown as Partial<ReturnType<typeof useVoice.getState>>);
     await expect
-      .element(page.getByRole("radio", { name: "Fokus" }))
+      .element(page.getByRole("list", { name: "Bühne" }))
       .toBeVisible();
-    expect(page.getByRole("radio", { name: "Raum" }).query()).toBeNull();
     expect(room().query()).toBeNull();
     useVoice.setState({ participants: {} });
     await expect.element(room()).toBeVisible();
@@ -254,34 +257,33 @@ describe("the room view", () => {
 
   it("is not there without a seat for everyone", async () => {
     await show(1000);
-    await page.getByRole("radio", { name: "Raum" }).click();
+    await pick();
     snapshot({ self: undefined, mia: undefined, ben: undefined });
     await expect
       .element(page.getByRole("list", { name: "Bühne" }))
       .toBeVisible();
-    expect(page.getByRole("radio").query()).toBeNull();
+    await page.getByRole("button", { name: "Ansicht" }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Vollbild" }))
+      .toBeVisible();
+    expect(
+      page.getByRole("menuitemcheckbox", { name: "Raum" }).query(),
+    ).toBeNull();
   });
 
-  it("is a list in seat order where the stage is narrow", async () => {
-    await page.viewport(390, 800);
-    snapshot({ self: 3, mia: 1, ben: 0 });
-    await show(390);
-    await page.getByRole("button", { name: "Ansicht: Raster" }).click();
-    await page.getByRole("menuitemradio", { name: "Raum" }).click();
+  it("gives way to the plain stage where it does not fit, until it does", async () => {
+    const { rerender } = await show(1000);
+    await pick();
+    await expect.element(room()).toBeVisible();
+    await rerender(sofa(390));
     await expect
-      .element(page.getByRole("button", { name: "Platz 3 nehmen" }))
+      .element(page.getByRole("list", { name: "Bühne" }))
       .toBeVisible();
-    expect(onSeats().slice(0, 5)).toEqual([
-      "Ben",
-      "Mia",
-      "Platz 3 nehmen",
-      "Rafi",
-      "Platz 5 nehmen",
-    ]);
-    const tops = [...room().element().children].map(
-      (seat) => seat.getBoundingClientRect().top,
-    );
-    expect(tops).toEqual([...tops].sort((a, b) => a - b));
-    expect(new Set(tops).size).toBe(12);
+    await page.getByRole("button", { name: "Ansicht" }).click();
+    expect(
+      page.getByRole("menuitemcheckbox", { name: "Raum" }).query(),
+    ).toBeNull();
+    await rerender(sofa(1000));
+    await expect.element(room()).toBeVisible();
   });
 });

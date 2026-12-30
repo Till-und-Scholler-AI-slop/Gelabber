@@ -84,7 +84,7 @@ it("refuses a key that would fire while writing, and says why", async () => {
   await expect
     .element(row("Kamera").getByRole("status"))
     .toHaveTextContent(
-      "Dazu gehört Strg, Alt oder Super, sonst löst die Taste beim Schreiben aus. Allein geht nur eine Taste, die nichts schreibt, etwa F1 bis F24 oder Maustaste 4 und 5.",
+      "Nimm Strg, Alt oder Super dazu, sonst löst Tippen sie aus.",
     );
   await shows("Kamera", "Keine Taste");
   expect(stored().camera).toBeUndefined();
@@ -93,7 +93,7 @@ it("refuses a key that would fire while writing, and says why", async () => {
   await userEvent.keyboard(`{${mod}>}{k}{/${mod}}`);
   await expect
     .element(row("Kamera").getByRole("status"))
-    .toHaveTextContent("Diese Tasten nutzt Gelabber schon: Schnell wechseln.");
+    .toHaveTextContent("Gehört in Gelabber schon zu „Schnell wechseln“.");
   expect(stored().camera).toBeUndefined();
 });
 

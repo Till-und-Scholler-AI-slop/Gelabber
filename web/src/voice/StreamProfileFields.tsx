@@ -78,7 +78,7 @@ export function StreamProfileFields({
           ]}
         />
       </div>
-      <ApplyNote apply={apply} />
+      <ApplyNote kind={kind} apply={apply} />
     </>
   );
 }
@@ -113,13 +113,15 @@ function Field({
   );
 }
 
-function ApplyNote({ apply }: { apply: StreamApply }) {
+/** What a running stream does not take over at once. */
+function ApplyNote({ kind, apply }: { kind: StreamKind; apply: StreamApply }) {
   const t = useT(voiceSettings);
-  if (apply === "live") {
-    return <p className="media-hint">{t("quality.appliedLive")}</p>;
-  }
-  if (apply === "next") {
-    return <p className="media-hint">{t("quality.appliesNext")}</p>;
-  }
-  return null;
+  if (apply !== "next") return null;
+  return (
+    <p className="media-hint">
+      {t(
+        kind === "camera" ? "quality.appliesNextCamera" : "quality.appliesNext",
+      )}
+    </p>
+  );
 }

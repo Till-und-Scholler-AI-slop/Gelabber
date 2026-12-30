@@ -4,6 +4,9 @@
 
 import { rankEmoji, useEmojiUsage, type EmojiUsage } from "./emojiUsage.ts";
 
+/** The row of a message's menu and of its reaction button. */
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
+
 export const QUICK_FALLBACK = ["👍", "❤️", "😂"] as const;
 const COUNT = QUICK_FALLBACK.length;
 

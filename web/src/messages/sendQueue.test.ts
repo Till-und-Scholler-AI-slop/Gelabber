@@ -314,7 +314,7 @@ describe("an upload that breaks off (GEL-307)", () => {
     expect(await send).toMatchObject({ error: { name: "ApiError" } });
     const failed = {
       status: "failed",
-      error: "Dateiübertragung fehlgeschlagen.",
+      error: "Datei nicht hochgeladen.",
       retry: true,
     };
     expect(attempts()).toMatchObject([failed]);
@@ -380,7 +380,7 @@ describe("an upload stopped with 'Abbrechen' (GEL-307)", () => {
     expect(await send).toHaveProperty("error");
     expect(attempts()).toEqual([stopped]);
     expect(stopped).toMatchObject({
-      error: "Der Upload wurde abgebrochen.",
+      error: "Hochladen abgebrochen.",
       retry: true,
     });
     expect(posts).toEqual([]);

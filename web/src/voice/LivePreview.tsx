@@ -1,5 +1,5 @@
 // The preview image of a Live (GEL-222) where the channel list and the
-// channel header name it. Decoration: what is live is said in words there.
+// hint under the channel header name it. Decoration: what is live is said in words there.
 
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { Tip, useTip, type TipPlace } from "../components/ui/Tooltip.tsx";
@@ -24,8 +24,7 @@ export function LivePreviewCard({
   );
 }
 
-/** The small picture in the header's pill, which CSS shows on wide screens
- * only (chat.css). */
+/** The small picture in the hint under the header, on wide screens only. */
 export function LivePreviewThumb({
   server,
   person,

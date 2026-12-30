@@ -44,16 +44,10 @@ async function renderPane() {
   });
 }
 
-const start = () =>
-  page.getByText("Anfang des Kanals.").element().parentElement!;
-
 it("shows the channel's lines at the start of an empty channel", async () => {
   await renderPane();
   await expect.element(page.getByText("Leer")).toBeVisible();
-  expect(start().textContent).toContain("Leer");
-  await expect
-    .element(page.getByText("Noch keine Nachrichten. Schreib die erste."))
-    .toBeVisible();
+  await expect.element(page.getByText("Noch keine Nachrichten.")).toBeVisible();
 });
 
 it("shows them above the oldest message once there is one", async () => {
@@ -75,5 +69,11 @@ it("shows them above the oldest message once there is one", async () => {
   await renderPane();
   await expect.element(page.getByText("Hallo")).toBeVisible();
   await expect.element(page.getByText("Mit Nachrichten")).toBeVisible();
-  expect(start().textContent).toContain("Mit Nachrichten");
+  expect(
+    page
+      .getByText("Mit Nachrichten")
+      .element()
+      .compareDocumentPosition(page.getByText("Hallo").element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });

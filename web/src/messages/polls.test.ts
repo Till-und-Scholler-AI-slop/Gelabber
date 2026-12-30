@@ -146,7 +146,7 @@ describe("voting", () => {
     );
     await vi.waitFor(() =>
       expect(useToasts.getState().toasts.map(({ message }) => message)).toEqual(
-        ["Deine Stimme wurde nicht gespeichert. Diese Umfrage ist beendet."],
+        ["Stimme nicht gespeichert. Diese Umfrage ist beendet."],
       ),
     );
     expect(cached().poll).toEqual(page.poll);

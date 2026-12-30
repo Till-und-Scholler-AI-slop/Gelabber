@@ -288,22 +288,36 @@ try {
         name: "Reaktion hinzufügen",
         exact: true,
       });
+      // The usual ones open first, in a row that ends with all of them.
+      const openPicker = async () => {
+        await page.keyboard.press("Enter");
+        await tabTo(
+          page.getByRole("button", {
+            name: "Andere Reaktion auswählen",
+            exact: true,
+          }),
+          10,
+        );
+        await page.keyboard.press("Enter");
+      };
       await add.focus();
-      await page.keyboard.press("Enter");
+      await openPicker();
       const picker = page.getByRole("dialog", {
         name: "Reaktion auswählen",
         exact: true,
       });
       const search = picker.getByRole("searchbox");
-      // On a touch screen the keyboard would cover the emoji, so the focus
-      // starts on the picker, one Tab before the search field (GEL-347).
-      const start = touch ? picker.locator(".lr-emoji-picker") : search;
+      // On a touch screen the keyboard would cover the emoji (GEL-347), so
+      // the focus starts on the sheet's title, one Tab before the search.
+      const start = touch
+        ? picker.getByRole("heading", { name: "Reaktion auswählen" })
+        : search;
       await until(() => focused(start), Boolean, "reaction-picker-focus");
       await page.keyboard.press("Escape");
       await picker.waitFor({ state: "hidden" });
       assert.ok(await focused(add), "first picker Escape lost opener focus");
       // The cached picker mounts its autofocus child in the same React commit.
-      await page.keyboard.press("Enter");
+      await openPicker();
       await until(
         () => focused(start),
         Boolean,
@@ -313,7 +327,7 @@ try {
       await picker.waitFor({ state: "hidden" });
       await capture("05a-cached-picker-escape");
       assert.ok(await focused(add), "cached picker Escape lost opener focus");
-      await page.keyboard.press("Enter");
+      await openPicker();
       await until(
         () => focused(start),
         Boolean,
@@ -342,7 +356,7 @@ try {
       });
       await own.waitFor();
       await add.focus();
-      await page.keyboard.press("Enter");
+      await openPicker();
       await picker.waitFor();
       await page.keyboard.press("Escape");
       assert.ok(await focused(add));
@@ -481,15 +495,15 @@ try {
   );
 
   await check(
-    "search opens context by keyboard and closing restores its trigger",
+    "search jumps to a message by keyboard and Escape restores its button",
     async () => {
-      // Strg+F focuses the header field; typing filters in place (#377).
-      const trigger = page.getByRole("searchbox", {
+      // Strg+F opens the look-up at its field; typing searches in place.
+      const field = page.getByRole("searchbox", {
         name: "In dieser Unterhaltung suchen",
         exact: true,
       });
       await page.keyboard.press("Control+f");
-      assert.ok(await focused(trigger));
+      await until(() => focused(field), Boolean, "search-field-focus");
       await page.keyboard.type(needle);
       const hit = page.getByRole("button", {
         name: `Zur Nachricht von A11y owner in #${textName}: ${needle}`,
@@ -499,28 +513,19 @@ try {
       await tabTo(hit);
       await capture("07-search-keyboard");
       await page.keyboard.press("Enter");
-      const context = page.getByRole("region", {
-        name: "Nachrichtenkontext",
-        exact: true,
-      });
-      const target = context.locator(`[data-message-id="${message.body.id}"]`);
+      const target = log.getByRole("article").filter({ hasText: needle });
       await until(() => focused(target), Boolean, "message-target-focus");
-      await capture("08-context-keyboard");
-      const back = context.getByRole("button", {
-        name: "Zurück zu den Treffern",
-        exact: true,
-      });
-      await back.focus();
-      await page.keyboard.press("Enter");
-      assert.ok(await focused(hit));
-      const close = page.getByRole("button", {
-        name: "Zurück zum Chat",
-        exact: true,
-      });
-      await close.focus();
-      await page.keyboard.press("Enter");
+      await capture("08-found-message-keyboard");
+      await page.keyboard.press("Control+f");
+      await until(() => focused(field), Boolean, "search-field-again");
+      await page.keyboard.press("Escape");
+      if (await field.count()) await page.keyboard.press("Escape");
+      await field.waitFor({ state: "hidden" });
       await capture("09-search-closed-focus");
-      assert.ok(await focused(trigger), "closing search lost keyboard focus");
+      assert.ok(
+        await focused(page.getByRole("button", { name: "Suche", exact: true })),
+        "closing search lost keyboard focus",
+      );
     },
   );
 
@@ -885,39 +890,33 @@ try {
       );
       await page.setViewportSize({ width: 390, height: 400 });
       await composer.fill("unsent short-height draft");
+      const searchButton = page.getByRole("button", {
+        name: "Suche",
+        exact: true,
+      });
+      await searchButton.focus();
+      await page.keyboard.press("Enter");
       const searchInput = page.getByRole("searchbox", {
         name: "Auf diesem Server suchen",
         exact: true,
       });
-      await searchInput.focus();
       await searchInput.fill("Call dock keyboard send");
       const hit = page.getByRole("button", {
         name: `Zur Nachricht von A11y member in #${textName}: Call dock keyboard send`,
         exact: true,
       });
       await hit.waitFor();
+      await capture("13c-call-search-short");
       await hit.focus();
       await page.keyboard.press("Enter");
-      const context = page.getByRole("region", {
-        name: "Nachrichtenkontext",
-        exact: true,
-      });
-      await context
-        .getByText("Call dock keyboard send", { exact: true })
-        .waitFor();
-      await capture("13c-call-context-short");
+      const found = log
+        .getByRole("article")
+        .filter({ hasText: "Call dock keyboard send" });
+      await until(() => focused(found), Boolean, "call-dock-found-message");
       assert.ok(
-        await context
-          .locator("[data-message-id]")
-          .first()
-          .evaluate((el) => el.parentElement.clientHeight >= 40),
-        "short-height call context has no readable message viewport",
+        await log.evaluate((el) => el.clientHeight >= 40),
+        "short-height call chat has no readable message viewport",
       );
-      await context
-        .getByRole("button", { name: "Zurück zum Chat", exact: true })
-        .focus();
-      await page.keyboard.press("Enter");
-      assert.ok(await focused(searchInput));
       assert.equal(await composer.inputValue(), "unsent short-height draft");
       // The clipped message's unread state was checked while the list had no
       // room; at 400 px it is on screen again and is read, as it should be.

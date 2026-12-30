@@ -83,12 +83,13 @@ describe("screen wake lock of a video tile", () => {
 
 describe("the sound of one watched Live (GEL-215)", () => {
   afterEach(() => {
+    stopPictures();
     resetLiveVolumesForTests();
     resetMediaSettingsForTests();
   });
-  const tile = (owner: string) => (
+  const tile = (owner: string, stream: MediaStream | null = null) => (
     <VoiceTile
-      stream={null}
+      stream={stream}
       label={owner}
       screen
       sourceWatch={{ watching: true, toggle: () => undefined, owner }}
@@ -128,28 +129,32 @@ describe("the sound of one watched Live (GEL-215)", () => {
     await expect.element(speaker).toHaveAttribute("aria-pressed", "true");
     await expect
       .element(speaker)
-      .toHaveAttribute("title", "Live-Ton für alle Lives wieder einschalten");
+      .toHaveAttribute("title", "Ton aller Lives einschalten");
     await speaker.click();
     await expect.element(speaker).toHaveAttribute("aria-pressed", "false");
     expect(useMediaSettings.getState().sourceAudioMuted).toBe(false);
   });
 
   it("has its volume and mute first in the picture's menu", async () => {
-    await render(tile("mia"));
-    await of("mia", "Ton und Bild").click();
-    const menu = page.getByRole("dialog", { name: "Ton und Bild: mia" });
-    const volume = menu.getByRole("slider", { name: "Lautstärke" });
+    await render(tile("mia", pictureStream()));
+    await of("mia", "Weitere Aktionen: mia").click();
+    const menu = page.getByRole("menu", { name: "Weitere Aktionen: mia" });
+    const volume = menu.getByRole("slider", {
+      name: "Lautstärke dieses Lives",
+    });
     await expect.element(volume).toHaveValue("100");
     volume.element().focus();
     await userEvent.keyboard("{End}");
     expect(liveVolumeOf("mia").volume).toBe(2);
-    await menu.getByRole("switch", { name: "Ton aus" }).click();
+    await menu.getByRole("button", { name: "Ton aus" }).click();
     await expect.element(volume).toBeDisabled();
     expect(liveVolumeOf("mia")).toEqual({ volume: 2, muted: true });
 
-    const quality = menu.getByRole("menu", { name: "Bildqualität" });
+    const quality = menu.getByRole("group", {
+      name: "Bei schwacher Verbindung",
+    });
     await expect
-      .element(quality.getByRole("menuitemradio", { name: /^Wie gesendet/ }))
+      .element(quality.getByRole("menuitemradio", { name: /^Automatisch/ }))
       .toBeChecked();
   });
 });
@@ -389,27 +394,5 @@ describe("zooming into a watched Live", () => {
       expect(await prevented).toBe(false);
       expect(scale()).toBe(1);
     }
-  });
-});
-
-describe("the own Live with a preview image (GEL-222)", () => {
-  afterEach(() => {
-    resetMediaSettingsForTests();
-    stopPictures();
-  });
-
-  it("says that members see it, while they can", async () => {
-    const notice = () => page.getByText("Vorschau sichtbar für Mitglieder");
-    const stream = pictureStream();
-    useMediaSettings.getState().patch({ livePreview: true });
-    const screen = await render(
-      <VoiceTile stream={stream} label="Mia" own screen />,
-    );
-    await expect.element(notice()).toBeVisible();
-    useMediaSettings.getState().patch({ livePreview: false });
-    await expect.element(notice()).not.toBeInTheDocument();
-    useMediaSettings.getState().patch({ livePreview: true });
-    await screen.rerender(<VoiceTile stream={stream} label="Mia" screen />);
-    expect(notice().query()).toBeNull();
   });
 });

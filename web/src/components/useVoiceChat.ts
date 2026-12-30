@@ -13,7 +13,6 @@ import { usePageWidth, usePageWidths } from "./sidebarWidths.ts";
 import {
   CHAT_DEFAULT,
   chatShown,
-  leaveVoiceChatKino,
   setVoiceChatPage,
   setVoiceChatShown,
   takeVoiceChatAsk,
@@ -76,7 +75,7 @@ export function useVoiceChat(
     widths.members &&
     voiceChatLayout(widths.withMembers, chosen, stage).mode === "panel" &&
     voiceChatLayout(widths.withoutMembers, chosen, stage).mode === "column";
-  const open = useVoiceChatState((state) => state.open && !state.kino);
+  const open = useVoiceChatState((state) => state.open);
   const chatRoom = foldable && open;
   const members = useMemberPanelChosen();
   const kept = useMemberPanelKeptOverChat();
@@ -160,8 +159,6 @@ export function useVoiceChat(
     layout,
     shown,
     setShown: (next) => {
-      // In Kino the chat waits for the stage to come back from it.
-      if (next) leaveVoiceChatKino();
       resetMemberPanelOverChat();
       setVoiceChatShown(channelId, next ? opening : mode, next, conversation);
     },

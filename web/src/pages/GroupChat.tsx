@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 
 import { useSession } from "../auth/session.ts";
-import { DetailsTitle } from "../components/DetailsTitle.tsx";
+import { ConversationName } from "../components/ConversationName.tsx";
 import { GroupAvatar } from "../components/GroupAvatar.tsx";
 import { PlusIcon, UsersIcon } from "../components/Icons.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
@@ -129,7 +129,7 @@ export function GroupChat({
                       <GroupAvatar group={group} viewer={viewer} />
                     </button>
                     <h1>
-                      <DetailsTitle name={name} />
+                      <ConversationName name={name} />
                     </h1>
                   </>
                 }

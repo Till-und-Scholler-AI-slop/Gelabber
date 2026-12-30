@@ -12,7 +12,6 @@ import {
 import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
-import { voice } from "../i18n/catalogs/voice.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { useVoiceDiagnostics } from "./diagnostics.ts";
 import { resetAudioVideoSettings, useMediaSettings } from "./settings.ts";
@@ -25,7 +24,6 @@ import {
 
 export function Troubleshooting() {
   const t = useT(voiceSettings);
-  const tv = useT(voice);
   const browserFilter = useMediaSettings((s) => s.processingMode === "browser");
   const noise = useMediaSettings((s) => s.noiseSuppression);
   const stats = useMediaSettings((s) => s.pictureStats);
@@ -35,8 +33,7 @@ export function Troubleshooting() {
       <SwitchRow
         id="stream-stats"
         setting="picture-stats"
-        label={tv("stats.label")}
-        hint={tv("stats.hint")}
+        label={t("trouble.pictureStats")}
         checked={stats}
         onChange={(pictureStats) => patch({ pictureStats })}
       />
@@ -45,7 +42,6 @@ export function Troubleshooting() {
         id="browser-filter"
         setting="browser-filter"
         label={t("mode.browser")}
-        hint={t("mode.browserHint")}
         checked={browserFilter}
         onChange={(on) =>
           patch({ processingMode: on ? "browser" : "enhanced" })

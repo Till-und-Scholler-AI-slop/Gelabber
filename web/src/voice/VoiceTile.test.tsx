@@ -64,36 +64,22 @@ describe("video tile in a browser", () => {
 });
 
 describe("the own Live's sound", () => {
-  const tile = (notice: string, on: boolean) =>
-    renderToStaticMarkup(
+  it("says in a tag that it is missing, with the reason for screen readers", () => {
+    const html = renderToStaticMarkup(
       <VoiceTile
         stream={null}
         label="Lena (du) — Live"
         screen
-        sourceAudioNotice={notice}
-        sourceAudioOn={on}
+        soundNotice="Ohne Ton: Der Browser hat keinen freigegeben."
       />,
     );
-
-  it("says it in a tag, in full for screen readers", () => {
-    const html = tile("Ton wird mitgesendet", true);
-    expect(html).toMatch(
-      /<div class="voice-video-tags"><span role="status" class="voice-video-sound" title="Ton wird mitgesendet">/,
-    );
-    expect(html).toContain('<span aria-hidden="true">Mit Ton</span>');
-    expect(html).toContain('<span class="sr-only">Ton wird mitgesendet</span>');
-  });
-
-  it("marks sound that does not go out", () => {
-    const html = tile("Live-Ton beendet · Video läuft weiter", false);
-    expect(html).toContain('class="voice-video-sound voice-video-sound--off"');
     expect(html).toContain('<span aria-hidden="true">Ohne Ton</span>');
     expect(html).toContain(
-      '<span class="sr-only">Live-Ton beendet · Video läuft weiter</span>',
+      '<span class="sr-only">Ohne Ton: Der Browser hat keinen freigegeben.</span>',
     );
   });
 
-  it("has no tag without a notice", () => {
+  it("has no tag while the sound goes out", () => {
     const html = renderToStaticMarkup(
       <VoiceTile stream={null} label="Lena (du) — Live" screen />,
     );
@@ -102,21 +88,6 @@ describe("the own Live's sound", () => {
 });
 
 describe("tile actions", () => {
-  it("pins to the spotlight with a fixed name and its state", () => {
-    const tile = (pinned: boolean) =>
-      renderToStaticMarkup(
-        <VoiceTile
-          stream={null}
-          label="Mia — Bildschirm"
-          screen
-          pinned={pinned}
-          onTogglePin={() => undefined}
-        />,
-      );
-    expect(tile(false)).toMatch(/aria-label="Anheften" aria-pressed="false"/);
-    expect(tile(true)).toMatch(/aria-label="Anheften" aria-pressed="true"/);
-  });
-
   it("has the sound on every watched Live, muted or not", () => {
     const tile = (owner: string, watching = true) =>
       renderToStaticMarkup(
@@ -133,22 +104,20 @@ describe("tile actions", () => {
     expect(tile("ben", false)).not.toContain("Ton aus");
   });
 
-  it("lets a viewer set a watched Live's sound and picture (GEL-32, GEL-215)", () => {
-    const tile = (watching: boolean, owner?: string) =>
+  it("has its menu only on a picture that is watched", () => {
+    const tile = (watching: boolean) =>
       renderToStaticMarkup(
         <VoiceTile
-          stream={null}
+          stream={{ getVideoTracks: () => [] } as unknown as MediaStream}
           label="Mia"
           screen
-          sourceWatch={{ watching, toggle: () => undefined, owner }}
+          sourceWatch={{ watching, toggle: () => undefined, owner: "mia" }}
         />,
       );
-    expect(tile(true, "mia")).toMatch(
-      /aria-label="Ton und Bild"[^>]*aria-haspopup="dialog" aria-expanded="false"/,
+    expect(tile(true)).toMatch(
+      /aria-label="Weitere Aktionen: Mia"[^>]*aria-expanded="false"/,
     );
-    expect(tile(false, "mia")).not.toContain("Ton und Bild");
-    expect(tile(false, "mia")).not.toContain("Bildoptionen");
-    expect(tile(true)).not.toContain("Ton und Bild");
+    expect(tile(false)).not.toContain("Weitere Aktionen");
   });
 
   it("names a camera in a participant's place without a second caption", () => {
@@ -165,7 +134,7 @@ describe("watching full size", () => {
     renderToStaticMarkup(
       <StreamViewer
         stream={null}
-        label="Mia — Live"
+        label="Live von Mia"
         screen
         sourceWatch={{ watching: true, toggle: () => undefined }}
         onClose={() => undefined}
@@ -174,7 +143,7 @@ describe("watching full size", () => {
 
   it("brings its own strip, since the call bar is out of sight", () => {
     const html = viewer();
-    expect(html).toContain('aria-label="Steuerung: Mia — Live"');
+    expect(html).toContain('aria-label="Steuerung: Live von Mia"');
     expect(html).toContain("<span>Vollbild beenden</span>");
     expect(html).toContain("<span>Nicht mehr zuschauen</span>");
     expect(html).toContain('aria-label="Live-Ton-Lautstärke"');
@@ -206,11 +175,11 @@ describe("watching full size", () => {
 });
 
 describe("a Live's caption on the stage (#521)", () => {
-  const live = (props: { sourceAudioNotice?: string } = {}) =>
+  const live = (props: { soundNotice?: string } = {}) =>
     renderToStaticMarkup(
       <VoiceTile
         stream={null}
-        label="Jonas — Live"
+        label="Live von Jonas"
         screen
         liveCaption={{ name: "Jonas", watchers: <b data-count="">3</b> }}
         {...props}
@@ -226,7 +195,7 @@ describe("a Live's caption on the stage (#521)", () => {
   });
 
   it("keeps the own Live's sound tag top left", () => {
-    const html = live({ sourceAudioNotice: "Ton wird mitgesendet" });
+    const html = live({ soundNotice: "Live-Ton beendet." });
     expect(html).toMatch(
       /<div class="voice-video-tags"><span role="status" class="voice-video-sound[ "]/,
     );

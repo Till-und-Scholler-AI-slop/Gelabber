@@ -165,7 +165,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     });
     await expect(
       sendMessageAttempt("c", author, { content: "", attemptId: failed.id }),
-    ).rejects.toThrow("läuft bereits");
+    ).rejects.toThrow("Wird schon gesendet.");
     bind.resolve(
       json(200, {
         ...row("server"),
@@ -358,7 +358,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     const failed = attempts()[0]!;
     expect(failed).toMatchObject({
       status: "failed",
-      error: "Nachricht speichern fehlgeschlagen.",
+      error: "Nachricht nicht gespeichert.",
       retry: true,
     });
     await sendMessageAttempt("c", author, {
@@ -907,7 +907,7 @@ describe("mention limits (GEL-154)", () => {
     ).mutate({ content: "@everyone Hallo" });
 
     expect(toasts()).toEqual([
-      "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+      "Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
     ]);
   });
 
@@ -926,7 +926,7 @@ describe("mention limits (GEL-154)", () => {
     });
 
     expect(toasts()).toEqual([
-      "Nur die ersten 100 Erwähnungen wurden gesendet. @everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+      "Nur die ersten 100 Erwähnungen wurden gesendet. Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
     ]);
   });
 });

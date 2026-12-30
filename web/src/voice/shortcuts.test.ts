@@ -291,11 +291,11 @@ describe("recording a shortcut", () => {
         "mute",
         press("KeyQ", "@", { altGraph: true, ctrlKey: true, altKey: true }),
       ),
-    ).toBe("Mit Alt Gr geht es nicht, Alt Gr schreibt Zeichen.");
+    ).toBe("Alt Gr lässt sich nicht belegen.");
     // Windows reports Alt Gr as Strg+Alt; the key typed "@", not "q".
     expect(
       refusal("mute", press("KeyQ", "@", { ctrlKey: true, altKey: true })),
-    ).toBe("Mit Alt Gr geht es nicht, Alt Gr schreibt Zeichen.");
+    ).toBe("Alt Gr lässt sich nicht belegen.");
     expect(
       refusal("mute", press("KeyQ", "q", { ctrlKey: true, altKey: true })),
     ).toBeNull();
@@ -304,7 +304,7 @@ describe("recording a shortcut", () => {
   // GEL-256 review: on a Mac ⌥ types characters, so ⌥L ("@" on a German
   // keyboard) would leave the call while someone types "@".
   it("refuses ⌥ with a key that types on a Mac, but not with ⌘", () => {
-    const altGr = "Mit Alt Gr geht es nicht, Alt Gr schreibt Zeichen.";
+    const altGr = "Alt Gr lässt sich nicht belegen.";
     expect(refusal("leave", press("KeyL", "@", { altKey: true }), MAC)).toBe(
       altGr,
     );
@@ -331,8 +331,7 @@ describe("recording a shortcut", () => {
   });
 
   it("refuses a key that types for every action but push-to-talk", () => {
-    const typing =
-      "Dazu gehört Strg, Alt oder Super, sonst löst die Taste beim Schreiben aus. Allein geht nur eine Taste, die nichts schreibt, etwa F1 bis F24 oder Maustaste 4 und 5.";
+    const typing = "Nimm Strg, Alt oder Super dazu, sonst löst Tippen sie aus.";
     expect(refusal("mute", press("KeyM", "m"))).toBe(typing);
     expect(refusal("mute", press("KeyM", "M", { shiftKey: true }))).toBe(
       typing,
@@ -341,36 +340,36 @@ describe("recording a shortcut", () => {
     for (const code of ["F13", "Pause", "Insert", "CapsLock"])
       expect(refusal("camera", press(code, code)), code).toBeNull();
     expect(refusal("mute", press("ShiftLeft", "", { shiftKey: true }))).toBe(
-      "Strg, Alt, Umschalt oder Super allein gehen nur für Push-to-Talk.",
+      "Allein nur für Push-to-Talk.",
     );
   });
 
   it("refuses the keys Gelabber uses, and says for what", () => {
     const mod = { ctrlKey: true };
     expect(refusal("mute", press("KeyK", "k", mod))).toBe(
-      "Diese Tasten nutzt Gelabber schon: Schnell wechseln.",
+      "Gehört in Gelabber schon zu „Schnell wechseln“.",
     );
     expect(
       refusal("mute", press("Digit7", "/", { ...mod, shiftKey: true })),
-    ).toBe("Diese Tasten nutzt Gelabber schon: Diese Übersicht.");
+    ).toBe("Gehört in Gelabber schon zu „Diese Übersicht“.");
     expect(refusal("mute", press("KeyC", "c", mod))).toBe(
-      "Diese Tasten nutzt Gelabber schon: Kopieren.",
+      "Gehört in Gelabber schon zu „Kopieren“.",
     );
     expect(refusal("mute", press("KeyV", "v", { metaKey: true }), MAC)).toBe(
-      "Diese Tasten nutzt Gelabber schon: Einfügen.",
+      "Gehört in Gelabber schon zu „Einfügen“.",
     );
     expect(refusal("mute", press("KeyY", "z", mod))).toBe(
-      "Diese Tasten nutzt Gelabber schon: Rückgängig.",
+      "Gehört in Gelabber schon zu „Rückgängig“.",
     );
     expect(refusal("mute", press("BracketRight", "+", mod))).toBe(
-      "Diese Tasten nutzt Gelabber schon: Textgröße.",
+      "Gehört in Gelabber schon zu „Textgröße“.",
     );
     expect(refusal("mute", press("KeyB", "b", mod))).toBe(
-      "Diese Tasten nutzt Gelabber schon: Fett.",
+      "Gehört in Gelabber schon zu „Fett“.",
     );
     expect(
       refusal("mute", press("KeyF", "F", { ...mod, shiftKey: true })),
-    ).toMatch(/^Diese Tasten nutzt Gelabber schon: /);
+    ).toMatch(/^Gehört in Gelabber schon zu „/);
     // GEL-210.
     const both = { ctrlKey: true, altKey: true };
     for (const [recorded, use] of [
@@ -383,14 +382,14 @@ describe("recording a shortcut", () => {
       [press("KeyZ", "y", both), "Mitgliederliste ein oder aus"],
     ] as const)
       expect(refusal("mute", recorded)).toBe(
-        `Diese Tasten nutzt Gelabber schon: ${use}.`,
+        `Gehört in Gelabber schon zu „${use}“.`,
       );
     // Strg+C on a Mac copies nothing.
     expect(refusal("mute", press("KeyC", "c", mod), MAC)).toBeNull();
   });
 
   it("refuses the keys the browser keeps", () => {
-    const browser = "Diese Tasten behält der Browser für sich.";
+    const browser = "Diese Tasten gehören dem Browser.";
     expect(refusal("leave", press("KeyW", "w", { ctrlKey: true }))).toBe(
       browser,
     );

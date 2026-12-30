@@ -194,9 +194,6 @@ export function About({ instance = instanceAddress() }: { instance?: string }) {
               {name}
             </AboutLink>
           ))}
-          <AboutLink href="/emoji-license.txt">
-            {t("about.licences.emoji")}
-          </AboutLink>
         </div>
       </details>
       <p className="setting-hint">{instance}</p>

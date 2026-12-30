@@ -214,7 +214,7 @@ function ForwardForm({
           ) : null,
         )}
       </ul>
-      <div className="forward-actions">
+      <div className="dialog-foot">
         <Button
           variant="ghost"
           onClick={() => void copyLink(target.path, target.id)}

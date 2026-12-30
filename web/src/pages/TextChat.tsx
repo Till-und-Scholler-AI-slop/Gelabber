@@ -4,7 +4,7 @@ import { ServerEmojiContext } from "../components/serverEmojiContext.ts";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { useUserId } from "../auth/scope.ts";
-import { LinkIcon, PencilIcon } from "../components/Icons.tsx";
+import { LinkIcon } from "../components/Icons.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
 import { ChannelTopicDetails } from "../components/ChannelTopic.tsx";
 import {
@@ -28,13 +28,15 @@ import { TypingBar } from "../components/TypingBar.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { ModeratesHere } from "../messages/spoilers.ts";
 import { nameStyle } from "../people/nameStyle.ts";
 import { channelTag } from "../servers/overview.ts";
-import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
+import { TopicText } from "../components/ChannelTopic.tsx";
+import { startInvites } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { can, mayPin } from "../servers/permissions.ts";
 import { membersWhoSee } from "../servers/roles.ts";
@@ -72,6 +74,7 @@ export function TextChat({
     closed: ReactNode;
   };
 }) {
+  const t = useT(chat);
   const voice = channel.kind === "voice";
   const userId = useUserId();
   const { canWrite, readOnlyNote, preview, writes, acts } = useWriting(
@@ -122,13 +125,29 @@ export function TextChat({
       ? profile
       : null;
   const wideSearch = useServerSearch(server, post?.searchLabel);
+  const menu = useMemo<readonly MenuEntry[]>(
+    () =>
+      acts && can(server, "manage_channels")
+        ? [
+            { kind: "separator" },
+            {
+              kind: "item",
+              label: t("name.editChannel"),
+              icon: "pencil",
+              onSelect: () => setEditing(true),
+            },
+          ]
+        : [],
+    [acts, server, t],
+  );
   const start = (empty: boolean) => (
     <ChannelStartLines
-      start={channelStart(server, channel, empty)}
-      onEdit={() => setEditing(true)}
-      onInvite={() => {
-        if (userId) promptInvite({ userId, id: server.id, name: server.name });
-      }}
+      topic={channel.topic}
+      onInvite={
+        userId && startInvites(server, empty)
+          ? () => promptInvite({ userId, id: server.id, name: server.name })
+          : undefined
+      }
     />
   );
   // Author names take their style here (GEL-321, GEL-82).
@@ -194,6 +213,7 @@ export function TextChat({
                             serverId: server.id,
                             ...(post && { forum: true }),
                           }}
+                          menu={post ? undefined : menu}
                           start={start}
                           begin={post?.begin}
                           composer={post?.closed}
@@ -244,33 +264,24 @@ export function TextChat({
   );
 }
 
-/** Under "Anfang des Kanals." (GEL-103): whom a limited channel is for,
- * and "Leute einladen" and "Kanal bearbeiten" for who may. */
+/** Under the channel's name where it starts: its topic, and "Leute einladen"
+ * (GEL-103) for who may. */
 function ChannelStartLines({
-  start,
-  onEdit,
+  topic,
   onInvite,
 }: {
-  start: ChannelStart;
-  onEdit: () => void;
-  onInvite: () => void;
+  topic: string | null | undefined;
+  onInvite: (() => void) | undefined;
 }) {
   const t = useT(chat);
   return (
     <>
-      {start.audience ? <p>{start.audience}</p> : null}
-      {start.invite || start.edit ? (
+      {topic ? <TopicText topic={topic} /> : null}
+      {onInvite ? (
         <div className="lr-history-start__actions">
-          {start.invite ? (
-            <Button size="sm" icon={<LinkIcon size={16} />} onClick={onInvite}>
-              {t("start.invite")}
-            </Button>
-          ) : null}
-          {start.edit ? (
-            <Button size="sm" icon={<PencilIcon size={16} />} onClick={onEdit}>
-              {t("start.edit")}
-            </Button>
-          ) : null}
+          <Button size="sm" icon={<LinkIcon size={16} />} onClick={onInvite}>
+            {t("start.invite")}
+          </Button>
         </div>
       ) : null}
     </>

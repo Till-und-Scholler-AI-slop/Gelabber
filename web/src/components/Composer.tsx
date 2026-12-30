@@ -13,6 +13,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type Ref,
   type RefObject,
 } from "react";
@@ -72,10 +73,11 @@ import {
   type ComposerTool,
 } from "./composerFocus.ts";
 import { DraftField } from "./DraftField.tsx";
-import { EmojiPickerLoader } from "./ReactionBar.tsx";
+import { EmojiTray, Tray } from "./Tray.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
-import { Modal } from "./Modal.tsx";
+import { Popover } from "./ui/Popover.tsx";
+import { useScheduled } from "../scheduled/queries.ts";
 import {
   CloseIcon,
   FileIcon,
@@ -84,6 +86,10 @@ import {
   ReplyIcon,
   SendIcon,
   SmileIcon,
+  CameraIcon,
+  ClockIcon,
+  ImageIcon,
+  PlayIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import { useMentions, useNamed } from "./mentionContext.ts";
@@ -132,6 +138,7 @@ export function Composer({
   textOnly = false,
   mention,
   voice = false,
+  post = false,
   author,
   attempts,
   onSent,
@@ -161,6 +168,8 @@ export function Composer({
   /** A voice channel's chat (GEL-512): its column is narrow, so the field
    *  shows only "Message"; the label keeps the channel's name. */
   voice?: boolean;
+  /** A forum post's chat: its title stands above, the field says "Antworten". */
+  post?: boolean;
   author: { id: string; name: string; avatar_url: string | null } | null;
   attempts: SendAttempt[];
   /** A message left: the list shows the end, where it appears. */
@@ -210,12 +219,7 @@ export function Composer({
   // off, the button says so (GEL-219).
   const gifStatus = textOnly ? undefined : gifs.data?.enabled;
   const gifsEnabled = gifStatus === true;
-  const gifsOff = gifStatus === false;
-  const gifBlocked = gifsOff
-    ? t("composer.gifsOff")
-    : files.length > 0
-      ? t("composer.gifWithFiles")
-      : undefined;
+  const gifBlocked = files.length > 0 ? t("composer.gifWithFiles") : undefined;
   const replyTarget = useReplyTarget(channelId);
   useReplyCheck(channelId);
   const replied = replyTarget?.original;
@@ -265,6 +269,11 @@ export function Composer({
       setGifSearch("");
     }
   });
+  const closeTray = () => {
+    setEmojiOpen(false);
+    setGifSearch(null);
+    composerInput.current?.focus();
+  };
   useLayoutEffect(() => {
     const input = composerInput.current;
     return input
@@ -399,6 +408,7 @@ export function Composer({
         : null;
   const scheduling = useScheduling(channelId);
   const [pickingTime, setPickingTime] = useState(false);
+  const canSchedule = useScheduled().data !== undefined;
   /** The channels whose picked pictures are being made smaller, once for
    *  each time some were picked. */
   const [shrinking, setShrinking] = useState<readonly string[]>([]);
@@ -813,6 +823,12 @@ export function Composer({
       event.preventDefault();
       return;
     }
+    // An emoji picked with Shift leaves the tray open and the keyboard here.
+    if (event.key === "Escape" && (emojiOpen || gifSearch !== null)) {
+      event.preventDefault();
+      closeTray();
+      return;
+    }
     // The note first, the reply with the next Escape.
     if (event.key === "Escape" && fileNote.text !== null) {
       event.preventDefault();
@@ -842,6 +858,11 @@ export function Composer({
     }
   };
 
+  const placeholder = post
+    ? t("row.reply")
+    : voice
+      ? t("composer.message")
+      : t("composer.messageTo", { target: `${mention}${channelName}` });
   if (!canSend) {
     const note = (
       <p className="lr-composer-readonly">
@@ -849,9 +870,6 @@ export function Composer({
       </p>
     );
     if (!preview) return note;
-    const placeholder = voice
-      ? t("composer.message")
-      : t("composer.messageTo", { target: `${mention}${channelName}` });
     return (
       <div className="lr-composer lr-composer--preview">
         <FieldShell className="lr-composer-field">
@@ -1030,10 +1048,25 @@ export function Composer({
               </li>
             </ul>
           ) : null}
+          {emojiOpen ? (
+            <EmojiTray
+              label={t("composer.insertEmoji")}
+              onClose={closeTray}
+              onSelect={(emoji, keepOpen) => {
+                if (!keepOpen) setEmojiOpen(false);
+                recordEmojiUse(emoji, "insert");
+                insertText((before) => emojiForDraft(emoji, before));
+              }}
+            />
+          ) : gifsEnabled && gifSearch !== null ? (
+            <Tray label={t("composer.sendGif")} onClose={closeTray}>
+              <GifPicker search={gifSearch} onSelect={pickGif} />
+            </Tray>
+          ) : null}
           {suggestions.list}
           {draft ? formatting.docked : null}
           <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
-            {canSendFiles || canPoll ? (
+            {canSendFiles || canPoll || canSchedule ? (
               <AttachPicker
                 filesRef={attachInput}
                 onFiles={
@@ -1046,6 +1079,16 @@ export function Composer({
                     : undefined
                 }
                 onPoll={canPoll ? () => openPoll("") : undefined}
+                schedule={
+                  canSchedule
+                    ? {
+                        blocked: attachedGif
+                          ? t("schedule.noGif")
+                          : unschedulable,
+                        pick: () => setPickingTime(true),
+                      }
+                    : undefined
+                }
               />
             ) : null}
             <DraftField
@@ -1100,13 +1143,7 @@ export function Composer({
                 setPasted({ channelId, text });
               }}
               rows={1}
-              placeholder={
-                voice
-                  ? t("composer.message")
-                  : t("composer.messageTo", {
-                      target: `${mention}${channelName}`,
-                    })
-              }
+              placeholder={placeholder}
             />
             {formatting.floating}
             {draft ? formatting.button : null}
@@ -1114,20 +1151,31 @@ export function Composer({
               type="button"
               title={t("composer.insertEmoji")}
               aria-label={t("composer.insertEmoji")}
-              onClick={() => setEmojiOpen(true)}
+              aria-expanded={emojiOpen}
+              onClick={() => {
+                if (emojiOpen) return closeTray();
+                setGifSearch(null);
+                setEmojiOpen(true);
+              }}
               className="lr-composer-icon"
             >
               <SmileIcon size={18} />
             </button>
-            {gifsEnabled || gifsOff ? (
+            {gifsEnabled ? (
               <button
                 type="button"
                 title={gifBlocked ?? t("composer.sendGif")}
                 aria-label={t("composer.sendGif")}
+                aria-expanded={gifSearch !== null}
                 // Focusable while off, so the reason can be read.
                 aria-disabled={gifBlocked ? "true" : undefined}
                 aria-description={gifBlocked}
-                onClick={gifBlocked ? undefined : () => setGifSearch("")}
+                onClick={() => {
+                  if (gifBlocked) return;
+                  if (gifSearch !== null) return closeTray();
+                  setEmojiOpen(false);
+                  setGifSearch("");
+                }}
                 className="lr-composer-icon lr-composer-gif"
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>
@@ -1145,9 +1193,9 @@ export function Composer({
               />
             ) : null}
             <ScheduleSend
-              disabled={unschedulable}
-              withGif={attachedGif !== undefined}
-              onPointerDown={holdKeyboard}
+              disabled={
+                !canSchedule || unschedulable || attachedGif !== undefined
+              }
               onSchedule={scheduleFor}
               onPick={() => setPickingTime(true)}
             >
@@ -1209,36 +1257,6 @@ export function Composer({
         ) : null}
       </form>
       {suggestions.dialog}
-      {/* Outside the form: Enter in a picker's search would submit it and
-          send the half-written draft. */}
-      <Modal
-        open={emojiOpen}
-        onClose={() => setEmojiOpen(false)}
-        title={t("composer.insertEmoji")}
-        wide
-      >
-        {emojiOpen ? (
-          <EmojiPickerLoader
-            onSelect={(emoji, keepOpen) => {
-              if (!keepOpen) setEmojiOpen(false);
-              recordEmojiUse(emoji, "insert");
-              insertText((before) => emojiForDraft(emoji, before));
-            }}
-          />
-        ) : null}
-      </Modal>
-      {gifsEnabled ? (
-        <Modal
-          open={gifSearch !== null}
-          onClose={() => setGifSearch(null)}
-          title={t("composer.sendGif")}
-          wide
-        >
-          {gifSearch !== null ? (
-            <GifPicker search={gifSearch} onSelect={pickGif} />
-          ) : null}
-        </Modal>
-      ) : null}
       <NewMessageDialog
         open={writeTo !== null}
         name={writeTo ?? undefined}
@@ -1295,34 +1313,24 @@ function AttachPicker({
   filesRef: files,
   onFiles,
   onPoll,
+  schedule,
 }: {
   /** The input of "Datei": its click opens the file dialog. */
   filesRef: RefObject<HTMLInputElement | null>;
   /** `media`: from the photo picker or the camera, not from "Datei". */
   onFiles?: (files: File[], media: boolean) => void;
   onPoll?: () => void;
+  /** "Planen…"; `blocked` without a message, or why it cannot wait. */
+  schedule?: { blocked: boolean | string; pick: () => void };
 }) {
   const t = useT(chat);
   const touch = useMediaQuery("(pointer: coarse)");
-  const asMenu = touch || onPoll !== undefined;
+  const asMenu = touch || onPoll !== undefined || schedule !== undefined;
   const [open, setOpen] = useState(false);
   const photos = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLInputElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-    const away = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (menu.current?.contains(target) || toggle.current?.contains(target))
-        return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
-  }, [open]);
   const picked = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     event.target.value = "";
@@ -1384,75 +1392,93 @@ function AttachPicker({
       >
         <PaperclipIcon size={18} />
       </button>
-      {open ? (
-        <div
-          ref={menu}
-          role="menu"
-          aria-label={t("composer.attachMenu")}
-          className="lr-composer-attach-menu"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              setOpen(false);
-              toggle.current?.focus();
-            } else if (event.key === "Tab") {
-              toggle.current?.focus();
-              setOpen(false);
-            } else moveFocus(event);
-          }}
-        >
+      <Popover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchor={toggle}
+        label={t("composer.attachMenu")}
+        placement="top-start"
+        role="menu"
+        className="lr-composer-attach-menu"
+      >
+        <div onKeyDown={moveFocus}>
           {onFiles && touch ? (
             <>
-              <button
-                type="button"
-                role="menuitem"
+              <AttachEntry
+                icon={<ImageIcon size={16} />}
+                label={t("composer.attachPhotos")}
                 onClick={() => choose(photos)}
-              >
-                <span aria-hidden="true">🖼</span>
-                {t("composer.attachPhotos")}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
+              />
+              <AttachEntry
+                icon={<CameraIcon size={16} />}
+                label={t("composer.attachCamera")}
                 onClick={() => choose(camera)}
-              >
-                <span aria-hidden="true">📷</span>
-                {t("composer.attachCamera")}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
+              />
+              <AttachEntry
+                icon={<PlayIcon size={16} />}
+                label={t("composer.attachVideo")}
                 onClick={() => choose(video)}
-              >
-                <span aria-hidden="true">🎥</span>
-                {t("composer.attachVideo")}
-              </button>
+              />
             </>
           ) : null}
           {onFiles ? (
-            <button type="button" role="menuitem" onClick={() => choose(files)}>
-              <PaperclipIcon size={16} />
-              {t("composer.attachDocument")}
-            </button>
+            <AttachEntry
+              icon={<PaperclipIcon size={16} />}
+              label={t("composer.attachDocument")}
+              onClick={() => choose(files)}
+            />
           ) : null}
           {onPoll ? (
-            <button
-              type="button"
-              role="menuitem"
+            <AttachEntry
+              icon={<PollIcon size={16} />}
+              label={t("composer.attachPoll")}
               onClick={() => {
-                // The dialog gives the keyboard back to what had it.
-                toggle.current?.focus();
                 setOpen(false);
                 onPoll();
               }}
-            >
-              <PollIcon size={16} />
-              {t("composer.attachPoll")}
-            </button>
+            />
+          ) : null}
+          {schedule ? (
+            <AttachEntry
+              icon={<ClockIcon size={16} />}
+              label={t("schedule.entry")}
+              blocked={schedule.blocked}
+              onClick={() => {
+                setOpen(false);
+                schedule.pick();
+              }}
+            />
           ) : null}
         </div>
-      ) : null}
+      </Popover>
     </span>
+  );
+}
+
+function AttachEntry({
+  icon,
+  label,
+  blocked = false,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  blocked?: boolean | string;
+  onClick: () => void;
+}) {
+  const reason = typeof blocked === "string" ? blocked : undefined;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="shell-menu-item"
+      aria-disabled={blocked ? "true" : undefined}
+      aria-description={reason}
+      title={reason}
+      onClick={blocked ? undefined : onClick}
+    >
+      {icon}
+      <span className="shell-menu-label">{label}</span>
+    </button>
   );
 }

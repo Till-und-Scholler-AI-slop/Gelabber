@@ -13,10 +13,6 @@ const modules = import.meta.glob<Record<string, unknown>>("./catalogs/*.ts", {
 
 /** Catalogs that are not read. */
 const OTHERS: Record<string, string> = {
-  chat: "GEL-981 redraws the chat and its texts, and takes this line away",
-  emoji: "GEL-981, as chat",
-  forums: "GEL-981, as chat",
-  voice: "GEL-981, as chat",
   landing: "the landing page has a voice of its own",
   public: "the public pages have a voice of their own",
 };
@@ -96,6 +92,7 @@ const ERRORS: Record<Locale, readonly Rule[]> = {
 const KEEP: Record<string, string> = {
   "auth:oidc.signUpWithGoogle registrieren":
     "Google's rules for its button give the wording",
+  "voice:controls.pttBadge ptt": "the narrow call bar has room for no more",
   "operator:accounts.mailFailing mail": "the words of the log, to look for",
   "auth:forgot.noMail bitte": "asks someone else: the verb",
   "serverSettings:audit.change →": "old and new value, as in the app",

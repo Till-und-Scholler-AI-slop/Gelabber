@@ -64,7 +64,7 @@ describe("attachment list (#255)", () => {
   });
 
   it("previews small text and only downloads large text", () => {
-    expect(html.match(/Vorschau wird geladen…/g)).toHaveLength(1);
+    expect(html.match(/Vorschau wird geladen …/g)).toHaveLength(1);
     expect(html).toContain('href="/api/attachments/t?download=1"');
     expect(html).toMatch(
       /<a href="\/api\/attachments\/big\?download=1"[^>]*>(?:(?!<\/a>).)*log\.txt/,
@@ -345,7 +345,7 @@ describe("picture that did not load (#348)", () => {
     );
     expect(html).toContain("lr-attachment-image is-failed");
     expect(html).toContain("IMG_9183.jpeg");
-    expect(html).toContain("Bild konnte nicht geladen werden.");
+    expect(html).toContain("Bild nicht geladen.");
     expect(html).toContain(">Erneut laden</button>");
     expect(html).toContain('href="/api/attachments/p1?download=1"');
     expect(html).toContain('download="IMG_9183.jpeg"');

@@ -341,7 +341,7 @@ summary {
   .lr-reaction,
   .lr-header-icon,
   .lr-composer-icon,
-  .lr-search-hit,
+  .lr-small-row,
   .lr-jump-pill,
   .voice-menu-item
 ) {
@@ -624,9 +624,6 @@ summary {
   .workspace-main .discover-head,
   .workspace-main .friends-page__header {
     padding-left: 52px;
-  }
-  html[data-kino] .channel-list-toggle {
-    display: none;
   }
   .sidebar-edge.is-channels {
     display: block;
@@ -1616,7 +1613,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   color: var(--lr-text);
 }
 .channel-row.is-in-voice .channel-row-icon {
-  color: var(--lr-online-text);
+  color: var(--lr-text);
 }
 .sidebar-empty {
   flex: 1;
@@ -1942,7 +1939,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   white-space: nowrap;
 }
 /* The status editor (GEL-111), here and in Settings › Profil: the emoji
-   button before the text, "Clear after" below with an action beside it. */
+   button before the text, "Status entfernen" below with an action beside it. */
 .status-editor {
   display: flex;
   flex-direction: column;
@@ -2175,6 +2172,11 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.2px;
+}
+.member-panel-heading > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .member-panel-heading p {
   font-size: 12px;
@@ -3009,48 +3011,32 @@ dialog:not(.gel-modal, .ui-sheet) {
   rotate: 180deg;
 }
 /* Per-participant volume in the profile dialog (#252). */
-.user-volume {
-  display: grid;
-  gap: 10px;
-}
-.user-volume .lr-range {
-  width: 100%;
-}
-.user-volume__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 14px;
-}
-.user-volume__row output {
-  color: var(--lr-muted);
-  font-variant-numeric: tabular-nums;
-}
-.user-volume__mute {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.user-volume__reset {
-  color: var(--lr-accent-text);
-  font-size: 13px;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-.user-volume__reset:disabled {
-  color: var(--lr-muted);
-  cursor: default;
-}
-.user-volume__hint {
-  color: var(--lr-muted);
-  font-size: 12px;
-}
-/* A participant this client muted for itself (#252). */
 .user-volume-muted {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--lr-muted);
+}
+/* The actions of a dialog whose form ends inside its body: they stay in
+   view at the bottom edge and look like a dialog's own foot. */
+.gel-modal__body .dialog-foot {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(-1 * var(--lr-space-4));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--lr-space-2);
+  margin-inline: calc(-1 * var(--lr-side));
+  margin-bottom: calc(-1 * var(--lr-space-4));
+  padding: var(--lr-space-3) var(--lr-side);
+  border-top: 1px solid var(--lr-border);
+  background: var(--lr-panel);
+}
+@container app (max-width: 640px) {
+  .gel-modal__body .dialog-foot {
+    bottom: calc(-1 * (var(--lr-space-4) + var(--lr-safe-bottom)));
+    margin-bottom: calc(-1 * (var(--lr-space-4) + var(--lr-safe-bottom)));
+    padding-bottom: calc(var(--lr-space-3) + var(--lr-safe-bottom));
+  }
 }

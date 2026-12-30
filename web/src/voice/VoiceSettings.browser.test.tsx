@@ -27,8 +27,7 @@ async function openQuality() {
   await userEvent.click(page.getByText(/^Videoqualität/));
 }
 const error = () => page.getByRole("alert");
-const RANGE =
-  "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
+const RANGE = "0,5 bis 100 Mbit/s. Bis dahin gilt 10 Mbit/s.";
 const stored = () => useMediaSettings.getState().videoUploadLimit;
 
 // GEL-109: a value the field does not accept said nothing and silently
@@ -151,9 +150,7 @@ describe("a phone whose browser cannot choose the speaker (GEL-350)", () => {
     useInstallation.setState({ mobile: true });
     await render(<MediaSettingsForm />);
     await expect
-      .element(
-        page.getByText("Wo der Ton herauskommt, entscheidet dein Handy."),
-      )
+      .element(page.getByText("Den Lautsprecher wählt dein Handy."))
       .toBeVisible();
     expect(
       page.getByRole("combobox", { name: "Lautsprecher" }).query(),
@@ -163,7 +160,7 @@ describe("a phone whose browser cannot choose the speaker (GEL-350)", () => {
 
 describe("spatial audio (GEL-194)", () => {
   const spatial = () => page.getByRole("switch", { name: "Räumlicher Klang" });
-  const reason = "Dieser Browser kann das nur über den Standardlautsprecher.";
+  const reason = "Hier nur über den Standardlautsprecher.";
   const own = Object.getOwnPropertyDescriptor(
     HTMLMediaElement.prototype,
     "setSinkId",

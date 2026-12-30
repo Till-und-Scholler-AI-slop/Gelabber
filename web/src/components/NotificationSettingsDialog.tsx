@@ -5,15 +5,14 @@
 // categories and channels with a setting of their own (GEL-207). Every choice
 // is saved at once.
 import { Link } from "@tanstack/react-router";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
-import { BellIcon, BellOffIcon, ChevronIcon } from "./Icons.tsx";
+import { BellOffIcon, ChevronIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
-import { NotificationMenu } from "./RowMenu.tsx";
 import { Button } from "./ui/Button.tsx";
 import { ChoiceRow, Choices } from "./ui/ChoiceRow.tsx";
 import { Select } from "./ui/Select.tsx";
@@ -344,42 +343,5 @@ function MarkRead({
         </p>
       ) : null}
     </div>
-  );
-}
-
-/** The bell in a header: shows a mute, opens its menu. */
-export function NotificationBell({
-  target,
-  muted,
-}: {
-  target: NotificationTarget;
-  muted: boolean;
-}) {
-  const t = useT(notifications);
-  const bell = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        ref={bell}
-        type="button"
-        className="lr-header-icon notify-bell"
-        aria-label={t(muted ? "bell.labelMuted" : "bell.label", {
-          name: target.name,
-        })}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={muted ? t("bell.titleMuted") : t("bell.title")}
-        onClick={() => setOpen((was) => !was)}
-      >
-        {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-      </button>
-      <NotificationMenu
-        target={target}
-        anchor={bell}
-        open={open}
-        onClose={() => setOpen(false)}
-      />
-    </>
   );
 }

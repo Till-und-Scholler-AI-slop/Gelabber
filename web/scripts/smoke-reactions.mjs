@@ -113,6 +113,10 @@ for (const engine of [chromium, firefox]) {
     await row(member)
       .getByRole("button", { name: "Reaktion hinzufügen", exact: true })
       .click();
+    // First the usual ones in a row, then all of them.
+    await member
+      .getByRole("button", { name: "Andere Reaktion auswählen", exact: true })
+      .click();
     const dialog = member.getByRole("dialog", { name: "Reaktion auswählen" });
     await dialog.getByRole("searchbox").fill("rotes Herz");
     let releaseReaction;
@@ -221,6 +225,9 @@ for (const engine of [chromium, firefox]) {
     await row(member)
       .getByRole("button", { name: "Reaktion hinzufügen", exact: true })
       .click();
+    await member
+      .getByRole("button", { name: "Andere Reaktion auswählen", exact: true })
+      .click();
     await dialog.getByRole("searchbox").waitFor();
     await member.keyboard.press("Escape");
     assert.equal(
@@ -280,6 +287,9 @@ for (const engine of [chromium, firefox]) {
     await row(member).hover();
     await row(member)
       .getByRole("button", { name: "Reaktion hinzufügen", exact: true })
+      .click();
+    await member
+      .getByRole("button", { name: "Andere Reaktion auswählen", exact: true })
       .click();
     await dialog.getByRole("searchbox").fill("Katze");
     assert.equal(
@@ -574,6 +584,9 @@ for (const engine of [chromium, firefox]) {
     await dmRow.hover();
     await dmRow
       .getByRole("button", { name: "Reaktion hinzufügen", exact: true })
+      .click();
+    await member
+      .getByRole("button", { name: "Andere Reaktion auswählen", exact: true })
       .click();
     await member.getByRole("dialog").getByRole("searchbox").fill("Daumen hoch");
     // The chip shows the pending vote while its request runs, and a reload

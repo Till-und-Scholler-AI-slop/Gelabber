@@ -35,7 +35,6 @@ import {
   GATE_THRESHOLD_MAX,
   GATE_THRESHOLD_MIN,
   noteStreamProfileApply,
-  playbackSliderFill,
   resetAudioVideoSettings,
   type MediaSettings,
 } from "./settings.ts";
@@ -760,11 +759,5 @@ describe("every setting on its own", () => {
       cameraProfileApply: "live",
       screenProfileApply: "next",
     });
-  });
-
-  it("fills a playback slider up to its knob", () => {
-    expect(playbackSliderFill(0)).toBe("0%");
-    expect(playbackSliderFill(1)).toBe("50%");
-    expect(playbackSliderFill(MAX_PLAYBACK_VOLUME)).toBe("100%");
   });
 });

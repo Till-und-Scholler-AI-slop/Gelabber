@@ -23,7 +23,6 @@ describe("Strg+Alt+S folds the channel list (GEL-89)", () => {
     setChannelListCollapsed(false);
   });
   afterEach(() => {
-    document.documentElement.removeAttribute("data-kino");
     setChannelListCollapsed(false);
   });
 
@@ -49,13 +48,6 @@ describe("Strg+Alt+S folds the channel list (GEL-89)", () => {
 
   it("leaves the drawer of a narrow window alone", async () => {
     await page.viewport(390, 844);
-    await render(<Workspace />);
-    foldChannelList();
-    expect(sidebarLayout().collapsed).toBe(false);
-  });
-
-  it("does nothing in Kino", async () => {
-    document.documentElement.setAttribute("data-kino", "");
     await render(<Workspace />);
     foldChannelList();
     expect(sidebarLayout().collapsed).toBe(false);

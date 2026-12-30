@@ -29,7 +29,7 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
 }));
 // The pane as far as the page decides it: whether the composer's field or
 // a line why not shows (Composer.test.tsx draws the line), reacting, and
-// what the channel's start shows under its first line, and whether a
+// what the channel's name offers and its start shows, and whether a
 // former member's message offers "Konto sperren" (MessageRow tests the row).
 vi.mock("../components/MessagePane.tsx", async () => {
   const { useContext } = await import("react");
@@ -50,11 +50,19 @@ vi.mock("../components/MessagePane.tsx", async () => {
       preview?: { writes: boolean };
       canReact: boolean;
       start?: (empty: boolean) => ReactNode;
+      menu?: readonly MenuEntry[];
     }) => {
       const banAuthor = useContext(BanAuthor);
       return (
         <>
           <header>{props.title}</header>
+          {props.menu?.map((entry) =>
+            entry.kind === "item" ? (
+              <button key={entry.label} type="button" onClick={entry.onSelect}>
+                {entry.label}
+              </button>
+            ) : null,
+          )}
           {props.about}
           <p>Kanal {props.channelName}</p>
           {wire.reads ? <Reads channelId={props.channelId} /> : null}
@@ -91,6 +99,7 @@ vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
+import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { InvitePromptHost } from "../components/InviteDialog.tsx";
 import { Toasts } from "../components/Toasts.tsx";
@@ -780,40 +789,25 @@ it("says to accept the rules in place of the field until the member did", async 
   await expect.element(react()).toBeVisible();
 });
 
-// GEL-103: the start says whom a limited channel is for and offers the
-// next step.
+// GEL-103: the start says what the channel is about and offers the next
+// step.
 describe("the start of a channel", () => {
   const person = (user_id: string, name: string) =>
     fakeMember(user_id, name, {
       role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
     });
-  const role = (id: string, name: string, position: number) =>
-    fakeRole(id, name, { position });
   const start = () => page.getByRole("region", { name: "Anfang" });
 
-  it("says whom a limited channel is for, and nothing for an open one", async () => {
+  it("says what the channel is about, and nothing without a topic", async () => {
     served = {
       ...server(["offen"]),
       channels: [
-        { ...channel("planung"), limited: true, role_ids: ["r-mod"] },
-        { ...channel("geheim"), limited: true },
+        { ...channel("planung"), topic: "Wer bringt was mit?" },
         channel("offen"),
       ],
-      roles: [role("r-mod", "Moderation", 0)],
-      members: [person("jonas", "Jonas"), person("lena", "Lena")],
     };
     const { router } = await mount("planung");
-    await expect
-      .element(start())
-      .toHaveTextContent("Dieser Kanal ist für Moderation.");
-
-    await router.navigate({
-      to: "/s/$serverId/c/$channelId",
-      params: { serverId: "s1", channelId: "geheim" },
-    });
-    await expect
-      .element(start())
-      .toHaveTextContent("Dieser Kanal ist nur für den Inhaber.");
+    await expect.element(start()).toHaveTextContent("Wer bringt was mit?");
 
     await router.navigate({
       to: "/s/$serverId/c/$channelId",
@@ -830,7 +824,7 @@ describe("the start of a channel", () => {
       members: [person("jonas", "Jonas"), person("lena", "Lena")],
     };
     await mount("allgemein");
-    await start().getByRole("button", { name: "Kanal bearbeiten" }).click();
+    await page.getByRole("button", { name: "Kanal bearbeiten" }).click();
     const dialog = page.getByRole("dialog", { name: "Kanal bearbeiten" });
     await expect.element(dialog).toBeVisible();
     await expect
@@ -841,7 +835,7 @@ describe("the start of a channel", () => {
   it("offers no edit without manage_channels", async () => {
     await mount("allgemein");
     expect(
-      start().getByRole("button", { name: "Kanal bearbeiten" }).query(),
+      page.getByRole("button", { name: "Kanal bearbeiten" }).query(),
     ).toBeNull();
   });
 

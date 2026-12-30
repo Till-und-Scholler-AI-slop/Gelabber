@@ -16,7 +16,7 @@ export function statusLine({ status_text, status_emoji }: Status): string {
   return [status_emoji, status_text?.trim()].filter(Boolean).join(" ");
 }
 
-/** "Clear after": midnight here, one of the lengths a mute offers
+/** "Status entfernen": midnight here, one of the lengths a mute offers
  * (GEL-199), or never. `kept` keeps the end the saved status has. */
 export type StatusEnd =
   "today" | Exclude<ModeDuration, "forever"> | "never" | "kept";

@@ -462,7 +462,7 @@ describe("composer sending", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent(
-        "Ordner können nicht angehängt werden. Häng die Dateien darin an. leer.txt ist leer.",
+        "Ordner gehen nicht. Zieh die Dateien hierher. leer.txt ist leer.",
       );
   });
 
@@ -660,21 +660,14 @@ describe("composer height (GEL-143)", () => {
   });
 });
 
-// GEL-219: switched off by the instance (this file's GIF status), the
-// button stays in the tab order with its reason and opens nothing.
-it("keeps the switched-off GIF button focusable, with its reason, and inert", async () => {
+// GEL-219: this file's GIF status.
+it("shows no GIF button where the instance has GIFs switched off", async () => {
   const { screen } = await renderComposer();
-  const gif = screen.getByRole("button", { name: "GIF senden" });
-  await expect.element(gif).toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(gif)
-    .toHaveAccessibleDescription("GIFs sind auf dieser Instanz ausgeschaltet.");
-  (gif.element() as HTMLElement).focus();
-  expect(document.activeElement).toBe(gif.element());
-  // (Playwright clicks nothing aria-disabled: the page's own click.)
-  (gif.element() as HTMLElement).click();
+    .element(screen.getByRole("button", { name: "Emoji einfügen" }))
+    .toBeVisible();
   await frames();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(page.getByRole("button", { name: "GIF senden" }).query()).toBeNull();
 });
 
 describe("emoji picker (GEL-181)", () => {
@@ -684,7 +677,7 @@ describe("emoji picker (GEL-181)", () => {
     bindEmojiUsageAccount("u1");
   });
 
-  const dialog = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const dialog = page.getByRole("group", { name: "Emoji einfügen" });
   const emoji = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
 
@@ -1544,7 +1537,7 @@ describe("composer attachment names (GEL-307)", () => {
     await dialog().getByRole("button", { name: "Speichern" }).click();
     await expect
       .element(page.getByRole("listitem").filter({ hasText: "ende.pdf" }))
-      .toMatchTextContent(/ · Spoiler/);
+      .toMatchTextContent(/, Spoiler/);
     await edit("b.pdf").click();
     await expect.element(mark()).not.toBeChecked();
     await dialog().getByRole("button", { name: "Abbrechen" }).click();
@@ -1657,7 +1650,7 @@ describe("a message that was not sent coming back (GEL-307)", () => {
 
 // GEL-210: what the shell's Strg+Alt+O, +G and +A open here.
 describe("the composer's tools by shortcut", () => {
-  const dialog = (name: string) => page.getByRole("dialog", { name });
+  const dialog = (name: string) => page.getByRole("group", { name });
   /** Clicks on a file input, which would open the file dialog. */
   function fileDialogs() {
     const opened = vi.fn();

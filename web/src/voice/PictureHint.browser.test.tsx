@@ -116,9 +116,9 @@ it("keeps the failed encoder in software on request", async () => {
 it("tells a viewer whose side it is on", async () => {
   await render(mias());
   useVoice.setState({ liveLimits: { mia: "bw" } });
-  await expect.poll(said).toBe("Die Leitung von Mia bremst das Live");
+  await expect.poll(said).toBe("Leitung von Mia bremst das Live");
   useVoice.setState({ liveLimits: { mia: "cpu" } });
-  await expect.poll(said).toBe("Das Gerät von Mia kommt nicht mit");
+  await expect.poll(said).toBe("Gerät von Mia kommt nicht mit");
   expect(hint().querySelectorAll("button")).toHaveLength(1);
 
   cause("mia", "download");

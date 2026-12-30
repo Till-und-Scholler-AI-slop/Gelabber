@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { ApiError } from "../api/client.ts";
@@ -359,11 +359,7 @@ describe("the friend list", () => {
     await page.getByRole("button", { name: "Profil von Lena Berg" }).click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
     expect(openDm).not.toHaveBeenCalled();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Schließen" })
-      .first()
-      .click();
+    await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await page.getByText("Nicht stören, Bin im Urlaub").click();
     await expect.poll(() => router.state.location.pathname).toBe("/d/dm-lena");

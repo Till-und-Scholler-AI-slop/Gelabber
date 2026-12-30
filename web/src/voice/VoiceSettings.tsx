@@ -373,6 +373,14 @@ export function LiveSettings() {
         checked={settings.liveFloat}
         onChange={(liveFloat) => settings.patch({ liveFloat })}
       />
+      <SwitchRow
+        id="live-preview"
+        setting="live-preview"
+        label={t("live.preview")}
+        hint={t("live.previewHint")}
+        checked={settings.livePreview}
+        onChange={(livePreview) => settings.patch({ livePreview })}
+      />
       {/* The same choice sits in the Live menu of the call controls. */}
       <StripRow<MediaSettings["screenMode"]>
         setting="keep-sharp"

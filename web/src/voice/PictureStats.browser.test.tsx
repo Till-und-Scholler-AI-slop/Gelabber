@@ -34,23 +34,16 @@ afterEach(() => {
 });
 
 describe("Technische Angaben on a picture", () => {
-  it("is switched on in the own camera's menu, for this device", async () => {
+  it("shows once the setting for this device is on", async () => {
     await render(tile(640, { own: true }));
     measure("camera", 2_430_000);
     expect(line()).toBeNull();
-
-    await userEvent.click(page.getByRole("button", { name: "Bildoptionen" }));
-    const menu = page.getByRole("dialog", { name: "Bildoptionen: Mia" });
-    const details = menu.getByRole("switch", { name: "Technische Angaben" });
-    await expect.element(details).not.toBeChecked();
-    await userEvent.click(details);
+    useMediaSettings.getState().patch({ pictureStats: true });
     await measured().toBe(
       "Technische Angaben: 1280×720 · 30 fps · VP9 · 2,4 Mbit/s",
     );
-    expect(useMediaSettings.getState().pictureStats).toBe(true);
     expect(line()!.closest("[aria-live], [role=status]")).toBeNull();
-
-    await userEvent.click(details);
+    useMediaSettings.getState().patch({ pictureStats: false });
     await measured().toBeUndefined();
   });
 
@@ -106,8 +99,7 @@ describe("Technische Angaben on a picture", () => {
         screen: true,
         spotlight: true,
         onTogglePin: () => {},
-        sourceAudioNotice: "Ton wird mitgesendet",
-        sourceAudioOn: true,
+        soundNotice: "Live-Ton beendet",
       }),
     );
     await measured().toContain("1280×720");
@@ -120,8 +112,14 @@ describe("Technische Angaben on a picture", () => {
 });
 
 describe("Qualität in the Live menu", () => {
-  const open = async () =>
-    userEvent.click(page.getByRole("button", { name: "Live gehen" }));
+  const open = async () => {
+    await userEvent.click(
+      page
+        .getByRole("button", { name: "Live-Einstellungen" })
+        .or(page.getByRole("button", { name: "Live gehen", pressed: true })),
+    );
+    await userEvent.click(page.getByRole("menuitem", { name: "Qualität" }));
+  };
   const quality = page.getByRole("group", { name: "Qualität" });
 
   it("is the setting of Settings → Video → Live", async () => {
@@ -149,7 +147,7 @@ describe("Qualität in the Live menu", () => {
     measure("screen", 2_430_000);
     await expect
       .element(
-        quality.getByText("Sendet 1280×720 · 30 fps · niemand empfängt es"),
+        quality.getByText("Sendet 1280×720 · 30 fps, niemand empfängt es"),
       )
       .toBeVisible();
   });
@@ -172,7 +170,7 @@ describe("Qualität in the Live menu", () => {
     await render(<VoiceControls canLive />);
     await open();
     await expect
-      .element(quality.getByText(/die Auflösung ab dem nächsten Live/))
+      .element(quality.getByText("Auflösung ab dem nächsten Live."))
       .toBeVisible();
   });
 });

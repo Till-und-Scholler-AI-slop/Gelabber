@@ -173,7 +173,7 @@ for (const engine of engines) {
       .getByRole("button", { name: "Test starten", exact: true })
       .click();
     await page.waitForFunction(() =>
-      document.body.textContent.includes("Lokaler Rauschfilter aktiv"),
+      document.body.textContent.includes("Standard"),
     );
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await page.waitForTimeout(1200);
@@ -362,7 +362,7 @@ for (const engine of engines) {
     );
     assert.equal(strongFallback.actual, "enhanced");
     assert.equal(strongFallback.strong.fallback, "load");
-    assert.match(strongFallback.message, /Starker Filter nicht verfügbar/);
+    assert.match(strongFallback.message, /Standard statt Stark/);
     await page.evaluate(() => {
       window.captured.processor.dispose();
       window.captured.raw.getTracks().forEach((t) => t.stop());

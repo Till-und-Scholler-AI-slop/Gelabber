@@ -115,20 +115,26 @@ export function MessageTextField({
   hint,
   error,
   rows,
+  bare = false,
 }: {
   text: MessageText;
   label: string;
   hint?: string;
   error: string | undefined;
   rows: number;
+  /** Without a box: the label stands in it, and how much was written shows
+   * only near the end of what fits. */
+  bare?: boolean;
 }): ReactNode {
   const t = useT(serverSettings);
   const id = useId();
   const countId = useId();
   const { input, draft, named, wire, max, code, setTyped, suggestions } = text;
+  const length = Array.from(wire).length;
+  const counts = !bare || length >= max * 0.9;
   return (
-    <FormField id={id} label={label} hint={hint} error={error}>
-      <div className="lr-message-edit">
+    <FormField id={id} label={bare ? null : label} hint={hint} error={error}>
+      <div className={`lr-message-edit${bare ? " is-bare" : ""}`}>
         {suggestions.list}
         <DraftField
           ref={input}
@@ -137,11 +143,14 @@ export function MessageTextField({
           value={draft}
           named={named}
           invalid={Boolean(error)}
+          bare={bare}
+          aria-label={bare ? label : undefined}
+          placeholder={bare ? label : undefined}
           {...suggestions.fieldProps}
           aria-describedby={fieldDescription(id, {
             hint,
             error,
-            extra: countId,
+            extra: counts ? countId : undefined,
           })}
           onChange={(event) => {
             setTyped(event.target.value);
@@ -151,15 +160,17 @@ export function MessageTextField({
           onKeyDown={(event) => void suggestions.onKeyDown(event)}
         />
       </div>
-      <p
-        id={countId}
-        className={code === "too_long" ? "ui-field-error" : "ui-hint"}
-      >
-        {t("serverText.count", {
-          length: String(Array.from(wire).length),
-          max: String(max),
-        })}
-      </p>
+      {counts ? (
+        <p
+          id={countId}
+          className={code === "too_long" ? "ui-field-error" : "ui-hint"}
+        >
+          {t("serverText.count", {
+            length: String(length),
+            max: String(max),
+          })}
+        </p>
+      ) : null}
     </FormField>
   );
 }

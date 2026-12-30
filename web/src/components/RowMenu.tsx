@@ -13,8 +13,6 @@ import {
 } from "react";
 
 import { pageZoom } from "../interface/zoom.ts";
-import { useT } from "../i18n/catalog.ts";
-import { shell } from "../i18n/catalogs/shell.ts";
 import { notifyError } from "./toasts.ts";
 import {
   ArrowDownIcon,
@@ -59,7 +57,6 @@ import { useNotificationActions } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import {
   grouped,
-  notificationChoices,
   notificationEntries,
   type FoldEntry,
   type LeafEntry,
@@ -580,39 +577,6 @@ export function NotificationRowMenu({
       label={label}
       intro={intro}
       entries={grouped<MenuEntry>(lead, [...entries, ...everyday], extra)}
-    />
-  );
-}
-
-/** The bell's menu: `target`'s levels, muting it, and the dialog. */
-export function NotificationMenu({
-  target,
-  anchor,
-  open,
-  onClose,
-}: {
-  target: NotificationTarget;
-  anchor: RefObject<HTMLElement | null>;
-  open: boolean;
-  onClose: () => void;
-}) {
-  const t = useT(shell);
-  const actions = confirmedActions(target, useNotificationActions(target));
-  return (
-    <RowMenu
-      open={open}
-      onClose={onClose}
-      anchor={anchor}
-      label={t("rowMenu.notifications")}
-      placement="bottom-end"
-      entries={notificationChoices(
-        target,
-        actions,
-        (saved) =>
-          void saved.catch((error: unknown) =>
-            notifyError(error, t("rowMenu.notSaved")),
-          ),
-      )}
     />
   );
 }

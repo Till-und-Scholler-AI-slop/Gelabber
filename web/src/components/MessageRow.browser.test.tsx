@@ -237,6 +237,10 @@ describe("the line that someone joined", () => {
   });
 });
 
+/** What is wanted less often stands behind "Mehr". */
+const unfold = (menu: ReturnType<typeof page.getByRole>) =>
+  userEvent.click(menu.getByRole("menuitem", { name: "Mehr" }));
+
 describe("message menu", () => {
   it("opens at „Weitere Aktionen“ with focus inside, moves by arrow keys, and Esc hands focus back", async () => {
     const { more, menu } = await renderRow();
@@ -385,6 +389,7 @@ describe("message menu", () => {
       screen.getByRole("button", { name: "Weitere Aktionen" }),
     );
     const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
+    await unfold(menu);
     await userEvent.click(
       menu.getByRole("menuitem", { name: "Link kopieren" }),
     );
@@ -521,16 +526,18 @@ describe("message menu", () => {
       kind: "message",
       id: "m1",
       author: { id: "u2", name: "Bea" },
+      excerpt: "Treffen wir uns um acht?",
+      to: ["operator"],
     });
   });
 
-  it("flags someone else's message in a server channel to its moderators (GEL-136)", async () => {
-    useReportTarget.setState({ target: null });
+  it("asks who gets the report of a message in a server channel (GEL-136)", async () => {
     const bea = {
       ...message,
       author: { id: "u2", name: "Bea", avatar_url: null },
     };
-    const menuOf = async (inServer: boolean) => {
+    const reported = async (inServer: boolean) => {
+      useReportTarget.setState({ target: null });
       const row = rowElement(bea, () => {}, { mine: false, canDelete: false });
       const screen = await render(
         <FlagsToModerators.Provider value={inServer}>
@@ -540,32 +547,22 @@ describe("message menu", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Weitere Aktionen" }),
       );
-      const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
-      await expect.element(menu).toBeVisible();
-      return { screen, menu };
+      await userEvent.click(
+        page
+          .getByRole("menu", { name: "Nachricht von Bea" })
+          .getByRole("menuitem", { name: "Nachricht melden" }),
+      );
+      await screen.unmount();
+      return useReportTarget.getState().target;
     };
-    // A DM has no moderators: only the operator's report.
-    const dm = await menuOf(false);
-    await expect
-      .element(dm.menu.getByRole("menuitem", { name: "Nachricht melden" }))
-      .toBeVisible();
-    await expect
-      .element(dm.menu.getByRole("menuitem", { name: "An Moderation melden" }))
-      .not.toBeInTheDocument();
-    await dm.screen.unmount();
-
-    const channel = await menuOf(true);
-    await expect
-      .element(channel.menu.getByRole("menuitem", { name: "Nachricht melden" }))
-      .toBeVisible();
-    await userEvent.click(
-      channel.menu.getByRole("menuitem", { name: "An Moderation melden" }),
-    );
-    expect(useReportTarget.getState().target).toEqual({
-      kind: "flag",
+    // A DM has no moderators.
+    expect(await reported(false)).toMatchObject({ to: ["operator"] });
+    expect(await reported(true)).toEqual({
+      kind: "message",
       id: "m1",
       author: { id: "u2", name: "Bea" },
       excerpt: "Treffen wir uns um acht?",
+      to: ["moderators", "operator"],
     });
   });
 
@@ -841,7 +838,7 @@ describe("emoji by name in the editor (GEL-344)", () => {
 });
 
 describe("the editor's emoji button (GEL-188)", () => {
-  const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const picker = page.getByRole("group", { name: "Emoji einfügen" });
 
   async function renderEditor() {
     const row = await renderRow();
@@ -908,6 +905,12 @@ describe("the editor's emoji button (GEL-188)", () => {
     await pick("grinsendes Gesicht", true);
     await expect.element(editor).toHaveValue("Treffen😀 wir uns um acht?");
     await expect.element(picker).toBeVisible();
+    // Esc in the text closes the picker first, not the edit.
+    (editor.element() as HTMLTextAreaElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toBeVisible();
+    await openPicker();
     await pick("grinsendes Gesicht mit großen Augen", false);
     await expect.element(picker).not.toBeInTheDocument();
     await expect.element(editor).toHaveValue("Treffen😀😃 wir uns um acht?");
@@ -967,7 +970,7 @@ describe("a row that cannot be drawn", () => {
     const failed = screen.getByText(notice);
     await expect.element(failed).toBeVisible();
     // Who wrote it and when, as far as they are readable.
-    await expect.element(screen.getByText(/^Bea · \d/)).toBeVisible();
+    await expect.element(screen.getByText(/^Bea, \d/)).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Erneut versuchen" }))
       .toBeVisible();
@@ -1040,6 +1043,9 @@ describe("reactions (GEL-181)", () => {
     const add = screen.getByRole("button", { name: "Reaktion hinzufügen" });
     await userEvent.click(add);
     const dialog = page.getByRole("dialog", { name: "Reaktion auswählen" });
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Andere Reaktion auswählen" }),
+    );
     await expect
       .element(dialog.getByRole("searchbox", { name: "Emoji suchen" }))
       .toBeVisible();
@@ -1636,7 +1642,7 @@ describe("a message that was not sent (GEL-216)", () => {
     try {
       const screen = await render(failedRow(queued));
       await expect
-        .element(screen.getByText("Wird gesendet, sobald die Verbindung steht"))
+        .element(screen.getByText("Wartet auf die Verbindung"))
         .toBeVisible();
       for (const name of ["Erneut senden", "Bearbeiten", "Verwerfen"])
         await expect
@@ -2089,7 +2095,7 @@ describe("forwarding (GEL-151)", () => {
   it("says where a forwarded message is from and leads there", async () => {
     const screen = await render(inPane({ ...message, forward }));
     await expect
-      .element(screen.getByText(/^Weitergeleitet · #spiele · /))
+      .element(screen.getByText(/^Weitergeleitet, #spiele, /))
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Zum Original" }))
@@ -2102,7 +2108,7 @@ describe("forwarding (GEL-151)", () => {
       inPane({ ...message, forward: { created_at } }),
     );
     await expect
-      .element(screen.getByText(/^Weitergeleitet · \d/))
+      .element(screen.getByText(/^Weitergeleitet, \d/))
       .toBeVisible();
     expect(
       screen.getByRole("button", { name: "Zum Original" }).query(),

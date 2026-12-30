@@ -36,15 +36,15 @@ describe("error toasts", () => {
     notifyError(new MediaError("connection_closed"));
     notifyError(new MediaError("some_future_code"));
     expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
-      "Die Verbindung zum Sprachserver ist abgebrochen.",
-      "Die Sprachverbindung ist fehlgeschlagen.",
+      "Verbindung zum Sprachserver abgebrochen.",
+      "Nicht verbunden. Versuche es noch einmal.",
     ]);
   });
 
   it("says how to get back when the call's code did not load", () => {
     notifyError(new MediaError("sdk_load_timeout"));
     expect(useToasts.getState().toasts[0]?.message).toBe(
-      "Die Anruffunktion lädt gerade sehr langsam. Bitte gleich den Sprachkanal erneut betreten.",
+      "Der Anruf lädt sehr langsam. Versuche es noch einmal.",
     );
   });
 

@@ -86,6 +86,19 @@
   list-style: none;
   cursor: pointer;
 }
+/* In the page itself, without a frame. */
+.media-disclosure.is-plain {
+  border: 0;
+}
+.media-disclosure.is-plain > summary {
+  min-height: 32px;
+  padding: 0;
+  color: var(--lr-muted);
+}
+.media-disclosure.is-plain > summary:hover {
+  background: none;
+  color: var(--lr-text);
+}
 .media-disclosure > summary::-webkit-details-marker {
   display: none;
 }

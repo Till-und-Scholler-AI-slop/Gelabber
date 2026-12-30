@@ -1,12 +1,7 @@
-// Whether the list of scheduled messages is open: the line above the
-// composer and the account menu open the same one.
+// The scheduled messages are a tab of the inbox: the line above the composer
+// and the account menu open the same one.
 
-import { create } from "zustand";
+import { closeInbox, showInbox } from "../components/inboxView.ts";
 
-export const useScheduledDialog = create<{ open: boolean }>(() => ({
-  open: false,
-}));
-
-export const openScheduled = () => useScheduledDialog.setState({ open: true });
-export const closeScheduled = () =>
-  useScheduledDialog.setState({ open: false });
+export const openScheduled = () => showInbox({ tab: "scheduled" });
+export const closeScheduled = closeInbox;

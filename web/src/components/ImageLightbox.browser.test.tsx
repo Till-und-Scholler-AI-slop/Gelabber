@@ -176,9 +176,7 @@ describe("image lightbox bar", () => {
     vi.spyOn(navigator.clipboard, "write").mockRejectedValue(new Error("no"));
     await open(file);
     await userEvent.click(button("Bild kopieren"));
-    await expect
-      .element(page.getByText("Das Bild konnte nicht kopiert werden."))
-      .toBeVisible();
+    await expect.element(page.getByText("Bild nicht kopiert.")).toBeVisible();
   });
 
   it("offers only the link where the browser cannot copy pictures", async () => {
@@ -220,7 +218,7 @@ describe("image lightbox bar", () => {
     it("hands the original file to the share sheet", async () => {
       const fetched = original();
       await open({ ...file, full: "/api/attachments/eins" });
-      await userEvent.click(button("Teilen…"));
+      await userEvent.click(button("Teilen …"));
       await expect.poll(() => share.mock.calls.length).toBe(1);
       expect(fetched.mock.lastCall?.[0]).toBe("/api/attachments/eins");
       const [shared] = share.mock.lastCall![0].files!;
@@ -232,11 +230,11 @@ describe("image lightbox bar", () => {
       const fetched = original();
       share.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
       await open(file);
-      await userEvent.click(button("Teilen…"));
+      await userEvent.click(button("Teilen …"));
       await expect
         .element(page.getByText("Zum Teilen noch einmal tippen"))
         .toBeVisible();
-      await userEvent.click(button("Teilen…"));
+      await userEvent.click(button("Teilen …"));
       await expect.poll(() => share.mock.calls.length).toBe(2);
       expect(fetched).toHaveBeenCalledOnce();
     });
@@ -246,23 +244,21 @@ describe("image lightbox bar", () => {
         new Response(null, { status: 404 }),
       );
       await open(file);
-      await userEvent.click(button("Teilen…"));
-      await expect
-        .element(page.getByText("Das Bild konnte nicht geteilt werden."))
-        .toBeVisible();
+      await userEvent.click(button("Teilen …"));
+      await expect.element(page.getByText("Bild nicht geteilt.")).toBeVisible();
       expect(share).not.toHaveBeenCalled();
     });
 
     it("is offered only where the browser shares files, and for a file to download", async () => {
       await open(picture("eins"));
       await expect.element(shown("eins.png")).toBeVisible();
-      await expect.element(button("Teilen…")).not.toBeInTheDocument();
+      await expect.element(button("Teilen …")).not.toBeInTheDocument();
       await cleanup();
       await vi.waitFor(() => expect(history.state?.lightbox).toBeFalsy());
       canShare.mockReturnValue(false);
       await open(file);
       await expect.element(button("Bild kopieren")).toBeVisible();
-      await expect.element(button("Teilen…")).not.toBeInTheDocument();
+      await expect.element(button("Teilen …")).not.toBeInTheDocument();
     });
   });
 });

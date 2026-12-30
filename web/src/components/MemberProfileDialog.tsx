@@ -1,19 +1,10 @@
 import { serverNow } from "../api/client.ts";
-import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
-import { ReportButton } from "../reports/ReportButton.tsx";
-import { FriendButton } from "../friends/FriendButton.tsx";
-import { NicknameActions } from "../people/NicknameActions.tsx";
 import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
-import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
-import { stampHolds, takeStamp } from "../auth/scope.ts";
+import { useNavigate } from "@tanstack/react-router";
 import { useSession } from "../auth/session.ts";
-import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
-import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { useMemberMessages } from "../messages/useMemberMessages.ts";
 import { badgesOf } from "../profile/badges.ts";
@@ -24,15 +15,13 @@ import type { ServerDetail } from "../servers/types.ts";
 import { useVoiceRoster, voiceOf } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
-import { ChatIcon } from "./Icons.tsx";
-import { MemberActions } from "./MemberActions.tsx";
 import { MemberRolePicker, RoleChips } from "./MemberRoles.tsx";
-import { Modal } from "./Modal.tsx";
+import { PersonActions, PersonHead, PersonProfile } from "./PersonProfile.tsx";
+import type { MenuEntry } from "./rowMenuEntries.ts";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
 import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
 import { inServer, withCard } from "./profileStyle.ts";
-import { Button, GhostButton } from "./ui/Button.tsx";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
 
 export function MemberProfileDialog({
@@ -45,7 +34,6 @@ export function MemberProfileDialog({
   onClose: () => void;
 }) {
   const t = useT(members);
-  const tc = useT(common);
   const me = useSession((s) => s.user?.id);
   const member = server.members.find((person) => person.user_id === memberId);
   const presence = usePresenceStore((s) =>
@@ -63,34 +51,8 @@ export function MemberProfileDialog({
   const myRoom = useVoice((s) =>
     s.status === "joined" && s.serverId === server.id ? s.channelId : null,
   );
-  const client = useQueryClient();
   const navigate = useNavigate();
-  const openDm = useOpenDm();
   const showMessages = useMemberMessages(server);
-  const request = useRef(0);
-  useEffect(
-    () => () => {
-      request.current += 1;
-    },
-    [memberId],
-  );
-  const close = () => {
-    request.current += 1;
-    onClose();
-  };
-  const message = () => {
-    if (!member || !me || member.user_id === me) return;
-    const stamp = takeStamp();
-    const current = ++request.current;
-    const go = (id: string) => {
-      if (!stampHolds(stamp) || current !== request.current) return;
-      close();
-      void navigate({ to: "/d/$channelId", params: { channelId: id } });
-    };
-    const cached = findCachedDm(client, me, member.user_id);
-    if (cached) go(cached.id);
-    else openDm.mutate(member.user_id, { onSuccess: (dm) => go(dm.id) });
-  };
   const channel =
     room && !blocked
       ? server.channels.find((c) => c.id === room.channelId)
@@ -100,7 +62,11 @@ export function MemberProfileDialog({
   // Your own card comes from the session, which every save updates at once.
   // It is read all the same: for what you show here (GEL-94), and for
   // whether an operator shows the badge (GEL-106).
-  const { data } = useUserProfile(memberId, Boolean(member), server.id);
+  const { data, isFetching } = useUserProfile(
+    memberId,
+    Boolean(member),
+    server.id,
+  );
   const card = data?.id === memberId ? data : undefined;
   const person: CardPerson | null = member
     ? self && sessionUser
@@ -117,7 +83,7 @@ export function MemberProfileDialog({
     name: person?.name ?? t("profile.someone"),
   }).name;
   const manageRoles = () => {
-    close();
+    onClose();
     void navigate({
       to: "/s/$serverId/settings",
       params: { serverId: server.id },
@@ -125,145 +91,131 @@ export function MemberProfileDialog({
     });
   };
 
+  const extra: MenuEntry[] =
+    member && showMessages
+      ? [
+          {
+            kind: "item",
+            label: t("profile.messages", { name: member.name }),
+            onSelect: () => {
+              onClose();
+              showMessages(member);
+            },
+          },
+        ]
+      : [];
+  const style =
+    member && person
+      ? nameStyle(
+          // The session has no tag; your member row does.
+          {
+            ...person,
+            role_ids: member.role_ids,
+            ...(self ? { tag: member.tag } : {}),
+          },
+          server,
+        )
+      : undefined;
+  const place =
+    member && channel ? (
+      <ProfilePlace
+        userId={member.user_id}
+        place={{ server, channel, live }}
+        onLeave={onClose}
+      />
+    ) : null;
+  const volume =
+    member && !self && room && room.channelId === myRoom ? (
+      <UserVolumeControl userId={member.user_id} name={member.name} />
+    ) : null;
+  const actions = (showWhole?: () => void) =>
+    member ? (
+      <PersonActions
+        person={{ id: member.user_id, name: member.name, bot: member.bot }}
+        card={card}
+        reading={isFetching}
+        server={server}
+        {...(showWhole ? { showWhole } : {})}
+        extra={extra}
+        onLeave={onClose}
+      />
+    ) : null;
+
   return (
-    <Modal
+    <PersonProfile
       open={Boolean(member)}
       title={self ? t("profile.own") : t("profile.title", { name: shown })}
-      onClose={close}
-    >
-      {member && person ? (
-        <div className="member-profile">
-          <ProfileCardView
+      onClose={onClose}
+      card={(showWhole) =>
+        member && person ? (
+          <PersonHead
             id={member.user_id}
             person={here ?? person}
-            serverProfile={Boolean(here)}
             shownName={shown !== person.name ? shown : undefined}
-            nameStyle={nameStyle(
-              // The session has no tag; your member row does.
-              {
-                ...person,
-                role_ids: member.role_ids,
-                ...(self ? { tag: member.tag } : {}),
-              },
-              server,
-            )}
+            nameStyle={style}
             presence={presence}
-            badges={badgesOf(
-              {
-                created_at: created,
-                operator: card?.operator,
-                owner: member.role === "owner",
-                deactivated: person.deactivated,
-              },
-              serverNow(),
-            )}
-            onLeave={close}
-          />
-          <dl className="member-profile__details">
-            <div>
-              <dt>{t("profile.server")}</dt>
-              <dd>{server.name}</dd>
-            </div>
-            <div>
-              <dt>{t("profile.membership")}</dt>
-              <dd>
-                {member.role === "owner"
-                  ? t("profile.owner")
-                  : t("profile.member")}
-              </dd>
-            </div>
-            <ProfileDate label={t("profile.since")} at={member.joined_at} />
-            {rolesOf(member, server).length > 0 ? (
-              <div className="member-profile__roles">
-                <dt>{t("profile.roles")}</dt>
-                <dd>
-                  <RoleChips server={server} roleIds={member.role_ids} />
-                </dd>
+            onLeave={onClose}
+          >
+            {place}
+            {volume}
+            {actions(showWhole)}
+          </PersonHead>
+        ) : null
+      }
+      whole={
+        member && person ? (
+          <div className="member-profile">
+            <ProfileCardView
+              id={member.user_id}
+              person={here ?? person}
+              serverProfile={Boolean(here)}
+              shownName={shown !== person.name ? shown : undefined}
+              nameStyle={style}
+              presence={presence}
+              badges={badgesOf(
+                {
+                  created_at: created,
+                  operator: card?.operator,
+                  owner: member.role === "owner",
+                  deactivated: person.deactivated,
+                },
+                serverNow(),
+              )}
+              onLeave={onClose}
+            />
+            {actions()}
+            {place}
+            {volume}
+            <dl className="member-profile__details">
+              {rolesOf(member, server).length > 0 ? (
+                <div className="member-profile__roles">
+                  <dt>{t("profile.roles")}</dt>
+                  <dd>
+                    <RoleChips server={server} roleIds={member.role_ids} />
+                  </dd>
+                </div>
+              ) : null}
+              <ProfileDate label={t("profile.since")} at={member.joined_at} />
+              <ProfileDate label={t("profile.created")} at={created} />
+              <ProfileDate
+                label={t("profile.friendsSince")}
+                at={card?.friends_since}
+              />
+            </dl>
+            {member.role !== "owner" && can(server, "manage_server") ? (
+              <div className="member-profile__edit-roles">
+                <MemberRolePicker
+                  server={server}
+                  member={member}
+                  onManage={manageRoles}
+                  trigger="button"
+                />
               </div>
             ) : null}
-            <ProfileDate label={t("profile.created")} at={created} />
-            <ProfileDate
-              label={t("profile.friendsSince")}
-              at={card?.friends_since}
-            />
-          </dl>
-          {member.role !== "owner" && can(server, "manage_server") ? (
-            <div className="member-profile__edit-roles">
-              <MemberRolePicker
-                server={server}
-                member={member}
-                onManage={manageRoles}
-                trigger="button"
-              />
-            </div>
-          ) : null}
-          {channel ? (
-            <ProfilePlace
-              userId={member.user_id}
-              place={{ server, channel, live }}
-              onLeave={close}
-            />
-          ) : null}
-          {!self && room && room.channelId === myRoom ? (
-            <UserVolumeControl userId={member.user_id} name={member.name} />
-          ) : null}
-          <ProfileShared card={card} onLeave={close} />
-          <div className="member-profile__actions">
-            {self ? (
-              <Link
-                className="lr-primary"
-                to="/settings/$area"
-                params={{ area: "profile" }}
-                onClick={close}
-              >
-                {t("profile.edit")}
-              </Link>
-            ) : member.bot || card?.can_message === false ? null : (
-              <button
-                type="button"
-                className="lr-primary"
-                onClick={message}
-                disabled={openDm.isPending}
-              >
-                <ChatIcon size={19} />
-                {openDm.isPending ? t("profile.opening") : t("profile.message")}
-              </button>
-            )}
-            {showMessages ? (
-              <Button
-                onClick={() => {
-                  close();
-                  showMessages(member);
-                }}
-              >
-                {t("profile.messages", { name: member.name })}
-              </Button>
-            ) : null}
-            {self ? null : (
-              <>
-                {member.bot ? null : (
-                  <FriendButton
-                    userId={member.user_id}
-                    name={shown}
-                    canFriend={card?.can_friend}
-                  />
-                )}
-                <NicknameActions userId={member.user_id} name={member.name} />
-                <BlockButton userId={member.user_id} name={shown} />
-                {member.bot ? null : (
-                  <ReportButton
-                    userId={member.user_id}
-                    name={member.name}
-                    server={server.id}
-                  />
-                )}
-              </>
-            )}
-            <GhostButton onClick={close}>{tc("close")}</GhostButton>
+            <ProfileShared card={card} onLeave={onClose} />
           </div>
-          <MemberActions server={server} member={member} />
-        </div>
-      ) : null}
-    </Modal>
+        ) : null
+      }
+    />
   );
 }

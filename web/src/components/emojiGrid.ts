@@ -5,9 +5,9 @@
 // (desktop/ui/src/screens/chat/emoji.rs) follow the same tables.
 
 /** Cells of 44px with the gap of 4px under them. */
-export const ROW_HEIGHT = 48;
+export const ROW_HEIGHT = 34;
 /** A line of 16px, 4px above it and 8px below. */
-export const HEADING_HEIGHT = 28;
+export const HEADING_HEIGHT = 24;
 
 /** One row of the grid: a section's heading, or the cells from `first` on. */
 export type GridRow = { section: number } & (

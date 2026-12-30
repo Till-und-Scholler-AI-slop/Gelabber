@@ -296,7 +296,7 @@ describe("the status dialog", () => {
     await open();
     // So typing starts at once.
     await expect.element(text()).toHaveFocus();
-    const end = page.getByRole("combobox", { name: "Löschen nach" });
+    const end = page.getByRole("combobox", { name: "Status entfernen" });
     await expect.element(end).toHaveDisplayValue("Heute");
     expect(
       [...end.element().querySelectorAll("option")].map((o) => o.textContent),

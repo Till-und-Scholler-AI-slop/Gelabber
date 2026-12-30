@@ -15,7 +15,6 @@ import { pwa } from "../i18n/catalogs/pwa.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { settingsSearch } from "../i18n/catalogs/settingsSearch.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
-import { voice } from "../i18n/catalogs/voice.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { settingsAreas, type SettingsArea } from "./settingsAreas.ts";
 
@@ -110,6 +109,7 @@ const SETTINGS: Partial<
     ["live", named(voiceSettings, "live.title")],
     ["auto-watch", named(voiceSettings, "live.autoWatch")],
     ["live-float", named(voiceSettings, "output.liveFloat")],
+    ["live-preview", named(voiceSettings, "live.preview")],
     ["keep-sharp", named(voiceSettings, "live.weak")],
     ["share-sound", named(voiceSettings, "live.shareSound")],
     ["video-quality", named(voiceSettings, "quality.title")],
@@ -121,7 +121,7 @@ const SETTINGS: Partial<
     ["echo", named(voiceSettings, "advanced.echo")],
     ["even-volume", named(voiceSettings, "advanced.autoGain")],
     ["troubleshooting", named(voiceSettings, "trouble.title")],
-    ["picture-stats", named(voice, "stats.label")],
+    ["picture-stats", named(voiceSettings, "trouble.pictureStats")],
     ["software-video", named(voiceSettings, "trouble.software")],
     ["codec", named(voiceSettings, "trouble.codec")],
     ["browser-filter", named(voiceSettings, "mode.browser")],

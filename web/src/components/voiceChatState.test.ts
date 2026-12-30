@@ -30,7 +30,6 @@ import {
   chatShown,
   composerEscape,
   messagePopup,
-  setVoiceChatKino,
   setVoiceChatPage,
   setVoiceChatShown,
   setVoiceChatWidth,
@@ -55,7 +54,6 @@ beforeEach(() => {
     open: false,
     width: null,
     panel: null,
-    kino: false,
     page: null,
     asked: null,
   });
@@ -170,14 +168,6 @@ describe("whether the chat shows", () => {
   it("opens a remembered column closed where it would cover the stage", () => {
     setVoiceChatShown("a", "column", true);
     expect(chatShown(useVoiceChatState.getState(), "a", "panel")).toBe(false);
-  });
-
-  it("makes way in Kino and comes back after it", () => {
-    setVoiceChatShown("a", "column", true);
-    setVoiceChatKino(true);
-    expect(chatShown(useVoiceChatState.getState(), "a", "column")).toBe(false);
-    setVoiceChatKino(false);
-    expect(chatShown(useVoiceChatState.getState(), "a", "column")).toBe(true);
   });
 
   it("starts as the browser remembers it", async () => {

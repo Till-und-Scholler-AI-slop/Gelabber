@@ -159,26 +159,26 @@ const CHOICES: Array<
     "on",
   ],
   [
-    "the floating Live's place",
+    "the floating Live's place and width",
     {
       "gelabber.liveFloat.corner": "bottom-left",
-      "gelabber.liveFloat.size": "large",
+      "gelabber.liveFloat.width": "420",
     },
     async () => {
       const page = await import("../voice/floatingLive.ts");
       return {
         shows: () => {
-          const { corner, size } = page.useFloatingLive.getState();
-          return [corner, size];
+          const { corner, width } = page.useFloatingLive.getState();
+          return [corner, width];
         },
         change: () => {
           page.moveFloatingLive("bottom-left");
-          page.resizeFloatingLive("large");
+          page.resizeFloatingLive(420);
         },
       };
     },
-    ["top-right", "small"],
-    ["bottom-left", "large"],
+    ["top-right", null],
+    ["bottom-left", 420],
   ],
   [
     "closing the chat of conversation calls",

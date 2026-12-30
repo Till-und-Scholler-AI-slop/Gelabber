@@ -32,7 +32,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 import { useLocale } from "../i18n/locale.ts";
 import { SettingsAreaContent } from "../pages/SettingsAreaContent.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
-import { CallSound, QuickCallSettings } from "./QuickCallSettings.tsx";
+import { QuickCallSettings } from "./QuickCallSettings.tsx";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 
 describe("stream settings form", () => {
@@ -100,7 +100,7 @@ describe("quick call settings", () => {
     listing.loaded = false;
   });
 
-  it("keeps devices, volumes and the input mode one tap away", () => {
+  it("keeps the devices and the noise filter one tap away", () => {
     vi.stubGlobal("navigator", {
       mediaDevices: { getDisplayMedia() {}, getUserMedia() {} },
     });
@@ -111,30 +111,13 @@ describe("quick call settings", () => {
     listing.loaded = true;
     const html = quick();
     expect(html).toContain(">Mikrofon</label>");
-    // The noise filter comes in a call (VoiceControls.browser.test.tsx).
-    expect(html).not.toContain("Rauschfilter");
+    expect(html).toContain("Rauschfilter");
     expect(html).toContain(">Kamera</label>");
-    expect(html).toContain(">Anrufe</label>");
-    expect(html).toContain(">Live-Ton</label>");
-    expect(html).toContain('role="radiogroup" aria-label="Senden"');
-    expect(html).toContain("Alle Audioeinstellungen");
+    expect(html).toContain("Audioeinstellungen");
     // A browser that has named no device yet is asked on request only.
     expect(html).toContain("Gerätenamen anzeigen");
     // No meter outside a call: there is nothing being sent.
     expect(html).not.toContain("<meter");
-  });
-});
-
-describe("call sound", () => {
-  it("holds both volumes and the stream's mute", () => {
-    const html = renderToStaticMarkup(<CallSound />);
-    expect(html).toContain(">Anrufe</label>");
-    expect(html).toContain(">Live-Ton</label>");
-    expect(html).toMatch(
-      /<button[^>]*aria-pressed="false"[^>]*aria-label="Live-Ton stummschalten"/,
-    );
-    expect(html).not.toContain("disabled");
-    expect(html).not.toContain("Taubgeschaltet");
   });
 });
 
@@ -162,7 +145,7 @@ describe("in English", () => {
     const quick = renderToStaticMarkup(
       <QuickCallSettings onMore={() => undefined} />,
     );
-    expect(quick).toContain(">Calls</label>");
-    expect(quick).toContain("All audio settings");
+    expect(quick).toContain(">Microphone</label>");
+    expect(quick).toContain("Audio settings");
   });
 });

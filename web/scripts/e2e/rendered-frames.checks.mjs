@@ -12,7 +12,7 @@ function probe({ quality, callbacks = true }) {
     paused: false,
     closest: (selector) =>
       selector === "figure"
-        ? { querySelector: () => ({ textContent: "fixture — Live" }) }
+        ? { querySelector: () => ({ textContent: "Live von fixture" }) }
         : null,
     getVideoPlaybackQuality: () => ({ totalVideoFrames: quality }),
     ...(callbacks

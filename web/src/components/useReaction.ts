@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   useMutation,
   useMutationState,
@@ -113,7 +113,28 @@ export function useReaction(message: Message, canReact: boolean) {
     );
   };
   // The picker is the row's, so the action sheet can open it too.
-  const [picking, setPicking] = useState(false);
+  // First the usual ones in a row, then all of them.
+  const [picking, setShownPicker] = useState<"row" | "all" | null>(null);
+  // Opened by a key on the message, the picker hands the focus back to it.
+  const pickedFrom = useRef<Element | null>(null);
+  const setPicking = (next: "row" | "all" | null) => {
+    if (picking === null) pickedFrom.current = document.activeElement;
+    setShownPicker(next);
+  };
+  /** Once the picker closed and gave the focus to `button`, or lost it with
+   * that. */
+  const returnFocus = (button: HTMLElement | null) => {
+    const from = pickedFrom.current;
+    pickedFrom.current = null;
+    const now = document.activeElement;
+    if (
+      from instanceof HTMLElement &&
+      from !== document.body &&
+      from.isConnected &&
+      (now === button || now === document.body)
+    )
+      from.focus({ preventScroll: true });
+  };
   // So is "View reactions" (GEL-100): the emoji it shows the people of.
   const [viewing, setViewing] = useState<string | null>(null);
   if (viewing !== null && reactions.length === 0) setViewing(null);
@@ -127,6 +148,7 @@ export function useReaction(message: Message, canReact: boolean) {
     toggle,
     picking,
     setPicking,
+    returnFocus,
     viewing,
     setViewing,
     popped,

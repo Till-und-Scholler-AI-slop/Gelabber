@@ -55,7 +55,7 @@ export type AudioProcessingMode =
 export const AUDIO_PROCESSING = {
   enhanced: {
     label: "mode.enhanced",
-    hint: "mode.enhancedHint",
+    hint: null,
   },
   strong: {
     label: "mode.strong",
@@ -63,7 +63,7 @@ export const AUDIO_PROCESSING = {
   },
   browser: {
     label: "mode.browser",
-    hint: "mode.browserHint",
+    hint: null,
   },
   original: {
     label: "mode.original",
@@ -71,7 +71,7 @@ export const AUDIO_PROCESSING = {
   },
 } as const satisfies Record<
   AudioProcessingMode,
-  { label: VoiceSettingsKey; hint: VoiceSettingsKey }
+  { label: VoiceSettingsKey; hint: VoiceSettingsKey | null }
 >;
 /** The filters to choose from. The browser's own is for troubleshooting. */
 export const FILTER_STRIP = ["original", "enhanced", "strong"] as const;
@@ -437,12 +437,6 @@ export function playbackSliderPosition(volume: number): number {
       : PLAYBACK_SLIDER_HALF +
           ((value - 1) / (MAX_PLAYBACK_VOLUME - 1)) * PLAYBACK_SLIDER_HALF,
   );
-}
-
-/** Filled share of a playback slider, for `.lr-range`'s
- * `--lr-range-value` (WebKit has no progress pseudo). */
-export function playbackSliderFill(volume: number): string {
-  return `${(playbackSliderPosition(volume) * 100) / PLAYBACK_SLIDER_MAX}%`;
 }
 
 /** The volume at a playback slider position, in whole percent. */

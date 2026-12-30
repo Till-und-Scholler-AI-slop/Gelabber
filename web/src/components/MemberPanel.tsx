@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -72,20 +73,26 @@ import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 import { memberPicture } from "../people/displayName.ts";
 
-/** Header button: show or hide the member list on wide screens. */
-export function MemberPanelToggle() {
+/** Header button: show or hide the member list on wide screens. A voice
+ * channel's says how many there are, where its header has room (stage.css). */
+export function MemberPanelToggle({ count }: { count?: number }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   return (
     <button
       type="button"
-      className={`lr-header-icon member-panel-toggle${hidden ? "" : " is-on"}`}
+      className={`lr-header-icon member-panel-toggle${count === undefined ? "" : " voice-header-word"}${hidden ? "" : " is-on"}`}
       aria-pressed={!hidden}
       aria-label={t("toggle.label")}
       title={hidden ? t("toggle.show") : t("toggle.hide")}
       onClick={() => toggleMemberPanel()}
     >
       <UsersIcon size={18} />
+      {count === undefined ? null : (
+        <span aria-hidden="true">
+          {t("panel.title")} {count}
+        </span>
+      )}
     </button>
   );
 }
@@ -95,9 +102,12 @@ export function MemberPanelToggle() {
 export function MemberPanel({
   server,
   channel,
+  action,
 }: {
   server: ServerDetail;
   channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">;
+  /** Beside the count, such as the way to get people into the call. */
+  action?: ReactNode;
 }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
@@ -200,7 +210,10 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            {incomplete ? null : <p>{members.length}</p>}
+            <span>
+              {incomplete ? null : <p>{members.length}</p>}
+              {action}
+            </span>
           </header>
           {limited && !server.members_left_out ? (
             <p className="member-panel-access">

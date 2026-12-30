@@ -9,13 +9,18 @@ import { ApiError } from "../api/client.ts";
 import { apiErrorMessage } from "../auth/rules.ts";
 import { stampHolds, takeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
-import { BotLabel } from "../components/BotLabel.tsx";
-import { ClockIcon, PaperclipIcon } from "../components/Icons.tsx";
+import {
+  CheckIcon,
+  ClockIcon,
+  CloseIcon,
+  PaperclipIcon,
+} from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { formatFull, formatWhen } from "../components/messageTime.ts";
+import { formatFull } from "../components/messageTime.ts";
 import { personName } from "../components/personName.ts";
 import { NO_SERVER_EMOJI } from "../components/serverEmojiContext.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { SmallRow } from "../components/SmallRow.tsx";
+import { IconButton } from "../components/ui/IconButton.tsx";
 import { useConversationName } from "../dms/group.ts";
 import { useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
@@ -109,6 +114,8 @@ function SavedRow({
   useLocalDay();
   const { message_id, remind_at, due, saved } = bookmark;
   const hidden = useSavedHidden(saved);
+  const ts = useT(serverTexts);
+  const names = useNames(saved, detail);
 
   const change = async (what: BookmarkChange) => {
     const stamp = takeStamp();
@@ -130,82 +137,91 @@ function SavedRow({
     }
   };
 
-  return (
-    <article className="saved-row">
-      <header className="saved-head">
-        <span className="saved-place">
-          {saved ? placeName(saved, groupName, hidden) : t("bookmarks.gone")}
-        </span>
-        {remind_at ? (
-          <time
-            dateTime={remind_at}
-            title={formatFull(remind_at)}
-            className={`saved-reminder${due ? " is-due" : ""}`}
-          >
-            <ClockIcon size={13} />
-            {t(due ? "bookmarks.due" : "bookmarks.reminderSet", {
-              when: formatSendAt(remind_at, new Date()),
-            })}
-          </time>
-        ) : null}
-      </header>
-      {saved ? <SavedMessage saved={saved} detail={detail} /> : null}
+  const note = (
+    <>
+      {saved && !hidden ? <SavedFiles saved={saved} /> : null}
+      {remind_at ? (
+        <time
+          dateTime={remind_at}
+          title={formatFull(remind_at)}
+          className={`saved-reminder${due ? " is-due" : ""}`}
+        >
+          <ClockIcon size={13} />
+          {t(due ? "bookmarks.due" : "bookmarks.reminderSet", {
+            when: formatSendAt(remind_at, new Date()),
+          })}
+        </time>
+      ) : null}
       {error ? (
         <p role="alert" className="saved-error">
           {error}
         </p>
       ) : null}
-      <div className="saved-actions">
-        {saved ? (
-          <>
-            <Button
-              size="sm"
-              onClick={() => {
-                closeSaved();
-                openMessage(
-                  {
-                    channel: saved.message.channel_id,
-                    server: saved.server_id,
-                    voiceChat: saved.channel_kind === "voice",
-                  },
-                  message_id,
-                );
-              }}
-            >
-              {t("pane.jump")}
-            </Button>
-            {remind_at ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                pending={busy === "remind"}
-                disabled={busy !== null}
-                onClick={() => void change({ do: "remind", remindAt: null })}
-              >
-                {t("bookmarks.done")}
-              </Button>
-            ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy !== null}
-              onClick={() => askReminder(message_id, remind_at)}
-            >
-              {t(remind_at ? "bookmarks.changeReminder" : "bookmarks.remindMe")}
-            </Button>
-          </>
-        ) : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          pending={busy === "remove"}
-          disabled={busy !== null}
-          onClick={() => void change({ do: "remove" })}
-        >
-          {t("bookmarks.remove")}
-        </Button>
-      </div>
-    </article>
+    </>
+  );
+  const remove = {
+    label: t("bookmarks.remove"),
+    icon: <CloseIcon size={14} />,
+    disabled: busy !== null,
+    onSelect: () => void change({ do: "remove" }),
+  };
+  if (!saved)
+    return (
+      <article className="lr-small-row">
+        <div className="lr-small-row__main">
+          <p className="saved-gone">{t("bookmarks.gone")}</p>
+          {note}
+        </div>
+        <div className="lr-small-row__actions">
+          <IconButton size="xs" {...remove} onClick={remove.onSelect} />
+        </div>
+      </article>
+    );
+  const text = hidden
+    ? ts("contentNotice.hidden")
+    : messageExcerpt(saved.message, names);
+  return (
+    <SmallRow
+      author={saved.message.author}
+      at={saved.message.created_at}
+      place={placeName(saved, groupName, hidden)}
+      label={`${t("pane.jump")}: ${personName(saved.message.author)}, ${text}`}
+      onOpen={() => {
+        closeSaved();
+        openMessage(
+          {
+            channel: saved.message.channel_id,
+            server: saved.server_id,
+            voiceChat: saved.channel_kind === "voice",
+          },
+          message_id,
+        );
+      }}
+      actions={[
+        ...(remind_at
+          ? [
+              {
+                label: t("bookmarks.done"),
+                icon: <CheckIcon size={14} />,
+                disabled: busy !== null,
+                onSelect: () => void change({ do: "remind", remindAt: null }),
+              },
+            ]
+          : []),
+        {
+          label: t(
+            remind_at ? "bookmarks.changeReminder" : "bookmarks.remindMe",
+          ),
+          icon: <ClockIcon size={14} />,
+          disabled: busy !== null,
+          onSelect: () => askReminder(message_id, remind_at),
+        },
+        remove,
+      ]}
+      files={note}
+    >
+      {text}
+    </SmallRow>
   );
 }
 
@@ -243,59 +259,33 @@ function placeName(
   const channel = saved.forum_name
     ? postName(saved.forum_name, hidden ? "" : name)
     : `#${starterName(name, saved.channel_starter_key)}`;
-  return `${channel} · ${saved.server_name}`;
+  return `${channel}, ${saved.server_name}`;
 }
 
-/** Who wrote it and when, and the message in short. */
-function SavedMessage({
-  saved,
-  detail,
-}: {
-  saved: Saved;
-  detail: ServerDetail | undefined;
-}) {
+function SavedFiles({ saved }: { saved: Saved }) {
   const t = useT(chat);
-  const ts = useT(serverTexts);
-  const names = useNames(saved, detail);
-  const { message } = saved;
-  const hidden = useSavedHidden(saved);
-  if (hidden) return <p className="saved-text">{ts("contentNotice.hidden")}</p>;
-  const text = messageExcerpt(message, names);
   // A voice message is named by its excerpt already.
-  const files = message.attachments.filter((file) => !file.voice);
+  const files = saved.message.attachments.filter((file) => !file.voice);
+  if (files.length === 0) return null;
   return (
-    <>
-      <p className="saved-author">
-        <strong>
-          {personName(message.author)}
-          <BotLabel of={message.author} />
-        </strong>
-        <time
-          dateTime={message.created_at}
-          title={formatFull(message.created_at)}
-        >
-          {formatWhen(message.created_at)}
-        </time>
-      </p>
-      {text ? <p className="saved-text">{text}</p> : null}
-      {files.length > 0 ? (
-        <ul className="saved-files">
-          {files.map((file) => (
-            <li key={file.id}>
-              <PaperclipIcon size={13} />
-              <span>
-                {file.spoiler ? t("attachment.spoiler") : attachmentLabel(file)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </>
+    <ul className="saved-files">
+      {files.map((file) => (
+        <li key={file.id}>
+          <PaperclipIcon size={13} />
+          <span>
+            {file.spoiler ? t("attachment.spoiler") : attachmentLabel(file)}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 /** Whom and what the excerpt's mentions name, as far as it is known here. */
-function useNames(saved: Saved, detail: ServerDetail | undefined): Names {
+function useNames(
+  saved: Saved | null,
+  detail: ServerDetail | undefined,
+): Names {
   const self = useSession((state) => state.user);
   if (detail)
     return {
@@ -308,7 +298,7 @@ function useNames(saved: Saved, detail: ServerDetail | undefined): Names {
       emoji: detail.emoji,
     };
   return {
-    members: [saved.peer, self].flatMap((person) =>
+    members: [saved?.peer, self].flatMap((person) =>
       person ? [{ id: person.id, name: person.name }] : [],
     ),
     roles: [],

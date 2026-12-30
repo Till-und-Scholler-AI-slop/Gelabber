@@ -179,11 +179,11 @@ describe("a finger held on a picture", () => {
         "Link kopieren",
         "Original öffnen",
         "Bild speichern",
-        "Teilen…",
+        "Teilen …",
         "Antworten",
       ].concat(entries().slice(6)),
     );
-    await userEvent.click(entry("Teilen…"));
+    await userEvent.click(entry("Teilen …"));
     await expect.element(menu).not.toBeInTheDocument();
     expect(share).toHaveBeenCalledOnce();
     expect(Object.keys(share.mock.calls[0][0])).toEqual(["files"]);
@@ -201,8 +201,8 @@ describe("a finger held on a picture", () => {
     share.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
     const screen = await renderRow(withPicture);
     await hold(screen.getByRole("link").element());
-    await userEvent.click(entry("Teilen…"));
-    await expect.element(entry("Bild wird geladen…")).toBeVisible();
+    await userEvent.click(entry("Teilen …"));
+    await expect.element(entry("Bild wird geladen …")).toBeVisible();
     load(new Response(new Blob(["x"], { type: "image/jpeg" })));
     await userEvent.click(entry("Zum Teilen noch einmal tippen"));
     await expect.element(menu).not.toBeInTheDocument();
@@ -218,10 +218,8 @@ describe("a finger held on a picture", () => {
     );
     const screen = await renderRow(withPicture);
     await hold(screen.getByRole("link").element());
-    await userEvent.click(entry("Teilen…"));
-    await expect
-      .poll(toasts)
-      .toEqual(["Das Bild konnte nicht geteilt werden."]);
+    await userEvent.click(entry("Teilen …"));
+    await expect.poll(toasts).toEqual(["Bild nicht geteilt."]);
     expect(share).not.toHaveBeenCalled();
   });
 
@@ -234,7 +232,7 @@ describe("a finger held on a picture", () => {
     });
     const screen = await renderRow(withPicture);
     await hold(screen.getByRole("link").element());
-    await userEvent.click(entry("Teilen…"));
+    await userEvent.click(entry("Teilen …"));
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => signal?.aborted).toBe(true);
     load(new Response(new Blob(["x"], { type: "image/jpeg" })));
@@ -247,7 +245,7 @@ describe("a finger held on a picture", () => {
     const screen = await renderRow(withPicture);
     await hold(screen.getByRole("link").element());
     await expect.element(entry("Bild speichern")).toBeVisible();
-    await expect.element(entry("Teilen…")).not.toBeInTheDocument();
+    await expect.element(entry("Teilen …")).not.toBeInTheDocument();
   });
 
   const gif = {
@@ -269,13 +267,13 @@ describe("a finger held on a picture", () => {
       "Bild kopieren",
       "Link kopieren",
       "Bild speichern",
-      "Teilen…",
+      "Teilen …",
       "Antworten",
     ]);
     await userEvent.click(entry("Link kopieren"));
     expect(writeText).toHaveBeenCalledExactlyOnceWith(gif.url);
     await hold(button.element());
-    await userEvent.click(entry("Teilen…"));
+    await userEvent.click(entry("Teilen …"));
     await expect.poll(() => share.mock.calls.length).toBe(1);
     expect(fetched.mock.lastCall?.[0]).toBe(gifMediaUrl(gif.url));
     expect(sharedFile(0)?.name).toBe("Hallo.webp");
@@ -285,7 +283,7 @@ describe("a finger held on a picture", () => {
     canShare.mockReturnValue(false);
     const screen = await renderRow({ content: "", gif });
     await hold(screen.getByRole("button", { name: /Animation/ }).element());
-    await userEvent.click(entry("Teilen…"));
+    await userEvent.click(entry("Teilen …"));
     expect(share).toHaveBeenCalledExactlyOnceWith({ url: gif.url });
   });
 
@@ -304,7 +302,7 @@ describe("a finger held on a picture", () => {
     expect(entries().slice(0, 6)).toEqual([
       "Bild kopieren",
       "Bild speichern",
-      "Teilen…",
+      "Teilen …",
       "Link kopieren",
       "Link öffnen",
       "Antworten",

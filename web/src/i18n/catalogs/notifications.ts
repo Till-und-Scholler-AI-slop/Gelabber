@@ -88,10 +88,6 @@ export const notifications = defineCatalog(
     "channels.reset": "Zurücksetzen",
     "channels.resetLabel": "{name} zurücksetzen",
 
-    "bell.label": "Benachrichtigungen für {name}",
-    "bell.labelMuted": "Benachrichtigungen für {name} (stumm)",
-    "bell.title": "Benachrichtigungen",
-    "bell.titleMuted": "Stummgeschaltet",
     "mute.off": "Aus",
     "mute.quarterHour": "15 Min.",
     "mute.hour": "1 Std.",
@@ -204,10 +200,6 @@ export const notifications = defineCatalog(
     "channels.reset": "Reset",
     "channels.resetLabel": "Reset {name}",
 
-    "bell.label": "Notifications for {name}",
-    "bell.labelMuted": "Notifications for {name} (muted)",
-    "bell.title": "Notifications",
-    "bell.titleMuted": "Muted",
     "mute.off": "Off",
     "mute.quarterHour": "15 min",
     "mute.hour": "1 h",

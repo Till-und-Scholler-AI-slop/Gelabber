@@ -1,7 +1,6 @@
 // "Melden" (GEL-131): a server, a message or a person, with a reason and
-// details (needed for "Sonstiges"); "An Moderation melden" (GEL-136) flags
-// a message to the server's moderators with the same form. What differs
-// by kind is `wording`.
+// what happened (needed for "Sonstiges"). A message in a server asks who
+// should see it: the server's moderators (GEL-136) or the operator.
 
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -14,9 +13,7 @@ import { Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { notify } from "../components/toasts.ts";
 import { Button, GhostButton } from "../components/ui/Button.tsx";
-import { fieldDescription } from "../components/ui/fieldDescription.ts";
-import { FormField } from "../components/ui/FormField.tsx";
-import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
+import { ChoiceRow, Choices } from "../components/ui/ChoiceRow.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -33,50 +30,24 @@ import type {
   ReportInput,
   ReportReason,
   ReportTarget,
+  ReportTo,
 } from "./types.ts";
 import "./reports.css";
 
-type Wording = {
-  title: string;
-  lead: string;
-  /** The flagged message, shown above the reasons. */
-  quote?: { author: string; text: string };
-  /** Once sent: a toast, or thanks with the offer to block the person. */
-  end: { toast: string } | { block: ReportedPerson };
-};
+/** The dialog's title, and whom or what it is about beside it. */
+function heading(target: ReportTarget, t: TFunction<typeof reports.de>) {
+  return {
+    title: t(`title.${target.kind}`),
+    about: target.kind === "message" ? target.author.name : target.name,
+  };
+}
 
-/** What the dialog says for each kind, and how it ends. */
-function wording(
-  target: ReportTarget,
-  t: TFunction<typeof reports.de>,
-): Wording {
-  switch (target.kind) {
-    case "server":
-      return {
-        title: t("title.server"),
-        lead: t("lead.server", { name: target.name }),
-        end: { toast: t("sent") },
-      };
-    case "message":
-      return {
-        title: t("title.message"),
-        lead: t("lead.message", { name: target.author.name }),
-        end: { block: target.author },
-      };
-    case "account":
-      return {
-        title: t("title.account", { name: target.name }),
-        lead: t("lead.account", { name: target.name }),
-        end: { block: { id: target.id, name: target.name } },
-      };
-    case "flag":
-      return {
-        title: t("title.flag"),
-        lead: t("lead.flag"),
-        quote: { author: target.author.name, text: target.excerpt },
-        end: { toast: t("sent.flag") },
-      };
-  }
+/** Whom the offer to block is about once it is sent; a server has none. */
+function reported(target: ReportTarget): ReportedPerson | null {
+  if (target.kind === "message") return target.author;
+  return target.kind === "account"
+    ? { id: target.id, name: target.name }
+    : null;
 }
 
 /** The app's one report dialog, opened by `openReport`. */
@@ -95,79 +66,125 @@ export function ReportDialog({
   target: ReportTarget | null;
   onClose: () => void;
 }) {
-  const t = useT(reports);
-  const words = target ? wording(target, t) : null;
+  // Anew for each one: nothing is carried over from the last.
   return (
-    <Modal open={target !== null} onClose={onClose} title={words?.title ?? ""}>
-      {target && words ? (
-        <ReportBody
-          key={`${target.kind}:${target.id}`}
+    <ReportQuestion
+      key={target ? `${target.kind}:${target.id}` : "none"}
+      target={target}
+      onClose={onClose}
+    />
+  );
+}
+
+function ReportQuestion({
+  target,
+  onClose,
+}: {
+  target: ReportTarget | null;
+  onClose: () => void;
+}) {
+  const t = useT(reports);
+  const tc = useT(common);
+  const formId = useId();
+  const [thanked, setThanked] = useState<ReportedPerson | null>(null);
+  const [foot, setFoot] = useState({
+    pending: false,
+    cooldown: 0,
+    ready: false,
+  });
+  const words = target ? heading(target, t) : { title: "", about: "" };
+  return (
+    <Modal
+      open={target !== null}
+      onClose={onClose}
+      title={words.title}
+      about={words.about}
+      footer={
+        thanked ? (
+          <ThanksActions person={thanked} onClose={onClose} />
+        ) : (
+          <>
+            <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
+            <SubmitButton
+              form={formId}
+              pending={foot.pending}
+              pendingLabel={t("sending")}
+              cooldown={foot.cooldown}
+              // Not `disabled`: Enter still says what is missing.
+              aria-disabled={!foot.ready || undefined}
+            >
+              {t("submit")}
+            </SubmitButton>
+          </>
+        )
+      }
+    >
+      {thanked ? (
+        <p role="status">{t("done")}</p>
+      ) : target ? (
+        <ReportForm
+          id={formId}
           target={target}
-          words={words}
-          onClose={onClose}
+          onFoot={setFoot}
+          onSent={(to) => {
+            const person = to === "operator" ? reported(target) : null;
+            if (person) {
+              setThanked(person);
+              return;
+            }
+            onClose();
+            notify(t(to === "moderators" ? "sent.flag" : "sent"));
+          }}
         />
       ) : null}
     </Modal>
   );
 }
 
-function ReportBody({
-  target,
-  words,
-  onClose,
-}: {
-  target: ReportTarget;
-  words: Wording;
-  onClose: () => void;
-}) {
-  const [sent, setSent] = useState(false);
-  const { end } = words;
-  if (sent && "block" in end)
-    return <ReportSent person={end.block} onClose={onClose} />;
-  return (
-    <ReportForm
-      target={target}
-      words={words}
-      onSent={() => {
-        if ("block" in end) {
-          setSent(true);
-          return;
-        }
-        onClose();
-        notify(end.toast);
-      }}
-      onClose={onClose}
-    />
-  );
-}
+const TO_LABEL = {
+  moderators: "to.moderators",
+  operator: "to.operator",
+} as const satisfies Record<ReportTo, keyof typeof reports.de>;
 
 function ReportForm({
+  id,
   target,
-  words,
+  onFoot,
   onSent,
-  onClose,
 }: {
+  id: string;
   target: ReportTarget;
-  words: Wording;
-  onSent: () => void;
-  onClose: () => void;
+  /** What the button in the dialog's foot shows. */
+  onFoot: (foot: {
+    pending: boolean;
+    cooldown: number;
+    ready: boolean;
+  }) => void;
+  onSent: (to: ReportTo) => void;
 }) {
   const t = useT(reports);
-  const tc = useT(common);
   const form = useRef<HTMLFormElement>(null);
   const reasonName = useId();
+  const toName = useId();
   const reasonErrorId = useId();
   const detailsId = useId();
   // No reason is chosen for the reporter.
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [details, setDetails] = useState("");
+  const asked = target.kind === "message" ? target.to : [];
+  const [to, setTo] = useState<ReportTo>(asked[0] ?? "operator");
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
   const report = useMutation({
-    mutationFn: (input: ReportInput) => fileReport(target, input),
+    mutationFn: (input: ReportInput) => fileReport(target, input, to),
   });
+  const { isPending } = report;
+  const ready =
+    reason !== null && validateReportDetails(details, reason) !== "required";
+  useEffect(() => {
+    onFoot({ pending: isPending, cooldown, ready });
+  }, [onFoot, isPending, cooldown, ready]);
   const detailsError = errors.fields.details;
-  const detailsHint = t("detailsHint");
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -187,38 +204,44 @@ function ReportForm({
     }
     const text = details.trim();
     report.mutate(text ? { reason, details: text } : { reason }, {
-      onSuccess: onSent,
+      onSuccess: () => onSent(to),
       onError: fromError,
     });
   };
 
   return (
     <form
+      id={id}
       ref={form}
       onSubmit={onSubmit}
       noValidate
-      className="flex flex-col gap-5"
+      className="report-form"
     >
-      <p className="discover-request-lead">{words.lead}</p>
-      {words.quote ? (
-        <figure className="report-quote">
-          <figcaption>{words.quote.author}</figcaption>
-          {words.quote.text ? (
-            <blockquote>{words.quote.text}</blockquote>
-          ) : null}
-        </figure>
+      {target.kind === "message" && target.excerpt ? (
+        <blockquote className="report-form__quote">{target.excerpt}</blockquote>
       ) : null}
-      <fieldset
-        className="flex flex-col gap-2"
-        aria-describedby={errors.fields.reason ? reasonErrorId : undefined}
-      >
-        <legend className="ui-label mb-2">{t("reason")}</legend>
+      {asked.length > 1 ? (
+        <Choices legend={t("who")}>
+          {asked.map((value) => (
+            <ChoiceRow
+              key={value}
+              name={toName}
+              value={value}
+              checked={to === value}
+              onChange={() => setTo(value)}
+              label={t(TO_LABEL[value])}
+            />
+          ))}
+        </Choices>
+      ) : null}
+      <Choices legend={t("reason")} legendHidden={asked.length < 2}>
         {REPORT_REASONS.map((value) => (
           <ChoiceRow
             key={value}
             name={reasonName}
             value={value}
             checked={reason === value}
+            aria-describedby={errors.fields.reason ? reasonErrorId : undefined}
             onChange={() => {
               setReason(value);
               clearField("details");
@@ -227,53 +250,39 @@ function ReportForm({
             label={t(`reasons.${value}`)}
           />
         ))}
-        {errors.fields.reason ? (
-          <p id={reasonErrorId} className="ui-field-error">
-            {errors.fields.reason}
-          </p>
-        ) : null}
-      </fieldset>
-      <FormField
+      </Choices>
+      {errors.fields.reason ? (
+        <p id={reasonErrorId} className="ui-field-error">
+          {errors.fields.reason}
+        </p>
+      ) : null}
+      <Textarea
         id={detailsId}
-        label={t("details")}
-        hint={detailsHint}
-        error={detailsError}
-      >
-        <Textarea
-          id={detailsId}
-          rows={3}
-          maxLength={REPORT_DETAILS_MAX}
-          value={details}
-          onChange={(event) => {
-            setDetails(event.target.value);
-            clearField("details");
-          }}
-          invalid={Boolean(detailsError)}
-          aria-required={reason === "other" || undefined}
-          aria-describedby={fieldDescription(detailsId, {
-            error: detailsError,
-            hint: detailsHint,
-          })}
-          className="resize-y"
-        />
-      </FormField>
+        rows={3}
+        maxLength={REPORT_DETAILS_MAX}
+        value={details}
+        placeholder={t(reason === "other" ? "detailsNeeded" : "details")}
+        aria-label={t("details")}
+        onChange={(event) => {
+          setDetails(event.target.value);
+          clearField("details");
+        }}
+        invalid={Boolean(detailsError)}
+        aria-required={reason === "other" || undefined}
+        aria-describedby={detailsError ? `${detailsId}-error` : undefined}
+      />
+      {detailsError ? (
+        <p id={`${detailsId}-error`} className="ui-field-error">
+          {detailsError}
+        </p>
+      ) : null}
       <FormError message={errors.form} reference={errors.reference} />
-      <div className="flex justify-end gap-2">
-        <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        <SubmitButton
-          pending={report.isPending}
-          pendingLabel={t("sending")}
-          cooldown={cooldown}
-        >
-          {t("submit")}
-        </SubmitButton>
-      </div>
     </form>
   );
 }
 
-/** Thanks, and "{name} blockieren" unless the person is blocked already. */
-function ReportSent({
+/** "{name} blockieren" unless the person is blocked already. */
+function ThanksActions({
   person,
   onClose,
 }: {
@@ -285,26 +294,22 @@ function ReportSent({
   const blocked = useBlockedIds().has(person.id);
   const block = useBlock();
   return (
-    <div className="flex flex-col gap-5">
-      <p role="status">{t("done")}</p>
-      <div className="flex justify-end gap-2">
-        {blocked ? null : (
-          <Button
-            variant="danger-outline"
-            disabled={block.isPending}
-            onClick={() => {
-              void confirmBlock(person.name).then((ok) => {
-                if (ok) block.mutate(person, { onSuccess: onClose });
-              });
-            }}
-          >
-            {t("done.block", { name: person.name })}
-          </Button>
-        )}
-        <GhostButton autoFocus onClick={onClose}>
-          {tc("close")}
-        </GhostButton>
-      </div>
-    </div>
+    <>
+      {blocked ? null : (
+        <Button
+          disabled={block.isPending}
+          onClick={() => {
+            void confirmBlock(person.name).then((ok) => {
+              if (ok) block.mutate(person, { onSuccess: onClose });
+            });
+          }}
+        >
+          {t("done.block", { name: person.name })}
+        </Button>
+      )}
+      <GhostButton autoFocus onClick={onClose}>
+        {tc("close")}
+      </GhostButton>
+    </>
   );
 }

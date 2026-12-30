@@ -40,6 +40,7 @@ import {
   SPEAKING_HOLD_MS,
   receiverLevel,
   senderLevel,
+  useOwnLevel,
   useSpeakingStore,
   watchSpeaking,
 } from "./speaking.ts";
@@ -254,6 +255,40 @@ describe("watchSpeaking", () => {
     await poll();
     expect(getStats).toHaveBeenCalledTimes(2);
     expect(useSpeakingStore.getState().users).toEqual({ self: true });
+  });
+
+  it("shows what the own microphone sends, and nothing while muted", async () => {
+    let sent = 0.9;
+    fixture.microphones.sender = {
+      track: { readyState: "live" },
+      rtpSender: {
+        getStats: async () =>
+          new Map([
+            ["a", { type: "media-source", kind: "audio", audioLevel: sent }],
+          ]),
+      },
+    };
+    const level = () => useOwnLevel.getState().level;
+    stop = watchSpeaking();
+    join();
+    await poll();
+    const loud = level();
+    sent = 0.03;
+    await poll();
+    expect(level()).toBeGreaterThan(0);
+    expect(level()).toBeLessThan(loud);
+    useVoice.setState({ muted: true } as never);
+    await poll();
+    expect(level()).toBe(0);
+    useVoice.setState({ muted: false } as never);
+    await poll();
+    expect(level()).toBeGreaterThan(0);
+    useVoice.setState({
+      status: "idle",
+      serverId: null,
+      channelId: null,
+    } as never);
+    expect(level()).toBe(0);
   });
 
   it("reads a received microphone's decoder level at most every 360 ms", async () => {

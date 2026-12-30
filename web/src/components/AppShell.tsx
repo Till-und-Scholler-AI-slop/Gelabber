@@ -14,7 +14,7 @@ import { useSession } from "../auth/session.ts";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
 import { useJoinNoticeBridge } from "../discover/joinNotices.ts";
 import { useDirectoryBridge } from "../discover/queries.ts";
-import { BookmarkDialogs } from "../bookmarks/BookmarkDialogs.tsx";
+import { ReminderDialog } from "../bookmarks/ReminderDialog.tsx";
 import { useBookmarksBridge } from "../bookmarks/queries.ts";
 import { useReminderNoticeBridge } from "../bookmarks/reminderNotices.ts";
 import { useEventNoticeBridge } from "../events/notices.ts";
@@ -80,7 +80,6 @@ import { ReportHost } from "../reports/ReportDialog.tsx";
 import { useReportBridge } from "../reports/queries.ts";
 import { useScheduledBridge } from "../scheduled/queries.ts";
 import { useRailBridge } from "../servers/rail.ts";
-import { ScheduledDialog } from "../scheduled/ScheduledDialog.tsx";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -218,8 +217,7 @@ export function AppShell() {
       {user ? <ModerationHost key={`moderation-${user.id}`} /> : null}
       {user ? <ForwardHost key={`forward-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
-      {user ? <ScheduledDialog key={`scheduled-${user.id}`} /> : null}
-      {user ? <BookmarkDialogs key={`bookmarks-${user.id}`} /> : null}
+      {user ? <ReminderDialog key={`reminder-${user.id}`} /> : null}
       {user && workspace ? (
         <UsernamePrompt key={`username-${user.id}`} user={user} />
       ) : null}

@@ -178,9 +178,7 @@ it("shows which message goes: author, time, first lines and files", async () => 
     .toMatchTextContent(/Das lässt sich nicht rückgängig machen\./);
   await expect
     .element(shown)
-    .toMatchTextContent(
-      /Halte Umschalt gedrückt, um diese Frage zu überspringen\./,
-    );
+    .toMatchTextContent(/Mit Umschalt ohne Nachfrage\./);
   // A screen reader hears it with the question.
   await expect
     .element(shown)

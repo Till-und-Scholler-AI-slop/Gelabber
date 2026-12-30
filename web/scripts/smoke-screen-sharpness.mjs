@@ -18,14 +18,19 @@
 // terminal Live, GEL-32), LABEL (written into every result line), OUT (a
 // JSON lines file), STEP_S (seconds per step), DOWN / UP (comma separated
 // kbit/s), QUEUE_PKTS (queue of the shaped link in packets, default 60),
-// VIEW_MODE=sharp|smooth (the viewer's own "Bildqualität" for the Live,
+// VIEW_MODE=sharp|smooth (the viewer's own "Bei schwacher Verbindung" for the Live,
 // GEL-32; SHOTS, a folder, also gets a picture of that menu).
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "playwright";
-import { createServer, openNewChannel, register } from "./page-flows.mjs";
+import {
+  createServer,
+  joinButton,
+  openNewChannel,
+  register,
+} from "./page-flows.mjs";
 
 const base = process.env.GELABBER_SMOKE_BASE ?? "http://127.0.0.1:5173";
 const label = process.env.LABEL ?? "run";
@@ -416,10 +421,7 @@ try {
   await a.page.goto(voiceUrl);
 
   for (const page of [a.page, b.page]) {
-    await page
-      .locator(".voice-room")
-      .getByRole("button", { name: "Beitreten", exact: true })
-      .click();
+    await joinButton(page).click();
     await page
       .getByRole("button", { name: "Verlassen", exact: true })
       .first()
@@ -429,11 +431,6 @@ try {
     .getByRole("button", { name: "Live gehen", exact: true })
     .first()
     .click();
-  const item = a.page.getByRole("menuitem", {
-    name: "Live gehen",
-    exact: true,
-  });
-  if (await item.isVisible().catch(() => false)) await item.click();
   const liveTile = b.page
     .locator("figure")
     .filter({ has: b.page.locator("figcaption.voice-live-caption") });
@@ -447,11 +444,9 @@ try {
   );
   if (viewMode) {
     await liveTile.hover();
-    await liveTile
-      .getByRole("button", { name: "Ton und Bild", exact: true })
-      .click();
+    await liveTile.getByRole("button", { name: /^Weitere Aktionen/ }).click();
     const choice = b.page.getByRole("menuitemradio", {
-      name: viewMode === "sharp" ? "Text scharf" : "Flüssig",
+      name: viewMode === "sharp" ? "Text scharf" : "Bewegung flüssig",
     });
     await choice.waitFor();
     if (process.env.SHOTS)
