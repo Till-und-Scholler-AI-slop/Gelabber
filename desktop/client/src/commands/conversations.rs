@@ -230,10 +230,11 @@ impl Client {
             let h = s.channel_mut(channel);
             h.loading = true;
             h.error = None;
+            h.gaps
         });
-        if started.is_none() {
+        let Some(gaps) = started else {
             return;
-        }
+        };
         let result = self
             .http()
             .messages(channel, &HistoryQuery::latest(PAGE_SIZE))
@@ -242,11 +243,10 @@ impl Client {
             let h = s.channel_mut(channel);
             match result {
                 // A stale history keeps its older pages and live rows.
-                Ok(page) if h.loaded => {
-                    h.merge_latest(page);
+                Ok(page) => {
+                    h.merge_latest(page, gaps);
                     h.loading = false;
                 }
-                Ok(page) => h.replace(page),
                 Err(error) => {
                     h.loading = false;
                     h.error = Some(error);
@@ -272,12 +272,14 @@ impl Client {
             this.write(|s| s.channel_mut(channel).loading_older = true);
             let result = this
                 .http()
-                .messages(channel, &HistoryQuery::before(cursor, PAGE_SIZE))
+                .messages(channel, &HistoryQuery::before(cursor.clone(), PAGE_SIZE))
                 .await;
             this.write_in(epoch, |s| {
                 let h = s.channel_mut(channel);
                 match result {
-                    Ok(page) => h.prepend(page),
+                    Ok(page) if h.oldest_cursor() == Some(cursor) => h.prepend(page),
+                    // The rows it belongs in front of are gone.
+                    Ok(_) => h.loading_older = false,
                     Err(error) => {
                         h.loading_older = false;
                         h.error = Some(error);
