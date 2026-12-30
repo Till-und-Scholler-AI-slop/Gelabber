@@ -1275,7 +1275,7 @@ async fn deletions_done(pool: &PgPool) {
 
 /// GEL-879: the moderator's client gave up while the messages were being
 /// deleted. What Bob writes after an unban in the middle stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bans_deletion_outlives_its_request(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let mut w = spam(&state).await;
@@ -1317,7 +1317,7 @@ async fn a_bans_deletion_outlives_its_request(pool: PgPool) {
 }
 
 /// GEL-879: a deletion that takes long does not keep the moderator waiting.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_answers_while_a_long_deletion_goes_on(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.ban_deletion_wait = Duration::ZERO;
@@ -1333,7 +1333,7 @@ async fn a_ban_answers_while_a_long_deletion_goes_on(pool: PgPool) {
 
 /// GEL-879: the API stopped in the middle of a deletion; the next one
 /// finishes it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_restarted_server_finishes_a_bans_deletion(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.workers.ban_deletions = None;
