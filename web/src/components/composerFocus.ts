@@ -103,7 +103,7 @@ export function typesIntoComposer(doc: Document): boolean {
 /**
  * Hands the composer a letter typed while nothing has the keyboard; the
  * shell listens with it while the workspace is open. A key something else
- * used first (Kino's K, push-to-talk, a row's own keys) stays where it was:
+ * used first (the stage's F, push-to-talk, a row's own keys) stays where it was:
  * the decision waits until the key has passed every listener, like the
  * shell's shortcuts (useShellShortcuts). Moved there before the key is
  * done, the letter lands in the composer. Returns the undo.

@@ -618,9 +618,6 @@ summary {
   .workspace-main .friends-page__header {
     padding-left: 52px;
   }
-  html[data-kino] .channel-list-toggle {
-    display: none;
-  }
   .sidebar-edge.is-channels {
     display: block;
   }

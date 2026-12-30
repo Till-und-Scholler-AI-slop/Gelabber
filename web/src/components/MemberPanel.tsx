@@ -72,20 +72,26 @@ import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 import { memberPicture } from "../people/displayName.ts";
 
-/** Header button: show or hide the member list on wide screens. */
-export function MemberPanelToggle() {
+/** Header button: show or hide the member list on wide screens. A voice
+ * channel's says how many there are, where its header has room (stage.css). */
+export function MemberPanelToggle({ count }: { count?: number }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   return (
     <button
       type="button"
-      className={`lr-header-icon member-panel-toggle${hidden ? "" : " is-on"}`}
+      className={`lr-header-icon member-panel-toggle${count === undefined ? "" : " voice-header-word"}${hidden ? "" : " is-on"}`}
       aria-pressed={!hidden}
       aria-label={t("toggle.label")}
       title={hidden ? t("toggle.show") : t("toggle.hide")}
       onClick={() => toggleMemberPanel()}
     >
       <UsersIcon size={18} />
+      {count === undefined ? null : (
+        <span aria-hidden="true">
+          {t("panel.title")} {count}
+        </span>
+      )}
     </button>
   );
 }

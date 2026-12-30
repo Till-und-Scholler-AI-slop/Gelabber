@@ -39,13 +39,13 @@ import { useListedChannelId } from "../forums/queries.ts";
 
 /**
  * Strg+Alt+S folds the channel list on wide screens. Phones and narrow
- * windows keep their drawer, and Kino has no channel list to fold. Focus
+ * windows keep their drawer. Focus
  * inside the list moves to its button before the list goes, so it does
  * not fall back to the page.
  */
 export function foldChannelList(): void {
   const narrow = matchesMediaQuery(`(max-width: ${NAVIGATION_BREAKPOINT}px)`);
-  if (narrow || document.documentElement.hasAttribute("data-kino")) return;
+  if (narrow) return;
   const folding = !sidebarLayout().collapsed;
   const list = document.querySelector(".workspace-navigation");
   if (folding && list?.contains(document.activeElement))

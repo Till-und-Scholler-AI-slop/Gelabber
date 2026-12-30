@@ -234,7 +234,7 @@ export const shell = defineCatalog(
     "shortcuts.leave": "Anruf verlassen",
     "shortcuts.voiceInput":
       "Zwischen Sprachaktivierung und Push-to-Talk wechseln",
-    "shortcuts.cinema": "Kino ein oder aus",
+    "shortcuts.stageFullscreen": "Anruf im Vollbild",
     "shortcuts.voiceChat": "Chat öffnen oder schließen",
     "shortcuts.fullscreenMute": "Im Vollbild: Stummschaltung ein oder aus",
     "switcher.open": "Springen zu …",
@@ -685,7 +685,7 @@ export const shell = defineCatalog(
     "shortcuts.camera": "Camera on or off",
     "shortcuts.leave": "Leave the call",
     "shortcuts.voiceInput": "Switch between voice activity and push to talk",
-    "shortcuts.cinema": "Cinema on or off",
+    "shortcuts.stageFullscreen": "Call in full screen",
     "shortcuts.voiceChat": "Open or close the chat",
     "shortcuts.fullscreenMute": "In full screen: mute on or off",
     "switcher.open": "Jump to …",

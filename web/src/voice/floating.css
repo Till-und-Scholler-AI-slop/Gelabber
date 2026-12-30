@@ -138,9 +138,9 @@
 .live-float {
   display: flex;
   flex-direction: column;
-  /* Small: a third of the window, between a phone's and a desktop's size.
-     Large: half of it, up to 640px, for a shared screen's text. The room
-     caps both. */
+  /* A third of the window, between a phone's and a desktop's size, until
+     its corner was dragged. The room caps both. */
+  position: relative;
   width: clamp(240px, calc(var(--lr-100vw) * 0.3), 360px);
   max-width: 100%;
   max-height: 100%;
@@ -168,9 +168,6 @@
     opacity: 0;
     transform: translateY(8px) scale(0.98);
   }
-}
-.live-float-area[data-size="large"] .live-float {
-  width: clamp(240px, calc(var(--lr-100vw) * 0.5), 640px);
 }
 .live-float[data-dragging] {
   cursor: grabbing;
@@ -222,6 +219,77 @@
   min-width: 16px;
   align-self: stretch;
 }
+.live-float-grip:focus-visible,
+.live-float-resize:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: -2px;
+}
+/* The free corner, the one towards the middle of the page. */
+.live-float-resize {
+  position: absolute;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  touch-action: none;
+}
+.live-float-resize::before {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--lr-text);
+  opacity: 0;
+  transition: opacity var(--lr-dur-fast) var(--lr-ease);
+}
+.live-float:is(:hover, :focus-within) > .live-float-resize::before {
+  opacity: 0.8;
+}
+[data-corner="top-right"] .live-float-resize {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+[data-corner="top-right"] .live-float-resize::before {
+  bottom: 3px;
+  left: 3px;
+  border-width: 0 0 2px 2px;
+}
+[data-corner="top-left"] .live-float-resize {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+[data-corner="top-left"] .live-float-resize::before {
+  right: 3px;
+  bottom: 3px;
+  border-width: 0 2px 2px 0;
+}
+[data-corner="bottom-right"] .live-float-resize {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+[data-corner="bottom-right"] .live-float-resize::before {
+  top: 3px;
+  left: 3px;
+  border-width: 2px 0 0 2px;
+}
+[data-corner="bottom-left"] .live-float-resize {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+[data-corner="bottom-left"] .live-float-resize::before {
+  top: 3px;
+  right: 3px;
+  border-width: 2px 2px 0 0;
+}
+@media (pointer: coarse) {
+  .live-float-resize {
+    width: 32px;
+    height: 32px;
+  }
+}
 .live-float-grip::before {
   width: 12px;
   height: 8px;
@@ -237,9 +305,8 @@
   min-height: 0;
   border-radius: var(--lr-radius);
 }
-/* The picture's own actions ("Ton und Bild", "Nicht mehr zuschauen", "Ton
-   aus") as on a small picture in the stage's row (room.css `.is-strip`),
-   in its bottom right corner, away from the bar's "Ausblenden". */
+/* The picture's own actions in its bottom right corner, away from the
+   bar's "Ausblenden". */
 .live-float .voice-video-actions {
   top: auto;
   right: 4px;
@@ -252,9 +319,6 @@
 .live-float .voice-video-tile .voice-video-action:hover:not(:disabled),
 .live-float .voice-video-tile .voice-video-action[aria-pressed="true"] {
   background: rgb(10 12 13 / 0.82);
-}
-.live-float .voice-video-scrim {
-  display: none;
 }
 @media (pointer: coarse) {
   /* Finger-sized buttons beside the step leave the name its room. */
@@ -302,8 +366,7 @@
   width: 100%;
   height: 100%;
 }
-.live-float-dock-picture .voice-video-actions,
-.live-float-dock-picture .voice-video-scrim {
+.live-float-dock-picture .voice-video-actions {
   display: none;
 }
 .live-float-dock-name {

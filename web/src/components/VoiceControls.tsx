@@ -34,7 +34,9 @@ import {
   toggleMute,
   useVoice,
 } from "../voice/session.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
+import { BoardControl } from "../voice/BoardControl.tsx";
 import { LiveControl } from "../voice/LiveControl.tsx";
 import { Mixer } from "../voice/Mixer.tsx";
 import { useOwnLevel } from "../voice/speaking.ts";
@@ -428,6 +430,7 @@ export function VoiceControls({
 }) {
   const t = useT(voice);
   const camera = useVoice((s) => s.camera);
+  const channelId = useVoice((s) => s.channelId);
   const capable = useCapabilities();
   const allowsCamera = useVoicePolicy().camera;
   const cameraKeys = useCallShortcut("camera");
@@ -457,6 +460,9 @@ export function VoiceControls({
         </>
       ) : null}
       <LiveControl canLive={canLive} server={server} />
+      {server && channelId && !isDmTopic(server.id, channelId) ? (
+        <BoardControl serverId={server.id} channelId={channelId} />
+      ) : null}
     </div>
   );
 }

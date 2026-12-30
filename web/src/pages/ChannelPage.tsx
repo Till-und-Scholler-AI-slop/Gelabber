@@ -30,8 +30,8 @@ import { contentNotice } from "../servers/contentWarning.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { isPendingId, useServer } from "../servers/queries.ts";
 import { channelOrder } from "../servers/rows.ts";
+import { membersWhoSee } from "../servers/roles.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
-import { WhiteboardLink } from "../whiteboard/WhiteboardLink.tsx";
 import { TextChat } from "./TextChat.tsx";
 import { usePost } from "../forums/queries.ts";
 import { ForumPage } from "../forums/ForumPage.tsx";
@@ -264,9 +264,15 @@ function VoiceChannel({
       stage={(toggle) => {
         const actions = (
           <>
-            <WhiteboardLink server={server} from={channel.id} />
             {toggle}
-            <MemberPanelToggle />
+            <MemberPanelToggle
+              count={
+                (channel.limited
+                  ? membersWhoSee(server, channel)
+                  : server.members
+                ).length
+              }
+            />
           </>
         );
         // The voice room's page before the room draws it: the plain header
@@ -283,8 +289,8 @@ function VoiceChannel({
           </>
         );
         return (
-          // The room draws the header: in the call it holds the room's
-          // facts, its view and Kino.
+          // The room draws the header: in the call it holds the duration
+          // and "Ansicht".
           <VoiceRoomPart.Component
             server={server}
             channelId={channel.id}

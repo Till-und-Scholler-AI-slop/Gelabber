@@ -1,13 +1,12 @@
 // The sound of one watched Live (GEL-215): the speaker on its picture, the
-// volume in the fullscreen strip, and "Ton" in the picture's menu
+// volume in the fullscreen strip; the picture's menu has it too
 // (PictureMenu.tsx). "Live-Ton" in the settings stays the level and the
 // mute of all Lives (liveVolume.ts).
 
-import { useId, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 
 import { SpeakerIcon, SpeakerOffIcon } from "../components/Icons.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
-import { Switch } from "../components/ui/Switch.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { liveVolumeOf, MAX_LIVE_VOLUME, useLiveVolumes } from "./liveVolume.ts";
@@ -57,47 +56,6 @@ export function LiveSoundAction({ owner }: { owner: string }) {
       onClick={toggle}
       className="voice-video-action voice-live-sound-action"
     />
-  );
-}
-
-/** "Ton" in the picture's menu. */
-export function LiveSoundSettings({ owner }: { owner: string }) {
-  const t = useT(voice);
-  const id = useId();
-  const deafened = useVoice((s) => s.deafened);
-  const { live, allMuted } = useLiveSound(owner);
-  const { setVolume, setMuted } = useLiveVolumes.getState();
-  const level = Math.round(live.volume * 100);
-  const percent = t("percent", { percent: level });
-  return (
-    <>
-      <div className="voice-quick-volume">
-        <label htmlFor={id}>{t("liveSound.volume")}</label>
-        <output htmlFor={id}>{percent}</output>
-        <input
-          id={id}
-          type="range"
-          min={0}
-          max={MAX_LIVE_VOLUME * 100}
-          value={level}
-          aria-valuetext={percent}
-          disabled={live.muted || deafened}
-          style={rangeFill(level, MAX_LIVE_VOLUME * 100)}
-          onChange={(event) =>
-            setVolume(owner, Number(event.target.value) / 100)
-          }
-          className="lr-range"
-        />
-      </div>
-      <Switch
-        label={t("liveSound.off")}
-        checked={live.muted}
-        onChange={(event) => setMuted(owner, event.target.checked)}
-      />
-      {allMuted ? (
-        <p className="voice-quick-note">{t("liveSound.allMuted")}</p>
-      ) : null}
-    </>
   );
 }
 

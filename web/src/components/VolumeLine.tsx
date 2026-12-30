@@ -64,7 +64,9 @@ export function VolumeLine({
         aria-valuetext={percent}
         disabled={muted || disabled}
         style={
-          { "--lr-range-value": `${(position * 100) / steps}%` } as CSSProperties
+          {
+            "--lr-range-value": `${(position * 100) / steps}%`,
+          } as CSSProperties
         }
         onChange={(event) => {
           const next = Number(event.target.value);

@@ -40,25 +40,28 @@ export function LiveHint({ server }: { server: ServerDetail }) {
     ]),
   );
   const channels = new Map(server.channels.map((c) => [c.id, c]));
-  const entries = Object.entries(lives).map(([channelId, people]) => {
-    const ids = Object.keys(people);
-    const self = me !== undefined && ids.includes(me);
-    return {
-      channelId,
-      name: channels.get(channelId)?.name ?? null,
-      self,
-      // You first, as German says it.
-      who: [
-        ...(self ? [youName()] : []),
-        ...ids
-          .filter((id) => id !== me)
-          .map((id) => names.get(id) ?? t("people.someone")),
-      ],
-      // Only someone else's Live is worth coming along for.
-      others: ids.filter((id) => id !== me),
-      here: call === `${server.id}/${channelId}`,
-    };
-  });
+  const entries = Object.entries(lives)
+    // The stage of the channel on the page shows its Lives itself.
+    .filter(([channelId]) => channelId !== shown)
+    .map(([channelId, people]) => {
+      const ids = Object.keys(people);
+      const self = me !== undefined && ids.includes(me);
+      return {
+        channelId,
+        name: channels.get(channelId)?.name ?? null,
+        self,
+        // You first, as German says it.
+        who: [
+          ...(self ? [youName()] : []),
+          ...ids
+            .filter((id) => id !== me)
+            .map((id) => names.get(id) ?? t("people.someone")),
+        ],
+        // Only someone else's Live is worth coming along for.
+        others: ids.filter((id) => id !== me),
+        here: call === `${server.id}/${channelId}`,
+      };
+    });
   if (entries.length === 0) return null;
 
   const openChannel = (channelId: string) =>

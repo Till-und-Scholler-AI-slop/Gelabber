@@ -134,7 +134,7 @@ const SHEET = [
         on: ["V"],
         label: "shortcuts.callChannel",
       },
-      { id: "cinema", on: ["K"], label: "shortcuts.cinema" },
+      { id: "stageFull", on: ["F"], label: "shortcuts.stageFullscreen" },
       { id: "voiceChat", on: ["C"], label: "shortcuts.voiceChat" },
       {
         id: "fullscreenMute",

@@ -83,7 +83,7 @@ export function VoiceChatFrame({
 }) {
   const view = useVoiceChat(channelId, wanted, conversation);
   const panel = view.layout.mode === "panel";
-  // C shows and hides the chat, in Kino too (design review F8).
+  // C shows and hides the chat (design review F8).
   const onChatKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     const settings = useMediaSettings.getState();
     if (
@@ -162,7 +162,7 @@ function VoiceChatToggle({
       onClick={() => view.setShown(!view.shown)}
     >
       <ChatLinesIcon size={18} />
-      {/* Shown where the members button beside it shows its word (F18). */}
+      {/* Shown where the header has room for it (stage.css). */}
       <span className="voice-chat-toggle-label" aria-hidden="true">
         {t("chat.title")}
       </span>

@@ -56,6 +56,7 @@ export function CallMenuItem({
   hint,
   keys,
   checked,
+  toggle = false,
   onward = false,
   disabled = false,
   danger = false,
@@ -72,6 +73,8 @@ export function CallMenuItem({
   keys?: string;
   /** One of several, with a check mark while it is the chosen one. */
   checked?: boolean;
+  /** `checked` is a choice of its own: a press takes it back. */
+  toggle?: boolean;
   /** Opens a second level. */
   onward?: boolean;
   disabled?: boolean;
@@ -86,7 +89,13 @@ export function CallMenuItem({
       ref={ref}
       type="button"
       role={
-        plain ? undefined : checked === undefined ? "menuitem" : "menuitemradio"
+        plain
+          ? undefined
+          : checked === undefined
+            ? "menuitem"
+            : toggle
+              ? "menuitemcheckbox"
+              : "menuitemradio"
       }
       aria-checked={checked}
       aria-haspopup={onward ? "menu" : undefined}

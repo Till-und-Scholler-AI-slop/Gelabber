@@ -1,0 +1,494 @@
+/* The stage of a voice channel or a conversation's call: people as circles
+   with their names, cameras and Lives as pictures. VoiceRoom measures the
+   window and places everything (stageLayout.ts, --stage-x, -y, -w, -h);
+   nothing on it changes its element, only its place. */
+.voice-room {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 24px;
+  color: var(--lr-text);
+}
+.voice-stage-window {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+/* What goes on below fades out at the edge. */
+.voice-stage-window[data-scrolls] {
+  mask-image: linear-gradient(#000 calc(100% - 24px), transparent);
+}
+.voice-stage-window[data-scrolls] > .voice-stage {
+  margin-bottom: 20px;
+}
+.voice-stage {
+  position: relative;
+  height: 100%;
+}
+.voice-stage-item {
+  position: absolute;
+  top: var(--stage-y);
+  left: var(--stage-x);
+  width: var(--stage-w);
+  height: var(--stage-h);
+}
+.voice-stage:not([data-measured]) > .voice-stage-item,
+.voice-stage-item[hidden] {
+  visibility: hidden;
+}
+.voice-stage[data-glide] > .voice-stage-item {
+  transition:
+    top 200ms var(--lr-ease),
+    left 200ms var(--lr-ease),
+    width 200ms var(--lr-ease),
+    height 200ms var(--lr-ease);
+}
+.voice-stage-item > .voice-video-tile {
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+/* Someone as a circle. */
+.voice-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.voice-person-circle {
+  position: relative;
+  flex: none;
+  width: var(--circle);
+  height: var(--circle);
+  border-radius: 50%;
+}
+.voice-person-circle .gel-avatar {
+  width: 100%;
+  height: 100%;
+  background: var(--avatar-tint, var(--lr-panel));
+  color: var(--lr-text);
+  font-size: calc(var(--circle) * 0.36);
+}
+/* A frame (GEL-335) fills the circle's box, and its stars grow with it. */
+.voice-person-circle > .gel-deco {
+  --deco-avatar: 100cqw;
+  container-type: size;
+  width: 100%;
+  height: 100%;
+}
+.voice-person-circle:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 5px;
+}
+/* Who speaks. */
+.voice-person.is-speaking > .voice-person-circle::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 3px solid var(--lr-online);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.voice-person-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+  font-weight: 600;
+}
+.voice-person-profile {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-person-profile:enabled,
+.voice-person-circle:enabled {
+  cursor: pointer;
+}
+.voice-person-profile:enabled:hover {
+  text-decoration: underline;
+}
+.voice-person-marks {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: flex;
+  gap: 2px;
+}
+.voice-person-marks > span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--lr-surface);
+  color: var(--lr-text);
+  outline: 2px solid var(--lr-bg);
+}
+/* Set by a moderator for everyone (GEL-145): the alarm's colour, apart
+   from the person's own mute. */
+.voice-person-marks > .is-moderated,
+.voice-state-icons .voice-state-icons-moderator {
+  color: var(--lr-danger);
+}
+.voice-person-more {
+  position: absolute;
+  top: calc(50% - var(--circle) / 2 - 20px);
+  left: calc(50% + var(--circle) / 2 - 16px);
+  background: var(--lr-surface);
+  opacity: 0;
+  transition: opacity var(--lr-dur-fast) var(--lr-ease);
+}
+.voice-person:is(:hover, :focus-within) > .voice-person-more,
+.voice-person-more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+/* Someone as their camera: the name is a label in the picture's corner. */
+.voice-person.has-video {
+  display: block;
+}
+.voice-video-tile.is-speaking::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--lr-online);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.voice-person.has-video > .voice-person-name,
+.voice-stage .voice-video-caption {
+  position: absolute;
+  inset: auto auto 8px 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: var(--lr-radius-sm);
+  background: rgb(10 12 13 / 0.72);
+  color: #fff;
+  font: var(--lr-type-ui);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.voice-person.has-video .voice-person-marks {
+  position: static;
+}
+.voice-person.has-video .voice-person-marks > span {
+  width: auto;
+  height: auto;
+  background: none;
+  color: inherit;
+  outline: none;
+}
+.voice-stage .voice-video-actions {
+  top: 8px;
+  right: 8px;
+  gap: 4px;
+}
+.voice-stage .voice-video-tile .voice-video-action {
+  border-radius: var(--lr-radius-sm);
+  background: rgb(10 12 13 / 0.72);
+}
+.voice-stage .voice-video-tile .voice-video-action:hover:not(:disabled),
+.voice-stage .voice-video-tile .voice-video-action[aria-pressed="true"] {
+  background: rgb(10 12 13 / 0.9);
+}
+/* A small picture has room for "…" alone, and the own Live for its end. */
+.voice-stage-item.is-small
+  .voice-video-actions
+  > .voice-video-action:not(:last-of-type) {
+  display: none;
+}
+.voice-video-tile .voice-video-end {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  color: var(--lr-danger);
+}
+.voice-video-end ~ .voice-video-actions {
+  right: 44px;
+}
+.voice-stage-item.is-small .voice-video-end ~ .voice-video-actions {
+  display: none;
+}
+.voice-stage-item.is-small .voice-video-hint {
+  --hint-bottom: 36px;
+}
+
+/* Your place before joining, and the place for the next one. */
+.voice-person.is-free > .voice-person-circle {
+  opacity: 0.55;
+}
+.voice-person.is-free > .voice-person-circle::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1.5px dashed var(--lr-muted);
+  border-radius: 50%;
+}
+.voice-person.is-free > .voice-person-circle:hover {
+  opacity: 1;
+}
+.voice-person.is-free > .voice-person-name {
+  color: var(--lr-muted);
+}
+/* Outside the call nobody is heard. */
+.voice-room:not([data-joined])
+  .voice-person:not(.is-free)
+  > :is(.voice-person-circle, .voice-person-name) {
+  opacity: 0.6;
+}
+.voice-room[data-reconnecting] .voice-stage-window {
+  opacity: 0.4;
+}
+.voice-stage-plus > button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed var(--lr-muted);
+  border-radius: 50%;
+  color: var(--lr-muted);
+  cursor: pointer;
+}
+.voice-stage-plus > button:hover {
+  border-color: var(--lr-text);
+  color: var(--lr-text);
+}
+.voice-come-watch {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--lr-radius-lg);
+  background: #0b0d0e;
+}
+.voice-come-watch > img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.5;
+}
+.voice-come-watch > .ui-button {
+  position: relative;
+}
+.voice-stage-left-out,
+.voice-stage-note {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  text-align: center;
+}
+.voice-stage-note {
+  position: absolute;
+  inset: 45% 0 auto;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+
+/* Alone: who could come. */
+.voice-online {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.voice-online > ul {
+  display: flex;
+  max-width: 100%;
+  gap: 8px;
+  overflow: auto hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.voice-online li {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 88px;
+  padding-top: 5px;
+}
+.voice-online .gel-avatar {
+  width: 48px;
+  height: 48px;
+  opacity: 0.7;
+  outline: 1.5px dashed var(--lr-muted);
+  outline-offset: 3px;
+}
+/* A short window keeps its room for the stage; "+" has everyone. */
+@media (max-height: 520px) {
+  .voice-online > ul {
+    display: none;
+  }
+}
+.voice-online-name {
+  max-width: 100%;
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Raum (GEL-205): the table and the free seats around it. */
+.voice-table {
+  position: absolute;
+  top: var(--stage-y);
+  left: var(--stage-x);
+  width: var(--stage-w);
+  height: var(--stage-h);
+  border-radius: 999px;
+  background: var(--lr-surface);
+}
+.voice-stage-window:has(> .voice-seats) {
+  position: relative;
+}
+.voice-seat > button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.voice-seat-cushion {
+  width: 40px;
+  height: 40px;
+  border: 1.5px dashed var(--lr-border-strong);
+  border-radius: 50%;
+}
+.voice-seat > button:hover > .voice-seat-cushion {
+  border-color: var(--lr-text);
+}
+
+/* The bar before joining, where the call bar will be. */
+.voice-join-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--lr-border);
+  background: var(--lr-panel);
+}
+.voice-join-bar > p {
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.voice-join-bar > p:has(+ .voice-join) {
+  width: 100%;
+  font: var(--lr-type-meta);
+  text-align: center;
+}
+.voice-join {
+  min-width: 180px;
+  margin-right: 8px;
+}
+/* The microphone and headset to join with: closed reads as in the call bar. */
+.voice-join-toggle[aria-pressed="true"],
+.voice-join-toggle[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--lr-danger-bg) 16%, var(--lr-surface));
+  color: var(--lr-danger);
+}
+.voice-join-toggle[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* How long the call runs, and the pencil for its status (GEL-162). */
+.voice-call-line {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--lr-muted);
+}
+.voice-call-duration {
+  font: var(--lr-type-ui);
+  font-variant-numeric: tabular-nums;
+}
+/* "Ansicht", "Chat" and "Mitglieder 5" with their words where the header
+   has room for them. */
+.lr-channel-content:has(> .voice-room) {
+  container: voice-page / inline-size;
+}
+.voice-header-word > span {
+  display: none;
+}
+@container voice-page (min-width: 560px) {
+  .voice-header-word,
+  .lr-channel-header .voice-chat-toggle {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .voice-header-word > span,
+  .lr-channel-header .voice-chat-toggle-label {
+    display: inline;
+    font: var(--lr-type-ui);
+  }
+}
+
+/* The stage in full screen. */
+.voice-room[data-full] {
+  width: 100%;
+  height: 100%;
+  padding: max(16px, var(--lr-safe-top)) max(24px, var(--lr-safe-right))
+    max(16px, var(--lr-safe-bottom)) max(24px, var(--lr-safe-left));
+  background: var(--lr-bg-image, var(--lr-bg));
+  outline: none;
+}
+.voice-room[data-full]:not([data-awake]):not(
+    :has(.voice-watch-strip:hover, .voice-watch-strip:focus-within)
+  ) {
+  cursor: none;
+}
+.voice-room[data-full]:not([data-awake])
+  > .voice-watch-strip:not(:hover, :focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+@container app (max-width: 640px) {
+  .voice-room {
+    padding: 12px;
+  }
+}
+@media (pointer: coarse) {
+  .voice-person-more {
+    opacity: 1;
+  }
+  .voice-person {
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .voice-join {
+    flex: 1 1 auto;
+    min-width: 72px;
+  }
+}
