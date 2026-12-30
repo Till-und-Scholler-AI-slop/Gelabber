@@ -127,6 +127,8 @@ namespace gelabber::gst
 	const Api& Gst();
 
 	bool HasElement(const std::string& name);
+	// The first of `candidates` that is installed; empty without one.
+	std::string FirstElement(std::initializer_list<const char*> candidates);
 
 	// Sets a property by its string form (numbers, booleans, enum nicks,
 	// flags) when the element has it; elements differ between plugin versions.
@@ -135,6 +137,10 @@ namespace gelabber::gst
 
 	// Logs and drops the pipeline's error messages; true when there was one.
 	bool PopErrors(GstBus* bus, const std::string& element);
+
+	// Stops a codec's pipeline and lets go of what is set of it.
+	void Teardown(
+	  GstElement*& pipeline, GstBus*& bus, std::initializer_list<GstElement**> elements);
 } // namespace gelabber::gst
 
 #endif

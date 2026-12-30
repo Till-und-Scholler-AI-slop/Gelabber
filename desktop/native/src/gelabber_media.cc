@@ -238,26 +238,16 @@ namespace
 			{
 				++frames;
 				const int64_t nowUs = webrtc::TimeMicros();
-				int outWidth, outHeight, cropWidth, cropHeight, cropX, cropY;
-				if (AdaptFrame(
-				      width,
-				      height,
-				      nowUs,
-				      &outWidth,
-				      &outHeight,
-				      &cropWidth,
-				      &cropHeight,
-				      &cropX,
-				      &cropY))
+				if (const auto adapted = Adapt(width, height, nowUs))
 				{
-					auto buffer = webrtc::I420Buffer::Create(outWidth, outHeight);
-					for (int y = 0; y < outHeight; ++y)
+					auto buffer = webrtc::I420Buffer::Create(adapted->width, adapted->height);
+					for (int y = 0; y < adapted->height; ++y)
 					{
 						auto* row = buffer->MutableDataY() + y * buffer->StrideY();
-						for (int x = 0; x < outWidth; ++x)
+						for (int x = 0; x < adapted->width; ++x)
 							row[x] = static_cast<uint8_t>((x + y + tick * 4) & 0xff);
 					}
-					const int chromaHeight = (outHeight + 1) / 2;
+					const int chromaHeight = (adapted->height + 1) / 2;
 					std::memset(buffer->MutableDataU(), static_cast<int>((tick * 2) & 0xff), buffer->StrideU() * chromaHeight);
 					std::memset(buffer->MutableDataV(), 128, buffer->StrideV() * chromaHeight);
 					OnFrame(webrtc::VideoFrame::Builder()
