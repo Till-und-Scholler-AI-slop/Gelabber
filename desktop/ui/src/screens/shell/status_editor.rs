@@ -1,5 +1,5 @@
 //! The parts of a status with an emoji (GEL-111), as Settings › Profil has
-//! them in place: the emoji button left of the text and "Löschen nach". The
+//! them in place: the emoji button left of the text and "Status entfernen". The
 //! emoji comes from the reactions' picker without a server's own; picking
 //! the chosen one again removes it.
 
@@ -201,7 +201,7 @@ impl StatusDraft {
     }
 }
 
-/// "Löschen nach" of `field`'s status, as wide as `ui`; true when the end
+/// "Status entfernen" of `field`'s status, as wide as `ui`; true when the end
 /// changed.
 pub(crate) fn clear_select(ui: &mut Ui, field: &str, draft: &mut StatusDraft) -> bool {
     let choices = draft.choices();

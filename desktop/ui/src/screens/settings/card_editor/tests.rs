@@ -952,7 +952,7 @@ fn verwerfen_restores_the_saved_card() {
 }
 
 /// GEL-111: the status goes as one unit with its emoji (none here) and
-/// the end picked under "Löschen nach", an hour from now.
+/// the end picked under "Status entfernen", an hour from now.
 #[test]
 fn the_status_saves_with_the_end_picked() {
     let _config = TempConfig::new("profile-status-end");
@@ -964,10 +964,10 @@ fn the_status_saves_with_the_end_picked() {
     harness.get_by_role_and_label(Role::Button, "Status-Emoji wählen");
     type_into(&mut harness, "Statustext", "Im Zug");
     harness
-        .get_by_role_and_label(Role::ComboBox, "Löschen nach")
+        .get_by_role_and_label(Role::ComboBox, "Status entfernen")
         .scroll_to_me();
     wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::ComboBox, "Löschen nach");
+    click_role(&mut harness, Role::ComboBox, "Status entfernen");
     click_role(&mut harness, Role::ListBoxOption, "1 Stunde");
     let before = chrono::Utc::now();
     save(&mut harness);
