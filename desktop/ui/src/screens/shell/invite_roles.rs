@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Id, Role, Ui, Vec2};
+use egui::{Id, Role, Ui};
 use gelabber_client::ServerRole;
 use gelabber_i18n::servers;
 use uuid::Uuid;
@@ -12,7 +12,7 @@ use crate::app::AppCtx;
 use crate::screens::server_settings::{link_roles, roles};
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::announce;
+use crate::widgets::{announce, float};
 
 /// About five rows; the rest scrolls inside the dialog.
 const LIST_MAX: f32 = 200.0;
@@ -32,35 +32,20 @@ pub fn offered(app: &AppCtx, server: Uuid) -> Vec<ServerRole> {
 /// Draws the `offered` roles, those in `given` checked, and what giving
 /// them means. Returns the role whose box was pressed.
 pub fn show(ui: &mut Ui, offered: &[ServerRole], given: &BTreeSet<Uuid>) -> Option<Uuid> {
-    let c = Theme::of(ui.ctx()).c;
-    text::label(ui, servers::invite_roles(), text::GROUP, c.muted);
+    float::section(ui, servers::invite_roles());
     let mut pressed = None;
-    egui::ScrollArea::vertical()
-        .id_salt("invite-roles")
-        .max_height(LIST_MAX)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let width = ui.available_width();
-            for role in offered {
-                let row = roles::RoleRow {
-                    name: &role.name,
-                    color: role.color,
-                    on: given.contains(&role.id),
-                    locked: false,
-                    inset: 0.0,
-                    check: 20.0,
-                    style: text::UI,
-                };
-                let id = Id::unique(("invite-role", role.id));
-                if row.show(ui, id, width).clicked() {
-                    pressed = Some(role.id);
-                }
+    float::list(ui, "invite-roles", LIST_MAX, |ui| {
+        for role in offered {
+            let id = Id::unique(("invite-role", role.id));
+            let on = given.contains(&role.id);
+            if roles::role_row(ui, id, (&role.name, role.color), on, false).clicked() {
+                pressed = Some(role.id);
             }
-        });
+        }
+    });
     if !given.is_empty() {
         let line = servers::invite_roles_warning();
-        let read = text::label(ui, line, text::META, c.text);
+        let read = text::label(ui, line, text::META, Theme::of(ui.ctx()).c.text);
         announce(&read, Role::Status, line);
     }
     pressed

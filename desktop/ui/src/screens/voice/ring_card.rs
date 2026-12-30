@@ -20,7 +20,7 @@ const FACE: f32 = 24.0;
 const FACE_STEP: f32 = 18.0;
 /// So many faces, then "+3".
 const FACES: usize = 4;
-pub const HEIGHT: f32 = 2.0 * space::S4 + CALLER + space::S4 + control::SM;
+pub const HEIGHT: f32 = 2.0 * space::S4 + CALLER + space::S4 + control::FLOAT;
 
 /// The edge pulses so often, each time so long, and then stands still.
 const PULSES: f64 = 4.0;
@@ -131,10 +131,13 @@ pub fn show(ui: &mut Ui, app: &AppCtx, rect: Rect, card: &Card) -> Option<bool> 
     } else {
         (texts::ring_join(), texts::ring_later())
     };
-    let row = Rect::from_min_max(pos2(inner.left(), inner.bottom() - control::SM), inner.max);
+    let row = Rect::from_min_max(
+        pos2(inner.left(), inner.bottom() - control::FLOAT),
+        inner.max,
+    );
     let mut right = row.right();
     let mut put = |ui: &mut Ui, button: Button| {
-        let size = vec2(button.natural_width(ui), control::SM);
+        let size = vec2(button.natural_width(ui), control::FLOAT);
         let at = Rect::from_min_size(pos2(right - size.x, row.top()), size);
         right = at.left() - space::S2;
         let response = ui.put(at, button);

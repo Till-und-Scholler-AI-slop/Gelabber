@@ -615,6 +615,7 @@ pub fn show(ui: &mut Ui) -> bool {
     let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
     let output = Modal::new("shortcuts", shell::shortcuts_title())
         .width(ModalWidth::Sheet)
+        .search()
         .show(
             &ctx,
             |ui| {
@@ -627,6 +628,7 @@ pub fn show(ui: &mut Ui) -> bool {
                 });
                 TextField::new("shortcut-query", &mut query)
                     .placeholder(shell::switcher_placeholder())
+                    .search()
                     .autofocus(true)
                     .show(ui);
                 ui.add_space(space::S2);

@@ -23,13 +23,14 @@ use crate::platform::accounts::{self, Account, Accounts};
 use crate::platform::update::{self, Notice, Offer, SetupAsk};
 use crate::text;
 use crate::theme::{Theme, control, motion as times, space};
+use crate::widgets::float::{self, ROW_SIDE};
 use crate::widgets::{AvatarFrame, Presence, TextField, framed, hairline_h, motion, row_fill};
 
 /// The status field in the account's menu.
 const STATUS_FIELD: &str = "user-status-text";
 
 /// How wide the account's menu is at least.
-pub(super) const MENU_WIDTH: f32 = 246.0;
+pub(super) const MENU_WIDTH: f32 = 262.0;
 
 /// The account's menu while it is open.
 #[derive(Clone, Default)]
@@ -680,7 +681,6 @@ pub(super) fn you(ui: &mut Ui, app: &AppCtx, width: f32) -> Vec<Id> {
     const HEIGHT: f32 = 48.0;
     let ctx = ui.ctx().clone();
     let c = Theme::of(&ctx).c;
-    let radius = Theme::of(&ctx).radius.sm;
     let mut card = card(&ctx);
     let me = app.client.with_state(|s| s.me().cloned());
     if let Some(sent) = card.saving.clone() {
@@ -701,14 +701,17 @@ pub(super) fn you(ui: &mut Ui, app: &AppCtx, width: f32) -> Vec<Id> {
     }
     let you = You::of(&ctx, app, None);
     let avatar_at = |rect: Rect| {
-        Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 6.0), Vec2::splat(36.0))
+        Rect::from_min_size(
+            pos2(rect.left() + ROW_SIDE, rect.top() + 6.0),
+            Vec2::splat(36.0),
+        )
     };
-    let text_x = 6.0 + 36.0 + 10.0;
+    let text_x = ROW_SIDE + 36.0 + 10.0;
     let ids = if let Some(mut text) = card.writing.take() {
         let top = ui.cursor().min;
         let field = Rect::from_min_max(
             pos2(top.x + text_x, top.y + 5.5),
-            pos2(top.x + width, top.y + 300.0),
+            pos2(top.x + width - ROW_SIDE, top.y + 300.0),
         );
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(field));
         let written = TextField::new(STATUS_FIELD, &mut text)
@@ -762,15 +765,13 @@ pub(super) fn you(ui: &mut Ui, app: &AppCtx, width: f32) -> Vec<Id> {
             egui::WidgetInfo::labeled(egui::Role::MenuItem, true, format!("{}, {shown}", you.name))
         });
         crate::widgets::popover::focus_first(&response);
-        let fill = row_fill(&response, false);
-        common::fill(ui.painter(), rect, radius, fill);
-        common::focus_visible(ui, &response, rect, radius);
+        float::band(ui, &response, rect, false);
         if response.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::Text);
         }
         you.paint(ui, app, avatar_at(rect), c.elevated);
         let x = rect.left() + text_x;
-        let room = rect.right() - 8.0 - x;
+        let room = rect.right() - ROW_SIDE - x;
         let name = line(ui, &you.name, text::BODY.weight(600.0), c.text, room);
         let color = if status.is_some() { c.text } else { c.muted };
         let status = line(ui, shown, text::META, color, room);
@@ -784,7 +785,7 @@ pub(super) fn you(ui: &mut Ui, app: &AppCtx, width: f32) -> Vec<Id> {
         }
         vec![you_id()]
     };
-    ui.add_space(2.0);
+    float::rule(ui);
     keep(&ctx, card);
     ids
 }
@@ -1555,6 +1556,24 @@ mod tests {
         assert_eq!(focused, Some(super::profile_id()));
     }
 
+    /// In a small window a submenu takes the menu's place, a narrow one too,
+    /// and never lies over the entry that opened it.
+    #[test]
+    fn a_narrow_submenu_takes_the_menus_place_in_a_small_window() {
+        let _config = TempConfig::new("menu-small-window");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, "/");
+        harness.set_size(egui::vec2(480.0, 360.0));
+        harness.run_steps(3);
+        open_menu(&mut harness);
+        choose(&mut harness, &["Hilfe"]);
+        wait_for(&mut harness, "the help entries", |h| {
+            entries(h).iter().any(|e| e == "Tastenkürzel")
+        });
+        harness.run_steps(3);
+        assert!(!entries(&harness).iter().any(|e| e == "Einstellungen"));
+    }
+
     /// GEL-206: "Hilfe" opens the instance's help pages in the system
     /// browser, in the interface language; an instance without them has no
     /// such entry.
@@ -1719,25 +1738,19 @@ mod tests {
                 ("Unsichtbar".to_owned(), false),
             ]
         );
-        assert!(!entries(&harness).iter().any(|e| e == "8 Stunden"));
+        assert!(!entries(&harness).iter().any(|e| e == "8 Std."));
         choose(&mut harness, &["Nicht stören"]);
         // The lengths and words of a mute (GEL-199), right below it.
-        wait_for_label(&mut harness, "Bis ich es wieder einschalte");
+        wait_for_label(&mut harness, "Immer");
         let shown = entries(&harness);
-        let from = shown.iter().position(|e| e == "15 Minuten");
+        let from = shown.iter().position(|e| e == "15 Min.");
         assert_eq!(
             shown[from.expect("the lengths")..],
             [
-                "15 Minuten",
-                "1 Stunde",
-                "3 Stunden",
-                "8 Stunden",
-                "24 Stunden",
-                "3 Tage",
-                "Bis ich es wieder einschalte"
+                "15 Min.", "1 Std.", "3 Std.", "8 Std.", "1 Tag", "3 Tage", "Immer"
             ]
         );
-        click_role(&mut harness, Role::MenuItem, "8 Stunden");
+        click_role(&mut harness, Role::MenuItem, "8 Std.");
         wait_for(&mut harness, "the mode saved", |_| {
             api.saw("PUT /me/presence")
         });
@@ -1831,10 +1844,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{}", crate::app::testkit::HOME));
         open_menu(&mut harness);
-        choose(
-            &mut harness,
-            &["Anwesenheit", "Abwesend", "Bis ich es wieder einschalte"],
-        );
+        choose(&mut harness, &["Anwesenheit", "Abwesend", "Immer"]);
         let client = harness.state_mut().app().unwrap().client().clone();
         wait_for(&mut harness, "the refusal", |_| {
             client.with_state(|s| {

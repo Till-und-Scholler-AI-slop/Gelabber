@@ -13,7 +13,7 @@ use super::mentions::{self, Channels};
 use super::pane::PaneState;
 use super::{markdown, poll, time};
 use crate::text::{BODY, META, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::theme::Theme;
 use crate::widgets::{Button, Modal, announce};
 
 /// Lines and characters of the message at most, as on the web.
@@ -94,11 +94,10 @@ pub(super) fn show(
             ui.spacing_mut().item_spacing.y = 10.0;
             message_box(ui, &message, &text, now);
             label(ui, texts::delete_message(), BODY, c.muted);
-            label(ui, texts::delete_skip_hint(), META, c.muted);
         },
         Some(&mut |ui: &mut Ui| {
             confirm |= ui.add(Button::new(common::delete()).danger()).clicked();
-            cancel |= ui.add(Button::new(common::cancel())).clicked();
+            cancel |= ui.add(Button::new(common::cancel()).ghost()).clicked();
         }),
     );
     if confirm {
@@ -118,10 +117,11 @@ pub(super) fn label(ui: &mut Ui, text: &str, style: TextStyle, color: Color32) {
 /// Which message a question is about, `text` its excerpt.
 pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateTime<Utc>) {
     let c = Theme::of(ui.ctx()).c;
-    egui::Frame::NONE
-        .fill(c.surface)
-        .corner_radius(corner(Theme::of(ui.ctx()).radius.sm))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+    let quote = egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: 12,
+            ..egui::Margin::ZERO
+        })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             let who = crate::text::Rich::new(BODY).push(
@@ -149,6 +149,12 @@ pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateT
                 label(ui, &texts::delete_attachments(files), META, c.muted);
             }
         });
+    // The bar of a quote in the chat.
+    let bar = quote
+        .response
+        .rect
+        .with_max_x(quote.response.rect.left() + 2.0);
+    ui.painter().rect_filled(bar, 1.0, c.border_strong);
 }
 
 #[cfg(test)]

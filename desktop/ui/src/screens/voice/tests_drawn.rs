@@ -2112,6 +2112,22 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
     }
 }
 
+/// There is nothing to do with your own camera, so it has no menu.
+#[test]
+fn the_own_camera_has_no_menu() {
+    for own in [false, true] {
+        let (client, call) = offline();
+        call.set_state(in_sofa(MicStatus::Live));
+        let camera = picture(LENA, Kind::Camera, "Lena", own);
+        let mut h = harness(client, call, move |ui, app| {
+            let place = tile::Place::Stage;
+            super::show_picture(ui, app, stage_rect(), &camera, None, place, None);
+        });
+        h.run_steps(6);
+        assert_eq!(h.query_by_label("Weitere Aktionen").is_some(), !own);
+    }
+}
+
 /// "Beitreten", the microphone, the headset and the settings stand at the
 /// page's foot, where the call bar is afterwards, inside every window.
 #[test]

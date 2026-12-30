@@ -28,10 +28,11 @@ use super::suggest::{self, Suggestions, Took};
 use super::tray::{self, Tray};
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::screens::shell::row_menu::{self, RowLook};
+use crate::screens::shell::row_menu;
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::float::Row;
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Button, Popover};
 
@@ -42,7 +43,6 @@ const DRAFT: TextStyle = crate::text::BODY;
 const ROW_PAD: f32 = 5.0 + 5.0;
 /// A row of the paperclip's menu: the popover's least width inside its
 /// padding and border.
-const ATTACH_ROW: f32 = 180.0 - 18.0;
 /// The draft's field: one line and its padding, the least it is.
 const DRAFT_MIN: f32 = 34.0;
 /// The draft's limit on phones (chat.css), the least it is beside a mouse.
@@ -2151,7 +2151,7 @@ impl Entry {
         }
     }
 
-    fn look(&self) -> RowLook<'static> {
+    fn row(&self) -> Row<'static> {
         let (icon, label) = match self.what {
             Added::File => (Icon::Paperclip, polls::attach_file()),
             Added::Poll => (Icon::Poll, polls::poll()),
@@ -2159,13 +2159,10 @@ impl Entry {
             Added::Later => (Icon::Clock, texts::schedule_open()),
             Added::Send => (Icon::Send, texts::composer_send()),
         };
-        RowLook {
-            label,
-            icon: Some(icon),
-            hint: self.why,
-            disabled: self.off,
-            ..RowLook::default()
-        }
+        Row::new(label)
+            .icon(icon)
+            .about(self.why)
+            .disabled(self.off)
     }
 }
 
@@ -2203,9 +2200,9 @@ fn attach_button(
     let popover = Popover::new(id, rect).above().show(ui.ctx(), |ui| {
         let name = ui.interact(ui.max_rect(), id.with("menu"), Sense::hover());
         crate::widgets::announce(&name, egui::Role::Menu, label);
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
         for (i, entry) in entries.iter().enumerate() {
-            let row = row_menu::row(ui, row_menu::item_id(0, i), entry.look(), ATTACH_ROW);
+            let row = entry.row().show_as(ui, row_menu::item_id(0, i));
             if row.clicked() && !entry.off {
                 picked = Some(entry.what);
             }

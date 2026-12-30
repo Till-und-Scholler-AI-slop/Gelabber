@@ -112,8 +112,9 @@ impl MessageText {
         let c = Theme::of(ui.ctx()).c;
         let at = ui.cursor().min;
         if !look.bare {
-            controls::paint(ui, at, look.label, text::UI, c.text);
-            ui.add_space(layout_unit(text::UI.line_px()) + look.gap);
+            let (style, color) = crate::widgets::field::label_look(&Theme::of(ui.ctx()));
+            controls::paint(ui, at, look.label, style, color);
+            ui.add_space(layout_unit(style.line_px()) + look.gap);
         }
         let invalid = refused.is_some()
             || check(&wire(ui.ctx(), &draft, members, &self.ui), look.max).is_some();
@@ -262,10 +263,13 @@ impl MessageText {
             .fade_in(false)
             .show(ui.ctx(), |ui| {
                 ui.allocate_rect(rect, Sense::hover());
-                list_box(ui, rect);
-                let ground = Theme::of(ui.ctx()).c.elevated;
-                self.ui
-                    .show_list(ui, images, look.id, rect, ground, list, draft, me);
+                crate::theme::on_page(&ui.ctx().clone(), || {
+                    let theme = Theme::of(ui.ctx());
+                    crate::widgets::float::frame(ui.painter(), &theme, rect, 1.0);
+                    let ground = theme.c.elevated;
+                    self.ui
+                        .show_list(ui, images, look.id, rect, ground, list, draft, me);
+                });
             });
     }
 }

@@ -23,7 +23,7 @@ use crate::screens::shell::common::{self, line, paint_mid};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix, motion as times, space};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, IconButton, Popover, eased, hairline_h, lerp, motion};
+use crate::widgets::{Button, IconButton, Popover, eased, float, hairline_h, lerp, motion};
 
 /// The bar's height.
 pub const HEIGHT: f32 = crate::theme::layout::DOCK_HEIGHT;
@@ -1084,7 +1084,7 @@ fn more(ui: &mut Ui, app: &mut AppCtx, on: &Running, level: usize) -> Option<Opt
         press_board(&ctx, app, on.call);
         close = true;
     }
-    menu::rule(ui);
+    float::rule(ui);
     let available = live_menu::unavailable(on.can_live, state.live_seat).is_none();
     if (state.live || available) && menu::action(ui, Icon::Live, live_words(state), state.live) {
         if state.live {
@@ -1102,35 +1102,29 @@ fn more(ui: &mut Ui, app: &mut AppCtx, on: &Running, level: usize) -> Option<Opt
 fn microphone_menu(ui: &mut Ui, app: &mut AppCtx, on: &Running) -> Option<Option<usize>> {
     let done = match Mic::of(ui.ctx(), app, on) {
         Mic::Missing { denied } => {
-            menu::note(ui, mic_problem_text(denied), egui::Role::Status);
+            float::note(ui, mic_problem_text(denied), egui::Role::Status);
             let settings = denied && crate::platform::has_microphone_settings();
-            let row = vec2(ui.available_width(), crate::theme::control::SM);
-            ui.scope(|ui| {
+            float::inset(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = space::S1;
-                if settings
-                    && ui
-                        .add_sized(
-                            row,
-                            Button::new(texts::mic_open_settings()).small().primary(),
-                        )
-                        .clicked()
-                {
+                ui.add_space(space::S1);
+                let open = Button::new(texts::mic_open_settings()).primary().fill();
+                if settings && ui.add(open).clicked() {
                     crate::platform::open_microphone_settings();
                 }
-                let again = Button::new(shared::try_again()).small();
+                let again = Button::new(shared::try_again()).fill();
                 let again = if settings {
                     again.ghost()
                 } else {
                     again.primary()
                 };
-                if ui.add_sized(row, again).clicked() {
+                if ui.add(again).clicked() {
                     app.call.retry_microphone();
                 }
             });
             if denied {
                 return None;
             }
-            menu::rule(ui);
+            float::rule(ui);
             quick::input(ui, app)
         }
         _ => quick::input(ui, app),

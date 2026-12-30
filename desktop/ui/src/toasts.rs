@@ -454,6 +454,10 @@ struct Used {
 /// A toast's card: its words with the close button, and its buttons beside
 /// them or, where that leaves the words too narrow, under them.
 fn shown(ui: &Ui, toast: &Toast) -> Option<Used> {
+    crate::theme::on_page(ui.ctx(), || draw(ui, toast))
+}
+
+fn draw(ui: &Ui, toast: &Toast) -> Option<Used> {
     let ctx = ui.ctx();
     let c = Theme::of(ctx).c;
     let mark = if toast.error {
@@ -473,7 +477,11 @@ fn shown(ui: &Ui, toast: &Toast) -> Option<Used> {
     let text_w = if below { full } else { full - row_w };
     let block = Block::wrapped(ui, &toast.text, text::BODY, c.text, text_w);
     let line = text::BODY.line_px();
-    let row = if below { space::S1 + control::SM } else { 0.0 };
+    let row = if below {
+        space::S1 + control::FLOAT
+    } else {
+        0.0
+    };
     let height = 2.0 * PAD + block.height() + row;
     let rank = if toast.error {
         Rank::Urgent
@@ -518,12 +526,12 @@ fn shown(ui: &Ui, toast: &Toast) -> Option<Used> {
         let mut at = if below {
             // The first label starts where the words do.
             let left = inner.left() + mark - space::S3;
-            pos2(left, inner.bottom() - control::SM)
+            pos2(left, inner.bottom() - control::FLOAT)
         } else {
-            pos2(at.left() - row_w, middle - control::SM / 2.0)
+            pos2(at.left() - row_w, middle - control::FLOAT / 2.0)
         };
         for ((label, action), w) in toast.actions.iter().zip(&widths) {
-            let slot = Rect::from_min_size(at, vec2(*w, control::SM));
+            let slot = Rect::from_min_size(at, vec2(*w, control::FLOAT));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(slot));
             let pressed = child.add(action_button(label).width(*w));
             if pressed.clicked() {

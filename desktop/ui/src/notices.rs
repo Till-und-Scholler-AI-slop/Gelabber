@@ -16,8 +16,8 @@ use gelabber_i18n::app as texts;
 
 use crate::text::{self, Block};
 use crate::theme::motion::{PANEL, PANEL_EXIT};
-use crate::theme::{Theme, control, corner, space};
-use crate::widgets::{Button, motion};
+use crate::theme::{Theme, control, corner, on_page, space};
+use crate::widgets::{Button, float, motion};
 
 /// Under the shell's header, 52 high.
 const TOP: f32 = 52.0 + space::S2;
@@ -195,7 +195,7 @@ pub fn top(ctx: &Context) -> f32 {
 }
 
 fn room(ctx: &Context) -> f32 {
-    ctx.content_rect().bottom() - RIGHT - control::SM - GAP - top(ctx)
+    ctx.content_rect().bottom() - RIGHT - control::FLOAT - GAP - top(ctx)
 }
 
 /// The most cards at once in this window.
@@ -220,7 +220,7 @@ pub fn bottom(ctx: &Context) -> Option<f32> {
     let (places, more) = plan(&entries, limit(ctx, open), room);
     let (id, y) = places.last()?;
     let height = entries.iter().find(|e| e.id == *id)?.height;
-    let chip = if more > 0 { GAP + control::SM } else { 0.0 };
+    let chip = if more > 0 { GAP + control::FLOAT } else { 0.0 };
     Some(top + y + height + chip)
 }
 
@@ -293,7 +293,7 @@ fn stand<R>(
     let out = layer.show(ctx, |ui| {
         ui.expand_to_include_rect(rect);
         ui.multiply_opacity(share);
-        motion::pictured(ui, id, at, |ui| draw(ui, rect))
+        motion::pictured(ui, id, at, |ui| on_page(ctx, || draw(ui, rect)))
     });
     out.inner
 }
@@ -309,6 +309,10 @@ fn area(id: Id, at: Pos2) -> egui::Area {
 /// After every card of the pass: those that are gone fade where they
 /// stood, and "2 weitere" shows the ones left out.
 pub fn finish(ctx: &Context) {
+    on_page(ctx, || others(ctx));
+}
+
+fn others(ctx: &Context) {
     let (gone, entries, open) = with(ctx, |column| {
         let drawn = &column.drawn;
         let gone = column.before.iter();
@@ -347,7 +351,7 @@ pub fn finish(ctx: &Context) {
         let button = Button::new(&label).small();
         let w = button.natural_width(ui);
         let right = at.x + width(ctx);
-        let rect = Rect::from_min_size(pos2(right - w, at.y), vec2(w, control::SM));
+        let rect = Rect::from_min_size(pos2(right - w, at.y), vec2(w, control::FLOAT));
         let c = Theme::of(ctx).c;
         let round = corner(Theme::of(ctx).radius.sm);
         ui.painter().rect_filled(rect, round, c.elevated);
@@ -361,18 +365,7 @@ pub fn finish(ctx: &Context) {
 
 /// The card everything in the column is painted on.
 pub fn ground(ui: &Ui, rect: Rect) {
-    let theme = Theme::of(ui.ctx());
-    let round = corner(theme.radius.lg);
-    let painter = ui.painter();
-    painter.add(theme.shadow_2.as_shape(rect, round));
-    let line = crate::widgets::line(ui.ctx(), theme.c.border);
-    painter.rect(
-        rect,
-        round,
-        theme.c.elevated,
-        line,
-        egui::StrokeKind::Inside,
-    );
+    float::frame(ui.painter(), &Theme::of(ui.ctx()), rect, 1.0);
 }
 
 /// A button of [`said`].
@@ -394,6 +387,16 @@ pub fn said(
     buttons: &[NoticeButton],
     enabled: bool,
 ) -> Option<usize> {
+    on_page(ui.ctx(), || say(ui, key, words, buttons, enabled))
+}
+
+fn say(
+    ui: &Ui,
+    key: &'static str,
+    words: &str,
+    buttons: &[NoticeButton],
+    enabled: bool,
+) -> Option<usize> {
     let ctx = ui.ctx();
     let c = Theme::of(ctx).c;
     let inner = width(ctx) - 2.0 * PAD;
@@ -401,7 +404,7 @@ pub fn said(
     let row = if buttons.is_empty() {
         0.0
     } else {
-        space::S2 + control::SM
+        space::S2 + control::FLOAT
     };
     let height = 2.0 * PAD + block.height() + row;
     card(ctx, key, Rank::Stays, height, |ui, rect| {
@@ -412,7 +415,7 @@ pub fn said(
         let read = ui.interact(read, Id::unique((key, "words")), egui::Sense::hover());
         crate::widgets::announce(&read, egui::Role::Status, words);
         let mut x = at.x;
-        let y = rect.bottom() - PAD - control::SM;
+        let y = rect.bottom() - PAD - control::FLOAT;
         let mut pressed = None;
         for (i, button) in buttons.iter().enumerate() {
             let mut look = Button::new(button.label).small().disabled(!enabled);
@@ -420,7 +423,7 @@ pub fn said(
                 look = look.external();
             }
             let w = look.natural_width(ui);
-            let slot = Rect::from_min_size(pos2(x, y), vec2(w, control::SM));
+            let slot = Rect::from_min_size(pos2(x, y), vec2(w, control::FLOAT));
             if ui.put(slot, look).clicked() {
                 pressed = Some(i);
             }

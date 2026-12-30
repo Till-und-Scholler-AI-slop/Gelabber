@@ -12,7 +12,7 @@ use super::state::{self, Dialog};
 use crate::app::AppCtx;
 use crate::text;
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, FormError, Modal, TextField};
+use crate::widgets::{Button, FormError, Modal, TextField, float};
 
 /// The most people "Neue Nachricht" picks: a group's members but its
 /// creator.
@@ -198,7 +198,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
                 dms::group_members(),
                 dms::group_member_count(group.members.len())
             );
-            text::label(ui, &members, text::UI.weight(600.0), c.text);
+            float::section(ui, &members);
             ui.add_space(space::S1_5);
             for m in &group.members {
                 let name = app

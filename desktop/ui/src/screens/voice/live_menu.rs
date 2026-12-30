@@ -10,7 +10,7 @@ use super::{menu, picture_stats};
 use crate::icons::Icon;
 use crate::screens::settings::prefs::{self, Prefs};
 use crate::theme::space;
-use crate::widgets::Button;
+use crate::widgets::{Button, float};
 
 /// The menu's levels.
 pub const MAIN: usize = 0;
@@ -71,11 +71,11 @@ fn rows(ui: &mut Ui, call: &Call, p: &mut Prefs, can_live: bool, running: bool) 
     let (live, seat) = call.with_state(|s| (s.live, s.live_seat));
     let mut next = None;
     if !live && let Some(why) = unavailable(can_live, seat) {
-        menu::note(ui, why, egui::Role::Status);
+        float::note(ui, why, egui::Role::Status);
         if can_live && seat == LiveSeat::Outdated {
             let again = Button::new(texts::live_rejoin()).small().primary();
             ui.horizontal(|ui| {
-                ui.add_space(space::S2);
+                ui.add_space(float::ROW_SIDE);
                 if ui.add(again).clicked() {
                     call.renew_live_seat();
                 }
@@ -101,8 +101,7 @@ fn rows(ui: &mut Ui, call: &Call, p: &mut Prefs, can_live: bool, running: bool) 
 /// Resolution, frame rate and "Text scharf halten".
 fn quality(ui: &mut Ui, call: &Call, p: &mut Prefs, own: Own) {
     ui.add_space(space::S1);
-    let pad = egui::Margin::symmetric(space::S2 as i8, 0);
-    egui::Frame::NONE.inner_margin(pad).show(ui, |ui| {
+    float::inset(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         crate::screens::settings::media::live_quality(ui, call, p);
         if let Some((key, watchers)) = own {

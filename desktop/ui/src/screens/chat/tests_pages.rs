@@ -2181,7 +2181,7 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
     assert_eq!(invites(&harness), 1, "the start's button");
     click_role(&mut harness, Role::Button, "Leute einladen");
     wait_for(&mut harness, "the invite dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
+        h.query_by_role_and_label(Role::Heading, "Leute einladen")
             .is_some()
     });
 }

@@ -677,6 +677,7 @@ fn tone_button(ui: &mut Ui, rect: Rect, id: egui::Id, me: Uuid, open: &mut bool)
         return;
     }
     let chosen = Popover::new(("emoji-tone", id), rect)
+        .padding(8.0)
         .align_end()
         .show(ui.ctx(), |ui| {
             let mut chosen = None;
@@ -1214,6 +1215,7 @@ pub fn show(
     let room = ctx.content_rect().height() - 2.0 * 8.0 - PANEL_EDGE;
     let width = PANEL_EDGE + if state.short { SHORT_WIDTH } else { PANEL.x };
     let mut popover = Popover::new(("emoji", id), anchor)
+        .padding(8.0)
         .min_width(width)
         .max_width(width);
     if state.at_end {
@@ -1221,7 +1223,7 @@ pub fn show(
     }
     let open = popover.show(ctx, |ui| {
         if state.short {
-            let panel = crate::widgets::popover::panel(ui.ctx());
+            let panel = crate::widgets::float::panel(ui.ctx());
             let named = ui.interact(panel, ui.scope_id().with("name"), Sense::hover());
             crate::widgets::announce(&named, egui::Role::Dialog, title);
             picked = short_row(ui, me, own, marked, state);

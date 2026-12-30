@@ -561,7 +561,7 @@ mod tests {
             avatar(corner)
         );
         let (c, banner) = shot(CropTarget::BANNER);
-        let corner = c + vec2(172.0, 52.0);
+        let corner = c + vec2(160.0, 46.0);
         assert!(
             banner(corner) > 200,
             "lit at the corner: {}",

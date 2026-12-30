@@ -293,7 +293,9 @@ fn link(
     }
     let label = texts::more_actions_for(&invite.creator_name);
     let picks = [(texts::invites_revoke(), Pick::Revoke)];
-    if let Some(Pick::Revoke) = more_menu(ui, ("invite", &invite.code), more, &label, &picks) {
+    if let Some(Pick::Revoke) =
+        more_menu(ui, ("invite", &invite.code), more, &label, &picks, |_| true)
+    {
         controls::ask(
             ui.ctx(),
             Confirm::danger(

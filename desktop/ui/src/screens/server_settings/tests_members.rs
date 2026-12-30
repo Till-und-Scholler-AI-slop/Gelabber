@@ -222,15 +222,8 @@ fn a_ban_sends_the_reason_typed_and_the_messages_chosen() {
         .expect("the reason")
         .type_text("Spam");
     harness.run_steps(2);
-    click(&mut harness, "Nachrichten löschen");
-    click_role(&mut harness, A11y::ListBoxOption, "Letzte 24 Stunden");
+    click_role(&mut harness, A11y::RadioButton, "Letzte 24 Stunden");
     harness.run_steps(2);
-    assert!(
-        harness
-            .query_by_role_and_label(A11y::ListBoxOption, "Keine")
-            .is_none(),
-        "the list closed"
-    );
     click_role(&mut harness, A11y::Button, "Sperren");
     wait_for(&mut harness, "the ban", |_| !sent.lock().is_empty());
     let body: serde_json::Value = serde_json::from_str(&sent.lock()[0]).unwrap();

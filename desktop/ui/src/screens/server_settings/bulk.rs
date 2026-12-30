@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use egui::{Rect, Ui, Vec2};
+use egui::{Rect, Ui};
 use gelabber_client::{ApiError, BULK_MAX, Member, Permission, Role, ServerDetail, ServerRole};
 use gelabber_i18n::{common, members as moderation, server_settings as texts};
 use uuid::Uuid;
@@ -286,15 +286,9 @@ impl Bulk {
         let output = Modal::new(("bulk-assign", detail.server.id), title).show(
             ctx,
             |ui| {
-                let c = Theme::of(ui.ctx()).c;
                 let label = texts::members_role();
-                let at = ui.cursor().min;
-                let block = controls::paint(ui, at, label, text::UI, c.text);
-                ui.advance_cursor_after_rect(Rect::from_min_size(
-                    at,
-                    Vec2::new(ui.available_width(), block.height()),
-                ));
-                ui.add_space(8.0);
+                crate::widgets::field::label(ui, label);
+                ui.add_space(6.0);
                 let select = ui.next_auto_id();
                 controls::select(ui, "bulk-assign-role", &options, chosen);
                 ui.ctx()
