@@ -245,27 +245,11 @@ namespace gelabber
 					++frames;
 				}
 				const int64_t nowUs = webrtc::TimeMicros();
-				int outWidth, outHeight, cropWidth, cropHeight, cropX, cropY;
-				if (!AdaptFrame(
-				      srcWidth,
-				      srcHeight,
-				      nowUs,
-				      &outWidth,
-				      &outHeight,
-				      &cropWidth,
-				      &cropHeight,
-				      &cropX,
-				      &cropY))
+				const auto adapted = Adapt(srcWidth, srcHeight, nowUs);
+				if (!adapted)
 					return;
-				webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer = frame.video_frame_buffer();
-				if (outWidth != srcWidth || outHeight != srcHeight)
-				{
-					auto scaled = webrtc::I420Buffer::Create(outWidth, outHeight);
-					scaled->CropAndScaleFrom(*buffer->ToI420(), cropX, cropY, cropWidth, cropHeight);
-					buffer = scaled;
-				}
 				background->Push(webrtc::VideoFrame::Builder()
-				                   .set_video_frame_buffer(buffer)
+				                   .set_video_frame_buffer(Scaled(frame.video_frame_buffer(), *adapted))
 				                   .set_timestamp_us(nowUs)
 				                   .set_rotation(webrtc::kVideoRotation_0)
 				                   .build());

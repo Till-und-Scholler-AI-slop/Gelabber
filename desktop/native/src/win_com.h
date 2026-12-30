@@ -1,4 +1,4 @@
-// What the core's Windows sound code shares: Windows' errors and texts as the
+// What the core's Windows code shares: Windows' errors and texts as the
 // C ABI hands them on, an event, and a thread in the multithreaded apartment.
 #ifndef GELABBER_WIN_COM_H
 #define GELABBER_WIN_COM_H
