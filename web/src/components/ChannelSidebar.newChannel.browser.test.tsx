@@ -1,4 +1,4 @@
-// GEL-178: "Kanal duplizieren" in a channel's menu, and where the app goes
+// GEL-178: "Duplizieren" in a channel's menu, and where the app goes
 // once a channel is there: a text channel opens, a voice channel is shown in
 // the list, focused, without a call.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -181,7 +181,8 @@ const dialog = page.getByRole("dialog", { name: "Kanal erstellen" });
 
 async function duplicate(name: string) {
   await row(name).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Kanal duplizieren" }).click();
+  await page.getByRole("menuitem", { name: "Kanal verwalten" }).click();
+  await page.getByRole("menuitem", { name: "Duplizieren" }).click();
   await expect.element(dialog).toBeVisible();
 }
 
@@ -261,6 +262,6 @@ it("offers duplicating to who manages channels only", async () => {
     .element(page.getByRole("menuitem", { name: "Link kopieren" }))
     .toBeVisible();
   expect(
-    page.getByRole("menuitem", { name: "Kanal duplizieren" }).query(),
+    page.getByRole("menuitem", { name: "Kanal verwalten" }).query(),
   ).toBeNull();
 });

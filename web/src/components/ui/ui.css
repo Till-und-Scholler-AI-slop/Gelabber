@@ -1506,9 +1506,9 @@
     color: var(--lr-on-live);
     font: var(--lr-type-caps);
     font-size: 10px;
+    vertical-align: 1px;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    vertical-align: 1px;
   }
   .ui-message-toast__action {
     position: relative;
@@ -1649,5 +1649,28 @@
         );
       }
     }
+  }
+
+  /* "Mehr": what is rarely set, folded under one row. */
+  .ui-more > summary {
+    display: flex;
+    min-height: var(--lr-control-md);
+    align-items: center;
+    justify-content: space-between;
+    color: var(--lr-text);
+    font: var(--lr-type-ui);
+    font-weight: 600;
+    list-style: none;
+    cursor: pointer;
+  }
+  .ui-more > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ui-more > summary > svg {
+    color: var(--lr-muted);
+    transition: transform var(--lr-dur-fast) var(--lr-ease);
+  }
+  .ui-more[open] > summary > svg {
+    transform: rotate(180deg);
   }
 }

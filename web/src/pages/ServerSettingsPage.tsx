@@ -79,7 +79,6 @@ import {
 } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
-import { useSettingsOpened } from "../servers/firstSteps.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import {
   inviteCodes,
@@ -359,7 +358,6 @@ function Settings({ server }: { server: ServerDetail }) {
     (id) => !previewed || id !== "gefahrenzone",
   );
   const shows = (id: SectionId) => sections.includes(id);
-  useSettingsOpened(server);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
   const unsaved = useUnsavedForms();

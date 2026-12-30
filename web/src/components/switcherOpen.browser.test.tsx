@@ -29,20 +29,9 @@ vi.mock("../operatorMessages/OperatorConversation.tsx", () => ({
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
-import { ChannelSidebar } from "./ChannelSidebar.tsx";
 import { DmSidebar } from "./DmSidebar.tsx";
 import { drawerOver, openedState } from "./navigationDrawer.ts";
 import { closeSwitcher, useSwitcherOpen } from "./switcherOpen.ts";
-import { fakeServerDetail } from "../servers/fixtures.testing.ts";
-
-// May nothing: the button does not depend on a right.
-const SERVER = fakeServerDetail({
-  id: "s1",
-  name: "Wohnzimmer",
-  owner_id: "jonas",
-  role: "member",
-  permissions: [],
-});
 
 beforeEach(() => {
   useSession.setState({
@@ -78,13 +67,8 @@ async function mount(sidebar: ReactNode) {
   return history;
 }
 
-describe.each([
-  [
-    "channel list",
-    () => <ChannelSidebar server={SERVER} activeChannelId={undefined} />,
-  ],
-  ["direct messages", () => <DmSidebar dms={[]} activeChannelId={undefined} />],
-])("the header of the %s", (_, sidebar) => {
+describe("the header of the direct messages", () => {
+  const sidebar = () => <DmSidebar dms={[]} activeChannelId={undefined} />;
   it("opens the quick switcher", async () => {
     await mount(sidebar());
     await page.getByRole("button", { name: "Springen zu …" }).click();

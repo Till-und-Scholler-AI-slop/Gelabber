@@ -114,7 +114,7 @@ async function show(
     </QueryClientProvider>,
   );
   await expect
-    .element(page.getByRole("heading", { name: "Spieleabend" }))
+    .element(page.getByRole("heading", { name: /^Spieleabend/ }))
     .toBeInTheDocument();
   return { path: () => router.state.location.pathname };
 }
@@ -141,14 +141,17 @@ const shown = () =>
     .join(" ");
 const link = (name: string) =>
   page.getByRole("link", { name, exact: true }).element() as HTMLElement;
-async function pick(channel: string, entry: string) {
+async function pick(channel: string, ...entries: string[]) {
   link(channel).focus();
   await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-  await page.getByRole("menuitem", { name: entry, exact: true }).click();
+  for (const name of entries)
+    await page.getByRole("menuitem", { name, exact: true }).click();
 }
 async function choose(option: string) {
-  await page.getByRole("heading", { name: "Spieleabend" }).click();
-  await page.getByRole("checkbox", { name: option }).click();
+  await page.getByRole("button", { name: "Spieleabend" }).click();
+  await page.getByRole("menuitem", { name: "Ansicht" }).click();
+  await page.getByRole("menuitemcheckbox", { name: option }).click();
+  await userEvent.keyboard("{Escape}{Escape}");
 }
 const pinned = () =>
   listOptionsIn(useStoredListOptions.getState(), "me", "s1").pinned;
@@ -229,30 +232,30 @@ describe("pinned channels", () => {
       role: "member",
       permissions: [],
     });
-    await pick("b", "Kanal anheften");
-    await expect.poll(shown).toBe("(Angeheftet) b — t [X] a");
+    await pick("b", "Anpinnen");
+    await expect.poll(shown).toBe("(Angepinnt) b — t [X] a");
     await expect.element(link("b")).toHaveFocus();
-    await pick("a", "Kanal anheften");
-    await expect.poll(shown).toBe("(Angeheftet) b a — t [X]");
-    await pick("a", "Nach oben");
-    await expect.poll(shown).toBe("(Angeheftet) a b — t [X]");
-    await pick("b", "Lösen");
-    await expect.poll(shown).toBe("(Angeheftet) a — t [X] b");
+    await pick("a", "Anpinnen");
+    await expect.poll(shown).toBe("(Angepinnt) b a — t [X]");
+    await pick("a", "Verschieben", "Nach oben");
+    await expect.poll(shown).toBe("(Angepinnt) a b — t [X]");
+    await pick("b", "Abpinnen");
+    await expect.poll(shown).toBe("(Angepinnt) a — t [X] b");
     expect(fixture.moved).not.toHaveBeenCalled();
   });
 
   it("move among themselves with the keys, also for who orders the server", async () => {
     pin("a", "t");
     await show(serverOf("t u | X: a b"));
-    expect(shown()).toBe("(Angeheftet) a t — u [X] b");
+    expect(shown()).toBe("(Angepinnt) a t — u [X] b");
     link("t").focus();
     const mod = isMac() ? "Meta" : "Control";
     const press = (arrow: string) =>
       userEvent.keyboard(`{${mod}>}{Shift>}{${arrow}}{/Shift}{/${mod}}`);
     await press("ArrowUp");
-    await expect.poll(shown).toBe("(Angeheftet) t a — u [X] b");
+    await expect.poll(shown).toBe("(Angepinnt) t a — u [X] b");
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Position 1 von 2 in Angeheftet",
+      "Position 1 von 2 in Angepinnt",
     );
     await expect.element(link("t")).toHaveFocus();
     // At their end the key does nothing.
@@ -280,10 +283,10 @@ describe("pinned channels", () => {
         targetPosition: at(onto, part),
       });
     await drag("a", "b", 0.9);
-    await expect.poll(shown).toBe("(Angeheftet) b a — t [X] c");
+    await expect.poll(shown).toBe("(Angepinnt) b a — t [X] c");
     await drag("a", "c", 0.5);
     await drag("c", "b", 0.5);
-    expect(shown()).toBe("(Angeheftet) b a — t [X] c");
+    expect(shown()).toBe("(Angepinnt) b a — t [X] c");
     expect(pinned()).toEqual(["b", "a"]);
     expect(fixture.moved).not.toHaveBeenCalled();
   });
@@ -292,7 +295,7 @@ describe("pinned channels", () => {
     pin("a");
     useCollapsedCategories.setState({ byUser: { me: { s1: ["X"] } } });
     await show(serverOf("t | X: a b"));
-    expect(shown()).toBe("(Angeheftet) a — t [X]");
+    expect(shown()).toBe("(Angepinnt) a — t [X]");
   });
 });
 
@@ -330,7 +333,7 @@ describe("voice participants as avatars only", () => {
     seat();
     await show(server);
     expect(names()).toEqual(people);
-    await choose("Teilnehmer nur als Avatare");
+    await choose("Leute nur als Gesichter");
     const row = page.getByRole("button", { name: "2 Personen: Ada, Bob" });
     await expect.element(row).toBeVisible();
     expect(names()).toEqual([]);

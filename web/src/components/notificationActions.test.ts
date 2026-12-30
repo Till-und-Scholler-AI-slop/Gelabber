@@ -11,6 +11,7 @@ import {
   LEVELS,
   MUTES,
   mutedLine,
+  levelChoices,
   levelHint,
   restoring,
   rowBell,
@@ -87,14 +88,14 @@ describe("notification choices", () => {
   });
 
   it("reads the mute and level names when they are shown", () => {
-    expect(MUTES.map((mute) => mute.short)).toEqual([
+    expect(MUTES.map((mute) => mute.label)).toEqual([
       "15 Min.",
       "1 Std.",
       "3 Std.",
       "8 Std.",
-      "24 Std.",
+      "1 Tag",
       "3 Tage",
-      "Bis zum Einschalten",
+      "Immer",
     ]);
     expect(MUTES.map((mute) => mute.minutes)).toEqual([
       15,
@@ -106,8 +107,8 @@ describe("notification choices", () => {
       undefined,
     ]);
     setLocale("en", { persist: false });
-    expect(MUTES[0].label).toBe("15 minutes");
-    expect(MUTES[6].short).toBe("Until turned on");
+    expect(MUTES[0].label).toBe("15 min");
+    expect(MUTES[6].label).toBe("Always");
     // The presence API's names for the same lengths (GEL-199).
     expect(MUTES.map((mute) => mute.duration)).toEqual([
       "15m",
@@ -199,12 +200,19 @@ describe("a server's default level (GEL-203)", () => {
 
   it("checks the server default while nothing is chosen, and All once it is", () => {
     expect(actionsFor(server).inherited).toEqual(follows("mentions"));
-    expect(actionsFor(server).isLevel(null)).toBe(true);
-    expect(actionsFor(server).isLevel("mentions")).toBe(false);
+    const chosen = () => {
+      const { own, inherited } = actionsFor(server);
+      return levelChoices(server, own.level, inherited).find(
+        ({ checked }) => checked,
+      );
+    };
+    expect(chosen()).toMatchObject({
+      level: null,
+      label: "Nur @Erwähnungen (Standard)",
+    });
 
     cache.settings = [fakeSetting("server", "s1", { level: "all" })];
-    expect(actionsFor(server).isLevel("all")).toBe(true);
-    expect(actionsFor(server).isLevel(null)).toBe(false);
+    expect(chosen()).toMatchObject({ level: "all", label: "Alle Nachrichten" });
   });
 
   it("names what a level that follows stands for, as menus and notices show it", () => {

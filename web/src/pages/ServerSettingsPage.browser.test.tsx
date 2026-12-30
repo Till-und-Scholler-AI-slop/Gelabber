@@ -29,7 +29,6 @@ import { useConfirm } from "../components/confirm.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
-import { useKeptSteps } from "../servers/firstSteps.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { useLeaveFromMenu } from "../servers/leave.ts";
@@ -1113,19 +1112,6 @@ it("says why a listed server keeps its description (GEL-130)", async () => {
       /Im Verzeichnis braucht der Server eine Beschreibung\./,
     );
   await expect.element(descriptionField()).toHaveValue("");
-});
-
-it("ticks the owner's first step once the settings were open (GEL-115)", async () => {
-  useKeptSteps.setState({ byUser: {} });
-  await open({
-    ...SERVER,
-    role: "owner",
-    owner_id: "u1",
-    created_at: new Date().toISOString(),
-  });
-  await expect
-    .poll(() => useKeptSteps.getState().byUser.u1?.s1?.openedSettings)
-    .toBe(true);
 });
 
 // GEL-134: unsaved forms, and the server's name before it is gone.

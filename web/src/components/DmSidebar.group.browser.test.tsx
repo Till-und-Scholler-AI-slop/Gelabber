@@ -131,7 +131,7 @@ describe("a group's row", () => {
       .getByRole("button", { name: "Aktionen für Wanderfreunde" })
       .click();
     await expect
-      .element(page.getByRole("menuitem", { name: "Anheften" }))
+      .element(page.getByRole("menuitem", { name: "Anpinnen" }))
       .toBeVisible();
     expect(
       page.getByRole("menuitem", { name: "Unterhaltung schließen" }).query(),

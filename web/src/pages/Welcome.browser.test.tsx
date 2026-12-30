@@ -138,6 +138,6 @@ it("leaves the prompt to the first steps while they are shown", async () => {
   await expect
     .element(button("Willkommenstext hinzufügen"))
     .not.toBeInTheDocument();
-  useKeptSteps.getState().keep("u1", "s1", { hidden: true });
+  useKeptSteps.getState().hide("u1", "s1");
   await expect.element(button("Willkommenstext hinzufügen")).toBeVisible();
 });

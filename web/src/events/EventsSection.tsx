@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { Avatar } from "../components/Avatar.tsx";
-import { CheckIcon, PlusIcon, SpeakerIcon } from "../components/Icons.tsx";
+import { CheckIcon, SpeakerIcon } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -47,7 +47,7 @@ export function EventsSection({ server }: { server: ServerDetail }) {
     can(server, "manage_channels") && voiceChannels(server).length > 0;
   const show = (event: ServerEvent | null) =>
     setDialog(({ turn }) => ({ open: true, turn: turn + 1, event }));
-  if (events.length === 0 && !creates && !dialog.open) return null;
+  if (events.length === 0 && !dialog.open) return null;
   return (
     <section className="overview-events" aria-labelledby={heading}>
       <div className="overview-events__head">
@@ -55,30 +55,22 @@ export function EventsSection({ server }: { server: ServerDetail }) {
           {t("events.heading")}
         </h2>
         {creates ? (
-          <Button
-            size="sm"
-            icon={<PlusIcon size={15} />}
-            onClick={() => show(null)}
-          >
+          <Button size="sm" variant="ghost" onClick={() => show(null)}>
             {t("events.create")}
           </Button>
         ) : null}
       </div>
-      {events.length > 0 ? (
-        <ul className="overview-calls__list">
-          {events.map((event) => (
-            <EventRow
-              key={event.id}
-              server={server}
-              event={event}
-              now={now}
-              onEdit={() => show(event)}
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="overview-events__none">{t("events.none")}</p>
-      )}
+      <ul className="overview-calls__list">
+        {events.map((event) => (
+          <EventRow
+            key={event.id}
+            server={server}
+            event={event}
+            now={now}
+            onEdit={() => show(event)}
+          />
+        ))}
+      </ul>
       <EventDialog
         key={dialog.turn}
         open={dialog.open}

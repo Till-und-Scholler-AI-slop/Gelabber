@@ -4,8 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Badge } from "../messages/notifyLevel.ts";
-import { directoryKeys } from "../discover/queries.ts";
-import { reportKeys } from "../reports/queries.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
 
@@ -47,13 +45,8 @@ import {
   ChannelList,
   ChannelRow,
   ParticipantRowView,
-  ServerMenuItems,
 } from "./ChannelSidebar.tsx";
-import {
-  fakeChannel,
-  fakeRole,
-  fakeServerDetail,
-} from "../servers/fixtures.testing.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 import { quietList } from "./channelList.testing.tsx";
 
 beforeEach(() => {
@@ -423,163 +416,5 @@ describe("sidebar voice participant", () => {
       expect(html).not.toContain("speaking-bars");
       expect(html).not.toContain("is-speaking");
     }
-  });
-});
-
-describe("server menu", () => {
-  const noop = () => {};
-  const menu = (detail: ServerDetail, client = new QueryClient()) =>
-    renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <ServerMenuItems
-          server={detail}
-          muted={false}
-          onInvite={noop}
-          onNotifications={noop}
-          onEditProfile={noop}
-          onChooseRoles={noop}
-          onShowRules={noop}
-          onCreateChannel={noop}
-          onCreateCategory={noop}
-          onPauseJoins={noop}
-          onReport={noop}
-          onLeave={noop}
-        />
-      </QueryClientProvider>,
-    );
-  /** The menu's entries: their text and whether they are red. */
-  const items = (detail: ServerDetail) =>
-    [
-      ...menu(detail).matchAll(
-        /<(?:button|a)[^>]*class="shell-menu-item([^"]*)"[^>]*>(.*?)<\/(?:button|a)>/g,
-      ),
-    ].map((match) => ({
-      text: match[2]!.replace(/<[^>]+>/g, ""),
-      danger: match[1]!.includes("is-danger"),
-    }));
-
-  it("ends with Server verlassen, in danger colour, for a member", () => {
-    const entries = items({
-      ...server,
-      role: "member",
-      permissions: ["create_invites"],
-    });
-    expect(entries.map((entry) => entry.text)).toEqual([
-      "Leute einladen",
-      "Benachrichtigungseinstellungen…",
-      "Stumme Kanäle ausblenden",
-      "Teilnehmer nur als Avatare",
-      "Serverprofil bearbeiten",
-      "Mitglieder",
-      "Server melden",
-      "Server verlassen",
-    ]);
-    expect(entries.map((entry) => entry.danger)).toEqual([
-      ...Array<boolean>(7).fill(false),
-      true,
-    ]);
-  });
-
-  it("leads to the rules of a server that has some (GEL-160)", () => {
-    const texts = (rules: ServerDetail["rules"]) =>
-      items({ ...server, role: "member", rules }).map((entry) => entry.text);
-    expect(texts({ text: "Seid nett", required: true, version: 1 })).toContain(
-      "Regeln",
-    );
-    expect(texts(null)).not.toContain("Regeln");
-  });
-
-  it("offers no invite to a member without create_invites (GEL-327)", () => {
-    const entries = items({ ...server, role: "member", permissions: [] });
-    expect(entries.map((entry) => entry.text)).toEqual([
-      "Benachrichtigungseinstellungen…",
-      "Stumme Kanäle ausblenden",
-      "Teilnehmer nur als Avatare",
-      "Serverprofil bearbeiten",
-      "Mitglieder",
-      "Server melden",
-      "Server verlassen",
-    ]);
-  });
-
-  it("offers Rollen wählen to members of a server that has such roles (GEL-163)", () => {
-    const games: ServerDetail["roles"][number] = fakeRole("r-games", "Spiele", {
-      position: 0,
-    });
-    const texts = (role: ServerDetail["role"], self_assignable: boolean) =>
-      items({
-        ...server,
-        role,
-        permissions: [],
-        roles: [{ ...games, self_assignable }],
-      }).map((entry) => entry.text);
-    expect(texts("member", true)).toContain("Rollen wählen");
-    expect(texts("member", false)).not.toContain("Rollen wählen");
-    expect(texts("owner", true)).not.toContain("Rollen wählen");
-  });
-
-  it("leads to the join requests that wait, for who answers them (GEL-146)", () => {
-    const client = new QueryClient();
-    const count = directoryKeys.requestCount("", 0, "s1");
-    client.setQueryData(count, 2);
-    const moderator: ServerDetail = {
-      ...server,
-      role: "member",
-      permissions: ["moderate_members"],
-    };
-    expect(menu(moderator, client)).toMatch(
-      /hash="server-settings-beitrittsanfragen"[^>]*>.*?Beitrittsanfragen \(2\)/,
-    );
-    expect(menu({ ...moderator, permissions: [] }, client)).not.toContain(
-      "Beitrittsanfragen",
-    );
-    client.setQueryData(count, 0);
-    expect(menu(moderator, client)).not.toContain("Beitrittsanfragen");
-  });
-
-  it("counts the open flags beside the settings for their moderators (GEL-136)", () => {
-    const client = new QueryClient();
-    client.setQueryData(reportKeys.flagCount("", 0, "s1"), 3);
-    const moderator = { ...server, role: "member" as const };
-    expect(
-      menu({ ...moderator, permissions: ["manage_messages"] }, client),
-    ).toMatch(
-      /Mitglieder<span class="ui-badge[^"]*"><span aria-hidden="true">3<\/span><span class="sr-only">3 offene Meldungen<\/span>/,
-    );
-    // A member who does not moderate flags sees no count.
-    expect(menu({ ...moderator, permissions: [] }, client)).not.toContain(
-      "offene Meldungen",
-    );
-  });
-
-  it("has no Server verlassen for the owner", () => {
-    const entries = items({
-      ...server,
-      role: "owner",
-      permissions: ["manage_channels", "manage_server"],
-    });
-    expect(entries.map((entry) => entry.text)).toEqual([
-      "Leute einladen",
-      "Benachrichtigungseinstellungen…",
-      "Stumme Kanäle ausblenden",
-      "Teilnehmer nur als Avatare",
-      "Serverprofil bearbeiten",
-      "Kanal erstellen",
-      "Kategorie erstellen",
-      "Servereinstellungen",
-      "Beitritte pausieren…",
-    ]);
-  });
-
-  it("offers Beitritte pausieren to moderators only (GEL-157)", () => {
-    const texts = (permissions: ServerDetail["permissions"]) =>
-      items({ ...server, role: "member", permissions }).map(
-        (entry) => entry.text,
-      );
-    expect(texts(["moderate_members"])).toContain("Beitritte pausieren…");
-    expect(texts(["manage_server"])).toContain("Beitritte pausieren…");
-    expect(texts(["create_invites", "manage_messages"])).not.toContain(
-      "Beitritte pausieren…",
-    );
   });
 });

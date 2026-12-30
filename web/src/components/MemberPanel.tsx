@@ -370,7 +370,7 @@ function MemberList({
             >
               {row.kind === "heading" ? (
                 <h3 className="member-group-heading">
-                  {row.label} — {row.count}
+                  {row.label} {row.count}
                 </h3>
               ) : (
                 <MemberRow

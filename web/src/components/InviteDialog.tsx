@@ -122,7 +122,14 @@ export function InvitePromptHost() {
  * since someone may be holding it; a link from before is never revoked
  * (inviteSession.ts).
  */
-export function InviteLinkPanel({ server }: { server: InviteServer }) {
+export function InviteLinkPanel({
+  server,
+  bare = false,
+}: {
+  server: InviteServer;
+  /** The link and its copy button alone, on a page of other things. */
+  bare?: boolean;
+}) {
   const t = useT(servers);
   const userId = useUserId();
   const detail = useRawServer(server.id).data;
@@ -244,28 +251,32 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     );
   }
 
+  const row = (
+    <div className="invite-panel__link">
+      <Input
+        readOnly
+        value={making ? t("invite.making") : link}
+        aria-label={t("invite.linkLabel")}
+        aria-busy={making || undefined}
+        onFocus={(event) => event.currentTarget.select()}
+        onCopy={() => session.current?.handOut()}
+        className="invite-panel__url"
+      />
+      {/* The status line below says it, with the link's terms. */}
+      <CopyButton
+        variant={bare ? "secondary" : "primary"}
+        onCopy={copy}
+        announce={bare}
+        initialFocus={!bare}
+      >
+        {t("invite.copy")}
+      </CopyButton>
+    </div>
+  );
+  if (bare) return row;
   return (
     <div className="invite-panel">
-      <div className="invite-panel__link">
-        <Input
-          readOnly
-          value={making ? t("invite.making") : link}
-          aria-label={t("invite.linkLabel")}
-          aria-busy={making || undefined}
-          onFocus={(event) => event.currentTarget.select()}
-          onCopy={() => session.current?.handOut()}
-          className="invite-panel__url"
-        />
-        {/* The status line below says it, with the link's terms. */}
-        <CopyButton
-          variant="primary"
-          onCopy={copy}
-          announce={false}
-          initialFocus
-        >
-          {t("invite.copy")}
-        </CopyButton>
-      </div>
+      {row}
       <div className="invite-panel__status">
         <InlineStatus status={status} />
         {status ? null : <span className="invite-panel__terms">{summary}</span>}

@@ -1,4 +1,4 @@
-// The status editor of the account menu and of Settings › Profil (GEL-111):
+// The status editor of the status dialog and of Settings › Profil (GEL-111):
 // one emoji from the standard set, the text, and when it is cleared.
 
 import { useState, type ReactNode } from "react";
@@ -35,6 +35,7 @@ export type StatusErrors = {
 export function StatusEditor({
   id,
   label,
+  hideLabel = false,
   hint,
   value,
   onChange,
@@ -46,6 +47,8 @@ export function StatusEditor({
   /** The text field's; the others' derive from it. */
   id: string;
   label: string;
+  /** The label is only read out: a dialog's title says it. */
+  hideLabel?: boolean;
   hint?: string | undefined;
   value: StatusDraft;
   onChange: (draft: StatusDraft) => void;
@@ -80,7 +83,7 @@ export function StatusEditor({
 
   return (
     <div className="status-editor">
-      <label htmlFor={id} className="ui-label">
+      <label htmlFor={id} className={hideLabel ? "sr-only" : "ui-label"}>
         {label}
       </label>
       <div className="status-editor__text">

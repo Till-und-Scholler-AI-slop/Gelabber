@@ -63,8 +63,6 @@ export const discovery = defineCatalog(
     "own.requestedOn": "Angefragt am {date}",
     "own.withdraw": "Zurückziehen",
     // What members see of their own server (GEL-168).
-    "listed.open": "In Entdecken gelistet · Beitritt offen",
-    "listed.request": "In Entdecken gelistet · Beitritt auf Anfrage",
     // The listing behind a clicked server tag (GEL-98).
     "card.title": "Server im Verzeichnis",
     "card.unavailable": "Dieser Server ist nicht verfügbar.",
@@ -127,8 +125,6 @@ export const discovery = defineCatalog(
     "own.empty": "You have no requests to join.",
     "own.requestedOn": "Requested on {date}",
     "own.withdraw": "Withdraw",
-    "listed.open": "Listed in Discover · Open to join",
-    "listed.request": "Listed in Discover · Join by request",
     "card.title": "Server in the directory",
     "card.unavailable": "This server is not available.",
     "card.loadFailed": "The listing couldn’t be loaded.",

@@ -282,7 +282,12 @@ it("moves with the keyboard as one tile, and its servers inside it", async () =>
 
 it("gets a new folder from a server's menu, with a name and servers", async () => {
   await mountRail(three);
-  await choose(tile("Spieleabend")!, "Zu Ordner hinzufügen…", "Neuer Ordner");
+  await choose(
+    tile("Spieleabend")!,
+    "Mehr",
+    "Zu Ordner hinzufügen…",
+    "Neuer Ordner",
+  );
   const dialog = () =>
     document.querySelector<HTMLDialogElement>("dialog[open]")!;
   await expect.poll(dialog).not.toBeNull();
@@ -305,14 +310,14 @@ it("puts a server into a closed folder from its menu and keeps the focus on the 
   useClosedFolders.setState({ byUser: { me: ["f-1"] } });
   await mountRail(foldered);
   tile("Wohnzimmer")!.focus();
-  await choose(tile("Wohnzimmer")!, "Zu Ordner hinzufügen…", "Spiele");
+  await choose(tile("Wohnzimmer")!, "Mehr", "Zu Ordner hinzufügen…", "Spiele");
   await expect.poll(names).toEqual(["Spiele"]);
   await expect.poll(() => document.activeElement).toBe(folderTile());
 });
 
 it("takes a server out from its menu", async () => {
   await mountRail([...foldered, inFolder(werkbank)]);
-  await choose(tile("Spieleabend")!, "Aus Ordner entfernen");
+  await choose(tile("Spieleabend")!, "Mehr", "Aus Ordner entfernen");
   await expect
     .poll(names)
     .toEqual(["Wohnzimmer", "Spiele", "Lesekreis", "Werkbank", "Spieleabend"]);

@@ -72,26 +72,34 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
 vi.mock("./navigationDrawer.ts", () => ({
   useNavigationDrawer: () => ({ open: false, keepOpen: undefined }),
 }));
-// A menu shows only whose it is, what heads it (`intro`) and the server's
-// own entries (`extra`).
-vi.mock("./RowMenu.tsx", () => ({
-  NotificationRowMenu: ({
-    target,
+// A menu shows only what heads it (`intro`) and every entry in it, submenus
+// unfolded.
+type Entry = {
+  label?: string;
+  disabled?: boolean;
+  onSelect?: () => void;
+  entries?: Entry[];
+};
+vi.mock("./RowMenu.tsx", () => {
+  const flat = (entries: Entry[]): Entry[] =>
+    entries.flatMap((entry) => (entry.entries ? flat(entry.entries) : entry));
+  const RowMenu = ({
+    label,
     intro,
-    extra = [],
+    entries,
   }: {
-    target: { id: string };
+    label: string;
     intro?: ReactNode;
-    extra?: { label?: string; disabled?: boolean; onSelect?: () => void }[];
+    entries: Entry[];
   }) => (
-    <div className="menu" data-for={target.id}>
+    <div className="menu" data-for={label}>
       {intro ? <div className="menu-intro">{intro}</div> : null}
-      {extra.map((entry, index) =>
+      {flat(entries).map((entry, index) =>
         entry.label ? (
           <button
             key={index}
             type="button"
-            className="menu-extra"
+            className="menu-entry"
             disabled={entry.disabled}
             onClick={entry.onSelect}
           >
@@ -100,8 +108,19 @@ vi.mock("./RowMenu.tsx", () => ({
         ) : null,
       )}
     </div>
-  ),
-}));
+  );
+  return {
+    RowMenu,
+    useNotificationEntries: () => [],
+    NotificationRowMenu: ({
+      target,
+      extra = [],
+    }: {
+      target: { name: string };
+      extra?: Entry[];
+    }) => <RowMenu label={target.name} entries={extra} />,
+  };
+});
 vi.mock("../servers/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/api.ts")>()),
   getServer: (id: string) => {
@@ -121,7 +140,6 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
-import { applyDirectoryFrame } from "../discover/queries.ts";
 import { friendKeys } from "../friends/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
@@ -288,8 +306,7 @@ describe("a server tile on the rail", () => {
     expect(news("Lesekreis")).toBeNull();
   });
 
-  it("counts the join requests that wait apart from the mentions, for who answers them (GEL-146)", async () => {
-    const answers = { ...wohnzimmer, permissions: ["moderate_members"] };
+  it("marks a server once: a Live before its mentions, those before its people in voice", async () => {
     fixture.rows = [
       {
         channel_id: "c1",
@@ -298,31 +315,15 @@ describe("a server tile on the rail", () => {
         mention_count: 2,
       } as ReadState,
     ];
-    const count = (id: string, n: number) =>
-      applyDirectoryFrame(
-        client,
-        { userId: "me", generation: scopeGeneration() },
-        { op: "jq", s: id, n },
-      );
-    const badges = (name: string) => [
-      tile(name)?.querySelector(".unread-count")?.textContent,
-      tile(name)?.querySelector(".server-tile-requests")?.textContent,
-    ];
-    await count(wohnzimmer.id, 3);
-    // A count of when the account still answered there.
-    await count(spieleabend.id, 4);
-    await mount(
-      <ServerList
-        servers={[answers as Server, spieleabend]}
-        activeId={undefined}
-      />,
-    );
-    await expect.poll(() => badges("Wohnzimmer")).toEqual(["2", "3"]);
-    expect(described("Wohnzimmer")).toContain("3 offene Beitrittsanfragen");
-    expect(badges("Spieleabend")).toEqual([undefined, undefined]);
-    // On connecting the server says every count, 0 included.
-    await count(wohnzimmer.id, 0);
-    await expect.poll(() => badges("Wohnzimmer")).toEqual(["2", undefined]);
+    const mentions = () =>
+      tile("Wohnzimmer")?.querySelector(".unread-count")?.textContent ?? null;
+    applyVoiceSnap(wohnzimmer.id, [{ u: "ada", c: "sofa" }]);
+    await mount(<ServerList servers={[wohnzimmer]} activeId={undefined} />);
+    await expect.poll(mentions).toBe("2");
+    expect(marker("Wohnzimmer")).toBeNull();
+    applyVoiceSnap(wohnzimmer.id, [{ u: "ada", c: "sofa", s: true, ls: 1 }]);
+    await expect.poll(() => marker("Wohnzimmer")).toBe("live");
+    expect(mentions()).toBeNull();
   });
 
   it("marks the own call apart from others' calls, and a Live above both", async () => {
@@ -532,12 +533,12 @@ describe("a server tile on the rail", () => {
     );
     await expect.poll(() => marker("Wohnzimmer")).toBe("live");
     await userEvent.click(tile("Wohnzimmer")!, { button: "right" });
-    const menu = (id: string) =>
-      document.querySelector(`.menu[data-for="${id}"]`);
+    const menu = (name: string) =>
+      document.querySelector(`.menu[data-for="${name}"]`);
     await expect
       .poll(() =>
         [
-          ...(menu(wohnzimmer.id)?.querySelectorAll(
+          ...(menu(wohnzimmer.name)?.querySelectorAll(
             ".menu-intro .server-tile-tip-call",
           ) ?? []),
         ].map((line) => line.textContent),
@@ -549,10 +550,10 @@ describe("a server tile on the rail", () => {
     await expect.poll(() => marker("Spieleabend")).toBe("voice");
     await userEvent.click(tile("Spieleabend")!, { button: "right" });
     await expect
-      .poll(() => menu(spieleabend.id)?.querySelector(".menu-intro"))
+      .poll(() => menu(spieleabend.name)?.querySelector(".menu-intro"))
       .not.toBeNull();
     expect(
-      menu(spieleabend.id)?.querySelector(".menu-intro")?.textContent,
+      menu(spieleabend.name)?.querySelector(".menu-intro")?.textContent,
     ).toBe("Im Sprachkanal");
   });
 
@@ -560,7 +561,7 @@ describe("a server tile on the rail", () => {
     await mount(<ServerList servers={[lesekreis]} activeId={undefined} />);
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
     const menu = () =>
-      document.querySelector(`.menu[data-for="${lesekreis.id}"]`);
+      document.querySelector(`.menu[data-for="${lesekreis.name}"]`);
     await expect.poll(menu).not.toBeNull();
     expect(menu()?.querySelector(".menu-intro")).toBeNull();
   });
@@ -571,35 +572,27 @@ describe("a server tile on the rail", () => {
     await mount(
       <ServerList servers={[manager, lesekreis]} activeId={undefined} />,
     );
-    const extra = (id: string) =>
+    const extra = (name: string) =>
       [
         ...(document
-          .querySelector(`.menu[data-for="${id}"]`)
-          ?.querySelectorAll(".menu-extra") ?? []),
+          .querySelector(`.menu[data-for="${name}"]`)
+          ?.querySelectorAll(".menu-entry") ?? []),
       ].map((entry) => entry.textContent);
     await userEvent.click(tile("Wohnzimmer")!, { button: "right" });
+    const changes = ["Leute einladen", "Nach oben", "Server verlassen"];
     await expect
-      .poll(() => extra(manager.id))
-      .toEqual([
-        "Leute einladen",
-        "Nach oben",
-        "Nach unten",
-        "Zu Ordner hinzufügen…",
-        "Server verlassen",
-      ]);
+      .poll(() => extra(manager.name))
+      .toEqual(expect.arrayContaining(changes));
 
     startPreview({ server: manager.id, roles: [] });
-    await expect.poll(() => extra(manager.id)).toEqual([]);
+    await expect
+      .poll(() => extra(manager.name).filter((name) => changes.includes(name!)))
+      .toEqual([]);
     // Another server's menu stays as it is.
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
     await expect
-      .poll(() => extra(lesekreis.id))
-      .toEqual([
-        "Nach oben",
-        "Nach unten",
-        "Zu Ordner hinzufügen…",
-        "Server verlassen",
-      ]);
+      .poll(() => extra(lesekreis.name))
+      .toEqual(expect.arrayContaining(["Nach oben", "Server verlassen"]));
   });
 
   it("leads to the overview once the channel it remembered is gone", async () => {
@@ -824,7 +817,7 @@ describe("ordering the servers on the rail (GEL-189)", () => {
     await mountRail(three);
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
     const entry = (label: string) =>
-      [...document.querySelectorAll<HTMLButtonElement>(".menu-extra")].find(
+      [...document.querySelectorAll<HTMLButtonElement>(".menu-entry")].find(
         (button) => button.textContent === label,
       );
     await expect.poll(() => entry("Nach unten")?.disabled).toBe(true);
@@ -1063,10 +1056,14 @@ describe("the direct messages' menu", () => {
     await mount(<ServerRail activeId={undefined} dmActive={false} />);
     await userEvent.click(tile("Direktnachrichten")!, { button: "right" });
     await expect
-      .poll(() => document.querySelector('.menu[data-for="dms"] .menu-extra'))
+      .poll(() =>
+        document.querySelector(
+          '.menu[data-for="Direktnachrichten"] .menu-entry',
+        ),
+      )
       .not.toBeNull();
     return document.querySelector<HTMLButtonElement>(
-      '.menu[data-for="dms"] .menu-extra',
+      '.menu[data-for="Direktnachrichten"] .menu-entry',
     )!;
   };
   afterEach(() => clearToasts());

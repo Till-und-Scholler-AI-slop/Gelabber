@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 import { callSheetKeys } from "../voice/shortcuts.ts";
-import { accountStep } from "./accountKeys.ts";
 import { enterSends } from "./composerEnter.ts";
 import { messageKey } from "./messageKeys.ts";
 import { orderStep } from "./railOrder.ts";
@@ -359,7 +358,7 @@ describe("the table of fixed keys", () => {
     expect(
       unlisted(["lists"], (event) => plain(event) && isMenuKey(event)),
     ).toEqual([]);
-    for (const step of [rowStep, listStep, accountStep])
+    for (const step of [rowStep, listStep])
       expect(
         unlisted(
           ["lists"],

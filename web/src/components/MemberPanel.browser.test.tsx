@@ -149,7 +149,7 @@ describe("member list presence dots", () => {
     await expect
       .element(page.getByRole("button", { name: "Profil von Dee" }))
       .toBeVisible();
-    expect(headings()).toEqual(["Online — 2", "Abwesend — 1", "Offline — 1"]);
+    expect(headings()).toEqual(["Online 2", "Abwesend 1", "Offline 1"]);
     expect(
       ["Ada", "Bob", "Cy", "Dee"].map((name) => dotOf(name).title),
     ).toEqual(["Online", "Nicht stören", "Abwesend", "Offline"]);
@@ -208,10 +208,10 @@ describe("member list roles", () => {
       .element(page.getByRole("button", { name: "Profil von Eve" }))
       .toBeVisible();
     expect(headings()).toEqual([
-      "Moderation — 1",
-      "Stammgäste — 2",
-      "Online — 1",
-      "Offline — 1",
+      "Moderation 1",
+      "Stammgäste 2",
+      "Online 1",
+      "Offline 1",
     ]);
     // Cy is idle and keeps that in the role's group.
     expect(
@@ -324,12 +324,12 @@ describe("member list updates", () => {
     applyPresence(SERVER, "Bob", "o");
     const [ada, bob, cy] = ["Ada", "Bob", "Cy"].map((id) => member(id));
     const { show: update } = await live([cy!, bob!, ada!]);
-    await expect.poll(headings).toEqual(["Online — 1", "Offline — 2"]);
+    await expect.poll(headings).toEqual(["Online 1", "Offline 2"]);
     expect(names()).toEqual(["Bob", "Ada", "Cy"]);
 
     applyPresence(SERVER, "Ada", "o");
     await expect.poll(names).toEqual(["Ada", "Bob", "Cy"]);
-    expect(headings()).toEqual(["Online — 2", "Offline — 1"]);
+    expect(headings()).toEqual(["Online 2", "Offline 1"]);
 
     const zora = { ...ada!, nickname: "Zora" };
     await update([cy!, bob!, zora]);
@@ -338,7 +338,7 @@ describe("member list updates", () => {
     const mod = { ...zora, role_ids: ["Moderation"] };
     await update([cy!, bob!, mod]);
     await expect.poll(names).toEqual(["Zora", "Bob", "Cy"]);
-    expect(headings()).toEqual(["Moderation — 1", "Online — 1", "Offline — 1"]);
+    expect(headings()).toEqual(["Moderation 1", "Online 1", "Offline 1"]);
 
     await update([cy!, bob!, mod, member("Abel")]);
     await expect.poll(names).toEqual(["Zora", "Bob", "Abel", "Cy"]);
@@ -371,11 +371,11 @@ describe("member list updates", () => {
 
   it("sorts no names again for a presence", async () => {
     await live(Array.from({ length: 200 }, (_, n) => member(`M${n}`)));
-    await expect.poll(headings).toEqual(["Offline — 200"]);
+    await expect.poll(headings).toEqual(["Offline 200"]);
     const compared = vi.spyOn(Intl.Collator.prototype, "compare", "get");
     try {
       flushSync(() => applyPresence(SERVER, "M5", "o"));
-      expect(headings()).toEqual(["Online — 1", "Offline — 199"]);
+      expect(headings()).toEqual(["Online 1", "Offline 199"]);
       expect(compared).not.toHaveBeenCalled();
     } finally {
       compared.mockRestore();

@@ -24,10 +24,8 @@ import {
   HashIcon,
   SearchIcon,
   SpeakerIcon,
-  UserPlusIcon,
 } from "../components/Icons.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
-import { ListedNotice } from "../components/ListedNotice.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import {
   mentionRenderer,
@@ -38,6 +36,7 @@ import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { showInbox } from "../components/inboxView.ts";
 import { OpenViewer, type Viewed } from "../components/openViewer.ts";
 import { Viewer } from "../components/Viewer.tsx";
+import { useServerDialogs } from "../components/ServerMenu.tsx";
 import { openSwitcher } from "../components/switcherOpen.ts";
 import {
   useEmojiConversion,
@@ -49,6 +48,7 @@ import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { useOpenJoinRequests } from "../discover/queries.ts";
 import { EventsSection } from "../events/EventsSection.tsx";
+import { useMayPlanEvent } from "../events/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -161,23 +161,23 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
           <div className="community-overview__body">
             <div className="overview-main">
               <ReportNotices />
-              <JoinRequestsCard server={server} />
               <Greeting server={server} missed={missed} />
+              <FirstSteps server={server} />
+              <Calls server={server} />
+              <Streams server={server} />
+              {missed.cards.length > 0 ? (
+                <ServerEmojiContext.Provider value={server.emoji}>
+                  <Missed server={server} missed={missed} />
+                </ServerEmojiContext.Provider>
+              ) : null}
+              <JoinRequestsLine server={server} />
+              <EventsSection key={server.id} server={server} />
               <Welcome server={server} />
               <RulesLink server={server} />
               <WhiteboardLink
                 server={server}
                 className="overview-aside overview-whiteboard"
               />
-              <FirstSteps server={server} />
-              <Calls server={server} />
-              <Streams server={server} />
-              <EventsSection key={server.id} server={server} />
-              {missed.cards.length > 0 ? (
-                <ServerEmojiContext.Provider value={server.emoji}>
-                  <Missed server={server} missed={missed} />
-                </ServerEmojiContext.Provider>
-              ) : null}
             </div>
             <Shared server={server} shownMessages={missed.shownMessages} />
           </div>
@@ -208,8 +208,7 @@ function JumpField() {
   );
 }
 
-/** One line: the greeting, and "Alles gelesen" beside it once the read
- * state says nothing was missed (GEL-75): no empty "Verpasst" box. */
+/** The greeting, and beside it the way to plan an event while none is. */
 export function Greeting({
   server,
   missed,
@@ -221,27 +220,29 @@ export function Greeting({
   const name = useSession((s) => s.user?.name ?? "");
   // The hour as the page was drawn; a new visit greets anew.
   const [hour] = useState(() => new Date().getHours());
-  const allRead = missed.loaded && missed.cards.length === 0 && !missed.forums;
-  const { steps, hidden } = useFirstSteps(server);
+  const nothingNew =
+    missed.loaded && missed.cards.length === 0 && !missed.forums;
+  const { shown, hidden } = useFirstSteps(server);
+  const plans = useMayPlanEvent(server);
+  const { show, dialogs } = useServerDialogs(server);
   return (
     <div className="overview-hello">
       <div className="overview-hello__line">
         <h1 className="overview-greeting">{t(greetingKey(hour), { name })}</h1>
-        {allRead ? (
-          <span className="overview-all-read">
-            <CheckIcon size={14} />
-            {t("overview.allRead")}
-          </span>
+        {plans && !shown ? (
+          <Button size="sm" variant="ghost" onClick={() => show("event")}>
+            {t("events.create")}
+          </Button>
         ) : null}
       </div>
-      <ListedNotice server={server} className="overview-listed" />
-      {allRead &&
-      !steps &&
+      {nothingNew &&
+      !shown &&
       !hidden &&
       peopleCount(server) === 1 &&
       can(server, "create_invites") ? (
         <Alone server={server} />
       ) : null}
+      {dialogs}
     </div>
   );
 }
@@ -268,38 +269,30 @@ function Alone({ server }: { server: ServerDetail }) {
 
 /** Requests to join that wait for the viewer's answer, with the way to
  * their queue (GEL-146). */
-export function JoinRequestsCard({ server }: { server: ServerDetail }) {
+export function JoinRequestsLine({ server }: { server: ServerDetail }) {
   const t = useT(servers);
-  const heading = useId();
   const open = useOpenJoinRequests(server);
   if (open === 0) return null;
   return (
-    <section className="overview-calls" aria-labelledby={heading}>
-      <h2 id={heading} className="overview-heading">
-        {t("overview.joinRequests")}
-      </h2>
-      <div className="overview-calls__list">
-        <div className="overview-call">
-          <UserPlusIcon size={16} className="overview-requests__icon" />
-          <span className="overview-requests__text">
-            {t("overview.joinRequestsWaiting", { count: open })}
-          </span>
-          <Link
-            to="/s/$serverId/settings"
-            params={{ serverId: server.id }}
-            hash={JOIN_REQUESTS_FRAGMENT}
-            className={buttonClass({ size: "sm" })}
-          >
-            {t("overview.joinRequestsOpen")}
-          </Link>
-        </div>
-      </div>
-    </section>
+    <p className="overview-requests">
+      <span>{t("overview.joinRequestsWaiting", { count: open })}</span>
+      <Link
+        to="/s/$serverId/settings"
+        params={{ serverId: server.id }}
+        hash={JOIN_REQUESTS_FRAGMENT}
+        className={buttonClass({ size: "sm", variant: "ghost" })}
+      >
+        {t("overview.joinRequestsOpen")}
+      </Link>
+    </p>
   );
 }
 
 // ---------------------------------------------------------------------------
 // Im Anruf
+
+/** How many empty voice channels the overview offers. */
+const EMPTY_ROOMS_SHOWN = 3;
 
 /** Who sits in which voice channel, one row each, with the way in. */
 function Calls({ server }: { server: ServerDetail }) {
@@ -322,7 +315,8 @@ function Calls({ server }: { server: ServerDetail }) {
         : occupancy;
     return callRooms(channelOrder(server), seats, live, mine);
   }, [server, occupancy, live, mine, me]);
-  if (rooms.length === 0) return null;
+  const { shown } = useFirstSteps(server);
+  if (rooms.length === 0) return shown ? null : <EmptyRooms server={server} />;
   return (
     <section className="overview-calls" aria-labelledby={heading}>
       <h2 id={heading} className="overview-heading">
@@ -339,6 +333,49 @@ function Calls({ server }: { server: ServerDetail }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Nobody is in a call: the first voice channels, each one press away. */
+function EmptyRooms({ server }: { server: ServerDetail }) {
+  const t = useT(servers);
+  const navigate = useNavigate();
+  const elsewhere = useVoice(currentCall) !== null;
+  const rooms = channelOrder(server)
+    .filter((channel) => channel.kind === "voice")
+    .slice(0, EMPTY_ROOMS_SHOWN);
+  if (rooms.length === 0 || !canJoinVoice(server)) return null;
+  const join = (channelId: string, channelName: string) => {
+    void navigate({
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: server.id, channelId },
+    });
+    joinCall({ serverId: server.id, channelId, channelName });
+  };
+  return (
+    <ul
+      className="overview-calls__list"
+      aria-label={t("overview.voiceChannels")}
+    >
+      {rooms.map(({ id, name }, index) => (
+        <li key={id} className="overview-call">
+          <span className="overview-call__head">
+            <SpeakerIcon size={16} className="overview-call__icon" />
+            <span className="overview-call__name">{name}</span>
+          </span>
+          <span className="overview-call__actions">
+            <Button
+              size="sm"
+              variant={index === 0 && !elsewhere ? "primary" : "secondary"}
+              aria-label={t("overview.joinRoom", { room: name })}
+              onClick={() => join(id, name)}
+            >
+              {t("overview.join")}
+            </Button>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

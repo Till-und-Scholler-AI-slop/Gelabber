@@ -15,8 +15,6 @@
   height: 34px;
   padding: 0 10px 7px;
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--lr-muted);
 }
 .settings-nav-link {
