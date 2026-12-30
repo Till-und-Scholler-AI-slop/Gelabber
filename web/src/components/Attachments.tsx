@@ -250,6 +250,29 @@ function OtherFile({ attachment }: { attachment: Attachment }) {
   return <AttachmentFile attachment={attachment} />;
 }
 
+/** How near the screen a video loads its first picture (GEL-1023). Those
+ *  further away would take the connection from the ones on it. */
+const VIDEO_MARGIN = 300;
+
+/** A video's `preload`: nothing until it was near the screen. */
+function useVideoPreload(video: RefObject<HTMLVideoElement | null>) {
+  return useSeen(video, VIDEO_MARGIN) ? "metadata" : "none";
+}
+
+/** A covered video's blurred first picture. */
+function CoveredVideo({ src }: { src: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  return (
+    <video
+      ref={video}
+      src={src}
+      preload={useVideoPreload(video)}
+      playsInline
+      muted
+    />
+  );
+}
+
 /** A spoiler not yet revealed (GEL-112): a video's blurred first picture, any
  *  other file a row without its name. */
 function CoveredFile({
@@ -270,12 +293,7 @@ function CoveredFile({
   )
     return (
       <SpoilerCover className="lr-attachment-media" onReveal={onReveal}>
-        <video
-          src={attachmentUrl(attachment.id)}
-          preload="metadata"
-          playsInline
-          muted
-        />
+        <CoveredVideo src={attachmentUrl(attachment.id)} />
       </SpoilerCover>
     );
   return (
@@ -870,6 +888,7 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
   );
   const lastReload = useRef(-Infinity);
   const video = useRef<HTMLVideoElement>(null);
+  const preload = useVideoPreload(video);
   const download = useDownload();
   const onError = (event: SyntheticEvent<HTMLMediaElement>) => {
     const now = Date.now();
@@ -888,7 +907,7 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
           ref={video}
           src={src}
           controls
-          preload="metadata"
+          preload={preload}
           playsInline
           onError={onError}
           aria-label={attachment.filename}
