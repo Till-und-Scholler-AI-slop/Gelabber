@@ -5883,11 +5883,7 @@ mod tests {
         // The servers disagree: no refusal of the person (GEL-237).
         assert_eq!(
             status,
-            CallStatus::Failed(
-                "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. \
-                 Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert."
-                    .into()
-            )
+            CallStatus::Failed("Verbindung getrennt. Tritt noch einmal bei.".into())
         );
         assert_eq!(
             lost,
@@ -5917,7 +5913,9 @@ mod tests {
         // The media server's no, not a sign-in error.
         assert_eq!(
             call.inner.read(|s| s.status.clone()),
-            CallStatus::Failed("Der Sprachserver hat die Verbindung nicht zugelassen.".into())
+            CallStatus::Failed(
+                "Der Sprachserver hat dich nicht verbunden. Tritt noch einmal bei.".into()
+            )
         );
     }
 
