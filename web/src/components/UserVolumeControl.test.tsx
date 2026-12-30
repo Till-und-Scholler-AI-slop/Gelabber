@@ -48,7 +48,7 @@ describe("per-user volume control", () => {
     expect(html).toMatch(/type="checkbox"[^>]*checked/);
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Zurücksetzen/);
     expect(renderToStaticMarkup(<LocallyMutedMark />)).toContain(
-      "Lokal stummgeschaltet",
+      "Stumm für dich",
     );
   });
 

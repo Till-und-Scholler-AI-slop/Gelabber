@@ -3,29 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createLongPress,
   fitGrid,
-  focusOf,
-  focusRects,
+  frontOf,
+  fullscreenKey,
   fullscreenMutes,
   fullscreenRoute,
-  kinoKey,
-  kinoRects,
   LONG_PRESS_MS,
   panFor,
-  peopleStageFits,
-  personTile,
-  rasterOrder,
-  rasterRects,
   ROOM_SEATS,
   roomRects,
   roomSeats,
   stagePeople,
-  type StageKind,
 } from "./stage.ts";
-
-const tile = (id: string, kind: StageKind) => ({ id, kind });
-const live = tile("mia-s", "live");
-const screen = tile("lena-s", "live");
-const camera = tile("rafi-v", "camera");
 
 describe("the place of a voice (GEL-194)", () => {
   const at = (x: number, width = 100) => panFor({ x, width }, 1000);
@@ -45,28 +33,9 @@ describe("the place of a voice (GEL-194)", () => {
     expect(at(5000)).toBe(0.6);
     expect(panFor({ x: 10, width: 10 }, 0)).toBe(0);
   });
-
-  it("spreads a grid over both sides, each row around the centre", () => {
-    const pans = rasterRects(5, 1200, 600).map((rect) => panFor(rect, 1200));
-    expect(pans).toEqual([-0.4, 0, 0.4, -0.2, 0.2]);
-  });
 });
 
-describe("raster", () => {
-  it("puts a pinned picture first, then the Lives, then the cameras", () => {
-    expect(rasterOrder([live, screen], [camera], null)).toEqual([
-      live,
-      screen,
-      camera,
-    ]);
-    expect(rasterOrder([live, screen], [camera], "rafi-v")).toEqual([
-      camera,
-      live,
-      screen,
-    ]);
-    expect(rasterOrder([live], [camera], "gone-s")).toEqual([live, camera]);
-  });
-
+describe("tiles in a grid", () => {
   // The stage of a 1280x800 window with both sidebars, the member list
   // closed: 944 wide, 544 high under the facts and over the people.
   const W = 944;
@@ -104,22 +73,6 @@ describe("raster", () => {
     expect(fitGrid(2, W, Number.NaN, 12)).toBeNull();
     // Three tiles and their gaps do not fit in 10 pixels.
     expect(fitGrid(3, 10, 10, 12)).toBeNull();
-  });
-});
-
-describe("raster rects", () => {
-  it("centres the grid and a short last row", () => {
-    expect(rasterRects(2, 944, 544)).toEqual([
-      { x: 0, y: 39, width: 466, height: 466 },
-      { x: 478, y: 39, width: 466, height: 466 },
-    ]);
-    // 2x2 with one tile in the last row, under the middle.
-    const [, , last] = rasterRects(3, 944, 544);
-    expect(last).toEqual({ x: 239, y: 278, width: 466, height: 266 });
-  });
-
-  it("is empty before the stage has a size", () => {
-    expect(rasterRects(2, 0, 0)).toEqual([]);
   });
 });
 
@@ -185,153 +138,75 @@ describe("room", () => {
 
   it("does not fit on a phone or a low stage", () => {
     expect(roomRects(12, 342, 600)).toBeNull();
-    expect(roomRects(12, 900, 260)).toBeNull();
-    expect(roomRects(24, 900, 400)).toBeNull();
+    expect(roomRects(12, 900, 190)).toBeNull();
+    expect(roomRects(24, 900, 320)).toBeNull();
   });
 });
 
-describe("people stage", () => {
-  // The reference's stage: 1280x800 with the member list open.
-  const W = 696;
-  const H = 648;
+describe("the picture in front", () => {
+  type Tile = { id: string; userId: string };
+  const mine: Tile = { id: "me-s", userId: "me" };
+  const theirs: Tile = { id: "mia-s", userId: "mia" };
+  const face: Tile = { id: "kim-v", userId: "kim" };
+  const front = (
+    shares: Tile[],
+    cameras: Tile[],
+    choice: { pinned?: string; even?: boolean } = {},
+  ) =>
+    frontOf(shares, cameras, {
+      pinned: null,
+      even: false,
+      me: "me",
+      ...choice,
+    });
 
-  it("gives two people one column of wide tiles, avatars at most 96", () => {
-    const rects = rasterRects(2, W, H);
-    expect(rects).toEqual([
-      { x: 66, y: 0, width: 565, height: 318 },
-      { x: 66, y: 330, width: 565, height: 318 },
-    ]);
-    expect(personTile(318)).toEqual({ avatar: 96, small: false });
+  it("is the pinned one, else someone else's Live", () => {
+    expect(front([mine, theirs], [face], { pinned: "kim-v" })).toBe(face);
+    expect(front([mine, theirs], [face])).toBe(theirs);
+    expect(front([mine, theirs], [face], { pinned: "gone-v" })).toBe(theirs);
   });
 
-  it("puts four people in two rows of two", () => {
-    const rects = rasterRects(4, W, H);
-    expect(rects.map(({ width, height }) => [width, height])).toEqual(
-      Array(4).fill([342, 318]),
+  it("is never a camera or the own Live by itself, and none with the same size for all", () => {
+    expect(front([mine], [face])).toBeNull();
+    expect(front([mine], [face], { pinned: "me-s" })).toBe(mine);
+    expect(front([theirs], [face], { even: true })).toBeNull();
+  });
+});
+
+describe("the key for full screen", () => {
+  const press = (
+    key: string,
+    extra: Partial<KeyboardEvent> = {},
+    pushToTalk: string | null = null,
+  ) =>
+    fullscreenKey(
+      {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        repeat: false,
+        defaultPrevented: false,
+        ...extra,
+      },
+      pushToTalk,
     );
-    expect(rects[3]).toEqual({ x: 354, y: 330, width: 342, height: 318 });
-  });
 
-  it("makes 25 people small tiles in five rows of five", () => {
-    const rects = rasterRects(25, W, H);
-    expect(
-      new Set(rects.map((rect) => `${rect.width}x${rect.height}`)),
-    ).toEqual(new Set(["129x120"]));
-    expect(new Set(rects.map((rect) => rect.y)).size).toBe(5);
-    expect(personTile(120)).toEqual({ avatar: 41, small: true });
-  });
-
-  it("keeps the avatar between 36 and 96 and turns small under 180", () => {
-    expect(personTile(60).avatar).toBe(36);
-    expect(personTile(179)).toEqual({ avatar: 61, small: true });
-    expect(personTile(180)).toEqual({ avatar: 61, small: false });
-    expect(personTile(400).avatar).toBe(96);
-  });
-
-  it("gives a phone's stage up below 72 pixels a tile", () => {
-    // A 390 wide phone: 25 people still fit, 60 do not.
-    expect(peopleStageFits(rasterRects(25, 358, 600))).toBe(true);
-    expect(peopleStageFits(rasterRects(60, 358, 600))).toBe(false);
-    expect(peopleStageFits([{ x: 0, y: 0, width: 72, height: 72 }])).toBe(true);
-    expect(peopleStageFits([{ x: 0, y: 0, width: 100, height: 71 }])).toBe(
-      false,
-    );
-    expect(peopleStageFits([])).toBe(true);
-  });
-});
-
-describe("fokus", () => {
-  type Tile = { id: string; kind: StageKind; userId: string };
-  const mine: Tile = { id: "me-s", kind: "live", userId: "me" };
-  const theirs: Tile = { id: "mia-s", kind: "live", userId: "mia" };
-  const face: Tile = { id: "kim-v", kind: "camera", userId: "kim" };
-
-  it("fills the stage with the pinned picture, else someone else's Live", () => {
-    expect(focusOf([mine, theirs], [face], "kim-v", "me")).toBe(face);
-    expect(focusOf([mine, theirs], [face], null, "me")).toBe(theirs);
-    expect(focusOf([mine], [face], null, "me")).toBe(mine);
-    expect(focusOf([], [face], "gone-v", "me")).toBe(face);
-    const own: Tile = { id: "me-v", kind: "camera", userId: "me" };
-    expect(focusOf([], [own, face], null, "me")).toBe(face);
-    expect(focusOf([], [own], null, "me")).toBe(own);
-    expect(focusOf([], [], null, "me")).toBeNull();
-  });
-
-  it("puts a 16:9 picture over a row of 171x96 tiles", () => {
-    // The stage of a 1280x800 window in Fokus: no chips under it.
-    expect(focusRects(3, 944, 612)).toEqual({
-      focus: { x: 24, y: 0, width: 896, height: 504 },
-      strip: [
-        { x: 206, y: 516, width: 171, height: 96 },
-        { x: 387, y: 516, width: 171, height: 96 },
-        { x: 568, y: 516, width: 171, height: 96 },
-      ],
-    });
-  });
-
-  it("gives a lone picture the whole stage and narrows a long row", () => {
-    expect(focusRects(0, 944, 612)?.focus).toEqual({
-      x: 0,
-      y: 41,
-      width: 944,
-      height: 531,
-    });
-    const row = focusRects(8, 944, 612)!.strip;
-    expect(row[0]).toEqual({ x: 1, y: 516, width: 109, height: 96 });
-    expect(row[7]!.x + row[7]!.width).toBeLessThanOrEqual(944);
-    expect(focusRects(2, 0, 0)).toBeNull();
-  });
-});
-
-describe("kino", () => {
-  it("fills a 1280x744 stage with 1280x720 and puts the others bottom right", () => {
-    expect(kinoRects(["picture", "picture", "person"], 1280, 744)).toEqual({
-      focus: { x: 0, y: 12, width: 1280, height: 720 },
-      strip: [
-        { x: 838, y: 630, width: 160, height: 90 },
-        { x: 1006, y: 630, width: 160, height: 90 },
-        { x: 1174, y: 630, width: 90, height: 90 },
-      ],
-    });
-  });
-
-  it("shrinks a row that would not fit, and has none without others", () => {
-    const strip = kinoRects(Array(10).fill("picture"), 1280, 744)!.strip;
-    expect(strip[0]!.x).toBe(16);
-    expect(strip[9]!.x + strip[9]!.width).toBeLessThanOrEqual(1264);
-    expect(kinoRects([], 1280, 744)?.strip).toEqual([]);
-    expect(kinoRects([], 0, 744)).toBeNull();
-  });
-
-  const key = (key: string, extra: Partial<KeyboardEvent> = {}) => ({
-    key,
-    code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
-    ctrlKey: false,
-    metaKey: false,
-    altKey: false,
-    shiftKey: false,
-    repeat: false,
-    defaultPrevented: false,
-    ...extra,
-  });
-
-  it("toggles on K and leaves on Esc", () => {
-    expect(kinoKey(key("k"), false, null)).toBe("toggle");
-    expect(kinoKey(key("K", { code: "KeyK" }), true, null)).toBe("toggle");
-    expect(kinoKey(key("Escape"), true, null)).toBe("leave");
-    expect(kinoKey(key("Escape"), false, null)).toBeNull();
+  it("is F, also with caps lock", () => {
+    expect(press("f")).toBe(true);
+    expect(press("F")).toBe(true);
+    expect(press("k")).toBe(false);
   });
 
   it("leaves the shell's chords, a held key, push-to-talk and handled keys alone", () => {
-    expect(kinoKey(key("k", { ctrlKey: true }), false, null)).toBeNull();
-    expect(kinoKey(key("k", { metaKey: true }), false, null)).toBeNull();
-    expect(kinoKey(key("K", { shiftKey: true }), false, null)).toBeNull();
-    expect(kinoKey(key("k", { repeat: true }), false, null)).toBeNull();
-    expect(kinoKey(key("k"), false, "KeyK")).toBeNull();
-    expect(
-      kinoKey(key("Escape", { defaultPrevented: true }), true, null),
-    ).toBeNull();
-    expect(kinoKey(key("j"), false, null)).toBeNull();
+    expect(press("f", { ctrlKey: true })).toBe(false);
+    expect(press("f", { metaKey: true })).toBe(false);
+    expect(press("F", { shiftKey: true })).toBe(false);
+    expect(press("f", { repeat: true })).toBe(false);
+    expect(press("f", { defaultPrevented: true })).toBe(false);
+    expect(press("f", {}, "KeyF")).toBe(false);
   });
 });
 

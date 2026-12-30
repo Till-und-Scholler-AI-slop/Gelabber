@@ -467,7 +467,7 @@ try {
       );
       await contextRegion()
         .getByText(
-          "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.",
+          "Diese Nachricht gibt es nicht mehr.",
           { exact: true },
         )
         .waitFor();
@@ -477,7 +477,7 @@ try {
         .click();
       await contextRegion()
         .getByText(
-          "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.",
+          "Diese Nachricht gibt es nicht mehr.",
           { exact: true },
         )
         .waitFor();

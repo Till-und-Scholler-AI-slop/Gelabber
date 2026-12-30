@@ -108,7 +108,7 @@ it("opens the Live's quality and changes nothing by itself", async () => {
 it("keeps the failed encoder in software on request", async () => {
   await render(own());
   cause(OWN_LIVE, "encoder");
-  await userEvent.click(button("Video nur in Software kodieren"));
+  await userEvent.click(button("Video ohne Grafikkarte kodieren"));
   expect(useMediaSettings.getState().videoEncoder).toBe("software");
   await expect.poll(said).toBe("");
 });

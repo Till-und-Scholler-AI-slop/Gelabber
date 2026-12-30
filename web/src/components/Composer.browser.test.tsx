@@ -461,7 +461,7 @@ describe("composer sending", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent(
-        "Ordner können nicht angehängt werden. Häng die Dateien darin an. leer.txt ist leer.",
+        "Ordner gehen nicht. Zieh die Dateien hierher. leer.txt ist leer.",
       );
   });
 
@@ -667,7 +667,7 @@ it("keeps the switched-off GIF button focusable, with its reason, and inert", as
   await expect.element(gif).toHaveAttribute("aria-disabled", "true");
   await expect
     .element(gif)
-    .toHaveAccessibleDescription("GIFs sind auf dieser Instanz ausgeschaltet.");
+    .toHaveAccessibleDescription("Dein Betreiber hat GIFs ausgeschaltet.");
   (gif.element() as HTMLElement).focus();
   expect(document.activeElement).toBe(gif.element());
   // (Playwright clicks nothing aria-disabled: the page's own click.)

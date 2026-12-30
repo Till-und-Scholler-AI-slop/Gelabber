@@ -291,13 +291,13 @@ describe("message toast rules", () => {
     // Blocked: only the steps of this device (the state line says
     // "Vom Browser blockiert", NotificationPermission.tsx).
     expect(notificationPermissionText("denied", browser)).toBe(
-      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
+      "Erlaube Benachrichtigungen in den Website-Einstellungen.",
     );
     expect(
       notificationPermissionText("denied", { ...browser, mobile: true }),
     ).toContain("Website-Einstellungen des Browsers");
     expect(notificationPermissionText("unsupported", browser)).toBe(
-      "Dieser Browser unterstützt hier keine Desktop-Benachrichtigungen.",
+      "Dieser Browser zeigt keine Benachrichtigungen.",
     );
     // Safari on iOS only has notifications in the Home Screen app.
     const iphone = { ...browser, ios: true };

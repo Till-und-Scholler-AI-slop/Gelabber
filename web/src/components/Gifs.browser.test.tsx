@@ -234,7 +234,7 @@ describe("a GIF with text", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent(
-        "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF.",
+        "Entferne zuerst das GIF.",
       );
     await expect.element(page.getByText("liste.txt")).not.toBeInTheDocument();
     await removeChip("Hund").click();
@@ -243,7 +243,7 @@ describe("a GIF with text", () => {
     await expect.element(gifButton()).toHaveAttribute("aria-disabled", "true");
     await expect
       .element(gifButton())
-      .toHaveAccessibleDescription("Ein GIF geht nicht zusammen mit Dateien.");
+      .toHaveAccessibleDescription("Entferne zuerst die Dateien.");
   });
 
   it("comes back with its text from an unsent message, if it has room", async () => {

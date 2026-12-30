@@ -64,9 +64,8 @@ export type MessageActions = {
   changeReminder?: () => void;
   /** The conversation unread again from this message on (GEL-225). */
   markUnread?: () => void;
-  /** To the server's moderators (GEL-136): someone else's message in a
-   * server channel. */
-  /** To the operator: only someone else's message. */
+  /** To the server's moderators (GEL-136) or the operator: only someone
+   * else's message. */
   report?: () => void;
   /** A moderator bans the account of an author who left (GEL-121). */
   banAuthor?: () => void;

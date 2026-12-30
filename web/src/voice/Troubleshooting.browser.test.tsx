@@ -30,7 +30,7 @@ describe("troubleshooting settings", () => {
   it("starts closed, and leaves the video rows to the video page", async () => {
     await render(<Troubleshooting video />);
     const software = page.getByRole("switch", {
-      name: "Video nur in Software kodieren",
+      name: "Video ohne Grafikkarte kodieren",
     });
     await expect.element(group()).toBeVisible();
     expect(software.query()).toBeNull();
@@ -51,9 +51,7 @@ describe("troubleshooting settings", () => {
           caps: { video: { roomCodecs, encoders: null, decodesAv1: null } },
         } as unknown as DiagnosticSample,
       });
-    const note = page.getByText(
-      "VP8 ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.",
-    );
+    const note = page.getByText("VP8 geht in diesem Anruf nicht.");
     room(["video/vp8"]);
     expect(note.query()).toBeNull();
     room(["video/vp9"]);

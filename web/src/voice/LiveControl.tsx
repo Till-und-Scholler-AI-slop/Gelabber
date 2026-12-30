@@ -167,7 +167,7 @@ export function LiveControl({
         open={open}
         onClose={close}
         anchor={opensMenu ? button : angle}
-        reason={reason}
+        canLive={canLive}
         list={list}
       />
     </span>
@@ -180,13 +180,13 @@ function LivePopover({
   open,
   onClose,
   anchor,
-  reason,
+  canLive,
   list,
 }: {
   open: boolean;
   onClose: () => void;
   anchor: RefObject<HTMLElement | null>;
-  reason: string | null;
+  canLive: boolean;
   list: LiveWatcherList;
 }) {
   const t = useT(voice);
@@ -231,7 +231,7 @@ function LivePopover({
         </>
       ) : (
         <LiveMenuItems
-          reason={reason}
+          canLive={canLive}
           watchers={list.watching.length}
           from={from}
           onLevel={setLevel}
@@ -243,14 +243,13 @@ function LivePopover({
 }
 
 export function LiveMenuItems({
-  reason = null,
+  canLive,
   watchers,
   from = "first",
   onLevel,
   onDone,
 }: {
-  /** Why going live is not on offer. */
-  reason?: string | null;
+  canLive: boolean;
   watchers: number;
   /** The level the user came back from: its entry has the focus. */
   from?: Level;
@@ -262,6 +261,7 @@ export function LiveMenuItems({
   const live = useVoice((s) => s.sharing);
   const sourceRuns = useVoice((s) => Boolean(s.localScreen));
   const seat = useVoice((s) => s.liveSeat);
+  const reason = live ? null : liveUnavailable(canLive, seat);
   const capable = useCapabilities();
   const patch = useMediaSettings((s) => s.patch);
   const sound = sharesSourceAudio({
@@ -272,7 +272,7 @@ export function LiveMenuItems({
       {reason ? (
         <>
           <p className="voice-menu-reason">{reason}</p>
-          {seat === "outdated" ? (
+          {canLive && seat === "outdated" ? (
             <CallMenuItem
               icon={<LiveIcon size={16} />}
               label={t("live.rejoin")}

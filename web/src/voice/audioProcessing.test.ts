@@ -154,7 +154,7 @@ describe("microphone processor ownership", () => {
       expect(result.processor.nativeFallback).toBe(true);
       expect(result.processor.info.inputGain).toBe(1);
       expect(result.processor.info.message).toContain(
-        "Mikrofonverstärkung 100 %",
+        "Rauschfilter ausgefallen",
       );
       expect(result.processor.info.actual).toBe(
         mode === "original" ? "original" : "browser",
@@ -176,7 +176,7 @@ describe("microphone processor ownership", () => {
     });
     expect(result.processor.info.actual).toBe("browser");
     expect(result.processor.info.requested).toBe("enhanced");
-    expect(result.processor.info.message).toContain("Browserfilter aktiv");
+    expect(result.processor.info.message).toContain("Browserfilter");
     // Another try would not help in this browser.
     expect(filterMismatch("enhanced", result.processor.info)).toEqual({
       running: "browser",
@@ -710,7 +710,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     expect(processor.info).toMatchObject({
       requested: "strong",
       actual: "strong",
-      message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
+      message: "Stark",
       addedBufferMs: 30,
       gate: "auto",
       strong: { dfnMs: null, fallback: null, clock: "performance" },
@@ -763,9 +763,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     const info = states.mock.lastCall?.[0];
     expect(info.actual).toBe("enhanced");
     expect(info.requested).toBe("strong");
-    expect(info.message).toBe(
-      "Starker Filter auf Standard umgestellt: Gerät zu langsam",
-    );
+    expect(info.message).toBe("Standard statt Stark: Gerät zu langsam");
     expect(info.strong).toMatchObject({ fallback: "slow", dfnMs: 8.1 });
     expect(processor.info.actual).toBe("enhanced");
     // The next capture starts with Standard, until Strong is chosen again.
@@ -775,9 +773,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     expect(next.info.strong?.fallback).toBe("slow");
     // A gain change rebuilds the graph with what runs: still says why.
     const rebuilt = await createProcessor(stream().raw, strong, "enhanced");
-    expect(rebuilt.info.message).toBe(
-      "Starker Filter auf Standard umgestellt: Gerät zu langsam",
-    );
+    expect(rebuilt.info.message).toBe("Standard statt Stark: Gerät zu langsam");
     expect(rebuilt.info.strong?.fallback).toBe("slow");
     // In a call it says what runs instead of Strong, and why.
     expect(filterMismatch("strong", info)).toEqual({
@@ -815,7 +811,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     expect(failed).not.toHaveBeenCalled();
     expect(processor.info).toMatchObject({
       actual: "enhanced",
-      message: "Starker Filter auf Standard umgestellt: Filter ausgefallen",
+      message: "Standard statt Stark: Filter ausgefallen",
       strong: { fallback: "error" },
     });
     expect(processor.usable()).toBe(true);
@@ -835,7 +831,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     expect(nodes.map((node) => node.name)).toEqual(["gelabber-rnnoise"]);
     expect(processor.info.actual).toBe("enhanced");
     expect(processor.info.message).toBe(
-      "Starker Filter nicht verfügbar (Starker Filter startet nicht); Standard aktiv",
+      "Standard statt Stark: Starker Filter startet nicht",
     );
     expect(processor.info.strong?.fallback).toBe("load");
     processor.dispose();

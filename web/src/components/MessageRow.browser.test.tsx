@@ -1636,7 +1636,7 @@ describe("a message that was not sent (GEL-216)", () => {
     try {
       const screen = await render(failedRow(queued));
       await expect
-        .element(screen.getByText("Wird gesendet, sobald die Verbindung steht"))
+        .element(screen.getByText("Wird gesendet, sobald du online bist"))
         .toBeVisible();
       for (const name of ["Erneut senden", "Bearbeiten", "Verwerfen"])
         await expect

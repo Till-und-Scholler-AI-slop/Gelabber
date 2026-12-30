@@ -68,6 +68,8 @@ export function StageViewMenu({
               keys="F"
               onSelect={() => {
                 close();
+                // Leaving full screen gives the focus back to it.
+                button.current?.focus();
                 onFullscreen();
               }}
             />

@@ -267,7 +267,7 @@ export function stageLayout(
     ? grid(kinds, width, rest, plus)
     : row(kinds, width, rowHeight, plus);
   const total = tall
-    ? height
+    ? Math.max(height, frontHeight + STAGE_GAP + cells.height)
     : frontHeight + (kinds.length > 0 ? STAGE_GAP + cells.height : 0);
   const top = tall ? 0 : Math.max(0, Math.round((height - total) / 2));
   const span = frontWidth + (beside ? STAGE_GAP + sideWidth : 0);

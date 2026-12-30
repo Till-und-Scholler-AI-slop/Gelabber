@@ -64,7 +64,7 @@ describe("composer", () => {
     const limited = readOnly("Nur Moderation können hier schreiben.");
     expect(limited).toContain("Nur Moderation können hier schreiben.");
     expect(limited).not.toContain("<textarea");
-    expect(readOnly()).toContain("Du kannst in diesem Kanal nicht schreiben.");
+    expect(readOnly()).toContain("Du kannst hier nicht schreiben.");
   });
 
   // GEL-110: a role preview shows the field the role would write in, and
@@ -136,11 +136,11 @@ describe("composer", () => {
     gifs.status = { enabled: false };
     const off = button(markup({ channelName: "allgemein", mention: "#" }));
     expect(off).toContain(
-      'title="GIFs sind auf dieser Instanz ausgeschaltet."',
+      'title="Dein Betreiber hat GIFs ausgeschaltet."',
     );
     expect(off).toContain('aria-disabled="true"');
     expect(off).toContain(
-      'aria-description="GIFs sind auf dieser Instanz ausgeschaltet."',
+      'aria-description="Dein Betreiber hat GIFs ausgeschaltet."',
     );
     expect(off).not.toContain(" disabled=");
     gifs.status = { enabled: true };

@@ -907,7 +907,7 @@ describe("mention limits (GEL-154)", () => {
     ).mutate({ content: "@everyone Hallo" });
 
     expect(toasts()).toEqual([
-      "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+      "Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
     ]);
   });
 
@@ -926,7 +926,7 @@ describe("mention limits (GEL-154)", () => {
     });
 
     expect(toasts()).toEqual([
-      "Nur die ersten 100 Erwähnungen wurden gesendet. @everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+      "Nur die ersten 100 Erwähnungen wurden gesendet. Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
     ]);
   });
 });

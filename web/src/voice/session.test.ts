@@ -1711,9 +1711,7 @@ describe("voice session", () => {
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     await until(() => expect(useVoice.getState().status).toBe("idle"));
     expect(errors).toEqual([
-      new Error(
-        "Die Anruffunktion konnte nicht geladen werden. Bitte Gelabber neu laden und den Sprachkanal erneut betreten.",
-      ),
+      new Error("Anruf nicht geladen. Lade Gelabber neu."),
     ]);
     expect(sent.at(-1)).toEqual({ op: "sig", t: "l", s: "srv", c: "voice" });
   });
@@ -2230,7 +2228,7 @@ describe("voice session", () => {
       "Das Mikrofon ist gerade nicht verfügbar, du hörst nur zu.",
     ]);
     expect(useAudioProcessing.getState().message).toBe(
-      "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu",
+      "Mikrofon startet nicht, du hörst nur zu",
     );
     expect(loggedDetails("microphone")).toEqual([
       "NotReadableError: Could not start audio source",
@@ -3427,7 +3425,7 @@ describe("voice session", () => {
         env.errors.some(
           (error) =>
             error instanceof Error &&
-            error.message.includes("die Filter des Browsers springen ein"),
+            error.message.includes("der Browser filtert weiter"),
         ),
       ).toBe(true);
       expect(useVoice.getState().status).toBe("joined");
@@ -4089,8 +4087,7 @@ describe("source and transport continuity", () => {
   });
 
   describe("another source in a running Live (GEL-212)", () => {
-    const SWITCH_FAILED =
-      "Die Quelle konnte nicht gewechselt werden. Dein Live läuft mit der bisherigen weiter.";
+    const SWITCH_FAILED = "Quelle nicht gewechselt. Dein Live läuft weiter.";
     const picture = (stream: MediaStream) => stream.getVideoTracks()[0]!;
     const sound = (stream: MediaStream) => stream.getAudioTracks()[0]!;
     const live = () => useVoice.getState().localScreen;
@@ -5102,7 +5099,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     lost.dispatchEvent(new Event("ended"));
     expect(useVoice.getState().mic).toBe("unavailable");
     expect(messages(env.errors)).toEqual([
-      "Mikrofon getrennt – Standardgerät wird verwendet",
+      "Mikrofon getrennt, jetzt läuft das Standardgerät.",
     ]);
     await until(() => expect(env.peers[0]!.audio).not.toBe(sending));
     expect(useVoice.getState().mic).toBe("live");
@@ -5123,7 +5120,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     devices.dispatchEvent(new Event("devicechange"));
     await until(() => expect(env.getUserMediaCalls()).toBe(2));
     expect(messages(env.errors)).toEqual([
-      "Mikrofon getrennt – Standardgerät wird verwendet",
+      "Mikrofon getrennt, jetzt läuft das Standardgerät.",
     ]);
     // The browser ends the old track as well: said once.
     env.streams[0]!.getAudioTracks()[0]!.dispatchEvent(new Event("ended"));
@@ -5168,7 +5165,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     devices.dispatchEvent(new Event("devicechange"));
     await until(() => expect(env.getUserMediaCalls()).toBe(3));
     expect(messages(env.errors)).toEqual([
-      "Mikrofon getrennt – Standardgerät wird verwendet",
+      "Mikrofon getrennt, jetzt läuft das Standardgerät.",
     ]);
   });
   it("uses a microphone plugged in during a call that had none", async () => {
@@ -5836,7 +5833,7 @@ describe("display-source audio", () => {
     expect(streamStopped(capture)).toBe(true);
     expect(useVoice.getState().status).toBe("joined");
     expect(env.errors.map((error) => (error as Error).message)).toEqual([
-      "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
+      "Tritt neu bei, um live zu gehen.",
     ]);
     toggleShare();
     expect(useVoice.getState().sharing).toBe(false);
@@ -7120,10 +7117,7 @@ describe("GEL-322: the call of a direct message or a group", () => {
   it.each([
     ["call_over", "Der Anruf ist schon vorbei."],
     ["call_unavailable", "Der Anruf ist gerade nicht möglich."],
-    [
-      "blocked",
-      "Du hast diese Person blockiert. Heb die Blockierung auf, um anzurufen.",
-    ],
+    ["blocked", "Du hast diese Person blockiert."],
     ["peer_deleted", "Dieses Konto wurde gelöscht."],
   ])(
     "ends a call refused with %s and says why, on the gateway and at the ticket",
@@ -7482,7 +7476,7 @@ describe("the right to go live (GEL-234)", () => {
     renewLiveSeat();
     await until(() =>
       expect(texts(f.errors)).toEqual([
-        "Der Sprachkanal ließ sich nicht neu betreten. Gelabber versucht es weiter.",
+        "Kanal nicht erreicht. Gelabber versucht es weiter.",
       ]),
     );
     toggleShare();

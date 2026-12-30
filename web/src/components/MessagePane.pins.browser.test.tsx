@@ -156,9 +156,9 @@ describe("pinned messages", () => {
   it("pins after asking which message, and unpins from the menu", async () => {
     await show();
     await menuOf("the rules");
-    await item("Nachricht anpinnen").click();
+    await item("Anpinnen").click();
     const question = page.getByRole("alertdialog", {
-      name: "Nachricht anpinnen?",
+      name: "Anpinnen?",
     });
     await expect
       .element(question.getByText("Read the rules first"))
@@ -264,12 +264,12 @@ describe("pinned messages", () => {
     full = true;
     await show();
     await menuOf("the rules");
-    await item("Nachricht anpinnen").click();
+    await item("Anpinnen").click();
     await page.getByRole("button", { name: "Anpinnen", exact: true }).click();
     await expect
       .element(
         page.getByText(
-          "Nachricht nicht angepinnt. Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab.",
+          "Nachricht nicht angepinnt. Höchstens 50 angepinnt. Pinne zuerst eine ab.",
         ),
       )
       .toBeVisible();

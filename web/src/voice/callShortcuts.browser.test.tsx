@@ -2,10 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-const session = vi.hoisted(() => ({ renewLiveSeat: vi.fn() }));
+const session = vi.hoisted(() => ({
+  renewLiveSeat: vi.fn(),
+  toggleShare: vi.fn(),
+}));
+const policy = vi.hoisted(() => ({ mayGoLive: vi.fn(() => true) }));
+vi.mock("./voicePolicy.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./voicePolicy.ts")>()),
+  ...policy,
+}));
 vi.mock("./session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session.ts")>()),
-  renewLiveSeat: session.renewLiveSeat,
+  ...session,
 }));
 
 import { isMac } from "../components/shellShortcuts.ts";
@@ -27,8 +35,7 @@ function Bar({ canLive = true }: { canLive?: boolean }) {
 // The default: Strg+Umschalt+L, ⌘⇧L on a Mac.
 const mod = isMac() ? "Meta" : "Control";
 const press = () => userEvent.keyboard(`{${mod}>}{Shift>}{l}{/Shift}{/${mod}}`);
-const menu = () => page.getByRole("menu", { name: "Live gehen" });
-const goLive = () => menu().getByRole("menuitem", { name: "Live gehen" });
+const menu = () => page.getByRole("menu", { name: "Live-Einstellungen" });
 const inCall = (state: Partial<VoiceState> = {}) =>
   useVoice.setState({
     ...IDLE_VOICE,
@@ -39,45 +46,46 @@ const inCall = (state: Partial<VoiceState> = {}) =>
   });
 
 describe("Strg+Umschalt+L (GEL-234)", () => {
-  beforeEach(() => inCall());
+  beforeEach(() => {
+    session.toggleShare.mockClear();
+    policy.mayGoLive.mockReturnValue(true);
+    inCall();
+  });
   afterEach(() => {
     useVoice.setState({ ...IDLE_VOICE });
     vi.restoreAllMocks();
   });
 
-  it("opens the Live menu, also from a text field", async () => {
+  it("goes live as the button does, also from a text field", async () => {
     await render(<Bar />);
     await userEvent.click(page.getByRole("textbox", { name: "Nachricht" }));
     await press();
-    await expect.element(goLive()).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(menu()).not.toBeInTheDocument();
+    expect(session.toggleShare).toHaveBeenCalledOnce();
+    expect(menu().query()).toBeNull();
   });
 
-  it("ends the own Live at once, as the button beside it does", async () => {
+  it("ends the own Live at once", async () => {
     await render(<Bar />);
     inCall({ sharing: true });
     await press();
-    await expect.poll(() => useVoice.getState().sharing).toBe(false);
+    expect(session.toggleShare).toHaveBeenCalledOnce();
     expect(menu().query()).toBeNull();
-
-    inCall({ sharing: true });
-    await userEvent.click(page.getByRole("button", { name: "Live beenden" }));
-    expect(useVoice.getState().sharing).toBe(false);
-    // The keyboard's place stays on the bar once the button is gone.
-    await expect
-      .element(page.getByRole("button", { name: "Live gehen" }))
-      .toHaveFocus();
   });
 
   it("opens the menu with the reason where the server allows no Live", async () => {
+    policy.mayGoLive.mockReturnValue(false);
     await render(<Bar canLive={false} />);
     await press();
     await expect
-      .element(goLive())
-      .toHaveAccessibleDescription(
-        "In diesem Server darfst du nicht live gehen.",
-      );
+      .element(menu().getByText("In diesem Server darfst du nicht live gehen."))
+      .toBeVisible();
+    expect(session.toggleShare).not.toHaveBeenCalled();
+    // Its first entry has the focus, and Esc closes it.
+    await expect
+      .poll(() => document.activeElement?.getAttribute("role"))
+      .toMatch(/^menuitem/);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu()).not.toBeInTheDocument();
   });
 
   it("does nothing on a device that cannot share a screen", async () => {
@@ -87,10 +95,11 @@ describe("Strg+Umschalt+L (GEL-234)", () => {
     await render(<Bar />);
     await press();
     expect(menu().query()).toBeNull();
-    expect(useVoice.getState().sharing).toBe(false);
+    expect(session.toggleShare).not.toHaveBeenCalled();
   });
 
   it("leaves nothing open for the next call", async () => {
+    inCall({ liveSeat: "outdated" });
     const screen = await render(<Bar />);
     await press();
     await expect.element(menu()).toBeVisible();
@@ -115,14 +124,14 @@ describe("Neu beitreten in the Live menu (GEL-234)", () => {
     expect(session.renewLiveSeat).not.toHaveBeenCalled();
     await userEvent.click(rejoin);
     expect(session.renewLiveSeat).toHaveBeenCalledOnce();
-    await expect.element(goLive()).toHaveFocus();
     await expect
-      .element(goLive())
-      .toHaveAccessibleDescription("Du trittst gerade neu bei …");
+      .element(menu().getByText("Du trittst gerade neu bei …"))
+      .toBeVisible();
+    await expect.element(rejoin).not.toBeInTheDocument();
     useVoice.setState({ liveSeat: "ready" });
     await expect
-      .element(goLive())
-      .toHaveAccessibleDescription("Sehen alle im Sprachkanal");
+      .element(menu().getByText("Du trittst gerade neu bei …"))
+      .not.toBeInTheDocument();
   });
 });
 

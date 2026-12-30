@@ -1036,7 +1036,7 @@ try {
     .getByRole("status")
     .filter({
       hasText:
-        "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter.",
+        "Ohne Ton: Der Browser hat keinen freigegeben.",
     })
     .waitFor();
   const silentCapture = (await snapshot(owner)).capture;

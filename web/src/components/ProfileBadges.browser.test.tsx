@@ -43,11 +43,11 @@ it("lists every badge with how one gets it", async () => {
   ).toEqual([
     [
       "Betreiber",
-      "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+      "Für Betreiber dieser Instanz.",
     ],
     [
       "Server-Inhaber",
-      "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden.",
+      "Für den Inhaber eines Servers.",
     ],
     ["1 Jahr dabei", "Für Konten, die mindestens 1 Jahr alt sind."],
     ["2 Jahre dabei", "Für Konten, die mindestens 2 Jahre alt sind."],

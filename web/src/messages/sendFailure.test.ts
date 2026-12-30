@@ -40,7 +40,7 @@ describe("sendFailure (#581)", () => {
         "bind",
         true,
       ),
-    ).toBe("GIFs are switched off on this instance.");
+    ).toBe("Your operator has switched GIFs off.");
   });
 
   // GEL-113: a send while the server refuses it for a timeout.
@@ -151,7 +151,7 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
 
   it("offers the retry after a rate limit", () => {
     expect(sendFailure(refused(429, "rate_limited"), "bind", false)).toEqual({
-      text: "Zu viele Nachrichten. Warte einen Moment.",
+      text: "Zu viele Nachrichten. Warte kurz.",
       retry: true,
     });
   });
@@ -165,12 +165,12 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
 
   it("says the channel is gone or out of reach on a 404", () => {
     expect(sendFailure(refused(404, "not_found"), "presign", false)).toEqual({
-      text: "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.",
+      text: "Diese Unterhaltung gibt es nicht mehr.",
       retry: false,
     });
     setLocale("en", { persist: false });
     expect(sendFailure(refused(404, "not_found"), "bind", false).text).toBe(
-      "This channel or conversation no longer exists, or you no longer have access to it.",
+      "This conversation no longer exists.",
     );
   });
 
@@ -181,7 +181,7 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
     expect(
       sendFailure(refused(429, "quota_exceeded"), "presign", false, now),
     ).toEqual({
-      text: `Daily upload limit reached. It resets at ${reset}.`,
+      text: `Daily upload limit reached, resets at ${reset}.`,
       retry: false,
     });
   });

@@ -302,12 +302,12 @@ describe("s/old/new", () => {
     [
       "the text is not in it",
       "s/Helo/hallo",
-      "Nichts geändert: Dieser Text steht nicht in deiner letzten Nachricht.",
+      "Text steht nicht in deiner letzten Nachricht.",
     ],
     [
       "nothing would be left",
       "s/helo/",
-      "Nichts geändert: Die Nachricht wäre danach leer.",
+      "Die Nachricht wäre danach leer.",
     ],
   ])("keeps the draft and says so where %s", async (_, draft, notice) => {
     history = [message("m1", "u1", "helo")];
@@ -325,7 +325,7 @@ describe("s/old/new", () => {
     await expect
       .poll(notices)
       .toEqual([
-        "Nichts geändert: In den geladenen Nachrichten ist keine von dir.",
+        "Keine eigene Nachricht gefunden.",
       ]);
     expect(requests).toEqual([]);
   });

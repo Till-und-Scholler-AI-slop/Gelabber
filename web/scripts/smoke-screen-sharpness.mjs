@@ -18,7 +18,7 @@
 // terminal Live, GEL-32), LABEL (written into every result line), OUT (a
 // JSON lines file), STEP_S (seconds per step), DOWN / UP (comma separated
 // kbit/s), QUEUE_PKTS (queue of the shaped link in packets, default 60),
-// VIEW_MODE=sharp|smooth (the viewer's own "Bildqualität" for the Live,
+// VIEW_MODE=sharp|smooth (the viewer's own "Bei schlechter Verbindung" for the Live,
 // GEL-32; SHOTS, a folder, also gets a picture of that menu).
 
 import { execFileSync } from "node:child_process";

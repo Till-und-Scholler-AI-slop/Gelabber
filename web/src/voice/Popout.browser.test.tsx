@@ -80,9 +80,9 @@ function App({ stage = true }: { stage?: boolean }) {
 const tile = (name: string) => page.getByRole("figure", { name });
 const openMenu = (name: string) =>
   tile(name)
-    .getByRole("button", { name: /^(Ton und Bild|Bildoptionen)$/ })
+    .getByRole("button", { name: /^Weitere Aktionen/ })
     .click();
-const entry = () => page.getByRole("button", { name: "Eigenes Fenster" });
+const entry = () => page.getByRole("menuitem", { name: "Eigenes Fenster" });
 const popOutFrom = async (name: string) => {
   await openMenu(name);
   await entry().click();
@@ -172,7 +172,9 @@ describe("a picture in a window of its own (GEL-238)", () => {
         title: "Jonas — Live – Gelabber",
       });
     const stage = tile("Jonas — Live");
-    await expect.element(stage.getByText("In eigenem Fenster")).toBeVisible();
+    await expect
+      .element(stage.getByText("Läuft im eigenen Fenster."))
+      .toBeVisible();
     expect(playsIn("Jonas — Live")).toBeNull();
     // Its sound stays in the tab, and so does the way to turn it down.
     await expect
@@ -242,10 +244,12 @@ describe("a picture in a window of its own (GEL-238)", () => {
   it.each([
     [
       "the viewer stops watching",
-      () =>
-        tile("Jonas — Live")
-          .getByRole("button", { name: "Nicht mehr zuschauen" })
-          .click(),
+      async () => {
+        await openMenu("Jonas — Live");
+        await page
+          .getByRole("menuitem", { name: "Nicht mehr zuschauen" })
+          .click();
+      },
     ],
     ["the call ends", () => useVoice.setState({ ...IDLE_VOICE })],
   ])("closes when %s", async (_, end) => {
@@ -298,11 +302,14 @@ describe("a picture in a window of its own (GEL-238)", () => {
 
   it("is not for the own picture", async () => {
     await render(<App />);
-    await openMenu("Lena");
     await expect
-      .element(page.getByRole("switch", { name: "Technische Angaben" }))
+      .element(tile("Lena").getByRole("button", { name: "Vollbild" }))
       .toBeVisible();
-    expect(entry().query()).toBeNull();
+    expect(
+      tile("Lena")
+        .getByRole("button", { name: /^Weitere Aktionen/ })
+        .query(),
+    ).toBeNull();
   });
 
   it("says so when the browser opens none", async () => {
@@ -313,7 +320,7 @@ describe("a picture in a window of its own (GEL-238)", () => {
     await popOutFrom("Jonas — Live");
     await expect
       .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
-      .toEqual(["Das Videofenster konnte nicht geöffnet werden."]);
+      .toEqual(["Videofenster nicht geöffnet."]);
     expect(playsIn("Jonas — Live")).toBe(live);
   });
 });
@@ -419,7 +426,7 @@ describe("a browser with the video's own window only (GEL-238)", () => {
     await render(<App />);
     await openMenu("Jonas — Live");
     await expect
-      .element(page.getByRole("switch", { name: "Technische Angaben" }))
+      .element(page.getByRole("menuitem", { name: "Nicht mehr zuschauen" }))
       .toBeVisible();
     expect(entry().query()).toBeNull();
   });

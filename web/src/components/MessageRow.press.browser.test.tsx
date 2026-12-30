@@ -221,7 +221,7 @@ describe("a finger held on a picture", () => {
     await userEvent.click(entry("Teilen…"));
     await expect
       .poll(toasts)
-      .toEqual(["Das Bild konnte nicht geteilt werden."]);
+      .toEqual(["Bild nicht geteilt."]);
     expect(share).not.toHaveBeenCalled();
   });
 

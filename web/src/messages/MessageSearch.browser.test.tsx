@@ -290,7 +290,7 @@ describe("search across conversations", () => {
       )
       .toBeVisible();
     expect(
-      page.getByRole("radiogroup", { name: "Wo gesucht wird" }).elements(),
+      page.getByRole("radiogroup", { name: "Bereich" }).elements(),
     ).toHaveLength(0);
     expect(searches).toEqual(["/api/channels/c1/messages/search"]);
   });

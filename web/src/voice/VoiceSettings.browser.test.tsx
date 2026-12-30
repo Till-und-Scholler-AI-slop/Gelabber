@@ -22,8 +22,7 @@ const field = () =>
     name: "Eigenes gemeinsames Video-Limit (Mbit/s)",
   });
 const error = () => page.getByRole("alert");
-const RANGE =
-  "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
+const RANGE = "0,5 bis 100 Mbit/s. Bis dahin gilt 10 Mbit/s.";
 const stored = () => useMediaSettings.getState().videoUploadLimit;
 
 // GEL-109: a value the field does not accept said nothing and silently
@@ -109,23 +108,19 @@ describe("lowering the Lives while someone speaks (GEL-215)", () => {
 
   it("is off at first; switched on, its strength and the own voice can be chosen", async () => {
     await render(<MediaSettingsForm section="audio" />);
-    const lower = page.getByRole("switch", {
+    const lower = page.getByRole("radiogroup", {
       name: "Live-Ton absenken, wenn jemand spricht",
     });
     const own = page.getByRole("switch", {
       name: "Auch wenn du selbst sprichst",
     });
-    const strong = page.getByRole("radio", { name: "Stark" });
-    await expect.element(lower).not.toBeChecked();
-    await expect.element(strong).toBeDisabled();
+    await expect
+      .element(lower.getByRole("radio", { name: "Aus" }))
+      .toBeChecked();
     await expect.element(own).toBeDisabled();
 
-    await lower.click();
-    await expect
-      .element(page.getByRole("radio", { name: "Mittel" }))
-      .toBeChecked();
+    await lower.getByRole("radio", { name: "Stark" }).click();
     await expect.element(own).not.toBeChecked();
-    await strong.click();
     await own.click();
     expect(useMediaSettings.getState()).toMatchObject({
       liveDucking: true,
@@ -150,9 +145,7 @@ describe("a phone whose browser cannot choose the speaker (GEL-350)", () => {
     useInstallation.setState({ mobile: true });
     await render(<MediaSettingsForm section="audio" />);
     await expect
-      .element(
-        page.getByText("Wo der Ton herauskommt, entscheidet dein Handy."),
-      )
+      .element(page.getByText("Den Lautsprecher wählt dein Handy."))
       .toBeVisible();
     expect(
       page.getByRole("combobox", { name: "Lautsprecher" }).query(),
@@ -162,7 +155,7 @@ describe("a phone whose browser cannot choose the speaker (GEL-350)", () => {
 
 describe("spatial audio (GEL-194)", () => {
   const spatial = () => page.getByRole("switch", { name: "Räumlicher Klang" });
-  const reason = "Dieser Browser kann das nur über den Standardlautsprecher.";
+  const reason = "Hier nur über den Standardlautsprecher.";
   const own = Object.getOwnPropertyDescriptor(
     HTMLMediaElement.prototype,
     "setSinkId",
@@ -195,17 +188,18 @@ describe("spatial audio (GEL-194)", () => {
   });
 });
 
-describe("watching new Lives automatically (GEL-222)", () => {
+describe("what others' and the own Live do by themselves (GEL-222)", () => {
   afterEach(resetMediaSettingsForTests);
 
-  it("is off until it is switched on", async () => {
+  it.each([
+    ["Neue Lives automatisch ansehen", "autoWatchLives"],
+    ["Vorschaubild zeigen", "livePreview"],
+  ] as const)("%s is off until it is switched on", async (name, setting) => {
     await render(<MediaSettingsForm section="video" />);
-    const watch = page.getByRole("switch", {
-      name: "Neue Lives automatisch ansehen",
-    });
-    await expect.element(watch).not.toBeChecked();
-    await watch.click();
-    await expect.element(watch).toBeChecked();
-    expect(useMediaSettings.getState().autoWatchLives).toBe(true);
+    const choice = page.getByRole("switch", { name });
+    await expect.element(choice).not.toBeChecked();
+    await choice.click();
+    await expect.element(choice).toBeChecked();
+    expect(useMediaSettings.getState()[setting]).toBe(true);
   });
 });

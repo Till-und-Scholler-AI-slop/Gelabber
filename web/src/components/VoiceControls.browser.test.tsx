@@ -110,8 +110,8 @@ describe("the call settings from the call bar", () => {
       [...(filter.element() as HTMLSelectElement).options].map(
         (option) => option.text,
       ),
-    ).toEqual(["Standard", "Stark", "Browserfilter", "Aus (Original / Musik)"]);
-    await userEvent.selectOptions(filter, "Aus (Original / Musik)");
+    ).toEqual(["Standard", "Stark", "Browserfilter", "Aus"]);
+    await userEvent.selectOptions(filter, "Aus");
     expect(useMediaSettings.getState().processingMode).toBe("original");
 
     // The same arrow closes them again.
@@ -135,12 +135,12 @@ describe("the call settings from the call bar", () => {
 
   it("say under the noise filter what runs", async () => {
     const fellBack =
-      "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.";
+      "Statt „Stark“ läuft „Standard“. Dein Gerät ist gerade zu langsam dafür.";
     useMediaSettings.getState().patch({ processingMode: "strong" });
     useAudioProcessing.setState({
       requested: "strong",
       actual: "strong",
-      message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
+      message: "Stark",
     });
     await render(<Bar />);
     await userEvent.click(arrow("Eingabeeinstellungen"));
@@ -173,7 +173,7 @@ describe("the call settings from the call bar", () => {
     useAudioProcessing.setState({
       requested: "browser",
       actual: "browser",
-      message: "Browserfilter aktiv",
+      message: "Browserfilter",
     });
     await expect.poll(status).toBe("Der Rauschfilter deines Browsers.");
 
@@ -189,7 +189,7 @@ describe("the call settings from the call bar", () => {
     useAudioProcessing.setState({
       requested: "enhanced",
       actual: "enhanced",
-      message: "Lokale Rauschunterdrückung aktiv",
+      message: "Standard",
     });
     await render(<Bar />);
     // The chosen filter runs: no mark, no line beyond its hint.
@@ -223,7 +223,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         input().getByText(
-          "Statt „Standard“ laufen die Rauschfilter des Browsers. Dieser Browser kann ihn nicht ausführen. Nimm einen aktuellen Browser oder die Desktop-App.",
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Dieser Browser kann ihn nicht.",
         ),
       )
       .toBeVisible();
@@ -274,7 +274,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         notice().getByText(
-          "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
+          "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
         ),
       )
       .toBeVisible();
@@ -319,7 +319,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(region)
       .toHaveTextContent(
-        "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
+        "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
       );
   });
 
@@ -339,7 +339,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(region)
       .toHaveTextContent(
-        "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
+        "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
       );
     useSilentMic.setState({ silent: false, back: true });
     await expect.element(region).toHaveTextContent("Mikrofon sendet wieder");
@@ -607,7 +607,7 @@ describe("the call bar in a server that allows less", () => {
     await expect
       .element(
         input().getByText(
-          "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
+          "Dieser Server erlaubt nur Push-to-Talk.",
         ),
       )
       .toBeVisible();
@@ -653,7 +653,7 @@ describe("Live gehen where the browser shares no screen", () => {
     await expect
       .element(
         sheet().getByText(
-          "Live gehen geht nur am Computer: in der Desktop-App oder in einem Browser dort.",
+          "Live gehen kannst du nur am Computer.",
         ),
       )
       .toBeVisible();

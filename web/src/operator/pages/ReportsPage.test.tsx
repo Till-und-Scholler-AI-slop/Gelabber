@@ -481,6 +481,6 @@ describe("Meldungen page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Meldungen konnten nicht geladen werden.");
+    expect(html).toContain("Meldungen nicht geladen.");
   });
 });

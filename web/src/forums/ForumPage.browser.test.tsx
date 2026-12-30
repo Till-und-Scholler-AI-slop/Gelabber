@@ -171,7 +171,7 @@ it("offers no new post to someone who may not write, and says why", async () => 
     .element(page.getByRole("button", { name: "Neuer Beitrag" }))
     .toBeDisabled();
   await expect
-    .element(page.getByText("Du kannst in diesem Kanal nicht schreiben."))
+    .element(page.getByText("Du kannst hier nicht schreiben."))
     .toBeVisible();
 });
 
@@ -212,7 +212,7 @@ it("says that the posts could not be loaded, and tries again", async () => {
     path.endsWith("/hilfe/posts") ? "lost" : undefined;
   await world.open("hilfe");
   await expect
-    .element(page.getByText("Die Beiträge konnten nicht geladen werden."))
+    .element(page.getByText("Beiträge nicht geladen."))
     .toBeVisible();
   world.instead = () => undefined;
   await page.getByRole("button", { name: "Erneut versuchen" }).click();

@@ -35,7 +35,7 @@ beforeEach(() => {
   signIn("ada", "Ada");
 });
 
-async function report(target: ReportTarget) {
+async function report(target: ReportTarget, to?: string) {
   const onClose = vi.fn();
   await render(
     <QueryClientProvider client={new QueryClient()}>
@@ -43,6 +43,7 @@ async function report(target: ReportTarget) {
       <ConfirmHost />
     </QueryClientProvider>,
   );
+  if (to) await userEvent.click(page.getByRole("radio", { name: to }));
   await userEvent.click(page.getByRole("radio", { name: "Belästigung" }));
   await userEvent.click(page.getByRole("button", { name: "Melden" }));
   return onClose;
@@ -56,6 +57,8 @@ describe("reporting a message or a person", () => {
       kind: "message",
       id: "m1",
       author: { id: "bea", name: "Bea" },
+      excerpt: "Kauft billige Uhren!",
+      to: ["operator"],
     });
     await expect.element(thanks()).toBeVisible();
     expect(sent.api).toHaveBeenCalledWith("/messages/m1/reports", {
@@ -114,14 +117,17 @@ describe("reporting a message or a person", () => {
   });
 });
 
-describe("flagging a message to the moderators (GEL-136)", () => {
-  it("files it with the server's moderators and thanks in a toast", async () => {
-    const onClose = await report({
-      kind: "flag",
-      id: "m1",
-      author: { id: "bea", name: "Bea" },
-      excerpt: "Kauft billige Uhren!",
-    });
+describe("a message in a server (GEL-136)", () => {
+  const target: ReportTarget = {
+    kind: "message",
+    id: "m1",
+    author: { id: "bea", name: "Bea" },
+    excerpt: "Kauft billige Uhren!",
+    to: ["moderators", "operator"],
+  };
+
+  it("goes to the server's moderators, with thanks in a toast", async () => {
+    const onClose = await report(target);
     await expect.poll(() => onClose.mock.calls.length).toBe(1);
     expect(sent.api).toHaveBeenCalledWith("/messages/m1/flags", {
       method: "POST",
@@ -134,5 +140,14 @@ describe("flagging a message to the moderators (GEL-136)", () => {
     expect(useToasts.getState().toasts.map((toast) => toast.message)).toContain(
       "Danke, die Moderation sieht es sich an.",
     );
+  });
+
+  it("goes to the operator when chosen", async () => {
+    await report(target, "Betreiber");
+    await expect.element(thanks()).toBeVisible();
+    expect(sent.api).toHaveBeenCalledWith("/messages/m1/reports", {
+      method: "POST",
+      body: { reason: "harassment" },
+    });
   });
 });

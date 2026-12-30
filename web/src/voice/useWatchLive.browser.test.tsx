@@ -286,11 +286,9 @@ describe("the own Live in the header (GEL-234)", () => {
     callIn("sofa");
     shown.channelId = "sofa";
     try {
+      // The stage on the page shows it: no line says it again.
       const own = await wrap(<LiveHint server={server()} />);
-      await expect
-        .element(page.getByText("Live", { exact: true }))
-        .toBeVisible();
-      expect(toOwn().query()).toBeNull();
+      expect(own.container.textContent).toBe("");
       await own.unmount();
     } finally {
       shown.channelId = "plaudern";

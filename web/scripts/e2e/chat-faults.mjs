@@ -724,7 +724,7 @@ export async function chatFaultScenarios(harness, f) {
         // senden".
         const queued = queuedRow(f.owner, "E2E aborted upload text");
         await queued
-          .getByText("Wird gesendet, sobald die Verbindung steht", {
+          .getByText("Wird gesendet, sobald du online bist", {
             exact: true,
           })
           .waitFor();

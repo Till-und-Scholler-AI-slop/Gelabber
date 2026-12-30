@@ -32,7 +32,8 @@ vi.mock("@tanstack/react-router", async (original) => ({
 import { useLocale } from "../i18n/locale.ts";
 import { SettingsAreaContent } from "../pages/SettingsAreaContent.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
-import { CallSound, QuickCallSettings } from "./QuickCallSettings.tsx";
+import { QuickCallSettings } from "./QuickCallSettings.tsx";
+import { formatVideoBitrate } from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 
 describe("stream settings form", () => {
@@ -49,7 +50,6 @@ describe("stream settings form", () => {
     expect(html).toContain('id="camera-stream-profile-resolution"');
     expect(html).toContain('id="screen-stream-profile-fps"');
     expect(html).toContain("Eigenes Limit");
-    expect(html).toContain("Änderungen gelten beim nächsten Start");
   });
 
   it("names each setting once, in the row it heads", () => {
@@ -59,7 +59,7 @@ describe("stream settings form", () => {
       ["input-gain", "Mikrofonverstärkung"],
       ["output-volume", "Anrufe"],
       ["source-audio-volume", "Live-Ton"],
-      ["call-sounds", "Signaltöne"],
+      ["call-sounds", "Töne im Anruf"],
     ])
       expect(html).toContain(
         `<label for="${id}" class="media-row-label">${name}</label>`,
@@ -90,7 +90,6 @@ describe("source-audio form", () => {
     expect(html).toContain('id="share-source-audio"');
     expect(html).toContain("Ton mitsenden");
     expect(html).toContain('aria-label="Ton im Live"');
-    expect(html).toContain("im Browserdialog aus");
     expect(html).toContain('id="source-audio-volume"');
     expect(html).toContain("Anrufe");
     expect(html).toContain("Live-Ton stummschalten");
@@ -113,7 +112,7 @@ describe("settings → audio and video", () => {
     );
     // The message sound is chosen under Notifications (GEL-247).
     expect(audio).toContain(
-      '<a href="/settings/notifications" class="settings-link">Der Ton für Nachrichten steht unter Benachrichtigungen</a>',
+      '<a href="/settings/notifications" class="settings-link">Ton für Nachrichten</a>',
     );
     const video = renderToStaticMarkup(<SettingsAreaContent area="video" />);
     expect(video).toContain('id="video-input"');
@@ -129,7 +128,7 @@ describe("quick call settings", () => {
     listing.loaded = false;
   });
 
-  it("keeps devices, volumes and the input mode one tap away", () => {
+  it("keeps the devices and the noise filter one tap away", () => {
     vi.stubGlobal("navigator", {
       mediaDevices: { getDisplayMedia() {}, getUserMedia() {} },
     });
@@ -140,30 +139,13 @@ describe("quick call settings", () => {
     listing.loaded = true;
     const html = quick();
     expect(html).toContain(">Mikrofon</label>");
-    // The noise filter comes in a call (VoiceControls.browser.test.tsx).
-    expect(html).not.toContain("Rauschfilter");
+    expect(html).toContain("Rauschfilter");
     expect(html).toContain(">Kamera</label>");
-    expect(html).toContain(">Anrufe</label>");
-    expect(html).toContain(">Live-Ton</label>");
-    expect(html).toContain('role="radiogroup" aria-label="Sprachübertragung"');
-    expect(html).toContain("Alle Audioeinstellungen →");
+    expect(html).toContain("Audioeinstellungen");
     // A browser that has named no device yet is asked on request only.
     expect(html).toContain("Gerätenamen anzeigen");
     // No meter outside a call: there is nothing being sent.
     expect(html).not.toContain("<meter");
-  });
-});
-
-describe("call sound", () => {
-  it("holds both volumes and the stream's mute", () => {
-    const html = renderToStaticMarkup(<CallSound />);
-    expect(html).toContain(">Anrufe</label>");
-    expect(html).toContain(">Live-Ton</label>");
-    expect(html).toMatch(
-      /<button[^>]*aria-pressed="false"[^>]*aria-label="Live-Ton stummschalten"/,
-    );
-    expect(html).not.toContain("disabled");
-    expect(html).not.toContain("Taubgeschaltet");
   });
 });
 
@@ -172,7 +154,7 @@ describe("microphone test", () => {
     const html = renderToStaticMarkup(
       <MicrophoneTest onClose={() => undefined} />,
     );
-    expect(html).toContain("<legend>Rauschfilter</legend>");
+    expect(html).toMatch(/<legend[^>]*>Rauschfilter<\/legend>/);
     expect(html.match(/type="radio"/g)).toHaveLength(4);
   });
 });
@@ -186,18 +168,18 @@ describe("in English", () => {
     expect(form).toContain("Microphone gain");
     // One name for the filter (GEL-515): the options say only which.
     expect(form).toContain("Noise filter");
-    expect(form).toContain("Off (original / music)");
+    expect(form).toContain("Off");
     expect(form).not.toContain("Enhanced voice");
     expect(form).toContain("Data saver");
     // Numbers in the language's own form: 2.5, not 2,5.
-    expect(form).toContain("video 2.5 Mbit/s combined");
+    expect(formatVideoBitrate(2_500_000)).toBe("2.5 Mbit/s");
     expect(form).toContain('<output for="input-gain">100%</output>');
     const audio = renderToStaticMarkup(<SettingsAreaContent area="audio" />);
     expect(audio).toMatch(/<h3[^>]*>Diagnostics<\/h3>/);
     const quick = renderToStaticMarkup(
       <QuickCallSettings onMore={() => undefined} />,
     );
-    expect(quick).toContain(">Calls</label>");
-    expect(quick).toContain("All audio settings →");
+    expect(quick).toContain(">Microphone</label>");
+    expect(quick).toContain("Audio settings");
   });
 });

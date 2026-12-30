@@ -52,7 +52,7 @@ it("lists the seven call actions with their keys and where they work", async () 
 it("records a combination and keeps it on this device", async () => {
   await renderPage();
   await assign("Kamera");
-  await shows("Kamera", "Taste oder Maustaste drücken … (Esc bricht ab)");
+  await shows("Kamera", "Taste drücken");
   await userEvent.keyboard("{Alt>}{k}{/Alt}");
   await shows("Kamera", mac ? "⌥K" : "Alt+K");
   expect(stored().camera).toEqual({ key: "Alt+KeyK", label: "" });
@@ -84,7 +84,7 @@ it("refuses a key that would fire while writing, and says why", async () => {
   await expect
     .element(row("Kamera").getByRole("status"))
     .toHaveTextContent(
-      "Dazu gehört Strg, Alt oder Super, sonst löst die Taste beim Schreiben aus. Allein geht nur eine Taste, die nichts schreibt, etwa F1 bis F24 oder Maustaste 4 und 5.",
+      "Nimm Strg, Alt oder Super dazu, sonst löst Tippen sie aus.",
     );
   await shows("Kamera", "Keine");
   expect(stored().camera).toBeUndefined();
@@ -94,7 +94,7 @@ it("refuses a key that would fire while writing, and says why", async () => {
   await expect
     .element(row("Kamera").getByRole("status"))
     .toHaveTextContent(
-      "Diese Tasten nutzt Gelabber schon: Server, Kanal oder Unterhaltung öffnen.",
+      "Gehört in Gelabber schon zu „Server, Kanal oder Unterhaltung öffnen“.",
     );
   expect(stored().camera).toBeUndefined();
 });

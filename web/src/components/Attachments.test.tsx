@@ -345,7 +345,7 @@ describe("picture that did not load (#348)", () => {
     );
     expect(html).toContain("lr-attachment-image is-failed");
     expect(html).toContain("IMG_9183.jpeg");
-    expect(html).toContain("Bild konnte nicht geladen werden.");
+    expect(html).toContain("Bild nicht geladen.");
     expect(html).toContain(">Erneut laden</button>");
     expect(html).toContain('href="/api/attachments/p1?download=1"');
     expect(html).toContain('download="IMG_9183.jpeg"');

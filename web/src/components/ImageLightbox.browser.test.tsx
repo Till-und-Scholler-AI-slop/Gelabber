@@ -177,7 +177,7 @@ describe("image lightbox bar", () => {
     await open(file);
     await userEvent.click(button("Bild kopieren"));
     await expect
-      .element(page.getByText("Das Bild konnte nicht kopiert werden."))
+      .element(page.getByText("Bild nicht kopiert."))
       .toBeVisible();
   });
 
@@ -248,7 +248,7 @@ describe("image lightbox bar", () => {
       await open(file);
       await userEvent.click(button("Teilen…"));
       await expect
-        .element(page.getByText("Das Bild konnte nicht geteilt werden."))
+        .element(page.getByText("Bild nicht geteilt."))
         .toBeVisible();
       expect(share).not.toHaveBeenCalled();
     });

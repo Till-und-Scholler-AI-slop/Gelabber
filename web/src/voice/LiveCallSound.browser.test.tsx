@@ -9,6 +9,7 @@ import { render } from "vitest-browser-react";
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => vi.fn(),
+  useRouterState: () => false,
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
 }));
 const callServer = vi.hoisted(() => ({

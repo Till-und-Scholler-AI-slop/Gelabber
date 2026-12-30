@@ -329,7 +329,7 @@ describe("the composer", () => {
     await when.fill(localDateTime(inHours(31 * 24)));
     await button("Planen").click();
     await expect
-      .element(page.getByText("Du kannst höchstens 30 Tage im Voraus planen."))
+      .element(page.getByText("Höchstens 30 Tage im Voraus."))
       .toBeVisible();
     await when.fill(localDateTime(inHours(-1)));
     await button("Planen").click();
@@ -355,7 +355,7 @@ describe("the composer", () => {
     await expect
       .element(
         page.getByText(
-          "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
+          "Höchstens 25 geplant. Sende oder lösche zuerst eine.",
         ),
       )
       .toBeVisible();

@@ -174,9 +174,9 @@ for (const engine of engines) {
       .getByRole("button", { name: "Test starten", exact: true })
       .click();
     await page.waitForFunction(() =>
-      document.body.textContent.includes("Lokale Rauschunterdrückung aktiv"),
+      document.body.textContent.includes("Standard"),
     );
-    await page.getByRole("button", { name: "A/B-Aufnahme starten" }).click();
+    await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await page.waitForTimeout(1200);
     await page
       .getByRole("button", { name: "Aufnahme beenden", exact: true })

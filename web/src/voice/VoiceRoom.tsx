@@ -386,8 +386,11 @@ export function VoiceRoom({
   const roomRef = useRef<HTMLElement>(null);
   const [awake, wake] = useWake(false);
   const fullscreen = useFullscreenWithin(roomRef);
+  /** What asked for full screen, and has the focus again after it. */
+  const opener = useRef<Element | null>(null);
   const enterFull = () => {
     wake();
+    opener.current = document.activeElement;
     // Refused by a policy of the page: the stage stays as it is.
     void roomRef.current?.requestFullscreen().catch(() => {});
   };
@@ -396,15 +399,12 @@ export function VoiceRoom({
       void document.exitFullscreen().catch(() => {});
   };
   const wasFull = useRef(false);
-  const opener = useRef<Element | null>(null);
   useEffect(() => {
     if (fullscreen === wasFull.current) return;
     wasFull.current = fullscreen;
     // What asked for it is out of sight: the stage has the keys.
-    if (fullscreen) {
-      opener.current = document.activeElement;
-      roomRef.current?.focus({ preventScroll: true });
-    } else if (opener.current instanceof HTMLElement)
+    if (fullscreen) roomRef.current?.focus({ preventScroll: true });
+    else if (opener.current instanceof HTMLElement)
       opener.current.focus({ preventScroll: true });
   }, [fullscreen]);
   // The call ended: nothing is left to fill the screen.

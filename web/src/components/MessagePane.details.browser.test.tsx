@@ -254,13 +254,13 @@ describe("what a conversation shared", () => {
     await toggle().click();
     const alert = panel().getByRole("alert");
     await expect
-      .element(alert.getByText("Die Liste konnte nicht geladen werden."))
+      .element(alert.getByText("Liste nicht geladen."))
       .toBeVisible();
     failing = false;
     await alert.getByRole("button", { name: "Erneut laden" }).click();
     await expect
       .element(
-        panel().getByText("Hier wurden noch keine Bilder oder Videos geteilt."),
+        panel().getByText("Noch keine Bilder oder Videos."),
       )
       .toBeVisible();
   });

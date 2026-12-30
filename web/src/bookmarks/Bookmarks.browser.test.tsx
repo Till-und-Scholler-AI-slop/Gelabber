@@ -281,7 +281,7 @@ describe("a message's menu", () => {
 
   it("says at the limit to remove some first, and keeps the question open", async () => {
     const full =
-      "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
+      "Höchstens 500 gespeichert. Entferne zuerst eine.";
     await open();
     refusal = { status: 409, error: "bookmarks_full" };
     await menuOf("Wer kommt mit?");

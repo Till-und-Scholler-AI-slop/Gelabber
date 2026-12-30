@@ -436,11 +436,14 @@ function VideoSurface({
   const offersFullscreen = fullscreen && !poppedOut;
   const hintLive = isScreen && own ? OWN_LIVE : liveOwner;
   const hasMenu =
-    fullscreen &&
+    (fullscreen || liveOwner !== undefined) &&
     (stream !== null || poppedOut) &&
     sourceWatch?.watching !== false;
   const statsOn =
-    useMediaSettings((s) => s.pictureStats) && hasMenu && !poppedOut;
+    useMediaSettings((s) => s.pictureStats) &&
+    fullscreen &&
+    hasMenu &&
+    !poppedOut;
   // Its window opens with a picture in it.
   const movable = stream !== null || poppedOut ? source : undefined;
   const wide = useWideTile(figureRef, statsOn);
