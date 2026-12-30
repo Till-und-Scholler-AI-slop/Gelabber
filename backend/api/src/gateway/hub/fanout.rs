@@ -3,7 +3,7 @@
 //! and the cached command connection.
 
 use super::*;
-use crate::gateway::protocol::{LivePreview, UserFrame, VoiceStatus};
+use crate::gateway::protocol::{LivePreview, SigEvent, UserFrame, VoiceStatus};
 
 /// The most commands sent to Redis before their answers are awaited, so one
 /// large fan-out neither buffers without bound nor holds up what other
@@ -372,6 +372,22 @@ impl ConnTable {
 
     pub(super) async fn reset_conn(&self) {
         *self.inner.conn.lock().await = None;
+    }
+
+    /// One `PUBLISH` through [`Self::with_conn`].
+    pub(in crate::gateway) async fn publish(
+        &self,
+        channel: &str,
+        raw: &str,
+    ) -> Result<(), redis::RedisError> {
+        self.with_conn(|mut conn| async move {
+            redis::cmd("PUBLISH")
+                .arg(channel)
+                .arg(raw)
+                .query_async(&mut conn)
+                .await
+        })
+        .await
     }
 
     pub(in crate::gateway) async fn with_conn<T, F, Fut>(
