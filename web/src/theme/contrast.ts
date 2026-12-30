@@ -2,28 +2,16 @@
 // hint in the Themes area and never switches by itself. "Not now" keeps the
 // hint away in this browser until the system stops asking and asks again.
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { create } from "zustand";
 
+import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { readStored, writeStored } from "../lib/storage.ts";
 import { isHighContrast, type ThemeDefinition } from "./model.ts";
 import { builtinTheme } from "./presets.ts";
 
 export const CONTRAST_HINT_KEY = "gelabber.contrastHint.dismissed";
 const QUERY = "(prefers-contrast: more)";
-
-function subscribe(onChange: () => void): () => void {
-  const media = window.matchMedia(QUERY);
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
-
-function useMoreContrast(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => window.matchMedia(QUERY).matches,
-  );
-}
 
 const useDismissed = create<{ dismissed: boolean }>(() => ({
   dismissed: readStored(CONTRAST_HINT_KEY) !== null,
@@ -53,7 +41,7 @@ export function useContrastHintReset(): void {
 export function useContrastOffer(
   theme: ThemeDefinition,
 ): ThemeDefinition | null {
-  const more = useMoreContrast();
+  const more = useMediaQuery(QUERY);
   const dismissed = useDismissed((s) => s.dismissed);
   return more && !dismissed && !isHighContrast(theme)
     ? builtinTheme(`high-contrast-${theme.mode}`)

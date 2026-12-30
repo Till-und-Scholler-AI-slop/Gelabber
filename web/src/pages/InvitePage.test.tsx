@@ -1,6 +1,13 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { ApiError } from "../api/client.ts";
 import type { DesktopPlatform } from "../pwa/desktopRelease.ts";
@@ -260,8 +267,10 @@ describe("invite page", () => {
   });
 
   it("says when the link runs out", () => {
-    const inSixDays = new Date(Date.now() + 6 * 86_400_000 + 60_000);
-    fixture.preview = loaded({ expires_at: inSixDays.toISOString() });
+    // The days are the calendar's: the last minute of a day would add one.
+    vi.useFakeTimers({ now: new Date("2026-12-14T12:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    fixture.preview = loaded({ expires_at: "2026-12-20T12:01:00Z" });
     expect(renderToStaticMarkup(<InvitePage />)).toContain(
       "<p>3 Mitglieder · läuft in 6 Tagen ab</p>",
     );
