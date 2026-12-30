@@ -1,7 +1,12 @@
+import { QueryClient } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { lazyPart, preloadPartsWhenIdle } from "./lazyPart.tsx";
+import {
+  FIRST_READS_MAX_MS,
+  lazyPart,
+  preloadPartsWhenIdle,
+} from "./lazyPart.tsx";
 import { LazyPartFailedView } from "./LazyPartFailed.tsx";
 
 function Hello({ name }: { name: string }) {
@@ -11,6 +16,7 @@ function Hello({ name }: { name: string }) {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("lazy parts", () => {
@@ -52,33 +58,107 @@ describe("lazy parts", () => {
     expect(part.loaded()).toBe(true);
   });
 
-  it("preloads the parts not loaded yet once the browser is idle", async () => {
-    const idle: (() => void)[] = [];
+  /** The browser's idle callbacks, run when the test says so. */
+  function holdIdle() {
+    const idle = new Map<number, () => void>();
+    let next = 0;
     vi.stubGlobal("window", {
-      requestIdleCallback: (run: () => void) => idle.push(run),
-      cancelIdleCallback: vi.fn(),
+      requestIdleCallback: (run: () => void) => {
+        idle.set(++next, run);
+        return next;
+      },
+      cancelIdleCallback: (id: number) => idle.delete(id),
     });
+    return () => {
+      const runs = [...idle.values()];
+      idle.clear();
+      for (const run of runs) run();
+      return runs.length;
+    };
+  }
+  /** A read of the page whose answer comes when the test sends it. */
+  function heldRead(client: QueryClient, queryKey: string[]) {
+    let answer: (value: string) => void = () => {};
+    const done = client.fetchQuery({
+      queryKey,
+      queryFn: () => new Promise<string>((resolve) => (answer = resolve)),
+    });
+    return async () => {
+      answer("da");
+      await done;
+      // The cache tells its listeners in a task of its own.
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+  }
+
+  it("preloads the parts once the first reads are there and the browser is idle", async () => {
+    const runIdle = holdIdle();
+    const client = new QueryClient();
+    const messages = heldRead(client, ["messages"]);
     const load = vi.fn(() => Promise.resolve(Hello));
     const part = lazyPart(load, "Fehlt.");
-    const stop = preloadPartsWhenIdle();
+    const stop = preloadPartsWhenIdle(client);
+    expect(runIdle()).toBe(0);
+    await messages();
     expect(load).not.toHaveBeenCalled();
-    for (const run of idle) run();
+    expect(runIdle()).toBe(1);
     await vi.waitFor(() => expect(part.loaded()).toBe(true));
     stop();
   });
 
+  it("waits again for a first read that began before the browser was idle", async () => {
+    const runIdle = holdIdle();
+    const client = new QueryClient();
+    const load = vi.fn(() => Promise.resolve(Hello));
+    lazyPart(load, "Fehlt.");
+    const stop = preloadPartsWhenIdle(client);
+    const messages = heldRead(client, ["messages"]);
+    expect(runIdle()).toBe(1);
+    expect(load).not.toHaveBeenCalled();
+    await messages();
+    runIdle();
+    expect(load).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("does not wait for data that is read again", () => {
+    const runIdle = holdIdle();
+    const client = new QueryClient();
+    client.setQueryData(["messages"], "schon da");
+    void heldRead(client, ["messages"]);
+    expect(client.isFetching()).toBe(1);
+    const load = vi.fn(() => Promise.resolve(Hello));
+    lazyPart(load, "Fehlt.");
+    const stop = preloadPartsWhenIdle(client);
+    runIdle();
+    expect(load).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("preloads the parts although the messages never arrive", () => {
+    vi.useFakeTimers();
+    const runIdle = holdIdle();
+    const client = new QueryClient();
+    void heldRead(client, ["messages"]);
+    const load = vi.fn(() => Promise.resolve(Hello));
+    lazyPart(load, "Fehlt.");
+    const stop = preloadPartsWhenIdle(client);
+    vi.advanceTimersByTime(FIRST_READS_MAX_MS - 1);
+    expect(runIdle()).toBe(0);
+    vi.advanceTimersByTime(1);
+    runIdle();
+    expect(load).toHaveBeenCalledOnce();
+    stop();
+  });
+
   it("preloads the emoji picker with the other parts", async () => {
-    const idle: (() => void)[] = [];
-    vi.stubGlobal("window", {
-      requestIdleCallback: (run: () => void) => idle.push(run),
-      cancelIdleCallback: vi.fn(),
-    });
+    const runIdle = holdIdle();
     const { EmojiPickerPart } = await import("./emojiPickerPart.ts");
     // Waits for the load the idle preload started, however long the real
     // chunk takes to import, instead of polling against a time limit.
     const preload = vi.spyOn(EmojiPickerPart, "preload");
-    const stop = preloadPartsWhenIdle();
-    for (const run of idle) run();
+    const stop = preloadPartsWhenIdle(new QueryClient());
+    runIdle();
     expect(preload).toHaveBeenCalledOnce();
     await preload.mock.results[0]?.value;
     expect(EmojiPickerPart.loaded()).toBe(true);
@@ -91,7 +171,7 @@ describe("lazy parts", () => {
       setTimeout: (_run: () => void, ms: number) => timers.push(ms),
       clearTimeout: vi.fn(),
     });
-    preloadPartsWhenIdle()();
+    preloadPartsWhenIdle(new QueryClient())();
     expect(timers).toEqual([2_000]);
   });
 });

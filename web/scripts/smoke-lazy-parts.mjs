@@ -2,7 +2,8 @@
 // built app from a made-up origin; its files, /api and the gateway are
 // answered from here. It checks what the unit tests cannot see:
 //  - the first screen asks for none of the lazy chunks, and the workspace
-//    fetches all of them once the browser is idle;
+//    fetches all of them once its first reads are there and the browser is
+//    idle;
 //  - voice room, a settings area and the server settings render through
 //    their parts;
 //  - a chunk the server no longer has (as after a deploy) shows an error in
@@ -123,6 +124,7 @@ try {
           return next;
         };
         window.cancelIdleCallback = (id) => queued.delete(id);
+        window.idleWaits = () => queued.size > 0;
         window.releaseIdle = () => {
           const callbacks = [...queued.values()];
           queued.clear();
@@ -150,6 +152,7 @@ try {
       [],
       "the first screen asked for lazy chunks",
     );
+    await page.waitForFunction(() => window.idleWaits());
     await page.evaluate(() => window.releaseIdle());
     // The workspace preloads every part once the browser is idle. On a
     // timeout the comparison below names the parts that did not come.

@@ -152,6 +152,20 @@ afterEach(() => {
 
 /** The workspace as the app mounts it: the bridge above the channel page. */
 async function mount(channelId: string) {
+  const mounted = await open(channelId, (client) =>
+    client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
+      ...served,
+    }),
+  );
+  await expect.element(page.getByText(`Kanal ${channelId}`)).toBeVisible();
+  return mounted;
+}
+
+/** The same with nothing known of the server, unless `fill` adds it. */
+async function open(
+  channelId: string,
+  fill: (client: QueryClient) => void = () => {},
+) {
   function Workspace() {
     const { serverId, channelId } = useParams({ strict: false });
     useRealtimeBridge(serverId, undefined, channelId);
@@ -188,9 +202,7 @@ async function mount(channelId: string) {
     }),
   });
   const client = new QueryClient();
-  client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
-    ...served,
-  });
+  fill(client);
   await router.load();
   await render(
     <QueryClientProvider client={client}>
@@ -198,9 +210,71 @@ async function mount(channelId: string) {
       <Toasts />
     </QueryClientProvider>,
   );
-  await expect.element(page.getByText(`Kanal ${channelId}`)).toBeVisible();
   return { router, client };
 }
+
+describe("a start at a channel, on a slow network", () => {
+  const CHANNEL = "11111111-1111-4111-8111-111111111111";
+  const messages = `/api/channels/${CHANNEL}/messages`;
+  const asked = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.map(
+        ([input]) => new URL(String(input), location.href).pathname,
+      );
+  /** The server's detail comes only when the test sends it. */
+  function holdServer(history: () => Response) {
+    let send = () => {};
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname } = new URL(String(input), location.href);
+      if (pathname === "/api/servers/s1")
+        return new Promise((resolve) => {
+          send = () => resolve(Response.json(served));
+        });
+      if (pathname === messages) return Promise.resolve(history());
+      if (pathname.startsWith("/api/posts/"))
+        return Promise.resolve(refused("not_found", 404));
+      return answer(input, init);
+    });
+    return () => send();
+  }
+  const refused = (code: string, status: number) =>
+    Response.json({ error: code, message: code }, { status });
+
+  it("asks for the messages beside the server, and once", async () => {
+    served = server([CHANNEL]);
+    const sendServer = holdServer(() =>
+      Response.json({ messages: [], has_more: false }),
+    );
+    await open(CHANNEL);
+    await expect.poll(asked).toContain(messages);
+    expect(page.getByText(`Kanal ${CHANNEL}`).query()).toBeNull();
+    sendServer();
+    await expect.element(page.getByText(`Kanal ${CHANNEL}`)).toBeVisible();
+    expect(asked().filter((path) => path === messages)).toHaveLength(1);
+  });
+
+  it("opens the first channel when the messages are refused and the server lacks the channel", async () => {
+    served = server(["allgemein"]);
+    const sendServer = holdServer(() => refused("not_found", 404));
+    const { router } = await open(CHANNEL);
+    await expect.poll(asked).toContain(messages);
+    sendServer();
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/s/s1/c/allgemein");
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it("asks for no messages of an address that is no channel's id", async () => {
+    const sendServer = holdServer(() => refused("not_found", 404));
+    await open("allgemein");
+    await expect.poll(asked).toContain("/api/servers/s1");
+    sendServer();
+    await expect.element(page.getByText("Kanal allgemein")).toBeVisible();
+    expect(asked().filter((path) => path.endsWith("/messages"))).toEqual([]);
+  });
+});
 
 describe("a channel that goes away while it is open", () => {
   it("says it was deleted and opens the first channel", async () => {
