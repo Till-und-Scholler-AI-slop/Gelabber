@@ -6,12 +6,13 @@
 //! Go programs (Caddy, MinIO) do at their start. At the limit neither a new
 //! client nor a new connection to the object store gets through.
 
-/// Enough for the connections of one process. Some systems have no hard
-/// limit and refuse to go without a number.
+/// Four times Docker's soft limit, and no more: a request under way costs
+/// the API about 170 kB, so this is also what bounds its memory under a flood
+/// of connections. An operator who sets a higher limit keeps it.
 #[cfg(unix)]
-const WANTED: libc::rlim_t = 65_536;
+const WANTED: libc::rlim_t = 4_096;
 
-/// Raises the soft limit to 65,536, or to the hard limit where that is
+/// Raises the soft limit to 4,096, or to the hard limit where that is
 /// lower; never lowers it. Returns the soft limit now in force.
 #[cfg(unix)]
 pub fn raise_limit() -> std::io::Result<u64> {
