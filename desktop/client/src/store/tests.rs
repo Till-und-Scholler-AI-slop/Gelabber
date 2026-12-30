@@ -1513,6 +1513,26 @@ fn read_row(channel: u128, now: chrono::DateTime<chrono::Utc>) -> ReadState {
     }
 }
 
+/// The next moment something the account timed ends; what has ended is over.
+#[test]
+fn the_next_end_is_the_first_still_to_come() {
+    let now = chrono::Utc::now();
+    let minutes = |n| Some(now + chrono::Duration::minutes(n));
+    let muted = |channel, until| ReadState {
+        muted: true,
+        muted_until: until,
+        ..read_row(channel, now)
+    };
+    let mut s = State::default();
+    assert_eq!(s.next_end(now), None);
+    s.apply_read_states(vec![muted(1, minutes(-1)), muted(2, None)]);
+    assert_eq!(s.next_end(now), None);
+    s.apply_read_states(vec![muted(1, minutes(30)), muted(2, minutes(20))]);
+    assert_eq!(s.next_end(now), minutes(20));
+    s.presence_mode.until = minutes(10);
+    assert_eq!(s.next_end(now), minutes(10));
+}
+
 #[test]
 fn badges_follow_the_web_rules() {
     let now = chrono::Utc::now();

@@ -91,7 +91,7 @@ pub fn show(ui: &mut Ui, images: &Images, post: &PostCard, shown: &Shown, now: T
 
     // The end: when something was last written, and how much was answered.
     let replies = texts::card_replies(post.reply_count);
-    let when = time::format_from_now(post.last_activity_at, now);
+    let when = time::show_from_now(ui.ctx(), post.last_activity_at, now);
     let stamp = Block::single(ui, &when, FACT, c.muted);
     let answers = Block::single(ui, &post.reply_count.to_string(), FACT, c.muted);
     let below = if unread {
