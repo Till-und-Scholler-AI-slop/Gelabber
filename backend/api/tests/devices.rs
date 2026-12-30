@@ -265,7 +265,7 @@ async fn live(pool: &PgPool, device: &Device) -> bool {
 }
 
 /// A stolen session cannot sign the owner out: another device needs the
-/// current password, missing (as from an app of v0.14) or wrong.
+/// current password, missing or wrong.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_another_device_needs_the_password(pool: PgPool) {
     let state = common::state(pool.clone());

@@ -289,13 +289,12 @@ async fn others_see_the_mode_and_the_own_sockets_hear_it(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invisible_typing_reaches_nobody(pool: PgPool) {
     let World {
-        mut owner,
+        owner,
         mut member,
         server,
         channel,
     } = setup(pool.clone()).await;
     let bob = member.user_id().to_owned();
-    let _ = &mut owner;
     let addr = serve(pool).await;
     let mut ada_ws = connect(addr, &owner).await;
     send(&mut ada_ws, json!({ "op": "s", "s": server, "c": channel })).await;
@@ -346,7 +345,7 @@ async fn invisible_typing_reaches_nobody(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mode_runs_out_and_is_announced(pool: PgPool) {
     let World {
-        mut owner,
+        owner,
         mut member,
         server,
         ..
@@ -390,7 +389,6 @@ async fn a_mode_runs_out_and_is_announced(pool: PgPool) {
     assert_eq!(frame["st"], "o", "{frame}");
     let (frame, _) = until_skipping(&mut bob_ws, |f| f["op"] == "pm").await;
     assert_eq!(frame, json!({ "op": "pm", "m": "auto" }));
-    let _ = &mut owner;
 }
 
 async fn redis() -> redis::aio::MultiplexedConnection {
@@ -464,7 +462,7 @@ async fn an_invisible_account_leaves_without_a_word(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
     let World {
-        mut owner,
+        owner,
         mut member,
         server,
         ..
@@ -488,7 +486,6 @@ async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
         listed(&watch(&mut ada_ws, server).await, &bob).as_deref(),
         Some("d")
     );
-    let _ = &mut owner;
 }
 
 /// Redis lost the mode (a restart): the next socket of the account puts the
@@ -496,7 +493,7 @@ async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_socket_restores_a_lost_mode(pool: PgPool) {
     let World {
-        mut owner,
+        owner,
         mut member,
         server,
         ..
@@ -517,7 +514,6 @@ async fn a_new_socket_restores_a_lost_mode(pool: PgPool) {
         listed(&watch(&mut ada_ws, server).await, &bob).as_deref(),
         Some("d")
     );
-    let _ = &mut owner;
 }
 
 /// Two sockets of an account subscribe again at once after a restart: the
@@ -526,7 +522,7 @@ async fn a_new_socket_restores_a_lost_mode(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_socket_does_not_skip_a_check_still_under_way(pool: PgPool) {
     let World {
-        mut owner,
+        owner,
         mut member,
         server,
         ..
@@ -559,7 +555,6 @@ async fn a_socket_does_not_skip_a_check_still_under_way(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(marker, "done");
-    let _ = &mut owner;
 }
 
 /// The lengths a mute offers (GEL-199), and the ones older apps send.

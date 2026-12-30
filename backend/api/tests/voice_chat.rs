@@ -6,7 +6,7 @@ use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
-use gelabber_api::client_version::{SERVER_VERSION, minor_of};
+use gelabber_api::{SERVER_VERSION, client_version::minor_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 

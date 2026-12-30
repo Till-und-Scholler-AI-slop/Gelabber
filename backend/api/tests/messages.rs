@@ -199,7 +199,7 @@ async fn delivered_events(pool: &PgPool, server: &Value, channel_id: &str) -> Ve
     let state = common::state(pool.clone());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            delivery::deliver_pending(&state, 32).await.unwrap();
+            delivery::deliver_pending(&state).await.unwrap();
             let queued: i64 =
                 sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
                     .bind(channel)
@@ -827,7 +827,7 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
     let state = common::state(pool.clone());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            delivery::deliver_pending(&state, 32).await.unwrap();
+            delivery::deliver_pending(&state).await.unwrap();
             let queued: i64 =
                 sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
                     .bind(channel)
@@ -924,7 +924,7 @@ async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool:
 async fn drain_outbox(state: &gelabber_api::AppState, pool: &PgPool, channel: Uuid) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            delivery::deliver_pending(state, 32).await.unwrap();
+            delivery::deliver_pending(state).await.unwrap();
             let queued: i64 =
                 sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
                     .bind(channel)
@@ -1234,7 +1234,7 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     let state = common::state(pool.clone());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            delivery::deliver_pending(&state, 32).await.unwrap();
+            delivery::deliver_pending(&state).await.unwrap();
             let queued: i64 =
                 sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
                     .bind(channel)

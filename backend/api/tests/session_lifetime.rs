@@ -15,7 +15,7 @@ use gelabber_api::{AppState, Config, app};
 use serde_json::json;
 use sqlx::PgPool;
 
-use common::ws::{self, Ws};
+use common::ws::{self, Ws, connect};
 use common::{Client, SESSION};
 
 /// 4 hours absolute, 1 hour idle: renewals are written in 5-minute steps.
@@ -335,10 +335,6 @@ async fn serve(state: AppState) -> std::net::SocketAddr {
         .await
         .expect("redis pub/sub");
     addr
-}
-
-async fn connect(addr: std::net::SocketAddr, client: &Client) -> Ws {
-    ws::connect(addr, client).await
 }
 
 /// Answers server heartbeats for `span`; fails if the socket closes.

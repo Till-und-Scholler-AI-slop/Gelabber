@@ -1080,7 +1080,6 @@ async fn an_operator_marks_an_address_confirmed(pool: PgPool) {
     assert_eq!(confirms, 2);
 }
 
-/// A disabled account stays unconfirmed, as its own link leaves it.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_turns_two_factor_off_for_a_locked_out_owner(pool: PgPool) {
     let mut state = operator_state(pool.clone());
@@ -1144,6 +1143,7 @@ async fn an_operator_turns_two_factor_off_for_a_locked_out_owner(pool: PgPool) {
     );
 }
 
+/// A disabled account stays unconfirmed, as its own link leaves it.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_account_is_not_marked_confirmed(pool: PgPool) {
     let (mut lena, _state, _mailer, tom_id) = unconfirmed_tom(&pool).await;

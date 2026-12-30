@@ -110,7 +110,7 @@ async fn ticket_rejects_text_channel(pool: PgPool) {
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ticket_hides_foreign_channel(pool: PgPool) {
-    let (owner, _, voice_id, _) = owner_with_voice(pool.clone()).await;
+    let (_, _, voice_id, _) = owner_with_voice(pool.clone()).await;
     let mut stranger = Client::new(pool);
     stranger.bootstrap().await;
     stranger
@@ -124,7 +124,6 @@ async fn ticket_hides_foreign_channel(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
-    let _ = owner;
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

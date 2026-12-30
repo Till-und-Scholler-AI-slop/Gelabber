@@ -38,17 +38,17 @@ async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(poo
     for &channel in &channels[..64] {
         delivery::lock_channel(&mut busy, channel).await.unwrap();
     }
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 0);
+    assert_eq!(delivery::deliver_pending(&state).await.unwrap(), 0);
     insert(&pool, 32).await;
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 0);
+    assert_eq!(delivery::deliver_pending(&state).await.unwrap(), 0);
     insert(&pool, 32).await;
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&state).await.unwrap(), 1);
     // After reaching the captured pass ceiling, growing tails must not keep
     // the cursor away from the now-unlocked original heads indefinitely.
     busy.commit().await.unwrap();
     for _ in 0..8 {
         insert(&pool, 32).await;
-        assert!(delivery::deliver_pending(&state, 32).await.unwrap() <= 32);
+        assert!(delivery::deliver_pending(&state).await.unwrap() <= 32);
     }
     let remaining: i64 =
         sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id=ANY($1)")
@@ -83,7 +83,7 @@ async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
         .unwrap();
     }
     tx.commit().await.unwrap();
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 32);
+    assert_eq!(delivery::deliver_pending(&state).await.unwrap(), 32);
     let mut redis = state
         .redis
         .get_multiplexed_async_connection()

@@ -800,10 +800,9 @@ async fn watch_set(ws: &mut Ws, watcher: &str) -> Value {
 /// every occupant's set in its replay.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watching_a_live_reaches_the_room_and_late_joiners(pool: PgPool) {
-    let (mut owner, member) = two_users(pool.clone()).await;
+    let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Kino").await;
     let (server_id, _) = ids(&server);
-    let mut member = member;
     join_member(&mut owner, &mut member, &server_id.to_string()).await;
     let cara = another_user(pool.clone(), &mut owner, server_id, "Cara").await;
     let dan = another_user(pool.clone(), &mut owner, server_id, "Dan").await;

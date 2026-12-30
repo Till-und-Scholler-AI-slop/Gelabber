@@ -442,8 +442,8 @@ async fn abandoned_upload_is_removed_by_the_cleanup_worker(pool: PgPool) {
     assert_eq!(avatar, None);
 }
 
-/// The same overlap with real concurrency: the other write (upload B) holds
-/// the row lock while our clear starts. Our statement must read the
+/// A clear during another write: the other write (upload B) holds the row
+/// lock while our clear starts. Our statement must read the
 /// predecessor under its own lock, i.e. after B commits, and delete B. An
 /// unlocked read sees A from the statement snapshot and deletes A instead.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

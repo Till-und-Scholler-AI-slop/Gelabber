@@ -109,17 +109,16 @@ pub fn wake(state: &AppState) {
     state.connections.inner.delivery_wake.notify_one();
 }
 
-/// At most 32 head candidates and publications per invocation. Busy heads
+/// Head candidates and publications of one pass at most.
+const BATCH: usize = 32;
+
+/// At most [`BATCH`] head candidates and publications per invocation. Busy heads
 /// advance the shared round-robin cursor and are revisited next finite pass.
-pub async fn deliver_pending(state: &AppState, limit: usize) -> Result<usize, ApiError> {
-    let limit = limit.min(32);
-    if limit == 0 {
-        return Ok(0);
-    }
+pub async fn deliver_pending(state: &AppState) -> Result<usize, ApiError> {
     let mut delivered = 0;
     let mut examined = 0;
-    while examined < limit {
-        let batch = candidates(state, limit - examined).await?;
+    while examined < BATCH {
+        let batch = candidates(state, BATCH - examined).await?;
         if batch.is_empty() {
             break;
         }
@@ -202,10 +201,10 @@ impl Gateway {
         }
         tokio::spawn(async move {
             while !state.db.is_closed() {
-                let full = match deliver_pending(&state, 32).await {
+                let full = match deliver_pending(&state).await {
                     Ok(delivered) => {
                         state.worker_passes.finished(Worker::Delivery);
-                        delivered == 32
+                        delivered == BATCH
                     }
                     Err(err) => {
                         tracing::debug!(error = err.code(), "outbox delivery will retry");
@@ -276,13 +275,13 @@ mod tests {
         tx.commit().await.unwrap();
         let mut busy = pool.begin().await.unwrap();
         lock_channel(&mut busy, hot).await.unwrap();
-        assert_eq!(deliver_pending(&state, 32).await.unwrap(), 1);
+        assert_eq!(deliver_pending(&state).await.unwrap(), 1);
         let remaining: Vec<Uuid> = sqlx::query_scalar("SELECT channel_id FROM gateway_outbox")
             .fetch_all(&pool)
             .await
             .unwrap();
         assert_eq!(remaining, vec![hot]);
         busy.commit().await.unwrap();
-        assert_eq!(deliver_pending(&state, 32).await.unwrap(), 1);
+        assert_eq!(deliver_pending(&state).await.unwrap(), 1);
     }
 }

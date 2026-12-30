@@ -3,9 +3,12 @@
 use crate::support::authority;
 use crate::support::control;
 use control::{Peer, produce, serve};
+use futures_util::{SinkExt, StreamExt};
+use gelabber_media::ws::MAX_FRAME;
 use gelabber_shared::ticket::{self, TicketClaim};
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 /// A member who may speak and show a camera but not go live.
 fn claim(user: Uuid, server: Uuid, channel: Uuid) -> TicketClaim {
@@ -56,6 +59,29 @@ fn denied(value: &Value, code: &str) {
         "unauthorized operation accepted: {value}"
     );
     assert_eq!(value["e"], code, "{value}");
+}
+/// A frame of [`MAX_FRAME`] bytes is read; one byte more ends the socket
+/// before it is decoded.
+#[tokio::test]
+async fn an_oversized_frame_ends_the_socket() {
+    let (addr, _state) = serve().await;
+    // Valid but for its length: blanks may follow the frame.
+    let join = r#"{"op":"j","tk":"abcdefghjkmn"}"#;
+    for (len, answered) in [(MAX_FRAME, true), (MAX_FRAME + 1, false)] {
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/media/ws"))
+            .await
+            .unwrap();
+        let frame = join.to_owned() + &" ".repeat(len - join.len());
+        ws.send(Message::Text(frame.into())).await.unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("an answer or the end of the socket");
+        assert_eq!(
+            matches!(next, Some(Ok(Message::Text(_)))),
+            answered,
+            "{next:?}"
+        );
+    }
 }
 #[tokio::test]
 async fn sdk_empty_video_cname_does_not_poison_transport_for_later_audio() {
