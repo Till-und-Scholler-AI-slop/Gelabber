@@ -481,8 +481,8 @@ export type AccountFrame =
       t: string;
       d: unknown;
       /** It names the account personally, not only through `@everyone` or
-       * `@here`. Absent from a v0.32 server (remove in v0.34). */
-      p?: boolean;
+       * `@here`. */
+      p: boolean;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */

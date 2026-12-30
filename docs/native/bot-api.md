@@ -92,10 +92,8 @@ channels the bot sees.
   Write in one of its posts instead.
 - A message to a closed post answers `409 post_closed`.
 
-A v0.32 server hides all three from a program that does not send the header
-`X-Gelabber-Knows: forums` with every request and open the gateway at
-`/ws?knows=forums`. From v0.33 the server reads neither. A program may still
-send both.
+The header `X-Gelabber-Knows` and the gateway's `knows` query, which a v0.32
+server wanted for this, are not read any more. A program may still send both.
 
 ## Gateway
 
