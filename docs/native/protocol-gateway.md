@@ -101,6 +101,7 @@ Client (web) — `web/src/ws/client.ts:48-51`:
 |---|---|---|---|---|
 | S→C | `{"op":"h"}` | every 15 s | client **must reply** `{"op":"h"}` immediately | `client.ts:471-473` |
 | C→S | `{"op":"h"}` | every 15 s on its own timer, plus each reply | liveness only: refreshes presence TTL, does **not** reset idle, does **not** renew the session, never echoed by the server | `conn.rs:119-121,339-344` |
+| C→S | `{"op":"?"}` | web, when the browser reports `online`, or a phone another `navigator.connection.type`, while the socket looks open | unknown to every server, so answered `err` `bad_request` (§2) with no other effect: the sign of life `h` does not give. Nothing at all within 2.5 s: the socket is replaced. A server must keep answering unknown ops | `client.ts` (`probe`) |
 | any S→C frame | — | — | resets the client watchdog (`lastServerAt`) | `client.ts:431` |
 | WS Ping from client | — | optional | server answers Pong, counts as liveness | `conn.rs:150-155` |
 
