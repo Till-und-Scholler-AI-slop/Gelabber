@@ -617,9 +617,10 @@ export function Composer({
   };
 
   // A name typed while members are on their way may be anyone's: the message
-  // waits for them.
+  // waits for them, unless their list failed to come.
   const readyToSend =
-    emojiCodes.ready && !(members.partial && draft.includes("@"));
+    emojiCodes.ready &&
+    !(members.partial && !members.overdue && draft.includes("@"));
   const submitReady = useWhenReady(readyToSend, `${channelId} ${draft}`, () =>
     submit(plan),
   );

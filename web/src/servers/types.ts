@@ -356,6 +356,9 @@ export type ServerDetail = Server & {
   /** `members` holds only the people of the channel the page opened at: the
    * list of a very large server follows (`useOpenServer`). */
   members_left_out?: true;
+  /** Client-only: reading that list has failed at least once, so nothing
+   * should wait for it any longer. */
+  members_overdue?: true;
   /** The channels whose content warning the caller has not confirmed yet
    * (GEL-264). */
   channel_notices: string[];
