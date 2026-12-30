@@ -271,6 +271,13 @@ holds no longer depends on subscriptions (§6.1).
 
 Note: subscribing both `{s}` and `{s,c}` of the same server yields steps 4–5 twice; that is expected.
 
+A client that sends many subscribes at once gets live frames between their
+answers from v0.34 (GEL-848), and not only after the last one: waiting client
+frames and queued live frames take turns. The sequence above stays in one
+piece, so live events of a new topic never come before its `ok`. A `resync`
+still waits for the answers of the subscribes sent before it, except those
+the frame budget holds back.
+
 For a DM subscribe (`s == c == dmId`) steps 4–5 are still sent, keyed by the
 DM id: `{"op":"p","s":dmId,"snap":[…]}` and `{"op":"sig","t":"r","s":dmId,"snap":[]}`
 (`conn.rs:418,460-464`; `mark_dm` instead of `bind_server`).
