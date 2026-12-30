@@ -277,7 +277,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     };
     // The bar starts where the page does.
     let bar_left = cols.page_left(screen);
-    let bar = bar_height(ui, app, screen, bar_left);
+    let bar = bar_height(ui.ctx(), app);
     let content = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - bar));
 
     let rail_full = Rect::from_min_max(
@@ -824,34 +824,29 @@ pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, left: f32, e
     voice::levels::sync::<voice::volume::Level>(ui.ctx(), app.call, account);
     voice::levels::sync::<gelabber_call::LiveLevel>(ui.ctx(), app.call, account);
     voice::dialogs::show(ui, app);
-    let shown = bar_height(ui, app, screen, left);
+    let shown = bar_height(ui.ctx(), app);
     let top = screen.bottom() - shown;
     let at = pos2(edge, top);
     if !voice::call_bar::visible(app) {
         motion::left_over(ui, "call-bar", at, if shown > 0.0 { 1.0 } else { 0.0 });
         return;
     }
-    let width = screen.right() - left;
-    let height = voice::call_bar::height(ui, app, width);
-    let rect = Rect::from_min_size(at, vec2(width, height));
+    let rect = Rect::from_min_size(at, vec2(screen.right() - left, voice::call_bar::HEIGHT));
     let mut bar = ui.new_child(UiBuilder::new().max_rect(rect));
     motion::pictured(&mut bar, "call-bar", at, |bar| {
         voice::call_bar::show(bar, app, rect);
     });
 }
 
-/// How much of the call bar shows (0 without one): taller with a notice in
-/// it, and the page above it ends there, as the web reserves the measured
-/// dock.
-pub(crate) fn bar_height(ui: &Ui, app: &AppCtx, screen: Rect, left: f32) -> f32 {
+/// How much of the call bar shows (0 without one); the page above it ends
+/// there.
+pub(crate) fn bar_height(ctx: &egui::Context, app: &AppCtx) -> f32 {
     let (height, seconds) = if voice::call_bar::visible(app) {
-        let height = voice::call_bar::height(ui, app, screen.right() - left);
-        (height, PANEL)
+        (voice::call_bar::HEIGHT, PANEL)
     } else {
         (0.0, PANEL_EXIT)
     };
-    let across = left <= screen.left();
-    motion::list_shift_in(ui.ctx(), ("call-bar", across), height, seconds)
+    motion::list_shift_in(ctx, "call-bar", height, seconds)
 }
 
 /// Whether a shell dialog is open (shortcuts keep off then).

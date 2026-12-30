@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
     ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal, RequestEvent, State,
@@ -18,16 +18,16 @@ use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::notices::{self, Rank};
 use crate::platform::notify::rules::{self, InServer, conversation_setting, preview_text};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
-use crate::screens::voice::{chat as chat_panel, hint, ring, session};
+use crate::screens::voice::{chat as chat_panel, fullscreen, hint, ring, ring_card, session};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::{Button, IconButton};
 
 /// `TOAST_HOLD_MS`, `MENTION_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`,
@@ -143,9 +143,8 @@ impl Toast {
     /// A request's card has a row of buttons under its text.
     fn height(&self) -> f32 {
         match self.source {
-            Source::Request(_) | Source::JoinRequests | Source::Ring(_) | Source::Event(_) => {
-                HEIGHT + ACTIONS
-            }
+            Source::Request(_) | Source::JoinRequests | Source::Event(_) => HEIGHT + ACTIONS,
+            Source::Ring(_) => ring_card::HEIGHT,
             Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
             // Without the line of its text.
             Source::Hidden => HEIGHT - text::BODY.line_px(),
@@ -1163,7 +1162,11 @@ const HEIGHT: f32 = 2.0 + 24.0 + 16.8 + 2.0 + 17.55 + 2.0 + 21.0;
 /// What a request's row of buttons adds: a small button and its gap.
 const ACTIONS: f32 = 32.0 + 8.0;
 
-/// Shows the messages in the column of the notices.
+/// The dot of a message in full screen, from the window's top and right.
+const DOT_EDGE: f32 = space::S4;
+
+/// Shows the messages in the column of the notices. Behind a dialog they
+/// wait, and in full screen they are a dot; a ring does neither.
 pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     if toasts.items.is_empty() {
         return;
@@ -1180,17 +1183,47 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     let mut rung = None;
     let mut hovered_ids = Vec::new();
     let joined = app.call.with_state(session::joined);
+    let covered = crate::widgets::modal::any_open(&ctx);
+    let cinema = fullscreen::is_open(&ctx);
+    let mut dot = None;
     for toast in &toasts.items {
-        let rank = match toast.source {
-            Source::Ring(_) => Rank::Urgent,
-            _ => Rank::Passing,
-        };
         let key = ("message-toast", toast.id);
-        notices::card(&ctx, key, rank, toast.height(), |ui, rect| {
-            // A ring is answered with its buttons only.
-            let ring = matches!(toast.source, Source::Ring(_));
-            let sense = if ring { Sense::hover() } else { Sense::click() };
-            let card = ui.interact(rect, Id::unique(("message-toast", toast.id)), sense);
+        if let Source::Ring(ring) = toast.source {
+            let card = ring_card::Card {
+                ring,
+                server: toast.server,
+                channel: toast.channel,
+                call: toast.dm,
+                person: toast.person,
+                name: &toast.author,
+                avatar: toast.avatar.as_deref(),
+                place: &toast.label,
+                words: &toast.preview,
+            };
+            let draw = |ui: &mut Ui, rect| ring_card::show(ui, app, rect, &card);
+            // It does not wait for a dialog: it stands beside it.
+            let answer = if covered {
+                notices::beside(&ctx, key, toast.height(), draw)
+            } else {
+                notices::card(&ctx, key, Rank::Urgent, toast.height(), draw).flatten()
+            };
+            if let Some(join) = answer {
+                rung = Some((toast.server, toast.channel, join));
+            }
+            continue;
+        }
+        if covered {
+            // It waits until the dialog is closed.
+            hovered_ids.push(toast.id);
+            continue;
+        }
+        if cinema {
+            dot = Some(toast);
+            continue;
+        }
+        notices::card(&ctx, key, Rank::Passing, toast.height(), |ui, rect| {
+            let id = Id::unique(("message-toast", toast.id));
+            let card = ui.interact(rect, id, Sense::click());
             // A request's card has buttons: with "Annehmen" where it
             // can be answered from here.
             let request = match toast.source {
@@ -1204,31 +1237,20 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
             } else {
                 toast.label.clone()
             };
-            if ring {
-                crate::widgets::announce(&card, egui::Role::Status, &toast.preview);
-                ctx.accesskit_node_builder(card.id, |node| {
-                    node.set_live(egui::accesskit::Live::Polite)
-                });
-            } else {
-                card.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Button,
-                        true,
-                        if request.is_some() || matches!(toast.source, Source::Live(_)) {
-                            shell::toast_open_live_label(&where_, &toast.preview)
-                        } else if toast.mentioned {
-                            shell::toast_open_mentioned_label(
-                                &where_,
-                                &toast.author,
-                                &toast.preview,
-                            )
-                        } else {
-                            shell::toast_open_label(&where_, &toast.author, &toast.preview)
-                        },
-                    )
-                });
-            }
-            let hover = !ring && ui.rect_contains_pointer(rect);
+            card.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    if request.is_some() || matches!(toast.source, Source::Live(_)) {
+                        shell::toast_open_live_label(&where_, &toast.preview)
+                    } else if toast.mentioned {
+                        shell::toast_open_mentioned_label(&where_, &toast.author, &toast.preview)
+                    } else {
+                        shell::toast_open_label(&where_, &toast.author, &toast.preview)
+                    },
+                )
+            });
+            let hover = ui.rect_contains_pointer(rect);
             if hover {
                 hovered_ids.push(toast.id);
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1325,21 +1347,6 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 Some(answer) => request_actions(ui, rect, answer, &toast.preview),
                 None => (false, false),
             };
-            if ring {
-                let (join, later) = if toast.dm {
-                    (voice::call_accept(), voice::call_decline())
-                } else {
-                    (voice::ring_join(), voice::ring_later())
-                };
-                let join = Button::new(join).small().primary();
-                let later = Button::new(later).small();
-                let (join, later) = actions(ui, rect, Some(join), later, &toast.preview);
-                if join || later {
-                    rung = Some((toast.server, toast.channel, join));
-                }
-                // "Später" closes it.
-                return;
-            }
             let close = Rect::from_min_size(
                 pos2(rect.right() - 6.0 - 28.0, rect.top() + 6.0),
                 Vec2::splat(28.0),
@@ -1362,6 +1369,21 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 opened = Some(toast.clone());
             }
         });
+    }
+    if let Some(toast) = dot {
+        let at = ctx.content_rect().right_top() + vec2(-DOT_EDGE, DOT_EDGE);
+        let rect = Rect::from_center_size(at, Vec2::splat(icons::MD));
+        egui::Area::new(Id::unique("gelabber-message-dot-area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .fade_in(false)
+            .show(&ctx, |ui| {
+                let id = Id::unique("gelabber-message-dot");
+                let response = ui.interact(rect, id, Sense::hover());
+                crate::widgets::announce(&response, egui::Role::Status, &toast.label);
+                let edge = Stroke::new(2.0, c.bg);
+                ui.painter().circle(at, 5.0, c.accent, edge);
+            });
     }
     // Hover holds a toast; back from it there is always a moment left.
     for t in &mut toasts.items {
@@ -1443,7 +1465,13 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
 
 /// A request's sentence: up to `rows` lines, where a message's name and
 /// preview stand, cut with `…` after that.
-fn sentence(ui: &Ui, text: &str, color: egui::Color32, max_width: f32, rows: usize) -> Block {
+pub(crate) fn sentence(
+    ui: &Ui,
+    text: &str,
+    color: egui::Color32,
+    max_width: f32,
+    rows: usize,
+) -> Block {
     let mut job = text::job(text, text::BODY, color, None);
     job.wrap = egui::text::TextWrapping {
         max_width: max_width.max(1.0),

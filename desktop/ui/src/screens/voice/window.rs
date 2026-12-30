@@ -449,7 +449,7 @@ mod tests {
         assert!(!is_open(&harness.ctx, key));
         assert_eq!(
             gelabber_i18n::voice::window_failed(),
-            "Das Videofenster konnte nicht geöffnet werden."
+            "Videofenster nicht geöffnet."
         );
     }
 

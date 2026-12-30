@@ -101,6 +101,8 @@ fn plan(entries: &[Entry], most: usize, room: f32) -> (Vec<(Id, f32)>, usize) {
 struct Pass {
     entries: Vec<Entry>,
     under: Option<f32>,
+    /// How much of the bottom left corner the cards beside a dialog take.
+    beside: f32,
 }
 
 #[derive(Default)]
@@ -246,20 +248,51 @@ pub fn card<R>(
     })?;
     let size = vec2(width(ctx), height);
     let place = Rect::from_min_size(pos2(left(ctx), top + y), size);
+    // The connection has nothing to press: the page under it keeps its
+    // clicks.
+    Some(stand(ctx, id, place, rank != Rank::Status, draw))
+}
+
+/// Shows a card that cannot wait for the dialog that is open: at the bottom
+/// left, the corner a dialog leaves free, above those that stand there.
+pub fn beside<R>(
+    ctx: &Context,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    height: f32,
+    draw: impl FnOnce(&mut Ui, Rect) -> R,
+) -> R {
+    // Not the card of the column: it fades there and comes in here.
+    let id = Id::unique(("gelabber-notice-beside", key));
+    let size = vec2(width(ctx), height.ceil());
+    let taken = with(ctx, |column| {
+        column.now.beside += size.y + GAP;
+        column.now.beside - GAP
+    });
+    let screen = ctx.content_rect();
+    let at = screen.left_bottom() + vec2(RIGHT, -RIGHT - taken);
+    stand(ctx, id, Rect::from_min_size(at, size), true, draw)
+}
+
+/// Draws the card `id` on its way to `place`.
+fn stand<R>(
+    ctx: &Context,
+    id: Id,
+    place: Rect,
+    pressable: bool,
+    draw: impl FnOnce(&mut Ui, Rect) -> R,
+) -> R {
     let at = motion::moved_rect(ctx, id, place, PANEL).min;
     let share = motion::presence_in(ctx, id, true, PANEL, PANEL_EXIT);
     let at = at + vec2(0.0, RISE * (1.0 - share));
     with(ctx, |column| column.drawn.push((id, at)));
-    let rect = Rect::from_min_size(at, size);
-    // The connection has nothing to press: the page under it keeps its
-    // clicks.
-    let layer = area(id, at).interactable(rank != Rank::Status);
+    let rect = Rect::from_min_size(at, place.size());
+    let layer = area(id, at).interactable(pressable);
     let out = layer.show(ctx, |ui| {
         ui.expand_to_include_rect(rect);
         ui.multiply_opacity(share);
         motion::pictured(ui, id, at, |ui| draw(ui, rect))
     });
-    Some(out.inner)
+    out.inner
 }
 
 fn area(id: Id, at: Pos2) -> egui::Area {

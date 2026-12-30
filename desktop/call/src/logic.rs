@@ -3034,21 +3034,51 @@ mod tests {
         }
     }
 
-    /// The web says the same, word for word (GEL-237).
+    /// Each cause has its own sentence (GEL-237), shorter than the web's
+    /// (GEL-916).
     #[test]
-    fn a_lost_call_says_what_the_web_says() {
-        let web = include_str!("../../../web/src/i18n/catalogs/voice.ts");
-        for cause in [
-            LostCause::ServerDown,
-            LostCause::NetworkBlocked,
-            LostCause::SeatConflict,
-            LostCause::ConnectionLost,
+    fn a_lost_call_says_why_and_what_to_do() {
+        use gelabber_i18n::Locale::{De, En};
+        for (locale, cause, text) in [
+            (
+                De,
+                LostCause::ServerDown,
+                "Der Sprachserver antwortet nicht. Versuche es später.",
+            ),
+            (
+                De,
+                LostCause::NetworkBlocked,
+                "Verbindung blockiert. Prüfe Firewall und VPN.",
+            ),
+            (
+                De,
+                LostCause::SeatConflict,
+                "Verbindung getrennt. Tritt noch einmal bei.",
+            ),
+            (
+                De,
+                LostCause::ConnectionLost,
+                "Verbindung verloren. Tritt noch einmal bei.",
+            ),
+            (
+                En,
+                LostCause::ServerDown,
+                "The voice server does not answer. Try again later.",
+            ),
+            (
+                En,
+                LostCause::NetworkBlocked,
+                "Connection blocked. Check your firewall and VPN.",
+            ),
+            (En, LostCause::SeatConflict, "Disconnected. Join again."),
+            (
+                En,
+                LostCause::ConnectionLost,
+                "Connection lost. Join again.",
+            ),
         ] {
-            for locale in [gelabber_i18n::Locale::De, gelabber_i18n::Locale::En] {
-                let _language = gelabber_i18n::on_this_thread(locale);
-                let text = cause.message();
-                assert!(web.contains(&format!("\"{text}\"")), "{cause:?}: {text}");
-            }
+            let _language = gelabber_i18n::on_this_thread(locale);
+            assert_eq!(cause.message(), text, "{cause:?}");
         }
     }
 
@@ -3440,7 +3470,7 @@ mod tests {
         );
         assert_eq!(
             texts::mic_denied(),
-            "Microphone access not allowed, you’re only listening."
+            "Microphone not allowed, you are only listening."
         );
         assert_eq!(
             screen_failed(" timeout "),

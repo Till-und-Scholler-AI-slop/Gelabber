@@ -220,10 +220,7 @@ fn a_refused_seat_is_said_unless_someone_was_faster() {
     };
     refuse("conflict");
     refuse("rate_limited");
-    wait_for_label(
-        &mut h,
-        "Du hast gerade zu oft den Platz gewechselt. Warte einen Moment.",
-    );
+    wait_for_label(&mut h, "Zu oft gewechselt. Warte kurz.");
     assert!(
         h.query_by_label("Der Platz wurde nicht gewechselt.")
             .is_none()

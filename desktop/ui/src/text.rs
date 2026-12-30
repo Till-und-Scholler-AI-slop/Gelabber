@@ -683,9 +683,6 @@ mod tests {
     const NOT_YET: &[&str] = &[
         "screens/shell/overlays/inbox.rs",
         "screens/shell/overlays/profile.rs",
-        "screens/voice/call_bar.rs",
-        "screens/voice/diagnostics.rs",
-        "screens/voice/volume.rs",
     ];
 
     /// Sizes and weights come from the scale above, radii from the theme,

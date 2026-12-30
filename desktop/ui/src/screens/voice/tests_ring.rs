@@ -11,11 +11,12 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, id_of, launcher, wait_for,
-    wait_for_label, wait_for_path, wait_until, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, choose, click_node, click_role, id_of, launcher,
+    wait_for, wait_for_label, wait_for_path, wait_until, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
+use crate::widgets::modal;
 
 /// The voice channel "Wohnzimmer" of the stand-in's server.
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
@@ -138,7 +139,7 @@ fn someone_is_rung_from_the_call() {
 }
 
 /// The ring's card also shows with the popups switched off and on "Nicht
-/// stören". "Später" closes it and joins nothing, the answer from another
+/// stören". "Nicht jetzt" closes it and joins nothing, the answer from another
 /// device closes it as well, and "Beitreten" joins the call.
 #[test]
 fn a_ring_is_answered_from_its_card() {
@@ -147,6 +148,11 @@ fn a_ring_is_answered_from_its_card() {
     let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     crate::screens::settings::prefs::update(&h.ctx, |p| p.message_toasts = false);
     api.gateway.push(json!({"op": "pm", "m": "dnd"}));
+    // Mira is there already.
+    api.gateway
+        .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+            {"u": JONAS, "c": LOUNGE}, {"u": MIRA, "c": LOUNGE},
+        ]}));
     let ring = |id: u8| {
         api.gateway
             .push(json!({"op": "rg", "s": HOME, "c": LOUNGE, "n": {
@@ -167,7 +173,7 @@ fn a_ring_is_answered_from_its_card() {
 
     ring(2);
     wait_for_label(&mut h, NOTICE);
-    click_role(&mut h, Role::Button, "Später");
+    click_role(&mut h, Role::Button, "Nicht jetzt");
     gone(&mut h);
     wait_until(&mut h, "the answer", |_| api.saw(&answer));
     assert_eq!(call.join_attempts(), 0);
@@ -179,4 +185,66 @@ fn a_ring_is_answered_from_its_card() {
     let (home, lounge) = (HOME.parse().unwrap(), LOUNGE.parse().unwrap());
     assert_eq!(call.last_join(), Some((home, lounge, false)));
     gone(&mut h);
+}
+
+/// A dialog keeps the messages back; a ring takes the corner it leaves free
+/// and can be answered there.
+#[test]
+fn a_ring_shows_beside_a_dialog_and_messages_wait_for_it() {
+    let _config = TempConfig::new("voice-ring-dialog");
+    let api = home();
+    let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
+    let message = "Mitteilung von Jonas";
+    let shown = |h: &Harness<'_, Launcher>| h.query_by_label_contains(message).is_some();
+    sit_down(&call);
+    click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
+    choose(&mut h, &["Leute einladen"]);
+    wait_for(&mut h, "the dialog", |h| modal::any_open(&h.ctx));
+    let event = crate::screens::voice::tests_chat::message_event_in(ALLGEMEIN, 1, message, &[LENA]);
+    api.gateway.push(event);
+    api.gateway
+        .push(json!({"op": "rg", "s": HOME, "c": LOUNGE, "n": {
+        "id": "00000000-0000-4000-8000-0000000000e1",
+        "at": "2026-12-20T10:00:00Z",
+        "u": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+        "q": true}}));
+    wait_for_label(&mut h, NOTICE);
+    let card = h.get_by_label(NOTICE).rect();
+    assert!(card.center().x < h.ctx.content_rect().center().x, "left");
+    assert!(!shown(&h), "it waits");
+    click_role(&mut h, Role::Button, "Nicht jetzt");
+    wait_until(&mut h, "the answer", |_| {
+        api.saw(&format!("DELETE /channels/{LOUNGE}/ring"))
+    });
+    assert!(modal::any_open(&h.ctx), "the dialog stays");
+    h.key_press(egui::Key::Escape);
+    wait_for(&mut h, "the message", shown);
+}
+
+/// In full screen a message is a dot in the corner, with no card over the
+/// picture; back from it the card shows.
+#[test]
+fn in_full_screen_a_message_is_a_dot() {
+    use crate::screens::voice::{fullscreen, tests_chat};
+    let _config = TempConfig::new("voice-fullscreen-dot");
+    let api = home();
+    let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
+    sit_down(&call);
+    h.run_steps(4);
+    fullscreen::open_stage(&h.ctx);
+    h.run_steps(4);
+    let message = "Mitteilung von Jonas";
+    api.gateway
+        .push(tests_chat::message_event_in(ALLGEMEIN, 1, message, &[LENA]));
+    wait_for(&mut h, "the dot", |h| {
+        h.ctx
+            .read_response(egui::Id::unique("gelabber-message-dot"))
+            .is_some()
+    });
+    assert!(fullscreen::is_open(&h.ctx));
+    assert!(h.query_by_label_contains(message).is_none(), "no card");
+    fullscreen::close(&h.ctx);
+    wait_for(&mut h, "the card", |h| {
+        h.query_by_label_contains(message).is_some()
+    });
 }

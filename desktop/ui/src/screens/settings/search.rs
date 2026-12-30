@@ -7,7 +7,7 @@
 use egui::Context;
 use gelabber_i18n::{
     Text, account, auth, in_every_language, language, notifications, settings as texts,
-    settings_search as keywords, themes,
+    settings_search as keywords, themes, voice,
 };
 
 use super::pages::Page;
@@ -257,6 +257,7 @@ pub(crate) static SETTINGS: &[Setting] = &[
     at(Page::Media, "auto-watch", texts::media_live_auto_watch),
     at(Page::Media, "live-float", texts::media_output_live_float),
     at(Page::Media, "keep-sharp", texts::media_live_weak).or(keywords::video_keep_sharp),
+    at(Page::Media, "live-preview", voice::live_preview),
     at(Page::Media, "share-sound", texts::media_live_share_sound),
     at(Page::Media, "sound-from", texts::media_live_sound_from).when(live_sound),
     at(Page::Media, "video-quality", texts::media_quality_title).or(keywords::video_quality),
@@ -281,6 +282,7 @@ pub(crate) static SETTINGS: &[Setting] = &[
     at(Page::Media, "even-volume", texts::media_advanced_auto_gain).within("voice-processing"),
     at(Page::Media, "troubleshooting", texts::media_trouble_title)
         .or(keywords::media_troubleshooting),
+    at(Page::Media, "picture-stats", voice::stats_label).within("troubleshooting"),
     at(Page::Media, "software-video", texts::media_trouble_software).within("troubleshooting"),
     at(Page::Media, "codec", texts::media_trouble_codec)
         .or(keywords::video_codec)

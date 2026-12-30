@@ -20,8 +20,7 @@ use crate::screens::voice::floating::{self, Corner};
 use crate::screens::voice::session::{self, Room};
 use crate::screens::voice::stage::{Kind, PicId};
 use crate::screens::voice::video::{self, Fit};
-use crate::screens::voice::{quick, tile, window};
-use crate::widgets::IconButton;
+use crate::screens::voice::{call_bar, tile, window};
 
 /// The end of the view's name, "Live von Jonas in der schwebenden Ansicht".
 const VIEW: &str = "in der schwebenden Ansicht";
@@ -30,8 +29,6 @@ const PLACE: &str = "Position";
 const SIZE: &str = "Größe";
 const HIDE: &str = "Ausblenden";
 const SHOW: &str = "Bild einblenden";
-const SOUND: &str = "Live-Ton";
-const MUTE: &str = "Live-Ton stummschalten";
 
 /// The text channel on screen, whose composer takes the view's focus.
 const ALLGEMEIN: Uuid = Uuid::from_u128(0x30);
@@ -103,6 +100,23 @@ impl Stage {
 
     fn click(&mut self, label: &str) {
         self.h.get_by_label(label).click();
+        self.h.run_steps(4);
+    }
+
+    /// The channel in the call bar, which opens the connection.
+    fn press_connection(&mut self) {
+        let id = call_bar::control_id("connection");
+        let at = self.h.ctx.read_response(id).expect("the channel").rect;
+        for pressed in [true, false] {
+            self.h.event(egui::Event::PointerMoved(at.center()));
+            self.h.event(egui::Event::PointerButton {
+                pos: at.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.h.run_steps(2);
+        }
         self.h.run_steps(4);
     }
 
@@ -194,10 +208,9 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
                 .unwrap()
                 .extend(app.toasts.texts().into_iter().map(str::to_owned));
         }
-        // The call bar's stream sound, after the view as in the shell.
-        let sound = Rect::from_min_size(pos2(1200.0, 756.0), vec2(32.0, 32.0));
-        let response = ui.put(sound, IconButton::new(crate::icons::Icon::Speaker, SOUND));
-        quick::sound_button(ui, response, sound);
+        // The call bar, after the view as in the shell.
+        let bar = Rect::from_min_max(pos2(288.0, 800.0 - call_bar::HEIGHT), pos2(1280.0, 800.0));
+        call_bar::show(ui, app, bar);
         // New messages' toasts, in every pass as the shell's overlays.
         if scene.message_toast {
             message_toasts.push_direct_message(ui.input(|i| i.time));
@@ -512,48 +525,20 @@ fn hiding_keeps_the_watch_for_that_live() {
     assert_eq!(stage.call.watch_asks(), [(JONAS, false)]);
 }
 
-/// A hidden view comes back from the call bar's stream sound, and the
-/// popover closes with it.
+/// A hidden view comes back from the call bar's connection, and the popover
+/// closes with it.
 #[test]
-fn the_stream_sound_shows_the_picture_again() {
+fn the_connection_shows_the_picture_again() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-show", call, &s);
-    stage.click(SOUND);
+    stage.press_connection();
     assert!(stage.h.query_by_label(SHOW).is_none(), "nothing is hidden");
-    stage.click(SOUND);
+    stage.press_connection();
     stage.click(HIDE);
-    stage.click(SOUND);
+    stage.press_connection();
     stage.click(SHOW);
     assert!(stage.shown());
     assert!(stage.h.query_by_label(SHOW).is_none());
-    assert!(stage.h.query_by_label(MUTE).is_none(), "the popover closed");
-}
-
-/// GEL-515 (F20): the volumes are the headset arrow's; the stream sound
-/// keeps the Live sound's mute, the whole row a switch.
-#[test]
-fn the_stream_sound_holds_the_mute_and_no_volume() {
-    let (call, s) = jonas_live();
-    let mut stage = stage("float-sound", call, &s);
-    stage.click(SOUND);
-    assert!(stage.h.query_by_label("Anrufe").is_none());
-    assert!(
-        stage
-            .h
-            .query_by_role_and_label(egui::accesskit::Role::Slider, "Live-Ton")
-            .is_none()
-    );
-    let mute = stage
-        .h
-        .query_by_role_and_label(egui::accesskit::Role::Switch, MUTE)
-        .expect("the mute switch")
-        .rect();
-    assert_eq!(mute.height(), 36.0);
-    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
-    stage.click(MUTE);
-    assert!(prefs::get(&stage.h.ctx).source_audio_muted);
-    stage.click(MUTE);
-    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
 }
 
 /// The voice settings turn the view off: no view, and nothing offers it.
@@ -569,7 +554,7 @@ fn the_setting_turns_the_view_off() {
     floating::show_again(&stage.h.ctx);
     stage.set(|_| {});
     assert!(!stage.shown());
-    stage.click(SOUND);
+    stage.press_connection();
     assert!(stage.h.query_by_label(SHOW).is_none());
     prefs::update(&stage.h.ctx, |p| p.live_float = true);
     stage.set(|_| {});

@@ -126,7 +126,7 @@ fn message_event(n: u64, content: &str, mentions: &[&str]) -> Value {
 }
 
 /// A message of Jonas in `channel` of the stand-in's server.
-fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
+pub(super) fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
     let message = json!({
         "id": format!("00000000-0000-4000-8000-0000000003{n:02}"),
         "channel_id": channel,
