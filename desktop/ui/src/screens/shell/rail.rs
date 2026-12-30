@@ -1437,7 +1437,7 @@ fn paint_mark(
             count_badge(ui.painter(), ui, corner, count, Some(c.rail));
         }
         Some(Mark::Call { own, faces }) if faces.is_empty() => {
-            let fill = if own { c.online } else { c.muted };
+            let fill = if own { c.text } else { c.muted };
             let rect = Rect::from_min_max(corner - Vec2::splat(DISC), corner);
             sign(
                 ui,
@@ -1462,7 +1462,8 @@ fn paint_mark(
                 let disc =
                     Rect::from_min_size(pos2(right - FACE, corner.y - FACE), Vec2::splat(FACE));
                 let painter = ui.painter().clone();
-                let ring = if own { c.online } else { c.rail };
+                // Green is for a voice alone: the own call's faces stand out.
+                let ring = if own { c.text } else { c.rail };
                 let radius = FACE / 2.0;
                 painter.circle_filled(disc.center(), radius + 2.0, c.rail.gamma_multiply(grown));
                 painter.circle_filled(
@@ -2277,8 +2278,8 @@ mod tests {
         wait_for_path(&mut h, &format!("/s/{EVENING}"));
     }
 
-    /// The own call is marked apart from others' (GEL-173): in the green
-    /// the channel list gives it, and named so.
+    /// The own call is marked apart from others' (GEL-173): in the
+    /// text's colour, and named so.
     #[test]
     fn the_own_call_is_marked_apart_from_others() {
         let _config = TempConfig::new("rail-own-call");
@@ -2296,7 +2297,7 @@ mod tests {
         let ring = tile.max + egui::vec2(-5.0, -15.0);
         let theme = crate::theme::Theme::dark();
         crate::app::testkit::wait_until_idle(&mut h);
-        assert_ne!(pixel(&mut h, ring), theme.c.online);
+        assert_ne!(pixel(&mut h, ring), theme.c.text);
 
         let client = h.state_mut().app().expect("the app").client().clone();
         client.voice_join(EVENING.parse().expect("uuid"), KINO.parse().expect("uuid"));
@@ -2305,7 +2306,7 @@ mod tests {
                 .is_some_and(|a| a.starts_with("Du bist hier im Sprachkanal. Kino: "))
         });
         h.run_steps(15);
-        assert_eq!(pixel(&mut h, ring), theme.c.online, "the own call's green");
+        assert_eq!(pixel(&mut h, ring), theme.c.text, "the own call's ring");
     }
 
     /// Someone live while the rail is on screen: the sign grows in once, as a

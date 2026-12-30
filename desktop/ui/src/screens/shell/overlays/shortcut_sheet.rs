@@ -755,7 +755,7 @@ mod tests {
         );
         let first: Vec<String> = groups[0].1.iter().map(|(k, _)| k.join("+")).collect();
         // Strg+Umschalt+M, D and L (⌘ for Strg on a Mac).
-        let default = |a| default_shortcut(a).unwrap().text();
+        let default = |a| default_shortcut(a).unwrap().parts().join("+");
         assert_eq!(
             first,
             [
@@ -809,6 +809,11 @@ mod tests {
             Keys::new(Binding::parse("Alt+F13").unwrap(), "F13"),
         );
         keys.clear(CallAction::Deafen);
+        let own_camera = keys
+            .effective(CallAction::Camera)
+            .unwrap()
+            .parts()
+            .join("+");
         type Groups = Vec<(&'static str, Vec<super::Shortcut>)>;
         let has = |groups: &Groups, keys: &str, what: &str| {
             let mut rows = groups.iter().flat_map(|(_, rows)| rows);
@@ -817,7 +822,7 @@ mod tests {
         let groups = shortcut_groups(&keys, true);
         let hold = "Zum Sprechen gedrückt halten";
         assert!(has(&groups, "F", hold));
-        assert!(has(&groups, "Alt+F13", "Kamera ein oder aus"));
+        assert!(has(&groups, &own_camera, "Kamera ein oder aus"));
         let mute = default(CallAction::Mute);
         assert!(has(&groups, &mute, "Stummschaltung ein oder aus"));
         let mut all = groups.iter().flat_map(|(_, rows)| rows);

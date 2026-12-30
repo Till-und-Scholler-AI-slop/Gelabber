@@ -11,6 +11,10 @@ use egui::{Color32, CornerRadius, Shadow};
 
 use crate::gradient::{Angle, Area, Gradient, Gradients, stops};
 
+mod blend;
+
+pub use blend::{Blend, fade_to, step};
+
 /// `mode` of a theme definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -895,6 +899,11 @@ pub fn ensure(ctx: &egui::Context) {
 
 /// Installs `theme` as the active one and restyles egui with it.
 pub fn set(ctx: &egui::Context, theme: Theme) {
+    blend::stop(ctx);
+    install(ctx, Arc::new(theme));
+}
+
+fn install(ctx: &egui::Context, theme: Arc<Theme>) {
     // `--lr-font` follows the style: monospace for terminal themes.
     crate::fonts::set_family(
         ctx,
@@ -904,7 +913,6 @@ pub fn set(ctx: &egui::Context, theme: Theme) {
             crate::fonts::Family::Inter
         },
     );
-    let theme = Arc::new(theme);
     crate::style::apply(ctx, &theme);
     ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, theme));
 }
@@ -1494,6 +1502,10 @@ pub mod motion {
     pub const VOICE: f32 = 0.080;
     pub const HOLD: f32 = 0.200;
     pub const VOICE_EXIT: f32 = 0.250;
+    /// Another theme fades in over the app, and on the piece of chat that
+    /// shows it before it is chosen.
+    pub const THEME: f32 = 0.200;
+    pub const LOOK: f32 = 0.120;
     pub const PRESS_SCALE: f32 = 0.97;
 
     /// How long an animation of `seconds` takes: no time under reduced

@@ -1129,11 +1129,7 @@ fn category_row(
         }
     }
     if fold.people > 0 {
-        let ink = if fold.own_call {
-            c.online_text
-        } else {
-            c.muted
-        };
+        let ink = if fold.own_call { c.text } else { c.muted };
         let count = Block::single(ui, &fold.people.to_string(), text::META, ink);
         paint_mid(&painter, &count, right - count.width(), middle);
         right -= count.width() + 4.0 + icons::SM;

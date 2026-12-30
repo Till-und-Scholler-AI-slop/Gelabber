@@ -79,7 +79,7 @@ pub(super) fn show(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut Page, for
     tag(ui, app, s);
 }
 
-/// A row of chips, "Keiner" first; true when another was chosen.
+/// A row of choices, "Keiner" first; true when another was chosen.
 fn choice(
     ui: &mut Ui,
     id: &str,
@@ -95,7 +95,7 @@ fn choice(
         .iter()
         .position(|(name, _)| Some(*name) == value.as_deref())
         .map_or(0, |i| i + 1);
-    let Some(i) = controls::chips_row(ui, id, label, &labels, at).filter(|i| *i != at) else {
+    let Some(i) = controls::choice_row(ui, id, label, &labels, at).filter(|i| *i != at) else {
         return false;
     };
     *value = i.checked_sub(1).map(|i| known[i].0.to_owned());
@@ -276,7 +276,7 @@ fn name_style(ui: &mut Ui, form: &mut Form) {
     let style = &mut form.style;
     let at = FONTS.iter().position(|font| *font == style.name_font);
     let at = at.unwrap_or(0);
-    if let Some(i) = controls::chips_row(ui, "name-font", texts::card_name_font(), &labels, at) {
+    if let Some(i) = controls::choice_row(ui, "name-font", texts::card_name_font(), &labels, at) {
         style.name_font = FONTS[i];
     }
     let named = Named::new(texts::card_name_color()).tip(texts::card_name_color_hint());

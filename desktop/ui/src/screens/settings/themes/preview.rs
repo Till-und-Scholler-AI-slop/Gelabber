@@ -6,15 +6,13 @@ use egui::{Context, Key, Modifiers, Ui};
 use gelabber_client::Theme as Stored;
 use gelabber_i18n::{common, themes as texts};
 
-use super::{MAX_THEMES, choose_theme, custom_id, save_theme, sync, sync_state, theme_name};
+use super::{MAX_THEMES, custom_id, save_theme, sync, sync_state};
 use crate::app::AppCtx;
 use crate::notices::{self, NoticeButton};
 use crate::screens::settings::{close, page_state};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Preview {
-    /// From the gallery: a theme's id, "system" or "desktop".
-    Listed(String),
     /// From a file in a chat.
     File(Box<Stored>),
     /// The editor's draft as it is now.
@@ -82,16 +80,6 @@ pub(crate) fn keep_file(ctx: &Context, app: &mut AppCtx, mut theme: Stored) {
 fn keep(ctx: &Context, app: &mut AppCtx, preview: Preview) {
     match preview {
         Preview::File(theme) => keep_file(ctx, app, *theme),
-        Preview::Listed(id) => {
-            let doc = sync_state(ctx, app).doc;
-            let kept = choose_theme(ctx, app, &doc, &id);
-            after_keep(
-                ctx,
-                app,
-                kept,
-                texts::notice_applied(&theme_name(&doc, &id)),
-            );
-        }
         Preview::Draft(theme) => {
             let kept = save_theme(ctx, app, *theme);
             if kept {
@@ -122,11 +110,8 @@ pub(crate) fn bar(ui: &Ui, app: &mut AppCtx) {
         return;
     }
     let Some(preview) = current(ctx) else { return };
-    let doc = sync_state(ctx, app).doc;
-    let name = match &preview {
-        Preview::Listed(id) => theme_name(&doc, id),
-        Preview::File(theme) | Preview::Draft(theme) => theme.name.trim().to_owned(),
-    };
+    let (Preview::File(theme) | Preview::Draft(theme)) = &preview;
+    let name = theme.name.trim().to_owned();
     let button = |label| NoticeButton {
         label,
         external: false,

@@ -701,6 +701,12 @@ fn a_picture_from_a_web_address_is_saved_with_the_page() {
     );
 }
 
+/// Takes `option` from the list `name`.
+fn choose(harness: &mut Harness<'_>, name: &str, option: &str) {
+    click_role(harness, Role::ComboBox, name);
+    click_role(harness, Role::ListBoxOption, option);
+}
+
 /// GEL-82: "Schrift des Namens" and "Farbe des Namens" wait for the
 /// save bar like the other fields; the preview shows the name in them;
 /// "Standard" and "Keine" clear both.
@@ -711,10 +717,10 @@ fn the_name_style_saves_and_clears() {
     let mut harness = launcher(&api, "/settings/profile#look");
     harness.set_size(egui::vec2(1280.0, 2400.0));
     wait_for(&mut harness, "the page", |h| {
-        h.query_by_role_and_label(Role::RadioButton, "Kursiv")
+        h.query_by_role_and_label(Role::ComboBox, "Schrift des Namens")
             .is_some()
     });
-    click_role(&mut harness, Role::RadioButton, "Kursiv");
+    choose(&mut harness, "Schrift des Namens", "Kursiv");
     click_role(&mut harness, Role::RadioButton, "Türkis");
     assert!(patches.lock().is_empty(), "they wait for the save bar");
     save(&mut harness);
@@ -722,7 +728,7 @@ fn the_name_style_saves_and_clears() {
         *patches.lock(),
         vec![json!({ "name_font": "italic", "name_color": "teal" })]
     );
-    click_role(&mut harness, Role::RadioButton, "Standard");
+    choose(&mut harness, "Schrift des Namens", "Standard");
     click_role(&mut harness, Role::RadioButton, "Keine");
     save(&mut harness);
     assert_eq!(patches.lock().len(), 2);
@@ -741,20 +747,21 @@ fn the_look_of_the_card_saves_and_keeps_an_unknown_effect() {
     let mut harness = launcher(&api, "/settings/profile#look");
     harness.set_size(egui::vec2(1280.0, 2400.0));
     wait_for(&mut harness, "the page", |h| {
-        h.query_by_label("Doppellinie").is_some()
+        h.query_by_role_and_label(Role::ComboBox, "Kartenrahmen")
+            .is_some()
     });
     assert!(crate::screens::auth::tests::painted(
         &harness,
         "Wähle zuerst eine Akzentfarbe."
     ));
-    click(&mut harness, "Doppellinie");
+    choose(&mut harness, "Kartenrahmen", "Doppellinie");
     // Without an accent colour there is nothing to tint it with.
     let tint = harness.get_by_role_and_label(Role::Switch, "Karte einfärben");
     assert!(tint.accesskit_node().is_disabled());
     assert!(patches.lock().is_empty(), "they wait for the save bar");
     save(&mut harness);
     assert_eq!(*patches.lock(), vec![json!({ "card_frame": "double" })]);
-    click(&mut harness, "Schimmer");
+    choose(&mut harness, "Effekt", "Schimmer");
     save(&mut harness);
     assert_eq!(patches.lock().len(), 2);
     assert_eq!(patches.lock()[1], json!({ "profile_effect": "shimmer" }));
