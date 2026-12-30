@@ -16,7 +16,7 @@ import {
 } from "./readState.ts";
 import { messageContext, searchMessages } from "./search.ts";
 import type { Message } from "./types.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { serverKeys } from "../servers/keys.ts";
 import type { Gateway } from "../ws/client.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";

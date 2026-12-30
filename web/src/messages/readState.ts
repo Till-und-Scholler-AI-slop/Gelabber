@@ -22,7 +22,7 @@ import { create } from "zustand";
 import { sideViewKeys } from "./sideViews.ts";
 import type { Message } from "./types.ts";
 import { holdsPosts } from "../servers/holdsPosts.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { serverKeys } from "../servers/keys.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import type { ChatEvent, ReadSync } from "../ws/protocol.ts";
