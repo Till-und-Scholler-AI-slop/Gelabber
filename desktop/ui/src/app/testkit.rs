@@ -115,6 +115,15 @@ pub fn account(user: &Value, method: &str, path: &str) -> Option<Reply> {
     }
 }
 
+/// The servers in a reply of [`workspace`]: every one of the list, or the
+/// one it describes.
+pub fn servers_of(reply: &mut Reply) -> Vec<&mut Value> {
+    match &mut reply.body {
+        Value::Array(list) => list.iter_mut().collect(),
+        one => vec![one],
+    }
+}
+
 /// The stand-in API. Signed in as Lena (no servers, no DMs) or signed out.
 pub struct FakeApi {
     pub origin: String,
@@ -1185,16 +1194,39 @@ pub fn click_now(
 /// node. The pointer goes there a frame before, since egui gives a press to
 /// what its hit test found then.
 pub fn press_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    mouse_at(harness, pos, egui::PointerButton::Primary);
+}
+
+/// [`press_at`] with the right button, and the frames its menu needs.
+pub fn right_click_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    mouse_at(harness, pos, egui::PointerButton::Secondary);
+    harness.run_steps(2);
+}
+
+fn mouse_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2, button: egui::PointerButton) {
     harness.hover_at(pos);
     harness.step();
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         });
         harness.step();
+    }
+}
+
+/// A file dropped on the window, which no test may read on the UI thread.
+#[derive(Debug)]
+pub struct Dropped(pub std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        panic!("read on the UI thread")
     }
 }
 

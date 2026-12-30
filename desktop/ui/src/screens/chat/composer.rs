@@ -2318,6 +2318,7 @@ pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: eg
 mod tests {
     use super::super::gif::tests::picked;
     use super::*;
+    use crate::app::testkit::{Dropped, right_click_at};
     use crate::screens::shell::overlays::shortcut_sheet::{Row, keys_of};
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
@@ -2715,17 +2716,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gelabber-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         dir
-    }
-
-    #[derive(Debug)]
-    struct Dropped(std::path::PathBuf);
-    impl egui::DroppedFile for Dropped {
-        fn path(&self) -> &std::path::Path {
-            &self.0
-        }
-        fn bytes(&self) -> Result<Vec<u8>, String> {
-            panic!("read on the UI thread")
-        }
     }
 
     /// Files dragged over the window: the composer says where they go;
@@ -3205,22 +3195,6 @@ mod tests {
         assert!(state.borrow().reply.is_some());
         key(&mut harness, on[0]);
         assert!(state.borrow().reply.is_none());
-    }
-
-    /// The right button pressed and let go at `pos`, as a mouse does.
-    fn right_click_at<S>(harness: &mut egui_kittest::Harness<'_, S>, pos: egui::Pos2) {
-        harness.hover_at(pos);
-        harness.step();
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        harness.run_steps(2);
     }
 
     /// Picks `label` in the open menu; what it asks the window for.

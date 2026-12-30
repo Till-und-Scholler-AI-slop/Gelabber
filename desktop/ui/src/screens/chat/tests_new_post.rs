@@ -8,9 +8,8 @@ use serde_json::{Value, json};
 
 use super::files;
 use super::tests_forums::{Board, HILFE, Harness, first_message, page_of, tag_id, three, wrote};
-use super::tests_uploads::Dropped;
 use crate::app::testkit::{
-    EPOCH, HOME, Reply, click, click_role_now, wait_for, wait_for_label, wait_for_path,
+    Dropped, EPOCH, HOME, Reply, click, click_role_now, wait_for, wait_for_label, wait_for_path,
     wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;

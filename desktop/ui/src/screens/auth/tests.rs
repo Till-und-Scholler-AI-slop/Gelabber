@@ -852,13 +852,7 @@ fn a_provider_sign_in_signs_in() {
                 "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
             })))
         }
-        ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/me") if flag.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
-        }
-        _ => google(method, at),
+        _ => lena_once(&flag, method, at).or_else(|| google(method, at)),
     });
     let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
     browser(&harness, true);
@@ -942,13 +936,7 @@ fn a_passkey_sign_in_runs_through_the_browser() {
                 "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
             })))
         }
-        ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/me") if flag.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
-        }
-        _ => passkeys(method, at),
+        _ => lena_once(&flag, method, at).or_else(|| passkeys(method, at)),
     });
     let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
     let opened: std::sync::Arc<parking_lot::Mutex<Vec<String>>> = std::sync::Arc::default();
@@ -1979,8 +1967,9 @@ fn a_refused_password_sign_in_offers_the_link_again() {
 }
 
 /// Whether the last frame painted a text that contains `text`: the result
-/// lines of the auth cards are painted, not in the accessibility tree.
-pub(crate) fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
+/// lines of the auth cards and tooltips are painted, not in the
+/// accessibility tree.
+pub(crate) fn painted<S>(harness: &egui_kittest::Harness<'_, S>, text: &str) -> bool {
     fn walk(shape: &egui::Shape, text: &str) -> bool {
         match shape {
             egui::Shape::Text(t) => t.galley.text().contains(text),
@@ -2348,13 +2337,7 @@ fn reset_api(providers_removed: u64) -> FakeApi {
                 "providers_removed": providers_removed
             })))
         }
-        ("GET", "/auth/session") if done.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/me") if done.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
-        }
-        _ => None,
+        _ => lena_once(&done, method, at),
     })
 }
 
@@ -2426,14 +2409,10 @@ fn inbox_api(
                 Reply::error(403, "email_unverified")
             })
         }
-        ("GET", "/auth/session") if confirmed.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/auth/session") => Some(signed_out_session("0.17.0")),
-        ("GET", "/me") if confirmed.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
+        ("GET", "/auth/session") if !confirmed.load(Ordering::SeqCst) => {
+            Some(signed_out_session("0.17.0"))
         }
-        _ => None,
+        _ => lena_once(&confirmed, method, at),
     });
     (api, logins)
 }
@@ -2684,19 +2663,18 @@ pub(crate) fn lena_once(
     }
 }
 
-/// Steps until the restore question is open, then answers it.
-fn answer_restore(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, button: &str) {
-    wait_for_label(harness, "Dein Konto ist deaktiviert");
-    click_role(harness, Role::Button, button);
-}
-
-/// GEL-287: a deactivated account's password sign-in asks first and leaves
-/// the form as it was. "Abbrechen" sends nothing; "Konto wiederherstellen"
-/// sends the same sign-in with `restore` and signs in.
-#[test]
-fn a_deactivated_account_is_asked_before_it_is_restored() {
+/// Lena's password sign-in sent once to a server that answers `refusal`
+/// until it is asked to restore the account: the API, the sign-ins it got,
+/// whether one signed in, and the app.
+fn refused_login(
+    refusal: fn() -> Reply,
+) -> (
+    FakeApi,
+    Sent,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    egui_kittest::Harness<'static, crate::Launcher>,
+) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let _config = TempConfig::new("auth-restore-password");
     let sent = Sent::default();
     let seen = sent.clone();
     let signed_in = std::sync::Arc::new(AtomicBool::new(false));
@@ -2712,7 +2690,7 @@ fn a_deactivated_account_is_asked_before_it_is_restored() {
                     "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
                 }))
             } else {
-                Reply::error(403, "account_deactivated")
+                refusal()
             })
         }
         _ => lena_once(&flag, method, at),
@@ -2722,6 +2700,23 @@ fn a_deactivated_account_is_asked_before_it_is_restored() {
     type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
     type_into(&mut harness, "Passwort", "parity-pass-123");
     click_role(&mut harness, Role::Button, "Anmelden");
+    (api, sent, signed_in, harness)
+}
+
+/// Steps until the restore question is open, then answers it.
+fn answer_restore(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, button: &str) {
+    wait_for_label(harness, "Dein Konto ist deaktiviert");
+    click_role(harness, Role::Button, button);
+}
+
+/// GEL-287: a deactivated account's password sign-in asks first and leaves
+/// the form as it was. "Abbrechen" sends nothing; "Konto wiederherstellen"
+/// sends the same sign-in with `restore` and signs in.
+#[test]
+fn a_deactivated_account_is_asked_before_it_is_restored() {
+    let _config = TempConfig::new("auth-restore-password");
+    let (_api, sent, signed_in, mut harness) =
+        refused_login(|| Reply::error(403, "account_deactivated"));
     answer_restore(&mut harness, "Abbrechen");
     wait_for(&mut harness, "the question closed", |h| {
         h.query_by_label("Dein Konto ist deaktiviert").is_none()
@@ -2734,7 +2729,8 @@ fn a_deactivated_account_is_asked_before_it_is_restored() {
     click_role(&mut harness, Role::Button, "Anmelden");
     answer_restore(&mut harness, "Konto wiederherstellen");
     wait_for(&mut harness, "signed in", |h| {
-        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+        h.query_by_label("E-Mail-Adresse").is_none()
+            && signed_in.load(std::sync::atomic::Ordering::SeqCst)
     });
     let sent = sent.lock();
     assert_eq!(sent.len(), 3, "{sent:?}");
@@ -2869,33 +2865,8 @@ fn deletion_lead() -> String {
 /// sign-in with `restore`, which signs in.
 #[test]
 fn an_account_waiting_for_its_deletion_names_the_day() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let _config = TempConfig::new("auth-restore-deletion");
-    let sent = Sent::default();
-    let seen = sent.clone();
-    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
-    let flag = signed_in.clone();
-    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
-        ("POST", "/auth/login") => {
-            let body: serde_json::Value = serde_json::from_str(body).expect("body");
-            let restore = body["restore"] == true;
-            seen.lock().push(body);
-            Some(if restore {
-                flag.store(true, Ordering::SeqCst);
-                Reply::json(serde_json::json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
-                }))
-            } else {
-                deletion_refusal()
-            })
-        }
-        _ => lena_once(&flag, method, at),
-    });
-    let mut harness = launcher(&api, "/login");
-    wait_for_label(&mut harness, "E-Mail-Adresse");
-    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
-    type_into(&mut harness, "Passwort", "parity-pass-123");
-    click_role(&mut harness, Role::Button, "Anmelden");
+    let (_api, sent, signed_in, mut harness) = refused_login(deletion_refusal);
     wait_for_label(&mut harness, "Dein Konto wird gelöscht");
     assert!(painted(&harness, &deletion_lead()));
     assert!(
@@ -2905,7 +2876,8 @@ fn an_account_waiting_for_its_deletion_names_the_day() {
     );
     click_role(&mut harness, Role::Button, "Konto wiederherstellen");
     wait_for(&mut harness, "signed in", |h| {
-        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+        h.query_by_label("E-Mail-Adresse").is_none()
+            && signed_in.load(std::sync::atomic::Ordering::SeqCst)
     });
     let sent = sent.lock();
     assert_eq!(sent.len(), 2, "{sent:?}");
