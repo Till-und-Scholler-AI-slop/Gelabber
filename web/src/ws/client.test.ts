@@ -1031,6 +1031,25 @@ describe("epoch-aware transport", () => {
       gateway.stop();
     }
   });
+  it("follows a topic from its confirmation until a gap or the unsubscribe", () => {
+    const { gateway, frame } = setup();
+    const topic = { s: "s", c: "c" };
+    try {
+      gateway.setTopics([topic]);
+      expect(gateway.follows(topic)).toBe(false);
+      frame({ op: "ok", s: "s", c: "c", n: 4, ep: "one" });
+      expect(gateway.follows(topic)).toBe(true);
+      frame({ op: "gap", s: "s", c: "c", ep: "one" });
+      expect(gateway.follows(topic)).toBe(false);
+      for (const gap of gateway.gapRecoveries()) gateway.completeGap(gap);
+      frame({ op: "ok", s: "s", c: "c", n: 9, ep: "one" });
+      expect(gateway.follows(topic)).toBe(true);
+      gateway.setTopics([]);
+      expect(gateway.follows(topic)).toBe(false);
+    } finally {
+      gateway.stop();
+    }
+  });
   it("resync resubscribes every topic and reaches sockets with no topics; private DM stays off chat", () => {
     const { gateway, socket, events, frame } = setup();
     let resyncs = 0;

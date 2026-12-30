@@ -715,6 +715,34 @@ async fn unread_of_named_channels_shows_only_what_the_caller_sees(pool: PgPool) 
     assert_eq!(unknown.body, json!([]));
 }
 
+/// GEL-1009: the poll of a client that gets every event of a server.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unread_leaves_out_the_named_server_alone(pool: PgPool) {
+    let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
+    let other = b
+        .send(Method::POST, "/api/servers", Some(json!({"name":"Other"})))
+        .await;
+    let other = other.body["id"].as_str().unwrap().to_owned();
+    post(&mut a, &channel, "hello").await;
+
+    let all = b.send(Method::GET, "/api/messages/unread", None).await;
+    let of = |answer: &Value, server: &str| -> Vec<Value> {
+        let rows = answer.as_array().unwrap().iter();
+        rows.filter(|row| row["server_id"] == server)
+            .cloned()
+            .collect()
+    };
+    let (here, there) = (of(&all.body, &sid), of(&all.body, &other));
+    assert!(!here.is_empty() && !there.is_empty(), "{}", all.body);
+
+    for (left_out, rest) in [(&sid, there), (&other, here)] {
+        let path = format!("/api/messages/unread?except_server={left_out}");
+        let answer = b.send(Method::GET, &path, None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body, json!(rest));
+    }
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_names_at_most_fifty_channels(pool: PgPool) {
     let (_a, mut b, _sid, channel) = setup(pool).await;

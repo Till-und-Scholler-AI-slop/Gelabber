@@ -103,7 +103,9 @@ export type MediaConnectionOptions = {
   sdkLoadTimeoutMs?: number;
 };
 export interface MediaConnection {
-  start(capabilities: RtpCapabilities): Promise<void>;
+  /** `sends`: something is published right after, so the send transport is
+   * asked for together with the rest. */
+  start(capabilities: RtpCapabilities, sends?: boolean): Promise<void>;
   publish(publication: MediaPublication): Promise<MediaSender>;
   /** Sends `track` in place of the running one of `kind`, under the same
    * producer and in the same codec: receivers notice only the new picture or
@@ -332,7 +334,7 @@ export class MediasoupConnection implements MediaConnection {
       this.sdkWaits.delete(cancel);
     }
   }
-  async start(capabilities: RtpCapabilities): Promise<void> {
+  async start(capabilities: RtpCapabilities, sends = false): Promise<void> {
     this.live();
     let factory = this.options.deviceFactory;
     if (!factory) {
@@ -352,15 +354,22 @@ export class MediasoupConnection implements MediaConnection {
     const av1Decoding = await (this.options.decodesAv1 ?? decodesAv1)();
     this.probedDecodesAv1 = av1Decoding;
     this.live();
-    const announced = await this.options.request("capabilities", {
-      rtp: receivableCapabilities(device.recvRtpCapabilities, av1Decoding),
-    });
+    // The server takes a socket's requests in order, so none of these waits
+    // for the answer to the one before it.
+    const answers = Promise.all([
+      this.options.request("capabilities", {
+        rtp: receivableCapabilities(device.recvRtpCapabilities, av1Decoding),
+      }),
+      this.makeTransport("recv"),
+    ]);
+    // A failure here is not the start's: the first publication asks again.
+    if (sends) void this.sendTransport().catch(() => {});
+    const [announced, recv] = await answers;
     this.live();
     if (!isVideoCodecs(announced?.codecs))
       throw new MediaError("negotiation_failed");
     this.noteVideoCodecs(announced.codecs);
-    this.recv = await this.makeTransport("recv");
-    this.live();
+    this.recv = recv;
     for (const event of this.queued.splice(0)) this.handleEvent(event);
   }
 
