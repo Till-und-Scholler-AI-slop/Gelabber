@@ -1,5 +1,4 @@
 """Which pull request run a push reuses (.github/workflows/scripts/tested_tree.py)."""
-import importlib.util
 import io
 import json
 import os
@@ -9,6 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from script_module import load_script
 import workflow_data
 from workflow_expressions import condition
 
@@ -20,14 +20,7 @@ HEAD = 'b' * 40
 TREE = 'c' * 40
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('tested_tree', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-tested_tree = load()
+tested_tree = load_script('tested_tree', SCRIPT)
 
 
 def pull(**changes):

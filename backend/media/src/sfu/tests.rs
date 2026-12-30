@@ -146,25 +146,7 @@ async fn stop_batch_waits_for_concurrent_pause_acknowledgements() {
     assert_eq!(paused.load(Ordering::SeqCst), 2);
 }
 
-async fn stopping_fixture() -> (
-    Arc<Sfu>,
-    Arc<Peer>,
-    Arc<Publication>,
-    mpsc::Receiver<ServerFrame>,
-) {
-    let config = Config::from_source(|key| match key {
-        "REDIS_URL" => Some(std::env::var(key).expect("isolated REDIS_URL required")),
-        "MEDIA_ICE_BIND" => Some("127.0.0.1:0".into()),
-        _ => None,
-    })
-    .unwrap();
-    let sfu = Sfu::with_redis(
-        &config,
-        redis::Client::open(config.redis_url.as_str()).unwrap(),
-    )
-    .await
-    .unwrap();
-    let engine = first_engine(&sfu);
+async fn router_and_transport(engine: &Arc<Engine>) -> (Router, WebRtcTransport) {
     let router = engine
         .native(engine.worker().unwrap(), |worker| async move {
             worker
@@ -181,28 +163,12 @@ async fn stopping_fixture() -> (
         })
         .await
         .unwrap();
-    let rtp = serde_json::from_value(json!({
-        "codecs":[{"mimeType":"audio/opus","payloadType":111,"clockRate":48000,
-            "channels":2,"parameters":{},"rtcpFeedback":[]}],
-        "headerExtensions":[],"encodings":[{"ssrc":1234}],
-        "rtcp":{"cname":"stop-order-test","reducedSize":true}
-    }))
-    .unwrap();
-    let producer = engine
-        .native(transport.clone(), move |transport| async move {
-            transport
-                .produce(ProducerOptions::new(MediaKind::Audio, rtp))
-                .await
-        })
-        .await
-        .unwrap();
-    assert!(!producer.paused());
-    let (out, rx) = mpsc::channel(16);
-    // Deliberately absent authority keys trigger the real denial path.
-    // The native resources are installed directly to hold their gate before
-    // starting revocation; this fixture exercises stop ordering, not join.
-    let channel = Uuid::new_v4();
-    let peer = Arc::new(Peer {
+    (router, transport)
+}
+
+/// A member allowed everything, whose authority keys are not in Redis.
+fn test_peer(channel: Uuid, out: mpsc::Sender<ServerFrame>) -> Arc<Peer> {
+    Arc::new(Peer {
         id: PeerId(Uuid::new_v4()),
         authority: AuthorizedTicketClaim {
             claim: TicketClaim {
@@ -228,18 +194,72 @@ async fn stopping_fixture() -> (
         attach_dirty: AtomicBool::new(false),
         retry_scheduled: AtomicBool::new(false),
         attach_failures: AtomicUsize::new(0),
-    });
-    let publication = Arc::new(Publication {
+    })
+}
+
+fn publication(
+    owner: &Arc<Peer>,
+    engine: &Engine,
+    producer: Producer,
+    transport: &WebRtcTransport,
+    kind: SourceKind,
+) -> Arc<Publication> {
+    Arc::new(Publication {
         producer: NativeProducer::new(producer, transport.clone(), engine.lost.clone()),
-        peer: peer.clone(),
-        kind: SourceKind::Mic,
+        peer: owner.clone(),
+        kind,
         epoch: Uuid::new_v4(),
         parent: None,
         grant: Grant::new(),
         gate: Mutex::new(()),
         packet_samples: StdMutex::new(HashMap::new()),
         sharp: AtomicBool::new(false),
-    });
+    })
+}
+
+async fn stopping_fixture() -> (
+    Arc<Sfu>,
+    Arc<Peer>,
+    Arc<Publication>,
+    mpsc::Receiver<ServerFrame>,
+) {
+    let config = Config::from_source(|key| match key {
+        "REDIS_URL" => Some(std::env::var(key).expect("isolated REDIS_URL required")),
+        "MEDIA_ICE_BIND" => Some("127.0.0.1:0".into()),
+        _ => None,
+    })
+    .unwrap();
+    let sfu = Sfu::with_redis(
+        &config,
+        redis::Client::open(config.redis_url.as_str()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let engine = first_engine(&sfu);
+    let (router, transport) = router_and_transport(&engine).await;
+    let rtp = serde_json::from_value(json!({
+        "codecs":[{"mimeType":"audio/opus","payloadType":111,"clockRate":48000,
+            "channels":2,"parameters":{},"rtcpFeedback":[]}],
+        "headerExtensions":[],"encodings":[{"ssrc":1234}],
+        "rtcp":{"cname":"stop-order-test","reducedSize":true}
+    }))
+    .unwrap();
+    let producer = engine
+        .native(transport.clone(), move |transport| async move {
+            transport
+                .produce(ProducerOptions::new(MediaKind::Audio, rtp))
+                .await
+        })
+        .await
+        .unwrap();
+    assert!(!producer.paused());
+    let (out, rx) = mpsc::channel(16);
+    // Deliberately absent authority keys trigger the real denial path.
+    // The native resources are installed directly to hold their gate before
+    // starting revocation; this fixture exercises stop ordering, not join.
+    let channel = Uuid::new_v4();
+    let peer = test_peer(channel, out);
+    let publication = publication(&peer, &engine, producer, &transport, SourceKind::Mic);
     let data = RoomData {
         peers: HashMap::from([(
             peer.id,
@@ -391,17 +411,13 @@ async fn publish_many(owner: &Arc<Peer>, room: &Room, count: u32) -> Vec<Arc<Pub
             })
             .await
             .unwrap();
-        publications.push(Arc::new(Publication {
-            producer: NativeProducer::new(producer, transport.clone(), room.engine.lost.clone()),
-            peer: owner.clone(),
-            kind: SourceKind::Mic,
-            epoch: Uuid::new_v4(),
-            parent: None,
-            grant: Grant::new(),
-            gate: Mutex::new(()),
-            packet_samples: StdMutex::new(HashMap::new()),
-            sharp: AtomicBool::new(false),
-        }));
+        publications.push(publication(
+            owner,
+            &room.engine,
+            producer,
+            &transport,
+            SourceKind::Mic,
+        ));
     }
     let mut data = room.data.lock().await;
     for publication in &publications {
@@ -409,6 +425,41 @@ async fn publish_many(owner: &Arc<Peer>, room: &Room, count: u32) -> Vec<Arc<Pub
             .insert(publication.id(), publication.clone());
     }
     publications
+}
+
+/// Adds a camera of the fixture's owner with three layers to its room.
+async fn publish_camera(owner: &Arc<Peer>, room: &Room) -> Arc<Publication> {
+    let transport = room.data.lock().await.peers[&owner.id].transports[&true].clone();
+    let rtp = serde_json::from_value(json!({
+        "codecs":[{"mimeType":"video/VP8","payloadType":96,"clockRate":90000,
+            "parameters":{},"rtcpFeedback":[]}],
+        "headerExtensions":[],
+        "encodings":[{"ssrc":30_000,"rid":"r0"},{"ssrc":30_001,"rid":"r1"},{"ssrc":30_002,"rid":"r2"}],
+        "rtcp":{"cname":"three-layers","reducedSize":true}
+    }))
+    .unwrap();
+    let producer = room
+        .engine
+        .native(transport.clone(), move |transport| async move {
+            transport
+                .produce(ProducerOptions::new(MediaKind::Video, rtp))
+                .await
+        })
+        .await
+        .unwrap();
+    let camera = publication(
+        owner,
+        &room.engine,
+        producer,
+        &transport,
+        SourceKind::Camera,
+    );
+    room.data
+        .lock()
+        .await
+        .publications
+        .insert(camera.id(), camera.clone());
+    camera
 }
 
 /// Joining a room with 40 publications: every one is consumed and announced
@@ -769,51 +820,10 @@ async fn seat(
     sfu: &Arc<Sfu>,
     engine: &Arc<Engine>,
 ) -> (Uuid, Arc<Peer>, mpsc::Receiver<ServerFrame>) {
-    let router = engine
-        .native(engine.worker().unwrap(), |worker| async move {
-            worker
-                .create_router(RouterOptions::new(router_codecs().unwrap()))
-                .await
-        })
-        .await
-        .unwrap();
-    let mut options = WebRtcTransportOptions::new_with_server(engine.server().unwrap());
-    options.app_data = AppData::new(AtomicU64::new(0));
-    let transport = engine
-        .native(router.clone(), move |router| async move {
-            router.create_webrtc_transport(options).await
-        })
-        .await
-        .unwrap();
+    let (router, transport) = router_and_transport(engine).await;
     let channel = Uuid::new_v4();
     let (out, rx) = mpsc::channel(16);
-    let peer = Arc::new(Peer {
-        id: PeerId(Uuid::new_v4()),
-        authority: AuthorizedTicketClaim {
-            claim: TicketClaim {
-                u: Uuid::new_v4(),
-                s: Uuid::new_v4(),
-                c: channel,
-                g: false,
-                a: true,
-                v: true,
-                h: true,
-            },
-            auth: TicketAuthorization {
-                session: Uuid::new_v4().simple().to_string().repeat(2),
-                expires_at: 9_007_199_254_740_991,
-                member: Uuid::new_v4(),
-                channel: Uuid::new_v4(),
-            },
-        },
-        grant: Grant::new(),
-        out,
-        rpc_gate: Mutex::new(()),
-        attach_scheduled: AtomicBool::new(false),
-        attach_dirty: AtomicBool::new(false),
-        retry_scheduled: AtomicBool::new(false),
-        attach_failures: AtomicUsize::new(0),
-    });
+    let peer = test_peer(channel, out);
     let mut room = Room::new(engine.clone(), Some(router));
     room.data.get_mut().peers.insert(
         peer.id,
@@ -1189,40 +1199,7 @@ async fn video_consumers_start_on_the_highest_layer() {
     let (sfu, owner, _publication, _owner_events) = stopping_fixture().await;
     let channel = owner.authority.claim.c;
     let room = sfu.room(channel).await.unwrap();
-    let transport = room.data.lock().await.peers[&owner.id].transports[&true].clone();
-    let rtp = serde_json::from_value(json!({
-        "codecs":[{"mimeType":"video/VP8","payloadType":96,"clockRate":90000,
-            "parameters":{},"rtcpFeedback":[]}],
-        "headerExtensions":[],
-        "encodings":[{"ssrc":20_000,"rid":"r0"},{"ssrc":20_001,"rid":"r1"},{"ssrc":20_002,"rid":"r2"}],
-        "rtcp":{"cname":"three-layers","reducedSize":true}
-    }))
-    .unwrap();
-    let producer = room
-        .engine
-        .native(transport.clone(), move |transport| async move {
-            transport
-                .produce(ProducerOptions::new(MediaKind::Video, rtp))
-                .await
-        })
-        .await
-        .unwrap();
-    let publication = Arc::new(Publication {
-        producer: NativeProducer::new(producer, transport.clone(), room.engine.lost.clone()),
-        peer: owner.clone(),
-        kind: SourceKind::Camera,
-        epoch: Uuid::new_v4(),
-        parent: None,
-        grant: Grant::new(),
-        gate: Mutex::new(()),
-        packet_samples: StdMutex::new(HashMap::new()),
-        sharp: AtomicBool::new(false),
-    });
-    room.data
-        .lock()
-        .await
-        .publications
-        .insert(publication.id(), publication.clone());
+    let publication = publish_camera(&owner, &room).await;
     let viewer = Viewer::join(&sfu, &owner, &room, 64).await;
     sfu.attach_existing(channel, viewer.id).await;
     let subscription = {
@@ -1261,40 +1238,7 @@ async fn layer_fixture() -> LayerFixture {
     let (sfu, owner, mic, _owner_events) = stopping_fixture().await;
     let channel = owner.authority.claim.c;
     let room = sfu.room(channel).await.unwrap();
-    let transport = room.data.lock().await.peers[&owner.id].transports[&true].clone();
-    let rtp = serde_json::from_value(json!({
-        "codecs":[{"mimeType":"video/VP8","payloadType":96,"clockRate":90000,
-            "parameters":{},"rtcpFeedback":[]}],
-        "headerExtensions":[],
-        "encodings":[{"ssrc":30_000,"rid":"r0"},{"ssrc":30_001,"rid":"r1"},{"ssrc":30_002,"rid":"r2"}],
-        "rtcp":{"cname":"layer-wait","reducedSize":true}
-    }))
-    .unwrap();
-    let producer = room
-        .engine
-        .native(transport.clone(), move |transport| async move {
-            transport
-                .produce(ProducerOptions::new(MediaKind::Video, rtp))
-                .await
-        })
-        .await
-        .unwrap();
-    let camera = Arc::new(Publication {
-        producer: NativeProducer::new(producer, transport.clone(), room.engine.lost.clone()),
-        peer: owner.clone(),
-        kind: SourceKind::Camera,
-        epoch: Uuid::new_v4(),
-        parent: None,
-        grant: Grant::new(),
-        gate: Mutex::new(()),
-        packet_samples: StdMutex::new(HashMap::new()),
-        sharp: AtomicBool::new(false),
-    });
-    room.data
-        .lock()
-        .await
-        .publications
-        .insert(camera.id(), camera.clone());
+    let camera = publish_camera(&owner, &room).await;
     let viewer = Viewer::join(&sfu, &owner, &room, 64).await;
     sfu.attach_existing(channel, viewer.id).await;
     let (viewer_peer, video, audio) = {
@@ -1494,17 +1438,13 @@ async fn screen_mode_marks_only_the_senders_own_screen() {
         })
         .await
         .unwrap();
-    let screen = Arc::new(Publication {
-        producer: NativeProducer::new(producer, transport, room.engine.lost.clone()),
-        peer: peer.clone(),
-        kind: SourceKind::Screen,
-        epoch: Uuid::new_v4(),
-        parent: None,
-        grant: Grant::new(),
-        gate: Mutex::new(()),
-        packet_samples: StdMutex::new(HashMap::new()),
-        sharp: AtomicBool::new(false),
-    });
+    let screen = publication(
+        &peer,
+        &room.engine,
+        producer,
+        &transport,
+        SourceKind::Screen,
+    );
     room.data
         .lock()
         .await
