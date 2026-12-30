@@ -192,24 +192,12 @@ impl ObjectStore {
         now: SystemTime,
     ) -> Result<ObjectBody, StoreError> {
         match self {
-            Self::Memory(store) => store.object(key).map(ObjectBody::Stream),
+            Self::Memory(store) => store.get(key),
             Self::Minio(store) if store.inner.delivery == AttachmentDelivery::Proxy => {
                 store.stream(key, range).await.map(ObjectBody::Stream)
             }
             Self::Minio(store) => store.get_at(key, disposition, content_type, now),
         }
-    }
-
-    /// The whole object through the API, whatever the delivery mode.
-    pub async fn stream(&self, key: &str) -> Result<StoredObject, StoreError> {
-        let object = match self {
-            Self::Memory(store) => store.object(key)?,
-            Self::Minio(store) => store.stream(key, None).await?,
-        };
-        Ok(StoredObject {
-            ranges: false,
-            ..object
-        })
     }
 
     /// Proxy delivery: the upload body, exactly `size` bytes, into the
@@ -340,15 +328,15 @@ impl MemoryStore {
         })
     }
 
-    fn object(&self, key: &str) -> Result<StoredObject, StoreError> {
+    fn get(&self, key: &str) -> Result<ObjectBody, StoreError> {
         let map = self.inner.lock().expect("memory store");
         let (_, bytes) = map.get(key).ok_or(StoreError::NotFound)?;
-        Ok(StoredObject {
+        Ok(ObjectBody::Stream(StoredObject {
             content_range: None,
             content_length: Some(bytes.len() as u64),
             ranges: false,
             body: Body::from(bytes.clone()),
-        })
+        }))
     }
 
     fn fetch(&self, key: &str) -> Result<(String, Vec<u8>), StoreError> {

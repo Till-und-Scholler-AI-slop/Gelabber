@@ -14,6 +14,7 @@ pub mod metadata;
 pub mod quota;
 pub mod shared;
 pub mod sniff;
+pub mod thumbs;
 pub mod validate;
 pub mod voice;
 
@@ -434,7 +435,7 @@ async fn download(
     if let (Some(edge), Some(kind), false) = (edge, &thumb_type, save) {
         let key = media::thumb_key(&row.object_key, edge);
         return thumbnail(
-            &state.store,
+            &state,
             &key,
             kind,
             &disposition,
@@ -498,7 +499,7 @@ async fn download(
 /// changes with its window, and the browser then loads every picture it
 /// already has again. A `Range` is answered with the whole thumbnail.
 async fn thumbnail(
-    store: &ObjectStore,
+    state: &AppState,
     key: &str,
     content_type: &str,
     disposition: &str,
@@ -511,8 +512,17 @@ async fn thumbnail(
         let vary = [(VARY, HeaderValue::from_static("Cookie"))];
         (StatusCode::NOT_MODIFIED, vary).into_response()
     } else {
-        match store.stream(key).await {
-            Ok(object) => streamed(disposition, content_type, false, object),
+        let read = state.thumbnails.get(&state.store, key, media_version).await;
+        match read {
+            Ok(bytes) => {
+                let object = StoredObject {
+                    content_range: None,
+                    content_length: Some(bytes.len() as u64),
+                    ranges: false,
+                    body: RawBody::from(bytes),
+                };
+                streamed(disposition, content_type, false, object)
+            }
             Err(StoreError::NotFound) => return Err(ApiError::NotFound),
             Err(err) => return Err(store_internal(err)),
         }
