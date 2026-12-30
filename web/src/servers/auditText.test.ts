@@ -231,7 +231,7 @@ describe("an audit entry's text", () => {
       changes: [
         "Name: Moderation → Mods",
         "Farbe: Blau → Rot",
-        "Berechtigungen: +Kanäle verwalten, −Mitglieder moderieren",
+        "Rechte: +Kanäle verwalten, −Mitglieder moderieren",
         "Getrennt anzeigen: aus → an",
         "Selbst wählbar: aus → an",
         "Beschreibung: keine → Für Spieleabende",
@@ -265,7 +265,7 @@ describe("an audit entry's text", () => {
     );
     expect(changed).toEqual({
       sentence: "Ada hat den Server geändert",
-      changes: ["Berechtigungen von „Alle Mitglieder“: +Sprechen"],
+      changes: ["Rechte von „Alle Mitglieder“: +Sprechen"],
     });
   });
 
@@ -408,8 +408,8 @@ describe("an audit entry's text", () => {
       },
     });
     expect(auditText(changed).changes).toEqual([
-      "Wartezeit für neue Mitglieder: keine → 1 Stunde",
-      "Mindestalter des Kontos: 1 Tag → 7 Tage",
+      "Wartezeit für neue Mitglieder: keine → 1 Std.",
+      "Mindestalter des Kontos: 1 Tag → 1 Woche",
     ]);
   });
 
@@ -436,8 +436,8 @@ describe("an audit entry's text", () => {
       },
     });
     expect(auditText(changed).changes).toEqual([
-      "AFK-Kanal: keine → Pause",
-      "Zeit bis AFK: 15 Minuten → 30 Minuten",
+      "Kanal für Abwesende: keine → Pause",
+      "Abwesend nach: 15 Min. → 30 Min.",
     ]);
   });
 
@@ -548,7 +548,7 @@ describe("an audit entry's text", () => {
           changes: { topic: { old: "other", new: "music" } },
         }),
       ).changes,
-    ).toEqual(["Thema: Sonstiges → Musik"]);
+    ).toEqual(["Kategorie: Sonstiges → Musik"]);
     expect(
       auditText(
         entry({

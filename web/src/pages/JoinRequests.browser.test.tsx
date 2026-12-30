@@ -202,7 +202,7 @@ it("shows who decided in the history, page by page", async () => {
     next: null,
   };
   await show();
-  await page.getByRole("radio", { name: "Verlauf" }).click();
+  await page.getByRole("radio", { name: "Frühere Anfragen" }).click();
   const row = (name: string, outcome: RegExp) =>
     page.getByRole("listitem").filter({ hasText: name }).getByText(outcome);
   await expect.element(row("Mira", /^Angenommen von Ada vor/)).toBeVisible();

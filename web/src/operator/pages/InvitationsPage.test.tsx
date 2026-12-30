@@ -101,7 +101,7 @@ describe("Beta-Einladungen page", () => {
     expect(htmlText(render())).toContain("Registrierung: nur mit Einladung");
     fixture.overview = overview({ registration: "open" });
     expect(htmlText(render())).toContain(
-      "Registrierung: offen für alle · Einladungen füllen dann nur das Formular vor.",
+      "Registrierung: offen für alle. Einladungen füllen dann nur das Formular vor.",
     );
     fixture.overview = undefined;
     expect(render()).not.toContain("Registrierung:");
@@ -116,7 +116,7 @@ describe("Beta-Einladungen page", () => {
     expect(html).toContain('maxLength="200"');
     expect(chipLabels("Gültig")).toEqual([
       { value: "day1", label: "1 Tag" },
-      { value: "day7", label: "7 Tage" },
+      { value: "day7", label: "1 Woche" },
       { value: "day30", label: "30 Tage" },
       { value: "never", label: "Unbegrenzt" },
     ]);
@@ -218,7 +218,7 @@ describe("Beta-Einladungen page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Einladungen konnten nicht geladen werden.");
+    expect(html).toContain("Einladungen nicht geladen.");
   });
 
   it("speaks English", () => {

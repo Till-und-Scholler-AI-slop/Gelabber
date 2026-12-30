@@ -123,7 +123,7 @@ export const servers = defineCatalog(
     "invite.newLink": "Neuer Link, {terms}",
     "invite.making": "Link wird erstellt …",
     "invite.copied": "Link kopiert, {terms}",
-    "invite.copyFailed": "Kopieren fehlgeschlagen. Kopiere den Link manuell.",
+    "invite.copyFailed": "Nicht kopiert. Kopiere den Link von Hand.",
     "invite.createFailed": "Einladungslink nicht erstellt. {reason}",
     "invite.linkLabel": "Einladungslink",
     "invite.copy": "Link kopieren",
@@ -295,8 +295,7 @@ export const servers = defineCatalog(
     "events.description": "Beschreibung (optional)",
     "events.cancel": "Event absagen",
     "events.cancelTitle": "Event absagen?",
-    "events.cancelHint":
-      "„{title}“ wird gelöscht. Alle, die dabei sind, bekommen Bescheid.",
+    "events.cancelHint": "Alle, die dabei sind, bekommen Bescheid.",
     "events.startTooSoon": "Der Beginn muss in der Zukunft liegen.",
     "events.endTooSoon": "Das Ende muss nach dem Beginn liegen.",
     "events.startTooLate": "Höchstens ein Jahr im Voraus.",
@@ -325,8 +324,8 @@ export const servers = defineCatalog(
     "error.membersNotKicked": "Mitglieder nicht entfernt.",
     "error.invitesNotRevoked": "Einladungslinks nicht widerrufen.",
     "error.membersNotPruned": "Inaktive Mitglieder nicht entfernt.",
-    "member.kicked": "{name} wurde entfernt",
-    "member.banned": "{name} wurde gesperrt",
+    "member.kicked": "{name} entfernt",
+    "member.banned": "{name} gesperrt",
     // A member's timeout (GEL-113); `{time}` is its end, with the date when
     // it is not today.
     "timeout.own": "Du hast eine Auszeit bis {time}.",
@@ -338,16 +337,15 @@ export const servers = defineCatalog(
     "pause.message":
       "Solange die Pause läuft, kommt niemand neu auf den Server: keine Einladungen, kein Beitritt über das Verzeichnis und keine Beitrittsanfragen.",
     "pause.length": "Wie lange",
-    "pause.hours1": "1 Stunde",
-    "pause.hours6": "6 Stunden",
-    "pause.hours24": "24 Stunden",
+    "pause.hours1": "1 Std.",
+    "pause.hours6": "6 Std.",
+    "pause.hours24": "1 Tag",
     "pause.open": "Bis zum Fortsetzen",
     "pause.dms":
       "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind",
     "pause.submit": "Pausieren",
     "pause.until": "Beitritte pausiert bis {time}",
-    "pause.untilDms":
-      "Beitritte und neue Direktnachrichten pausiert bis {time}",
+    "pause.untilDms": "Beitritte und Direktnachrichten pausiert bis {time}",
     "pause.untilResumed": "Beitritte pausiert, bis du sie fortsetzt",
     "pause.untilResumedDms":
       "Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt",
@@ -502,7 +500,7 @@ export const servers = defineCatalog(
     "invite.newLink": "New link, {terms}",
     "invite.making": "Creating link…",
     "invite.copied": "Link copied, {terms}",
-    "invite.copyFailed": "Couldn’t copy. Copy the link by hand.",
+    "invite.copyFailed": "Not copied. Copy the link by hand.",
     "invite.createFailed": "Invite link not created. {reason}",
     "invite.linkLabel": "Invite link",
     "invite.copy": "Copy link",
@@ -550,7 +548,7 @@ export const servers = defineCatalog(
     "overview.streams": "Live",
     "overview.live": "LIVE",
     "overview.viewers": { one: "{count} viewer", other: "{count} viewers" },
-    "overview.watch": "Watch {name}'s screen",
+    "overview.watch": "Watch {name}’s screen",
     "overview.watchShort": "Watch",
     "overview.ownScreen": "Your screen",
     "overview.missed": "Missed",
@@ -657,8 +655,7 @@ export const servers = defineCatalog(
     "events.description": "Description (optional)",
     "events.cancel": "Cancel event",
     "events.cancelTitle": "Cancel event?",
-    "events.cancelHint":
-      "“{title}” will be deleted. Everyone going will be told.",
+    "events.cancelHint": "Everyone going will be told.",
     "events.startTooSoon": "The start must be in the future.",
     "events.endTooSoon": "The end must be after the start.",
     "events.startTooLate": "At most one year ahead.",
@@ -694,15 +691,15 @@ export const servers = defineCatalog(
     "pause.message":
       "While the pause runs, nobody new gets into the server: no invites, no joining from the directory and no join requests.",
     "pause.length": "For how long",
-    "pause.hours1": "1 hour",
-    "pause.hours6": "6 hours",
-    "pause.hours24": "24 hours",
+    "pause.hours1": "1 h",
+    "pause.hours6": "6 h",
+    "pause.hours24": "1 day",
     "pause.open": "Until resumed",
     "pause.dms":
       "Also pause new direct messages between members who are not friends",
     "pause.submit": "Pause",
     "pause.until": "Joins paused until {time}",
-    "pause.untilDms": "Joins and new direct messages paused until {time}",
+    "pause.untilDms": "Joins and direct messages paused until {time}",
     "pause.untilResumed": "Joins paused until you resume them",
     "pause.untilResumedDms":
       "Joins and new direct messages paused until you resume them",

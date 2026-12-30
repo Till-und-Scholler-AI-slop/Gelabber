@@ -305,6 +305,12 @@ summary {
     /* A page-coloured gap keeps the ring apart from an amber fill. */
     box-shadow: 0 0 0 2px var(--lr-bg);
   }
+  /* The program puts the focus on a title so that a screen reader says
+     where one is; nobody can tab to it, so it shows no ring. */
+  :where(h1, h2, h3, p)[tabindex="-1"]:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
 }
 :where(input, textarea, select) {
   accent-color: var(--lr-accent);

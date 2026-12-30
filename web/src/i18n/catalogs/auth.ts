@@ -63,7 +63,7 @@ export const auth = defineCatalog(
     "error.joinRequestsFull": "Zu viele offene Anfragen. Versuche es später.",
     "error.alreadyMember": "Du bist schon Mitglied dieses Servers.",
     "error.joinRequestDeclinedUntil":
-      "Nicht angenommen. Du kannst ab dem {date} wieder anfragen.",
+      "Nicht angenommen. Wieder möglich ab {date}.",
     "error.ownsServers": "Übergib oder lösche zuerst deine Server.",
     "error.exportPending": "Dein Export wird schon erstellt.",
     "error.dmNotAllowed": "Schick zuerst eine Freundschaftsanfrage.",
@@ -98,8 +98,7 @@ export const auth = defineCatalog(
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     "error.administratorOwnerOnly":
       "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
-    "error.tooManyMentions":
-      "Dieser Server erlaubt höchstens {limit} Erwähnungen pro Nachricht.",
+    "error.tooManyMentions": "Höchstens {limit} Erwähnungen pro Nachricht.",
     // Only if the refusal came without its `limit`.
     "error.mentionLimit":
       "Diese Nachricht hat mehr Erwähnungen, als dieser Server erlaubt.",
@@ -113,7 +112,7 @@ export const auth = defineCatalog(
       "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
     "error.dmsPaused": "Neue Direktnachrichten sind gerade pausiert.",
     "error.groupFull": "Eine Gruppe hat höchstens zehn Mitglieder.",
-    "error.groupMemberRefused": "Diese Person kann nicht hinzugefügt werden.",
+    "error.groupMemberRefused": "Jemand kann nicht hinzugefügt werden.",
     "error.callUnavailable": "Der Anruf ist gerade nicht möglich.",
     "error.callOver": "Der Anruf ist schon vorbei.",
 
@@ -129,7 +128,7 @@ export const auth = defineCatalog(
     "fieldLabel.pronouns": "Pronomen",
     "fieldLabel.statusText": "Statustext",
     "fieldLabel.statusEmoji": "Status-Emoji",
-    "fieldLabel.statusUntil": "Ende des Status",
+    "fieldLabel.statusUntil": "Status entfernen",
     "fieldLabel.accentColor": "Akzentfarbe",
     "fieldLabel.bannerColor": "Bannerfarbe",
     "fieldLabel.bannerUrl": "Banner",
@@ -538,7 +537,8 @@ export const auth = defineCatalog(
     "error.timeout": "Gelabber isn’t responding.",
     "error.network": "No connection to Gelabber.",
     "error.internal": "Something went wrong.",
-    "error.server": "Something went wrong. Reference: {reference}",
+    "error.server":
+      "Something went wrong on the server. Reference: {reference}",
     "error.copyReference": "Copy reference",
     "error.malformedAnswer":
       "The answer was incomplete. It may have worked anyway.",
@@ -569,7 +569,7 @@ export const auth = defineCatalog(
     "error.joinRequestsFull": "Too many open requests. Try again later.",
     "error.alreadyMember": "You are already a member of this server.",
     "error.joinRequestDeclinedUntil":
-      "Not accepted. You can ask again from {date}.",
+      "Not accepted. Possible again from {date}.",
     "error.ownsServers": "Transfer or delete your servers first.",
     "error.exportPending": "Your export is already being prepared.",
     "error.dmNotAllowed": "Send a friend request first.",
@@ -600,8 +600,7 @@ export const auth = defineCatalog(
       "You cannot take “Manage server” away from yourself.",
     "error.administratorOwnerOnly":
       "Only the owner can grant or take away “Administrator”.",
-    "error.tooManyMentions":
-      "This server allows at most {limit} mentions per message.",
+    "error.tooManyMentions": "At most {limit} mentions per message.",
     "error.mentionLimit":
       "This message has more mentions than this server allows.",
     "error.nameBlocked": "Your name is not allowed on this server.",
@@ -611,7 +610,7 @@ export const auth = defineCatalog(
     "error.joinsPaused": "This server is not accepting new members right now.",
     "error.dmsPaused": "New direct messages are paused right now.",
     "error.groupFull": "A group has ten members at most.",
-    "error.groupMemberRefused": "This person can’t be added.",
+    "error.groupMemberRefused": "Someone can't be added.",
     "error.callUnavailable": "The call isn’t possible right now.",
     "error.callOver": "The call is already over.",
 
@@ -626,7 +625,7 @@ export const auth = defineCatalog(
     "fieldLabel.pronouns": "Pronouns",
     "fieldLabel.statusText": "Status text",
     "fieldLabel.statusEmoji": "Status emoji",
-    "fieldLabel.statusUntil": "Status end",
+    "fieldLabel.statusUntil": "Remove status",
     "fieldLabel.accentColor": "Accent colour",
     "fieldLabel.bannerColor": "Banner colour",
     "fieldLabel.bannerUrl": "Banner",
@@ -925,7 +924,7 @@ export const auth = defineCatalog(
 
     "oidc.signInWith": "Sign in with {provider}",
     "oidc.signInWithGoogle": "Sign in with Google",
-    "oidc.signUpWith": "Create account with {provider}",
+    "oidc.signUpWith": "Sign up with {provider}",
     "oidc.signUpWithGoogle": "Sign up with Google",
     "oidc.redirecting": "Continuing to {provider}…",
     "oidc.or": "or",

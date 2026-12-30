@@ -18,18 +18,18 @@ describe("upload quota (GEL-227)", () => {
   it("shows today's uploads against the limit and when it resets", () => {
     setLocale("en", { persist: false });
     expect(quotaLine({ used: 320 * MIB, limit: GIB, ...base })).toBe(
-      `Uploaded today: 320 MB of 1 GB, resets at ${formatTime(base.resets_at)}`,
+      `Today 320 MB of 1 GB, resets at ${formatTime(base.resets_at)}`,
     );
     setLocale("de", { persist: false });
     expect(quotaLine({ used: 320 * MIB, limit: GIB, ...base })).toBe(
-      `Heute hochgeladen: 320 MB von 1 GB, wird um ${formatTime(base.resets_at)} zurückgesetzt`,
+      `Heute 320 MB von 1 GB, neu ab ${formatTime(base.resets_at)}`,
     );
   });
 
   it("says there is no daily limit where the operator turned it off", () => {
     setLocale("en", { persist: false });
     expect(quotaLine({ used: 0, limit: null, ...base })).toBe(
-      "Uploaded today: 0 MB. No daily limit.",
+      "Today 0 MB, no daily limit",
     );
   });
 

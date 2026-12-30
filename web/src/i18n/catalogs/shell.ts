@@ -60,7 +60,7 @@ export const shell = defineCatalog(
     "decoration.glow": "Leuchten",
     "decoration.rainbow": "Regenbogen",
     "decoration.stars": "Sterne",
-    "avatar.alt": "Avatar von {name}",
+    "avatar.alt": "Profilbild von {name}",
     "submit.cooldown": "Erneut versuchen in {seconds} s",
     "connection.offline": "Keine Verbindung. Dein Gerät ist offline.",
     "connection.reconnecting": "Verbinde neu …",
@@ -106,7 +106,7 @@ export const shell = defineCatalog(
     "status.end.never": "Nicht löschen",
     "status.end.kept": "Bis {when}",
     "userPanel.saving": "Wird gespeichert …",
-    "userPanel.operator": "Betreiberbereich",
+    "userPanel.operator": "Betrieb",
     "userPanel.operatorWaiting": {
       one: "{count} offener Eintrag im Betrieb",
       other: "{count} offene Einträge im Betrieb",
@@ -297,7 +297,7 @@ export const shell = defineCatalog(
     "participant.profile": "Profil",
     "participant.profileAndVolume": "Profil und Lautstärke",
     "participant.speaking": "spricht",
-    "participants.fold": "Als Avatare anzeigen",
+    "participants.fold": "Nur Profilbilder zeigen",
     "participants.open": "Alle mit Namen anzeigen",
     "participants.speaking": {
       one: "{count} spricht",
@@ -341,11 +341,6 @@ export const shell = defineCatalog(
     "rail.opensChannel": "Öffnet #{channel}",
     "rail.opensVoice": "Öffnet den Sprachkanal {channel}",
     "rail.opensLast": "Öffnet den zuletzt geöffneten Kanal",
-    // The same in the tooltip, short: it shows on every hover (GEL-508).
-    "rail.toOverview": "→ Übersicht",
-    "rail.toChannel": "→ #{channel}",
-    "rail.toVoice": "→ Sprachkanal {channel}",
-    "rail.toLast": "→ Zuletzt geöffneter Kanal",
     "rail.mentionsAbove": {
       one: "{count} Erwähnung weiter oben",
       other: "{count} Erwähnungen weiter oben",
@@ -496,7 +491,7 @@ export const shell = defineCatalog(
     "decoration.glow": "Glow",
     "decoration.rainbow": "Rainbow",
     "decoration.stars": "Stars",
-    "avatar.alt": "{name}’s avatar",
+    "avatar.alt": "{name}’s profile picture",
     "submit.cooldown": "Try again in {seconds} s",
     "connection.offline": "No connection. Your device is offline.",
     "connection.reconnecting": "Reconnecting…",
@@ -542,7 +537,7 @@ export const shell = defineCatalog(
     "status.end.never": "Don't clear",
     "status.end.kept": "Until {when}",
     "userPanel.saving": "Saving…",
-    "userPanel.operator": "Operator area",
+    "userPanel.operator": "Operations",
     "userPanel.operatorWaiting": {
       one: "{count} open item in Operations",
       other: "{count} open items in Operations",
@@ -730,7 +725,7 @@ export const shell = defineCatalog(
     "participant.profile": "Profile",
     "participant.profileAndVolume": "Profile and volume",
     "participant.speaking": "speaking",
-    "participants.fold": "Show as avatars",
+    "participants.fold": "Show profile pictures only",
     "participants.open": "Show everyone by name",
     "participants.speaking": {
       one: "{count} speaking",
@@ -774,10 +769,6 @@ export const shell = defineCatalog(
     "rail.opensChannel": "Opens #{channel}",
     "rail.opensVoice": "Opens the voice channel {channel}",
     "rail.opensLast": "Opens the channel you last had open",
-    "rail.toOverview": "→ Overview",
-    "rail.toChannel": "→ #{channel}",
-    "rail.toVoice": "→ Voice channel {channel}",
-    "rail.toLast": "→ Last channel you opened",
     "rail.mentionsAbove": {
       one: "{count} mention further up",
       other: "{count} mentions further up",

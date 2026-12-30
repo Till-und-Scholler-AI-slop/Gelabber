@@ -497,16 +497,14 @@ describe("directory codes (#520)", () => {
     const week = 7 * 24 * 3600;
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: week }, now),
-    ).toBe(
-      "Nicht angenommen. Du kannst ab dem 18. November 2026 wieder anfragen.",
-    );
+    ).toBe("Nicht angenommen. Wieder möglich ab 18. November 2026.");
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: null }, now),
     ).toBe(errorMessage("join_request_declined"));
     setLocale("en", { persist: false });
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: week }, now),
-    ).toBe("Not accepted. You can ask again from 18 November 2026.");
+    ).toBe("Not accepted. Possible again from 18 November 2026.");
     expect(
       apiErrorMessage({ code: "already_member", retryAfter: null }, now),
     ).toBe("You are already a member of this server.");
@@ -581,7 +579,7 @@ describe("a server fault's reference (GEL-216)", () => {
     );
     setLocale("en", { persist: false });
     expect(apiErrorMessage(error)).toBe(
-      "Something went wrong. Reference: 0123456789abcdef",
+      "Something went wrong on the server. Reference: 0123456789abcdef",
     );
   });
 
@@ -752,7 +750,7 @@ describe("spam limits (GEL-154)", () => {
   const overLimit = new ApiError(
     "too_many_mentions",
     422,
-    "This server allows at most 20 mentions per message.",
+    "At most 20 mentions per message.",
     {},
     null,
     { error: "too_many_mentions", limit: 20 },
@@ -760,15 +758,13 @@ describe("spam limits (GEL-154)", () => {
 
   it("names the server's mention limit and a refused name", () => {
     expect(apiErrorMessage(overLimit)).toBe(
-      "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.",
+      "Höchstens 20 Erwähnungen pro Nachricht.",
     );
     expect(errorMessage("name_blocked")).toBe(
       "Dein Name ist auf diesem Server nicht erlaubt.",
     );
     setLocale("en", { persist: false });
-    expect(apiErrorMessage(overLimit)).toBe(
-      "This server allows at most 20 mentions per message.",
-    );
+    expect(apiErrorMessage(overLimit)).toBe("At most 20 mentions per message.");
     expect(errorMessage("name_blocked")).toBe(
       "Your name is not allowed on this server.",
     );

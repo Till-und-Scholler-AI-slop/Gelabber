@@ -105,7 +105,7 @@ it("has every weekly number in a table, and small ones only as fewer than 3", as
   ]);
   await page.getByRole("button", { name: "Wie gezählt wird" }).click();
   await expect
-    .element(page.getByText(/^Gezählt seit dem 16\.12\.2026\./))
+    .element(page.getByText(/^Gezählt seit 16\.12\.2026\./))
     .toBeVisible();
 });
 
@@ -138,7 +138,7 @@ it("ranks the busiest channels it knows, and says when there are none", async ()
     "allgemein1.284 Nachrichten",
     "spieleweniger als 3 Nachrichten",
   ]);
-  await expect.element(page.getByText("Noch keine Gespräche.")).toBeVisible();
+  await expect.element(page.getByText("Noch keine Anrufe.")).toBeVisible();
 });
 
 it("leaves out the join requests of a server that takes none", async () => {

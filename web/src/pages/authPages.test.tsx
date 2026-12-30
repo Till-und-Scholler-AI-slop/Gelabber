@@ -620,9 +620,7 @@ describe("sign-in through a provider", () => {
     expect(login).not.toContain("registrieren</button>");
     setLocale("en", { persist: false });
     expect(render(<RegisterPage />)).toContain(">Sign up with Google</button>");
-    expect(render(<RegisterPage />)).toContain(
-      ">Create account with acme</button>",
-    );
+    expect(render(<RegisterPage />)).toContain(">Sign up with acme</button>");
     expect(render(<LoginPage />)).toContain(">Sign in with Google</button>");
   });
 

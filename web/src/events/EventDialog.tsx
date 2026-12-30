@@ -120,9 +120,7 @@ export function EventDialog({
   const askToCancel = async () => {
     const sure = await confirmAction({
       title: translate(servers, "events.cancelTitle"),
-      message: translate(servers, "events.cancelHint", {
-        title: event?.title ?? "",
-      }),
+      message: translate(servers, "events.cancelHint"),
       confirmLabel: translate(servers, "events.cancel"),
       tone: "danger",
     });

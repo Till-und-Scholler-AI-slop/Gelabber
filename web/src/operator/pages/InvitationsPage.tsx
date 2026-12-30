@@ -130,10 +130,10 @@ export function ModeNotice({
   const t = useT(operator);
   return (
     <p className="operator-notice">
-      <strong>{t(`invitations.mode.${registration}`)}</strong>
+      <strong>{t(`invitations.mode.${registration}`)}.</strong>
       {registration === "open" ? (
         <span className="operator-muted">
-          {" · "}
+          {" "}
           {t("invitations.mode.openHint")}
         </span>
       ) : null}

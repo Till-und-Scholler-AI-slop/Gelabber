@@ -794,11 +794,11 @@ function RecentAvatarsDialog({
     <Modal open={open} onClose={onClose} title={t("profile.recent")}>
       <p className="setting-hint">{t("profile.recent.private")}</p>
       <ul className="recent-avatars">
-        {recent.map((item) => (
+        {recent.map((item, index) => (
           <li key={item.file}>
             <button
               type="button"
-              aria-label={t("profile.recent.use")}
+              aria-label={t("profile.recent.use", { n: index + 1 })}
               disabled={removal.isPending}
               onClick={() => onUse(item)}
             >
@@ -812,7 +812,7 @@ function RecentAvatarsDialog({
             </button>
             <IconButton
               size="xs"
-              label={t("profile.recent.remove")}
+              label={t("profile.recent.remove", { n: index + 1 })}
               icon={<TrashIcon size={14} />}
               disabled={removal.isPending}
               onClick={() => removal.mutate(item.file)}

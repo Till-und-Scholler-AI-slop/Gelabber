@@ -172,7 +172,7 @@ describe("Qualität in the Live menu", () => {
     await render(<VoiceControls canLive />);
     await open();
     await expect
-      .element(quality.getByText(/Auflösung gilt ab dem nächsten Stream/))
+      .element(quality.getByText(/die Auflösung ab dem nächsten Live/))
       .toBeVisible();
   });
 });

@@ -14,8 +14,7 @@ export const blocks = defineCatalog(
     "block.done": "{name} blockiert.",
     "block.failed": "Nicht blockiert.",
     "unblock.failed": "Blockierung nicht aufgehoben.",
-    "area.empty":
-      "Niemand blockiert. Blockieren kannst du im Profil einer Person.",
+    "area.empty": "Niemand blockiert.",
     "area.loadFailed": "Liste nicht geladen.",
     "area.since": "Seit {date}",
     "composer.blocked": "Du hast {name} blockiert.",
@@ -35,7 +34,7 @@ export const blocks = defineCatalog(
     "block.done": "{name} blocked.",
     "block.failed": "Not blocked.",
     "unblock.failed": "Not unblocked.",
-    "area.empty": "Nobody blocked. You can block someone from their profile.",
+    "area.empty": "Nobody blocked.",
     "area.loadFailed": "List not loaded.",
     "area.since": "Since {date}",
     "composer.blocked": "You blocked {name}.",

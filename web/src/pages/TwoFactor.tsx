@@ -43,7 +43,6 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { formatDate } from "../i18n/format.ts";
 import { copyText } from "../servers/clipboard.ts";
 
 /** The methods refetched: the date, and how many recovery codes are left. */
@@ -96,7 +95,6 @@ export function TwoFactorRow({
         twoFactor.since === null
           ? t("security.twoFactor.off")
           : t("security.twoFactor.on", {
-              date: formatDate(twoFactor.since),
               count: twoFactor.recovery_codes_left,
             })
       }

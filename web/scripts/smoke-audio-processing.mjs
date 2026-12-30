@@ -173,7 +173,7 @@ for (const engine of engines) {
       .getByRole("button", { name: "Test starten", exact: true })
       .click();
     await page.waitForFunction(() =>
-      document.body.textContent.includes("Lokale Rauschunterdrückung aktiv"),
+      document.body.textContent.includes("Lokaler Rauschfilter aktiv"),
     );
     await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await page.waitForTimeout(1200);

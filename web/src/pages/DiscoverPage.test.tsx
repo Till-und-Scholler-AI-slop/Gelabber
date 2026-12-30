@@ -396,11 +396,11 @@ describe("the row menu", () => {
         onReport={vi.fn()}
       />,
     );
-    expect(html).toContain('aria-label="Weitere Aktionen für Filmclub"');
+    expect(html).toContain('aria-label="Mehr zu Filmclub"');
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain('aria-expanded="false"');
     expect(html.indexOf("Beitreten")).toBeLessThan(
-      html.indexOf("Weitere Aktionen für Filmclub"),
+      html.indexOf("Mehr zu Filmclub"),
     );
   });
 
@@ -409,8 +409,8 @@ describe("the row menu", () => {
       data: pages([listing(), listing({ server_id: "b", name: "B" })]),
     };
     const html = renderToStaticMarkup(<DiscoverPage />);
-    expect(html).toContain('aria-label="Weitere Aktionen für Filmclub"');
-    expect(html).toContain('aria-label="Weitere Aktionen für B"');
+    expect(html).toContain('aria-label="Mehr zu Filmclub"');
+    expect(html).toContain('aria-label="Mehr zu B"');
     expect(row()).not.toContain("Weitere Aktionen");
   });
 });

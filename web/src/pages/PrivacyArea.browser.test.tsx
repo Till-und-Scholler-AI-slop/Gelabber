@@ -169,7 +169,7 @@ describe("who may send requests (GEL-320)", () => {
     await expect.element(card).toBeEnabled();
     await expect.element(card).not.toBeChecked();
     await expect
-      .element(page.getByText(/^Andere sehen nur Name, Bild/))
+      .element(page.getByText(/^Andere sehen Name, Bild/))
       .toBeVisible();
     await userEvent.click(card);
     expect(server.api).toHaveBeenCalledWith("/privacy", {

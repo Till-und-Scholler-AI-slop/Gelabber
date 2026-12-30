@@ -29,7 +29,7 @@ vi.mock("./microphoneComparison.ts", () => ({
         test.starts.push(settings.audioInputId);
         callbacks.state({
           phase: "active",
-          message: "Lokale Rauschunterdrückung aktiv",
+          message: "Lokaler Rauschfilter aktiv",
         });
         return Promise.resolve();
       },
@@ -59,7 +59,7 @@ describe("the microphone test", () => {
     await render(<MicrophoneTest onClose={() => {}} />);
     await userEvent.click(page.getByRole("button", { name: "Test starten" }));
     await expect
-      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .element(page.getByText("Lokaler Rauschfilter aktiv"))
       .toBeVisible();
     expect(page.getByText(SILENT).query()).toBeNull();
 
@@ -84,7 +84,7 @@ describe("the microphone test", () => {
       page.getByText(SILENT).element().parentElement?.querySelector("svg"),
     ).not.toBeNull();
     await expect
-      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .element(page.getByText("Lokaler Rauschfilter aktiv"))
       .toBeVisible();
     // Said from the place screen readers hear it from.
     expect(
@@ -94,7 +94,7 @@ describe("the microphone test", () => {
     test.callbacks!.levels(levels(false));
     await expect.element(page.getByText(SILENT)).not.toBeInTheDocument();
     await expect
-      .element(page.getByText("Lokale Rauschunterdrückung aktiv"))
+      .element(page.getByText("Lokaler Rauschfilter aktiv"))
       .toBeVisible();
   });
 
@@ -141,7 +141,7 @@ describe("the microphone test", () => {
     try {
       const dialog = await render(<MicrophoneTest onClose={() => {}} />);
       await expect
-        .element(page.getByText(/bist du im Anruf stummgeschaltet/))
+        .element(page.getByText(/bist du im Anruf stumm/))
         .toBeVisible();
       expect(seen).toEqual([]);
       await userEvent.click(page.getByRole("button", { name: "Test starten" }));

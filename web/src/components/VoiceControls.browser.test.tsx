@@ -90,10 +90,10 @@ describe("the call settings from the call bar", () => {
     expect(useMediaSettings.getState().inputGain).toBe(1.5);
     // How the microphone opens, by its visible name.
     await expect
-      .element(input().getByRole("radiogroup", { name: "Sprachübertragung" }))
+      .element(input().getByRole("radiogroup", { name: "Senden" }))
       .toBeVisible();
     await expect
-      .element(input().getByText("Sprachübertragung", { exact: true }))
+      .element(input().getByText("Senden", { exact: true }))
       .toBeVisible();
     // No volumes and no camera here: they are the headset's and the page's.
     for (const name of ["Anrufe", "Live-Ton"])
@@ -140,7 +140,7 @@ describe("the call settings from the call bar", () => {
     useAudioProcessing.setState({
       requested: "strong",
       actual: "strong",
-      message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
+      message: "Starker Rauschfilter aktiv (DeepFilterNet3)",
     });
     await render(<Bar />);
     await userEvent.click(arrow("Eingabeeinstellungen"));
@@ -189,7 +189,7 @@ describe("the call settings from the call bar", () => {
     useAudioProcessing.setState({
       requested: "enhanced",
       actual: "enhanced",
-      message: "Lokale Rauschunterdrückung aktiv",
+      message: "Lokaler Rauschfilter aktiv",
     });
     await render(<Bar />);
     // The chosen filter runs: no mark, no line beyond its hint.
@@ -597,7 +597,7 @@ describe("the call bar in a server that allows less", () => {
     allow("join_voice", "speak", "camera");
     await render(<Bar />);
     await userEvent.click(arrow("Eingabeeinstellungen"));
-    const mode = input().getByRole("radiogroup", { name: "Sprachübertragung" });
+    const mode = input().getByRole("radiogroup", { name: "Senden" });
     await expect
       .element(mode.getByRole("radio", { name: "Push-to-Talk" }))
       .toBeChecked();
@@ -605,11 +605,7 @@ describe("the call bar in a server that allows less", () => {
       .element(mode.getByRole("radio", { name: "Sprachaktivierung" }))
       .toBeDisabled();
     await expect
-      .element(
-        input().getByText(
-          "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
-        ),
-      )
+      .element(input().getByText("Dieser Server erlaubt nur Push-to-Talk."))
       .toBeVisible();
     // Pressing push-to-talk does not make it the user's choice.
     await userEvent.click(mode.getByRole("radio", { name: "Push-to-Talk" }));

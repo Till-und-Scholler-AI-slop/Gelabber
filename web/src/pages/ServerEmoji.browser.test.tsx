@@ -148,9 +148,7 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
     await userEvent.click(
       page.getByRole("dialog").getByRole("button", { name: "Hinzufügen" }),
     );
-    await expect
-      .element(page.getByText(/^Nur 2 bis 32 Buchstaben/))
-      .toBeVisible();
+    await expect.element(page.getByText(/^2 bis 32 Buchstaben/)).toBeVisible();
     expect(sent.api).not.toHaveBeenCalled();
     sent.api.mockRejectedValueOnce(
       new ApiError("validation_failed", 422, "taken", { name: "taken" }),
@@ -235,9 +233,7 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
       emoji(`e${n}`, `n_${n}`, "u1"),
     );
     await show(["manage_server"], full);
-    await expect
-      .element(page.getByText("Dieser Server hat schon 50 Emojis."))
-      .toBeVisible();
+    await expect.element(page.getByText("Höchstens 50 Emojis.")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Hinzufügen" }))
       .not.toBeInTheDocument();

@@ -97,8 +97,8 @@ const unfoldColors = () =>
 
 describe("themes panel", () => {
   it.each([
-    ["en", "Gelabber Dark", "Gelabber Light", "Gelabber Dark (custom)"],
-    ["de", "Gelabber Dunkel", "Gelabber Hell", "Gelabber Dunkel (eigen)"],
+    ["en", "Gelabber Dark", "Gelabber Light", "Gelabber Dark (Custom)"],
+    ["de", "Gelabber Dunkel", "Gelabber Hell", "Gelabber Dunkel (Eigene)"],
   ] as const)(
     "names the Gelabber presets in %s, and copies one under a name of its own",
     async (locale, dark, light, copied) => {
@@ -227,7 +227,7 @@ describe("themes panel", () => {
 
   it("keeps a theme tried on while looking around, until Esc", async () => {
     const screen = await render(shell(true));
-    await choose("Nord", "Anprobieren");
+    await choose("Nord", "Vorschau");
     const bar = page.getByRole("region", { name: "Angezeigtes Theme" });
     await expect
       .element(bar.getByRole("status"))
@@ -252,7 +252,7 @@ describe("themes panel", () => {
     await edit();
     await page.getByRole("textbox", { name: "Name" }).fill("Mein Morgen");
     await page.getByRole("button", { name: "Weitere Aktionen" }).click();
-    await page.getByRole("menuitem", { name: "Anprobieren" }).click();
+    await page.getByRole("menuitem", { name: "Vorschau" }).click();
     await screen.rerender(shell(false));
     const bar = page.getByRole("region", { name: "Angezeigtes Theme" });
     await expect
@@ -317,7 +317,7 @@ describe("themes panel", () => {
     await keepFileTheme(mine);
     expect(account.change).toHaveBeenCalledOnce();
     expect(useToasts.getState().toasts.at(-1)?.message).toBe(
-      "Du kannst höchstens 50 eigene Themes speichern.",
+      "Höchstens 50 eigene Themes.",
     );
   });
 });

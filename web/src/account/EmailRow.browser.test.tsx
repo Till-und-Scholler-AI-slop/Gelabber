@@ -68,8 +68,7 @@ async function security() {
 }
 
 const button = (name: string) => page.getByRole("button", { name });
-const dialog = () =>
-  page.getByRole("dialog", { name: "E-Mail-Adresse ändern" });
+const dialog = () => page.getByRole("dialog", { name: "E-Mail ändern" });
 const line = (address: string) => page.getByText(address, { exact: true });
 const posts = () =>
   api.mock.calls
@@ -118,7 +117,7 @@ describe("E-Mail ändern", () => {
     await security();
     await fill();
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     await expect
       .element(
@@ -143,7 +142,7 @@ describe("E-Mail ändern", () => {
     expect(posts()).toEqual([]);
 
     await userEvent.click(
-      dialog().getByRole("button", { name: "Adresse ändern" }),
+      dialog().getByRole("button", { name: "E-Mail ändern" }),
     );
     await expect
       .element(dialog().getByText(`Deine E-Mail-Adresse ist jetzt ${NEW}.`))
@@ -169,13 +168,13 @@ describe("E-Mail ändern", () => {
       .element(dialog().getByLabelText("Code aus der Authenticator-App"))
       .not.toBeInTheDocument();
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     const code = dialog().getByLabelText("Code aus der Authenticator-App");
     await expect.element(code).toBeVisible();
     await userEvent.fill(code, "123456");
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     await expect.element(dialog().getByText(/^Link an/)).toBeVisible();
     expect(posts()).toEqual([
@@ -192,7 +191,7 @@ describe("E-Mail ändern", () => {
     await fill();
     await userEvent.click(dialog().getByRole("button", { name: "Weiter" }));
     await userEvent.click(
-      dialog().getByRole("button", { name: "Adresse ändern" }),
+      dialog().getByRole("button", { name: "E-Mail ändern" }),
     );
     await expect
       .element(dialog().getByLabelText("Neue E-Mail-Adresse"))
@@ -210,7 +209,7 @@ describe("E-Mail ändern", () => {
     await security();
     await fill("Lena@example.test");
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     await expect
       .element(dialog().getByLabelText("Neue E-Mail-Adresse"))

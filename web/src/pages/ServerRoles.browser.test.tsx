@@ -233,12 +233,12 @@ it("asks before switching off a voice right of people in voice", async () => {
 
   await switchOf("Live gehen").click();
   const dialog = page.getByRole("alertdialog", {
-    name: "„Live gehen“ für „Gäste“ abschalten?",
+    name: "„Live gehen“ für „Gäste“ ausschalten?",
   });
   await expect
     .element(dialog)
     .toHaveAccessibleDescription(
-      "2 Personen im Sprachkanal verlieren das Recht und werden sofort getrennt.",
+      "2 Personen im Sprachkanal werden sofort getrennt.",
     );
   await dialog.getByRole("button", { name: "Abbrechen" }).click();
   await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
@@ -246,7 +246,7 @@ it("asks before switching off a voice right of people in voice", async () => {
 
   // Only the confirmed click writes.
   await switchOf("Live gehen").click();
-  await dialog.getByRole("button", { name: "Abschalten" }).click();
+  await dialog.getByRole("button", { name: "Ausschalten" }).click();
   await expect.element(switchOf("Live gehen")).not.toBeChecked();
   await expect.poll(() => patches).toEqual([["r-guest", { permissions: [] }]]);
 });
@@ -276,9 +276,9 @@ it("asks before switching off Server verwalten on one's own role", async () => {
 
   await switchOf("Server verwalten").click();
   const dialog = page.getByRole("alertdialog", {
-    name: "„Server verwalten“ an deiner eigenen Rolle abschalten?",
+    name: "„Server verwalten“ an deiner eigenen Rolle ausschalten?",
   });
-  await dialog.getByRole("button", { name: "Abschalten" }).click();
+  await dialog.getByRole("button", { name: "Ausschalten" }).click();
   await expect.poll(() => patches).toEqual([["r-guest", { permissions: [] }]]);
 });
 
@@ -637,7 +637,7 @@ it("leaves a role without a colour and its dot (GEL-323)", async () => {
 it("draws a role in a gradient of two colours and back (GEL-82)", async () => {
   await renderEditor(SERVER, "r-reg");
   await page.getByRole("tab", { name: "Aussehen" }).click();
-  await page.getByRole("radio", { name: "Verlauf" }).click();
+  await page.getByRole("radio", { name: "Farbverlauf" }).click();
   const second = page.getByRole("radiogroup", { name: "Zweite Farbe" });
   // It starts at the palette's colour after the first, blue.
   await expect
@@ -667,7 +667,7 @@ it("draws a role in a gradient of two colours and back (GEL-82)", async () => {
   // A role without a colour has no gradient to offer.
   await first.getByRole("radio", { name: "Keine Farbe" }).click();
   await expect
-    .element(page.getByRole("radio", { name: "Verlauf" }))
+    .element(page.getByRole("radio", { name: "Farbverlauf" }))
     .not.toBeInTheDocument();
 });
 
@@ -685,7 +685,7 @@ it("clears the gradient with the colour, and undoes both (GEL-82)", async () => 
   await page.getByRole("radio", { name: "Keine Farbe" }).click();
   await page.getByRole("button", { name: "Rückgängig" }).click();
   await expect
-    .element(page.getByRole("radio", { name: "Verlauf" }))
+    .element(page.getByRole("radio", { name: "Farbverlauf" }))
     .toBeChecked();
   await expect
     .poll(() => patches)

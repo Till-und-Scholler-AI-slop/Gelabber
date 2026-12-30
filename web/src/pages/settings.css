@@ -24,13 +24,15 @@
   white-space: nowrap;
 }
 /* The search stays while the list scrolls under it. */
+/* It starts where the names of the areas start. */
 .settings-nav-search {
   position: sticky;
   top: 0;
   z-index: 1;
   display: block;
   box-sizing: border-box;
-  width: 100%;
+  width: calc(100% - 20px);
+  margin-inline: 10px;
   background: var(--lr-surface);
 }
 .settings-nav-found {

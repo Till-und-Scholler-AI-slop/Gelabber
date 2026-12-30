@@ -388,7 +388,7 @@ describe("a server tile on the rail", () => {
     expect(tipLines()).toEqual([
       "Wohnzimmer",
       "[Sprecher] Sofa: Ada, Bo, Cy +2",
-      "→ Übersicht",
+      "Öffnet die Übersicht",
     ]);
     expect(tile("Wohnzimmer")?.dataset.to).toBe("/s/$serverId");
     // The call line says who is there: no label before it (GEL-508).
@@ -401,14 +401,14 @@ describe("a server tile on the rail", () => {
     expect(tipLines()).toEqual([
       "Spieleabend",
       "[Live] Ada ist live in Kino, mit Bo",
-      "→ Übersicht",
+      "Öffnet die Übersicht",
     ]);
     expect(described("Spieleabend")).toBe(
       "Ada ist live in Kino, mit Bo. Öffnet die Übersicht",
     );
 
     await userEvent.keyboard("{ArrowDown}");
-    expect(tipLines()).toEqual(["Lesekreis", "→ #bücher"]);
+    expect(tipLines()).toEqual(["Lesekreis", "Öffnet #bücher"]);
     expect(tile("Lesekreis")?.dataset.to).toBe("/s/$serverId/c/$channelId");
     expect(described("Lesekreis")).toBe("Öffnet #bücher");
   });
@@ -435,7 +435,9 @@ describe("a server tile on the rail", () => {
     // Focus reads it (the tile's prefetch), and the tooltip follows.
     await userEvent.click(screen.getByRole("button", { name: "davor" }));
     await userEvent.keyboard("{Tab}{ArrowDown}");
-    await expect.poll(() => tipLines()).toEqual(["Werkbank", "→ #werkzeug"]);
+    await expect
+      .poll(() => tipLines())
+      .toEqual(["Werkbank", "Öffnet #werkzeug"]);
   });
 
   it("shows no call on a blocked server, and does not read its names", async () => {
@@ -487,7 +489,10 @@ describe("a server tile on the rail", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "davor" }));
     await userEvent.keyboard("{Tab}");
-    expect(tipLines()).toEqual(["Werkbank", "→ Sprachkanal Werkstatt"]);
+    expect(tipLines()).toEqual([
+      "Werkbank",
+      "Öffnet den Sprachkanal Werkstatt",
+    ]);
     expect(described("Werkbank")).toBe("Öffnet den Sprachkanal Werkstatt");
   });
 

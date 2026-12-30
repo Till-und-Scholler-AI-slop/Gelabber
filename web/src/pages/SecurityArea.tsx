@@ -691,7 +691,6 @@ function ProviderRow({
         provider.connected
           ? t("security.signIn.provider.connected", {
               email: provider.connected.email,
-              date: formatDate(provider.connected.since),
             })
           : t("security.signIn.provider.notConnected")
       }

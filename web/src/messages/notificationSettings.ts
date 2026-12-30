@@ -231,8 +231,7 @@ export function useMuteClock(): number {
 
 function useClockFor(
   mutes:
-    | readonly { muted?: boolean; muted_until?: string | null }[]
-    | undefined,
+    readonly { muted?: boolean; muted_until?: string | null }[] | undefined,
 ): number {
   const timed = (mutes ?? []).some((row) => row.muted && row.muted_until);
   const [, setTick] = useState(0);

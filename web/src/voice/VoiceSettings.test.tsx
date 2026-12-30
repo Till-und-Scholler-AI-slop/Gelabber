@@ -116,7 +116,7 @@ describe("quick call settings", () => {
     expect(html).toContain(">Kamera</label>");
     expect(html).toContain(">Anrufe</label>");
     expect(html).toContain(">Live-Ton</label>");
-    expect(html).toContain('role="radiogroup" aria-label="Sprachübertragung"');
+    expect(html).toContain('role="radiogroup" aria-label="Senden"');
     expect(html).toContain("Alle Audioeinstellungen");
     // A browser that has named no device yet is asked on request only.
     expect(html).toContain("Gerätenamen anzeigen");

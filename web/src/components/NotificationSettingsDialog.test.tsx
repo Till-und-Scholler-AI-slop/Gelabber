@@ -112,7 +112,7 @@ describe("the voice push in the notification dialog (#616)", () => {
 
   it("is a switch of the server, off unless asked for", () => {
     const html = render(server);
-    expect(html).toContain("Push, wenn ein Anruf beginnt");
+    expect(html).toContain("Melden, wenn ein Anruf beginnt");
     expect(html).toMatch(/<input[^>]*role="switch"/);
     expect(html).not.toMatch(/<input[^>]*role="switch"[^>]*checked=""/);
 
@@ -135,7 +135,7 @@ describe("the voice push in the notification dialog (#616)", () => {
   it("speaks English", () => {
     setLocale("en", { persist: false });
     const html = render(server);
-    expect(html).toContain("Push when a call begins");
+    expect(html).toContain("Notify when a call begins");
   });
 });
 

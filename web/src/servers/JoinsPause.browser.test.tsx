@@ -89,7 +89,7 @@ describe("pausing joins", () => {
 
     await openPause();
     const dialog = page.getByRole("dialog", { name: "Beitritte pausieren" });
-    await dialog.getByRole("radio", { name: "6 Stunden" }).click();
+    await dialog.getByRole("radio", { name: "6 Std." }).click();
     await dialog
       .getByRole("checkbox", {
         name: "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind",
@@ -100,7 +100,7 @@ describe("pausing joins", () => {
     await expect
       .element(banner())
       .toHaveTextContent(
-        `Beitritte und neue Direktnachrichten pausiert bis ${formatUntil(until.toISOString())}`,
+        `Beitritte und Direktnachrichten pausiert bis ${formatUntil(until.toISOString())}`,
       );
     expect(writes).toEqual([
       {

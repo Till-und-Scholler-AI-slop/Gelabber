@@ -117,7 +117,7 @@ describe("invitation form", () => {
       note: "Nur eine Zeile Text, keine Steuerzeichen.",
       send_mail:
         "Per E-Mail geht nur mit einer Adresse und wenn diese Instanz E-Mails verschickt.",
-      expires_in_days: "Bitte eine der Laufzeiten wählen.",
+      expires_in_days: "Wähle eine der Laufzeiten.",
     });
     expect(invitationFieldMessages({ note: "too_long" })).toEqual({
       note: "Höchstens 200 Zeichen.",
