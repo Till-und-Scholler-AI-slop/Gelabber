@@ -653,7 +653,7 @@ async fn logout_stays_revoked_when_redis_cleanup_fails(pool: PgPool) {
     session::revoke_current(&unavailable, Some(&raw))
         .await
         .unwrap();
-    assert!(session::resolve(&pool, &raw).await.unwrap().is_none());
+    assert!(session::lookup(&pool, &raw).await.unwrap().is_none());
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

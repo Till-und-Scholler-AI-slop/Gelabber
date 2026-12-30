@@ -181,7 +181,6 @@ async fn foreign_origin_is_rejected(pool: PgPool) {
 
     // Same-origin Origin (Vite/Caddy keep Host as the page host) is fine.
     let _ws = connect(addr, &cookie, Some(&format!("http://{addr}"))).await;
-    let _ = owner;
 }
 
 /// A proxy in front may write the scheme's default port into `Host`, and
@@ -1817,7 +1816,7 @@ async fn a_deleted_channel_keeps_no_realtime_keys(pool: PgPool) {
         .await;
     assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
     // Delivered by now, by this pass or an app's worker.
-    delivery::deliver_pending(&state, 32).await.unwrap();
+    delivery::deliver_pending(&state).await.unwrap();
     let topic = Topic::Channel(c);
     let mut redis = state
         .redis
@@ -2012,7 +2011,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     assert!(revision > 0);
     let recovery = common::ws_state(pool.clone());
     assert!(
-        delivery::deliver_pending(&recovery, 32).await.is_err(),
+        delivery::deliver_pending(&recovery).await.is_err(),
         "the publish fails"
     );
     let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_outbox WHERE id=$1")
@@ -2031,7 +2030,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(delivery::deliver_pending(&recovery, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&recovery).await.unwrap(), 1);
     let event = until(&mut ws, |f| f["op"] == "e").await;
     assert_eq!(event["r"], revision);
     assert_eq!(event["d"], created.body);
@@ -2039,7 +2038,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     // Simulate process death after Redis publication but before DB acknowledgement.
     sqlx::query("INSERT INTO gateway_outbox(id,channel_id,server_id,kind,entity_id,delta) VALUES($1,$2,$3,'c',$4,$5) ON CONFLICT(id) DO UPDATE SET next_attempt=now()")
         .bind(revision).bind(c).bind(s).bind(created.body["id"].as_str().unwrap().parse::<Uuid>().unwrap()).bind(created.body.clone()).execute(&pool).await.unwrap();
-    assert_eq!(delivery::deliver_pending(&recovery, 32).await.unwrap(), 1);
+    assert_eq!(delivery::deliver_pending(&recovery).await.unwrap(), 1);
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_outbox")
         .fetch_one(&pool)
         .await
@@ -2204,7 +2203,6 @@ async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPo
     state.gateway = gateway.clone();
     state.connections = gateway.connections.clone();
     state.events = gateway.events.clone();
-    state.voice = gateway.voice.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let router = gelabber_api::app(state.clone());

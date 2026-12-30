@@ -2137,7 +2137,7 @@ async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
     assert_eq!(still, ada);
 }
 
-/// Amendment: a blocked server cannot be transferred, but it can still be
+/// A blocked server cannot be transferred, but it can still be
 /// deleted.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_server_cannot_be_transferred(pool: PgPool) {

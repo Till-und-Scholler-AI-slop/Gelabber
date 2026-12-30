@@ -196,7 +196,7 @@ async fn everyone_needs_the_right_and_stays_rare(pool: PgPool) {
     assert_eq!(row(&mut a, &channel).await["mention_count"], 2);
 }
 
-/// Decision: an edit names its mentions anew. Adding one to an unread
+/// An edit names its mentions anew. Adding one to an unread
 /// message counts it, removing it takes the count back.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_changes_what_a_message_mentions(pool: PgPool) {
