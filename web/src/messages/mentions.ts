@@ -52,12 +52,15 @@ export type MentionRole = {
  * their way (`useOpenServer`), so who is not in it is not unknown. */
 export type MentionMembers = readonly MentionMember[] & {
   readonly partial?: boolean;
+  /** Their list failed to come: what is typed goes out without it. */
+  readonly overdue?: boolean;
 };
 
 /** A server's members for mentions, with their pictures there. */
 export const mentionMembers = (
   members: readonly Member[],
   partial = false,
+  overdue = false,
 ): MentionMembers => {
   const list = members.map((member) => ({
     id: member.user_id,
@@ -66,7 +69,7 @@ export const mentionMembers = (
     avatar_url: memberPicture(member),
     bot: member.bot,
   }));
-  return partial ? Object.assign(list, { partial }) : list;
+  return partial ? Object.assign(list, { partial, overdue }) : list;
 };
 
 /** In place of the name of someone who is not in `members`. */
