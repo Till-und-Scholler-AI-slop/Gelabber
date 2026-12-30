@@ -7,6 +7,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o pan_test tests/voice_pan_test.cc && ./pan_test
 #include "voice_pan.h"
+#include "expect.h"
 
 #include <cmath>
 #include <cstdio>
@@ -22,16 +23,6 @@ namespace
 	constexpr size_t kBlock  = kRate / 100;
 	// 200 ms.
 	constexpr size_t kGlideBlocks = 20;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	void ExpectNear(double value, double wanted, double within, const std::string& what)
 	{

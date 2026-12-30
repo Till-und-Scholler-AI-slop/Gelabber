@@ -7,6 +7,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o limiter_test tests/playout_limiter_test.cc && ./limiter_test
 #include "playout_limiter.h"
+#include "expect.h"
 
 #include <cmath>
 #include <cstdio>
@@ -22,16 +23,6 @@ namespace
 	constexpr size_t kBlock      = kRate / 100;
 	constexpr double kPi         = 3.14159265358979323846;
 	constexpr int kCeilingSample = static_cast<int>(PlayoutLimiter::kCeiling * 32768.0f) + 1;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	// The same numbers with every compiler and library.
 	class Random
