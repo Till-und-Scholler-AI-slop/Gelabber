@@ -617,7 +617,18 @@ export async function startHarness() {
       await who.page
         .getByRole("button", { name: "Beitreten", exact: true })
         .click();
-      await who.page.waitForURL(/\/s\//);
+      try {
+        await who.page.waitForURL(/\/s\//);
+      } catch (error) {
+        if (error && typeof error === "object")
+          error.evidence = {
+            page: await deadlineProbe(
+              () => who.page.evaluate(invitePageState),
+              Date.now() + 2_000,
+            ).catch(() => null),
+          };
+        throw error;
+      }
       await who.page.goto(`${base}${voicePath}`);
     }
     const member = await actor("Member");

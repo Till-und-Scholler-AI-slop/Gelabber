@@ -196,6 +196,9 @@
   display: flex;
   align-items: center;
   gap: var(--lr-space-3);
+  height: 60px;
+}
+.join-server__preview[role="status"] {
   animation: join-preview-in 160ms ease-out;
 }
 @keyframes join-preview-in {
@@ -204,7 +207,7 @@
     transform: translateY(4px);
   }
 }
-html[data-reduced-motion="true"] .join-server__preview {
+html[data-reduced-motion="true"] .join-server__preview[role="status"] {
   animation: none;
 }
 .join-server__tile {

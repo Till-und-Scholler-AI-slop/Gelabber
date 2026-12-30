@@ -126,6 +126,22 @@ const opened = () =>
   });
 
 describe("an invite", () => {
+  it("keeps the button in place as the server it leads to appears", async () => {
+    let answer!: (found: InvitePreview) => void;
+    fixture.previewInvite.mockReturnValue(
+      new Promise<InvitePreview>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    fixture.directory = { enabled: true } as DirectoryStatus;
+    await show({ code: CODE });
+    const top = () => submit.element().getBoundingClientRect().top;
+    const before = top();
+    answer(invite());
+    await expect.element(page.getByText("3 Mitglieder")).toBeVisible();
+    expect(top()).toBe(before);
+  });
+
   it("shows the server it leads to, then joins and opens it", async () => {
     await show();
     await field.fill(`${location.origin}/invite/${CODE}`);
@@ -144,7 +160,9 @@ describe("an invite", () => {
   it("joins once the server is known when submitted before", async () => {
     let answer: (found: InvitePreview) => void = () => {};
     fixture.previewInvite.mockReturnValue(
-      new Promise<InvitePreview>((resolve) => (answer = resolve)),
+      new Promise<InvitePreview>((resolve) => {
+        answer = resolve;
+      }),
     );
     await show({ code: CODE });
     await submit.click();
@@ -162,7 +180,9 @@ describe("an invite", () => {
   it("joins nothing when the code changed after the submit", async () => {
     let answer: (found: InvitePreview) => void = () => {};
     fixture.previewInvite.mockReturnValueOnce(
-      new Promise<InvitePreview>((resolve) => (answer = resolve)),
+      new Promise<InvitePreview>((resolve) => {
+        answer = resolve;
+      }),
     );
     await show({ code: CODE });
     await submit.click();

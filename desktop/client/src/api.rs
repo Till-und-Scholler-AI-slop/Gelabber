@@ -1520,6 +1520,16 @@ impl Http {
             .await
     }
 
+    /// Revokes a link nobody was given, unless someone joined through it:
+    /// others may be holding it then.
+    pub async fn revoke_unused_invite(&self, server: Uuid, code: &str) -> Result<()> {
+        let own = self.own_invites(server).await?;
+        if own.iter().any(|i| i.code == code && i.uses > 0) {
+            return Ok(());
+        }
+        self.revoke_invite(code).await
+    }
+
     pub async fn revoke_invite(&self, code: &str) -> Result<()> {
         self.send_empty(
             Method::DELETE,
