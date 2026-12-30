@@ -19,3 +19,20 @@ it("leaves the keyboard to an open dialog, not to one beside the page", () => {
   dialog.showModal();
   expect(free()).toEqual([false, false]);
 });
+
+it("stays out of a menu that is open as the conversation arrives", () => {
+  const menu = document.createElement("div");
+  menu.className = "ui-popover";
+  menu.innerHTML = '<button type="button" role="menuitem">Abmelden</button>';
+  document.body.append(menu);
+  try {
+    menu.dataset.state = "open";
+    menu.querySelector("button")!.focus();
+    // Focus that leaves a menu closes it.
+    expect(mayFocusOnOpen(window)).toBe(false);
+    menu.dataset.state = "closed";
+    expect(mayFocusOnOpen(window)).toBe(true);
+  } finally {
+    menu.remove();
+  }
+});
