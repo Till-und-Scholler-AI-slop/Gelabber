@@ -789,23 +789,8 @@ async fn store_more_images(
 /// [`html::TITLE_MAX`] characters and trimmed; `None` when nothing is left.
 fn file_name(url: &Url) -> Option<String> {
     let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
-    let raw = segment.as_bytes();
-    let mut bytes = Vec::with_capacity(raw.len());
-    let mut at = 0;
-    while at < raw.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        match (raw[at], raw.get(at + 1), raw.get(at + 2)) {
-            (b'%', Some(&high), Some(&low)) if hex(high).is_some() && hex(low).is_some() => {
-                bytes.push((hex(high)? * 16 + hex(low)?) as u8);
-                at += 3;
-            }
-            (byte, _, _) => {
-                bytes.push(byte);
-                at += 1;
-            }
-        }
-    }
-    let name: String = String::from_utf8_lossy(&bytes)
+    let name: String = percent_encoding::percent_decode_str(segment)
+        .decode_utf8_lossy()
         .chars()
         .filter(|c| !c.is_control())
         .take(html::TITLE_MAX)
