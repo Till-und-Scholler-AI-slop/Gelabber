@@ -4,6 +4,8 @@
 //! their per-client limits by the same client address.
 
 pub mod client_addr;
+pub mod config;
 pub mod ice;
 pub mod memory;
+pub mod telemetry;
 pub mod ticket;

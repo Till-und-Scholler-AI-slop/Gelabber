@@ -341,7 +341,7 @@ impl LogBuffer {
         // every subscriber instead.
         static OTHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
         OTHER.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
-        tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
+        tracing::subscriber::set_default(gelabber_shared::telemetry::subscriber(
             tracing_subscriber::EnvFilter::new(filter),
             self.clone(),
         ))
