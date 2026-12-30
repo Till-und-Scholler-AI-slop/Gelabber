@@ -215,7 +215,7 @@ impl Motion {
     }
 }
 
-/// "Dichte" (GEL-236): how tight the server rail, the channel list and the
+/// "Abstände" (GEL-236): how tight the server rail, the channel list and the
 /// member list are drawn. `Compact` tightens the voice channel view too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Density {
@@ -375,7 +375,7 @@ pub struct Prefs {
     pub motion: Motion,
     /// "App-Symbol" (GEL-214).
     pub app_icon: AppIcon,
-    /// "Nachrichtenvorschau in der DM-Liste" (GEL-279): a DM row shows the
+    /// "Vorschau in Direktnachrichten" (GEL-279): a DM row shows the
     /// start of its last message under the name, else the status text.
     pub dm_preview: bool,
     /// ":)" and its like are sent as emoji (GEL-344).
@@ -507,7 +507,7 @@ pub struct Prefs {
     /// Domains whose links open without asking (GEL-161; the web's
     /// `localStorage["gelabber.trustedDomains"]`), sorted, each once.
     pub trusted_domains: Vec<String>,
-    /// "Auf diesem Gerät nicht mehr fragen" (GEL-277; the web's
+    /// "Nicht mehr fragen" (GEL-277; the web's
     /// `localStorage["gelabber.signOutUnasked"]`): a sign-out that loses
     /// nothing goes through without the question.
     pub sign_out_unasked: bool,

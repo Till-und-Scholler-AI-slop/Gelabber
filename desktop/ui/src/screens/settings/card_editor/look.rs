@@ -122,7 +122,7 @@ fn under(ui: &mut Ui, named: Named<'_>, content: impl FnOnce(&mut Ui)) {
     ui.add_space(space::S3);
 }
 
-/// "Avatar-Rahmen": the own picture in each of them.
+/// "Bildrahmen": the own picture in each of them.
 fn decorations(ui: &mut Ui, app: &AppCtx, user: &User, s: &Page, form: &mut Form) {
     const CELL: egui::Vec2 = vec2(84.0, 84.0);
     under(ui, Named::new(texts::card_decoration()), |ui| {

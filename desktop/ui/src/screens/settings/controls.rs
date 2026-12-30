@@ -121,7 +121,7 @@ pub fn header_from(ui: &Ui, page: Rect, title: &str, context: Option<&str>, lead
     let room = room - block.width();
     if let Some(context) = context.filter(|_| room > 0.0) {
         let style = HEADER.weight(500.0).tracking(0.0);
-        line(&format!(" · {context}"), style, c.muted, room)
+        line(&format!(", {context}"), style, c.muted, room)
             .paint(painter, pos2(left + block.width(), top));
     }
 }

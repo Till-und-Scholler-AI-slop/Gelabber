@@ -300,8 +300,8 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
         ALLGEMEIN, FakeApi, HOME, LENA, click, launcher, wait_for, wait_for_path, wait_until,
         workspace,
     };
-    // "Live von … in der schwebenden Ansicht".
-    let view = || By::new().label_contains("in der schwebenden Ansicht");
+    // "Schwebendes Live von …".
+    let view = || By::new().label_contains("Schwebendes Live von");
     // The voice channel Wohnzimmer of the fixture.
     const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -359,7 +359,7 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     });
     let view = harness.get(view()).rect();
     let live = harness
-        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.ends_with(" — Live"))))
+        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.starts_with("Live von "))))
         .map(|n| n.rect())
         .find(|r| view.contains_rect(*r));
     assert!(live.is_some(), "the watched Live in {view:?}");
@@ -370,7 +370,7 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     // pictures; the view is gone there.
     wait_for(&mut harness, "the stage on the call's page", |h| {
         h.query_by_label("Ansicht").is_some()
-            && h.query(By::new().label_contains("in der schwebenden Ansicht"))
+            && h.query(By::new().label_contains("Schwebendes Live von"))
                 .is_none()
     });
 }
@@ -586,7 +586,10 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     let app = harness.state_mut().app().expect("app");
     // Any request now answers 401.
     app.client.load_gif_status();
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
     // The banner goes with the next page, as the query does.
@@ -597,7 +600,7 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     harness.run_steps(4);
     assert!(
         harness
-            .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
+            .query_by_label("Sitzung abgelaufen. Melde dich noch einmal an.")
             .is_none()
     );
 }
@@ -651,7 +654,10 @@ fn a_session_that_ends_between_two_frames_says_so_on_the_login_page() {
             && !client.busy()
             && client.with_state(|s| s.session_ended == Some(gelabber_client::SessionEnd::Expired))
     });
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
 
@@ -725,7 +731,7 @@ fn an_app_too_old_for_its_server_says_so() {
     testkit::wait_for_label(&mut harness, "Update herunterladen");
     assert!(
         harness
-            .query_by_label_contains("Diese App ist zu alt")
+            .query_by_label_contains("Gelabber ist zu alt")
             .is_some()
     );
     let recording = crate::platform::open_testing::Recording::start();
@@ -897,7 +903,7 @@ fn a_server_that_refuses_this_version_asks_for_an_update() {
     let _failing = crate::platform::open_testing::Recording::failing();
     harness.get_by_label("Update herunterladen").click();
     wait_for(&mut harness, "the toast", |h| {
-        h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+        h.query_by_label_contains("Browser nicht geöffnet.")
             .is_some()
     });
 }

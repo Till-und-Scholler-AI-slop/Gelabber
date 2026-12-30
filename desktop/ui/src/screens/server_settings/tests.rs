@@ -700,7 +700,7 @@ fn the_waits_are_saved_as_picked() {
         serde_json::from_str(&logged(&log, "PUT", &path)[n]).unwrap()
     };
     click(&mut harness, "Konto muss älter sein als");
-    click_role(&mut harness, A11y::ListBoxOption, "7 Tage");
+    click_role(&mut harness, A11y::ListBoxOption, "1 Woche");
     wait_for(&mut harness, "the age", |_| {
         logged(&log, "PUT", &path).len() == 1
     });

@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
 use super::first_steps::FirstSteps;
+use super::overlays::shortcut_sheet;
 use super::state::{self, SharedFiles};
 use super::welcome;
 use crate::app::AppCtx;
@@ -97,7 +98,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
 
     let rooms = rooms::of(app, &detail);
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
-    let body = super::rules::row(ui, app, server, body);
     let body = super::rules::row(ui, app, server, body);
     let mut child = ui.new_child(UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
@@ -264,7 +264,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
         15.0,
         c.muted,
     );
-    let keys = format!("{} K", shell::keys_ctrl());
+    let keys = shortcut_sheet::shown(shortcut_sheet::Row::Switcher);
     let kbd = common::kbd(ui, &painter, &keys, field.right() - 6.0, cy, theme);
     let words = line(
         ui,
@@ -724,8 +724,8 @@ fn failed_id(server: Uuid) -> Id {
     Id::unique(("gelabber-overview-failed", server))
 }
 
-/// `LoadError` "Der Server konnte nicht geladen werden." with "Erneut
-/// versuchen" ("Wird geladen…" while it runs) at the page's 24px padding;
+/// `LoadError` "Server nicht geladen." with "Erneut
+/// versuchen" ("Wird geladen …" while it runs) at the page's 24px padding;
 /// false while the server just loads.
 pub(crate) fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
     let op = app

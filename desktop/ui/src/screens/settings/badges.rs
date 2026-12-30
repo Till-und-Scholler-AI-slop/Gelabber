@@ -24,11 +24,12 @@ fn name(badge: Badge) -> String {
     }
 }
 
-fn meaning(badge: Badge) -> String {
+/// What the name leaves open; an age says all of it.
+fn meaning(badge: Badge) -> Option<&'static str> {
     match badge {
-        Badge::Operator => texts::badge_operator_meaning().to_owned(),
-        Badge::Owner => texts::badge_owner_meaning().to_owned(),
-        Badge::Age(years) => texts::badge_age_meaning(years.into()),
+        Badge::Operator => Some(texts::badge_operator_meaning()),
+        Badge::Owner => Some(texts::badge_owner_meaning()),
+        Badge::Age(_) => None,
     }
 }
 
@@ -49,13 +50,14 @@ pub fn row(ui: &Ui, badges: &[Badge], min: Pos2) {
 
 fn describe(ui: &Ui, response: &Response, badge: Badge) {
     let (name, meaning) = (name(badge), meaning(badge));
-    crate::widgets::announce(response, egui::Role::Image, &format!("{name}: {meaning}"));
+    let said = meaning.map_or_else(|| name.clone(), |meaning| format!("{name}: {meaning}"));
+    crate::widgets::announce(response, egui::Role::Image, &said);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         let theme = Theme::of(ui.ctx());
         crate::widgets::focus_ring(ui.painter(), response.rect, theme.radius.sm, &theme);
     }
     Tooltip::new(&name)
-        .detail(Some(&meaning))
+        .detail(meaning)
         .on_hover_or_focus(response, Side::Above);
 }
 

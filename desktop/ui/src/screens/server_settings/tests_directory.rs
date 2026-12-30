@@ -577,7 +577,7 @@ fn a_listing_waits_for_what_it_needs() {
     let mut harness = page(&api, "verzeichnis");
     // The operator took it out: the note says so, and without a
     // measure no lines follow.
-    harness.get_by_label("Der Betreiber hat diesen Server aus dem Verzeichnis genommen.");
+    harness.get_by_label("Vom Betreiber aus dem Verzeichnis genommen.");
     assert!(
         harness
             .query_by_label_contains("Wende dich an den Betreiber")
@@ -593,20 +593,20 @@ fn a_listing_waits_for_what_it_needs() {
     let first = crate::app::testkit::focused_label(&harness);
     assert_eq!(first.as_deref(), Some("Beschreibung bearbeiten"));
     let error = |h: &Harness, label: &str| description(h, Role::ComboBox, label);
-    let topic = "Bitte ein Thema wählen.";
-    assert_eq!(error(&harness, "Thema").as_deref(), Some(topic));
+    let topic = "Wähle eine Kategorie.";
+    assert_eq!(error(&harness, "Kategorie").as_deref(), Some(topic));
     assert_eq!(
         error(&harness, "Sprache").as_deref(),
-        Some("Bitte eine Sprache wählen.")
+        Some("Wähle eine Sprache.")
     );
     harness
-        .get_by_role_and_label(Role::ComboBox, "Thema")
+        .get_by_role_and_label(Role::ComboBox, "Kategorie")
         .scroll_to_me();
     harness.run_steps(4);
-    click_role(&mut harness, Role::ComboBox, "Thema");
+    click_role(&mut harness, Role::ComboBox, "Kategorie");
     click_role(&mut harness, Role::ListBoxOption, "Musik");
     wait_until_idle(&mut harness);
-    assert_ne!(error(&harness, "Thema").as_deref(), Some(topic));
+    assert_ne!(error(&harness, "Kategorie").as_deref(), Some(topic));
     // Its description is edited with the rest of what others see.
     harness
         .get_by_role_and_label(Role::Button, "Beschreibung bearbeiten")
@@ -630,7 +630,7 @@ fn the_last_choice_lists_the_server() {
     let mut harness = page(&api, "verzeichnis");
     flip(&mut harness, LISTED);
     assert_eq!(count(&sent, &put()), 0);
-    click_role(&mut harness, Role::ComboBox, "Thema");
+    click_role(&mut harness, Role::ComboBox, "Kategorie");
     click_role(&mut harness, Role::ListBoxOption, "Musik");
     wait_for(&mut harness, "the listing", |_| count(&sent, &put()) == 1);
     let body = last(&sent, &put());
@@ -660,7 +660,7 @@ fn the_owner_reads_why_the_server_was_delisted() {
         "until": null, "contact": "mailto:abuse@example.org"})));
     let api = api(stand, Sent::default());
     let mut harness = page(&api, "verzeichnis");
-    harness.get_by_label("Der Betreiber hat diesen Server aus dem Verzeichnis genommen.");
+    harness.get_by_label("Vom Betreiber aus dem Verzeichnis genommen.");
     harness.get_by_label("Grund: Werbung für Fremdseiten");
     harness.get_by_label("Wende dich an den Betreiber: abuse@example.org");
     harness.get_by_label(REVIEW);
@@ -684,7 +684,7 @@ fn a_switched_off_directory_leaves_the_requests() {
     let mut harness = page(&api, "verzeichnis");
     wait_for_label(
         &mut harness,
-        "Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
+        "Der Betreiber hat das Verzeichnis ausgeschaltet.",
     );
     assert!(harness.query_all_by_label(LISTED).next().is_none());
     assert!(!api.saw(&format!("GET /servers/{HOME}/listing")));

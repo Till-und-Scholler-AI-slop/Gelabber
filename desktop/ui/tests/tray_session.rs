@@ -198,7 +198,7 @@ fn the_tray_registers_follows_the_unread_state_and_answers_clicks() {
         headset: Control::On,
     };
     tray.set_call(Some(call(Control::On)));
-    wait_until("the call's tooltip", || tip() == "Plauder_ecke · Im Anruf");
+    wait_until("the call's tooltip", || tip() == "Plauder_ecke, Im Anruf");
     assert_eq!(description(), "Gelabber: 3 neue Nachrichten");
     let in_call = icon();
     assert_ne!(in_call, unread, "the call's mark");
@@ -230,7 +230,7 @@ fn the_tray_registers_follows_the_unread_state_and_answers_clicks() {
 
     // A moderator muted the account: the entry says so and does nothing.
     tray.set_call(Some(call(Control::Locked(Lock::Moderator))));
-    wait_until("the muted tooltip", || tip() == "Plauder_ecke · Stumm");
+    wait_until("the muted tooltip", || tip() == "Plauder_ecke, Stumm");
     assert_ne!(icon(), in_call, "the crossed mark");
     assert_eq!(
         labels(&entries(&menu))[3],

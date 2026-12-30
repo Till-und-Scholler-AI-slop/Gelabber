@@ -199,6 +199,9 @@ fn whoever_closes_the_rules_can_accept_them_later() {
 
     let sentence = h.get_by_label(NOTICE).rect();
     assert!(sentence.bottom() < greeting(&h), "it pushes the page down");
+    let painted = crate::app::testkit::painted_texts(&h);
+    let notices = painted.iter().filter(|(text, _)| text == NOTICE).count();
+    assert_eq!(notices, 1, "it is said once");
     // The row's button; the room to join has one too.
     crate::app::testkit::click_node(&mut h, "Regeln", |h| {
         h.query_all_by_role_and_label(Role::Button, "Regeln")

@@ -16,9 +16,9 @@ crate::strings! {
     page_load_failed = "Verzeichnis nicht geladen." | "Directory not loaded.";
     page_list_label = "Server im Verzeichnis" | "Servers in the directory";
     filter_language = "Sprache" | "Language";
-    filter_topic = "Thema" | "Topic";
+    filter_topic = "Kategorie" | "Category";
     filter_all_languages = "Alle Sprachen" | "All languages";
-    filter_all_topics = "Alle Themen" | "All topics";
+    filter_all_topics = "Alle Kategorien" | "All categories";
     search_clear = "Suche löschen" | "Clear search";
     /// The way on from "Deine Anfragen" without one.
     own_empty_discover = "Server entdecken" | "Browse servers";
@@ -34,7 +34,7 @@ crate::strings! {
     card_unavailable = "Dieser Server ist nicht verfügbar." | "This server is not available.";
     card_load_failed = "Eintrag nicht geladen." | "Listing not loaded.";
     actions_join = "Beitreten" | "Join";
-    actions_joining = "Tritt bei…" | "Joining…";
+    actions_joining = "Tritt bei …" | "Joining…";
     actions_request = "Beitritt anfragen" | "Request to join";
     actions_requested = "Angefragt" | "Requested";
     actions_declined = "Nicht angenommen" | "Not accepted";
@@ -45,14 +45,12 @@ crate::strings! {
     request_message = "Nachricht (optional)" | "Message (optional)";
     request_message_required = "Nachricht" | "Message";
     request_submit = "Anfrage senden" | "Send request";
-    request_sending = "Wird gesendet…" | "Sending…";
+    request_sending = "Wird gesendet …" | "Sending…";
     actions_report = "Melden" | "Report";
     actions_withdraw = "Anfrage zurückziehen" | "Withdraw request";
     report_title = "Server melden" | "Report server";
-    report_lead_message = "Der Betreiber sieht die Nachricht, wie sie jetzt ist."
-        | "The operator sees the message as it is now.";
-    report_lead_account = "Der Betreiber sieht das Profil, wie es jetzt ist."
-        | "The operator sees the profile as it is now.";
+    report_lead_message = "Der Betreiber sieht die Nachricht im jetzigen Stand." | "The operator sees the message as it is now.";
+    report_lead_account = "Der Betreiber sieht das Profil im jetzigen Stand." | "The operator sees the profile as it is now.";
     report_reasons_spam = "Spam" | "Spam";
     report_reasons_harassment = "Belästigung" | "Harassment";
     report_reasons_sexual = "Sexuelle Inhalte" | "Sexual content";
@@ -61,10 +59,9 @@ crate::strings! {
     report_details = "Was ist passiert?" | "What happened?";
     /// While "Sonstiges" is chosen, which says nothing without it.
     report_details_needed = "Was ist passiert? (nötig)" | "What happened? (required)";
-    report_details_required = "Bei „Sonstiges“ bitte kurz beschreiben, worum es geht."
-        | "For “Other”, please describe briefly what it is about.";
+    report_details_required = "Beschreib kurz, worum es geht." | "Briefly describe what it is about.";
     report_submit = "Melden" | "Report";
-    report_sending = "Wird gesendet…" | "Sending…";
+    report_sending = "Wird gesendet …" | "Sending…";
     report_sent = "Danke, die Meldung ist beim Betreiber."
         | "Thank you, the report has reached the operator.";
     report_title_account = "Konto melden" | "Report account";

@@ -1111,7 +1111,7 @@ pub(super) fn toggle_picture_menu(ctx: &egui::Context, pic: stage::PicId, bar: b
     ctx.data_mut(|d| d.insert_temp(picture_menu_id(), (!open).then_some((pic, bar))));
 }
 
-/// So wide the answers to "Bei schlechter Verbindung" stand in one row.
+/// So wide the answers to "Bei schwacher Verbindung" stand in one row.
 const PICTURE_MENU: f32 = 320.0;
 
 /// The "…" of a picture: on someone's Live what gives way on a bad
@@ -1160,7 +1160,7 @@ pub(super) fn picture_menu(ui: &mut Ui, pic: &Picture, anchor: Rect, bar: bool) 
     chosen
 }
 
-/// "Bei schlechter Verbindung" and its three answers beside each other.
+/// "Bei schwacher Verbindung" and its three answers beside each other.
 fn weak_connection(ui: &mut Ui, pic: &Picture) -> Option<Act> {
     let choices = view_choices();
     let names = choices.map(|(_, name)| name);

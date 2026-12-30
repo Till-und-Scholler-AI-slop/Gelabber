@@ -194,7 +194,7 @@ fn open(api: &FakeApi) -> App {
 /// A right click on "Senden" opens the times to choose from.
 fn open_times(harness: &mut App) {
     harness.get_by_label("Senden").click_secondary();
-    wait_for_label(harness, "In 1 Stunde");
+    wait_for_label(harness, "In 1 Std.");
     harness.run_steps(2);
 }
 
@@ -236,7 +236,7 @@ fn time_of(value: &Value) -> DateTime<Utc> {
         .unwrap_or_else(|| panic!("no time: {value}"))
 }
 
-/// "In 1 Stunde" sends what "Senden" would have sent, and the message goes
+/// "In 1 Std." sends what "Senden" would have sent, and the message goes
 /// from the composer into the line above it, not into the conversation.
 #[test]
 fn a_message_is_scheduled_from_the_composer() {
@@ -247,7 +247,7 @@ fn a_message_is_scheduled_from_the_composer() {
     let reply = write(&mut harness);
     let asked_at = Utc::now();
     open_times(&mut harness);
-    click(&mut harness, "In 1 Stunde");
+    click(&mut harness, "In 1 Std.");
     wait_for_label(&mut harness, "1 Nachricht geplant");
 
     let body = kept.asked("POST ");
@@ -285,7 +285,7 @@ fn scheduling_everyone_asks_first() {
     // Who will be online then is not known.
     let question = "Das benachrichtigt bis zu 25 Personen.";
     open_times(&mut harness);
-    click(&mut harness, "In 1 Stunde");
+    click(&mut harness, "In 1 Std.");
     wait_for_label(&mut harness, question);
     harness.run_steps(2);
     assert_eq!(focused_label(&harness).as_deref(), Some("Planen"));
@@ -296,7 +296,7 @@ fn scheduling_everyone_asks_first() {
     assert!(!kept.was_asked("POST "));
 
     open_times(&mut harness);
-    click(&mut harness, "In 1 Stunde");
+    click(&mut harness, "In 1 Std.");
     wait_for_label(&mut harness, question);
     harness.run_steps(2);
     let asked_at = Utc::now();
@@ -321,7 +321,7 @@ fn a_refused_message_stays_in_the_composer() {
     let mut harness = open(&api);
     let reply = write(&mut harness);
     open_times(&mut harness);
-    click(&mut harness, "In 1 Stunde");
+    click(&mut harness, "In 1 Std.");
     wait_for_label(
         &mut harness,
         "Höchstens 25 geplant. Sende oder lösche zuerst eine.",
@@ -334,7 +334,7 @@ fn a_refused_message_stays_in_the_composer() {
 
     *kept.refuses.lock() = None;
     open_times(&mut harness);
-    click(&mut harness, "In 1 Stunde");
+    click(&mut harness, "In 1 Std.");
     wait_for_label(&mut harness, "1 Nachricht geplant");
 }
 
@@ -354,7 +354,7 @@ fn an_upload_to_schedule_is_cancelled() {
     write(&mut harness);
     let held = kept.uploads.lock();
     open_times(&mut harness);
-    click_role_now(&mut harness, Role::MenuItem, "In 1 Stunde");
+    click_role_now(&mut harness, Role::MenuItem, "In 1 Std.");
     wait_for(&mut harness, "the upload", |h| {
         h.query_by_label_contains("Wird hochgeladen").is_some()
     });
@@ -384,12 +384,12 @@ fn the_paperclip_plans_a_message_but_no_gif() {
         composer(&harness, |c| c.draft = draft.into());
         harness.run_steps(2);
         click(&mut harness, "Anhängen");
-        wait_for_label(&mut harness, "Planen…");
-        let entry = harness.get_by_role_and_label(Role::MenuItem, "Planen…");
+        wait_for_label(&mut harness, "Planen …");
+        let entry = harness.get_by_role_and_label(Role::MenuItem, "Planen …");
         let off = entry.accesskit_node().is_disabled();
         harness.key_press(egui::Key::Escape);
         wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Planen…").is_none()
+            h.query_by_label("Planen …").is_none()
         });
         off
     };
@@ -400,16 +400,16 @@ fn the_paperclip_plans_a_message_but_no_gif() {
     assert!(!off("/me winkt"));
 
     click(&mut harness, "Anhängen");
-    wait_for_label(&mut harness, "Planen…");
-    click(&mut harness, "Planen…");
-    wait_for_label(&mut harness, "In 1 Stunde");
+    wait_for_label(&mut harness, "Planen …");
+    click(&mut harness, "Planen …");
+    wait_for_label(&mut harness, "In 1 Std.");
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
 
     composer(&harness, |c| c.gif = Some(super::gif::tests::picked()));
     harness.run_steps(2);
     click(&mut harness, "Anhängen");
-    wait_for_label(&mut harness, "Planen…");
+    wait_for_label(&mut harness, "Planen …");
     let shown = painted_texts(&harness);
     let why = "Ein GIF lässt sich nicht planen.";
     assert!(shown.iter().any(|(text, _)| text == why), "{shown:?}");
@@ -435,11 +435,11 @@ fn a_long_press_on_send_opens_the_times() {
     harness.event(egui::Event::PointerMoved(at));
     harness.event(button(true));
     harness.step();
-    assert!(harness.query_by_label("In 1 Stunde").is_none());
-    wait_for_label(&mut harness, "In 1 Stunde");
+    assert!(harness.query_by_label("In 1 Std.").is_none());
+    wait_for_label(&mut harness, "In 1 Std.");
     harness.event(button(false));
     harness.run_steps(3);
-    assert!(harness.query_by_label("In 1 Stunde").is_some());
+    assert!(harness.query_by_label("In 1 Std.").is_some());
     composer(&harness, |c| assert_eq!(c.draft, "Hallo"));
 }
 
@@ -453,7 +453,7 @@ fn any_day_and_time_is_picked_with_the_keyboard() {
     let mut harness = open(&api);
     composer(&harness, |c| c.draft = "Hallo".into());
     harness.run_steps(2);
-    let pick = "Datum und Uhrzeit wählen…";
+    let pick = "Datum und Uhrzeit wählen …";
     harness.get_by_label("Senden").click_secondary();
     wait_for_label(&mut harness, pick);
     harness.key_press(egui::Key::Escape);
@@ -542,11 +542,11 @@ fn the_line_counts_and_opens_the_list() {
     api.gateway.push(json!({"op": "sc"}));
     wait_for_label(
         &mut harness,
-        "Geplant: 1 Nachricht konnte nicht gesendet werden, 1 Nachricht geplant",
+        "1 geplante Nachricht nicht gesendet, 1 Nachricht geplant",
     );
     click(&mut harness, SHOW);
     wait_for(&mut harness, "the list", |h| row(h, "Zu spät").is_some());
-    let failed = "Zu spät Konnte nicht gesendet werden: Du durftest dort nicht schreiben.";
+    let failed = "Zu spät Nicht gesendet: Du durftest dort nicht schreiben.";
     let top = |words: &str| row(&harness, words).expect(words).rect().top();
     assert!(top(failed) < top("Hallo @Lena"));
     // Nothing is sent into a conversation that is gone.
@@ -619,12 +619,12 @@ fn the_list_edits_and_moves_a_message() {
     wait_for_label(&mut harness, label);
     harness.run_steps(2);
     harness.key_press(egui::Key::Escape);
-    let failed = "Konnte nicht gesendet werden: Eine Datei fehlt oder ist nicht erlaubt.";
+    let failed = "Nicht gesendet: Eine Datei fehlt oder ist nicht erlaubt.";
     wait_for(&mut harness, "the row", |h| row(h, failed).is_some());
     kept.changes.lock().clear();
     testing::act(&mut harness, ROW, "Verschieben");
-    wait_for_label(&mut harness, "In 1 Stunde");
-    click(&mut harness, "Datum und Uhrzeit wählen…");
+    wait_for_label(&mut harness, "In 1 Std.");
+    click(&mut harness, "Datum und Uhrzeit wählen …");
     wait_for_label(&mut harness, "Nachricht verschieben");
     let before = time_of(&kept.list.lock()[0]["send_at"]);
     click_last(&mut harness, Role::Button, "Verschieben");

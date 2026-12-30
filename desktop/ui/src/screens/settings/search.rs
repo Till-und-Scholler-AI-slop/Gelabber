@@ -287,7 +287,9 @@ pub(crate) static SETTINGS: &[Setting] = &[
     at(Page::Media, "codec", texts::media_trouble_codec)
         .or(keywords::video_codec)
         .within("troubleshooting"),
-    at(Page::Media, "webrtc-filter", texts::media_mode_browser).within("troubleshooting"),
+    at(Page::Media, "webrtc-filter", texts::media_mode_browser)
+        .or(keywords::media_simple_filters)
+        .within("troubleshooting"),
     at(Page::Media, "reset", texts::media_trouble_reset)
         .or(keywords::media_reset)
         .within("troubleshooting"),

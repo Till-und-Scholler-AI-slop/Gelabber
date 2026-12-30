@@ -55,6 +55,11 @@ impl ButtonSize {
 const CHEVRON: f32 = 14.0;
 const CHEVRON_ROOM: f32 = 20.0;
 
+/// Whether every one of the required fields has something in it.
+pub fn filled(fields: &[&str]) -> bool {
+    fields.iter().all(|text| !text.trim().is_empty())
+}
+
 /// A button as `<Button variant size>`: `ui.add(Button::new("…").primary())`.
 #[must_use]
 pub struct Button<'a> {
@@ -67,6 +72,8 @@ pub struct Button<'a> {
     max_width: f32,
     height: Option<f32>,
     disabled: bool,
+    /// Something the action cannot do without is still missing.
+    incomplete: bool,
     /// Disabled, yet in the focus order (`aria-disabled`).
     focusable: bool,
     pending: Option<&'a str>,
@@ -92,6 +99,7 @@ impl<'a> Button<'a> {
             max_width: f32::INFINITY,
             height: None,
             disabled: false,
+            incomplete: false,
             focusable: false,
             pending: None,
             text_color: None,
@@ -180,6 +188,14 @@ impl<'a> Button<'a> {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Not to be pressed before `there`: the one way a dialog's main button
+    /// waits for its required fields ([`filled`]) or choices. Enter in an
+    /// empty field still names what is missing.
+    pub fn needs(mut self, there: bool) -> Self {
+        self.incomplete |= !there;
         self
     }
 
@@ -345,7 +361,8 @@ impl Widget for Button<'_> {
         }
         let height = self.height.unwrap_or_else(|| self.size.height(&theme));
         let busy = self.pending.is_some();
-        let enabled = !self.disabled && !busy;
+        let off = self.disabled || self.incomplete;
+        let enabled = !off && !busy;
         let sense = if enabled {
             Sense::click()
         } else if self.focusable && !busy {
@@ -364,7 +381,7 @@ impl Widget for Button<'_> {
             return response;
         }
         let mut look = look(&theme, self.variant);
-        let unavailable = self.disabled && !busy;
+        let unavailable = off && !busy;
         if unavailable {
             look = Look {
                 fill: theme.c.surface.into(),

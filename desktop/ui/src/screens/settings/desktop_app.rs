@@ -350,7 +350,7 @@ mod tests {
         show_setup(&harness.ctx, Some(offer(Offer::Restart, downloading)));
         harness.run_steps(3);
         harness.get_by_label("Update wird geladen … 25 %");
-        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert…");
+        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert …");
         assert!(busy.accesskit_node().is_disabled());
         let check = harness.get_by_role_and_label(Role::Button, "Nach Updates suchen");
         assert!(check.accesskit_node().is_disabled());
@@ -374,7 +374,11 @@ mod tests {
             Some(offer(Offer::PackageManager(Manager::Pacman), Phase::Offer)),
         );
         harness.run_steps(3);
-        assert!(harness.query_by_label_contains("über pacman").is_some());
+        assert!(
+            harness
+                .query_by_label_contains("Aktualisiere das Paket")
+                .is_some()
+        );
         assert!(harness.query_by_label("Update herunterladen").is_none());
         // The Flatpak's: the software centre, nothing to download.
         show_setup(
@@ -384,7 +388,7 @@ mod tests {
         harness.run_steps(3);
         assert!(
             harness
-                .query_by_label_contains("über die Softwareverwaltung")
+                .query_by_label_contains("in der Softwareverwaltung")
                 .is_some()
         );
         assert!(harness.query_by_label("Update herunterladen").is_none());

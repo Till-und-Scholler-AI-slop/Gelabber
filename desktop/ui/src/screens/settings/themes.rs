@@ -1003,7 +1003,7 @@ pub(crate) mod tests {
         }
         let doc = ThemeDocument::default();
         let custom = copy_theme(&preset("nord"));
-        assert!(custom.name.ends_with(" – Eigene"));
+        assert!(custom.name.ends_with(" (Eigene)"));
         let save = |keep_active| Op::Save {
             theme: Box::new(custom.clone()),
             keep_active,
@@ -1027,13 +1027,13 @@ pub(crate) mod tests {
                 Locale::De,
                 "Gelabber Dunkel",
                 "Gelabber Hell",
-                "Gelabber Dunkel – Eigene",
+                "Gelabber Dunkel (Eigene)",
             ),
             (
                 Locale::En,
                 "Gelabber Dark",
                 "Gelabber Light",
-                "Gelabber Dark – Custom",
+                "Gelabber Dark (Custom)",
             ),
         ] {
             let _locale = on_this_thread(locale);
@@ -1123,7 +1123,7 @@ pub(crate) mod tests {
         wait_until_idle(&mut h);
         assert!(!nord(&h), "the gallery is gone");
         assert_eq!(focused_label(&h).as_deref(), Some(texts::editor_name()));
-        assert_eq!(draft(&h).unwrap().name, "Gelabber Dunkel – Eigene");
+        assert_eq!(draft(&h).unwrap().name, "Gelabber Dunkel (Eigene)");
         h.get_by_role_and_label(Role::TextInput, texts::editor_name())
             .type_text("Abend");
         h.run_steps(2);
@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
         open_menu(&mut h, "Catppuccin Latte");
         click_role(&mut h, Role::MenuItem, texts::action_copy());
         wait_for(&mut h, "the copy", |h| {
-            draft(h).is_some_and(|t| t.name == "Catppuccin Latte – Eigene")
+            draft(h).is_some_and(|t| t.name == "Catppuccin Latte (Eigene)")
         });
     }
 

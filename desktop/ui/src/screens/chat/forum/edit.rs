@@ -12,7 +12,7 @@ use crate::rules::{Failure, FormErrors, field_message};
 use crate::screens::auth::form_error;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal, TextField, announce};
+use crate::widgets::{Button, Modal, TextField, announce, filled};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
@@ -142,8 +142,13 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
             }
             form_error(ui, &edit.errors);
             crate::widgets::modal::footer(ui, |ui| {
+                let there = match edit.part {
+                    Part::Title => optional || filled(&[&edit.title]),
+                    Part::Tags => !forum.require_tag || !edit.tags.is_empty(),
+                };
                 let button = Button::new(common::save())
                     .primary()
+                    .needs(there)
                     .pending(edit.sent.then_some(texts::post_saving()));
                 submit |= ui.add(button).clicked();
                 done = ui.add(Button::new(common::cancel()).ghost()).clicked();

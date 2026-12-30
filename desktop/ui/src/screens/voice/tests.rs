@@ -169,7 +169,7 @@ fn pictures_of_the_call() {
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
     assert!(room.staged());
     assert_eq!(room.shares.len(), 1);
-    assert_eq!(room.shares[0].label, "Mira — Live");
+    assert_eq!(room.shares[0].label, "Live von Mira");
     assert_eq!(room.shares[0].id.kind, Kind::Live);
     let cams: Vec<&str> = room.cameras.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(cams, ["Lena (du)", "Jonas"]);
@@ -292,7 +292,7 @@ mod rights;
 #[path = "tests_stage_options.rs"]
 mod stage_options;
 
-// "Hierher holen" before a join (GEL-304).
+// "Hierher wechseln" before a join (GEL-304).
 #[path = "tests_move.rs"]
 mod moving;
 
@@ -308,7 +308,7 @@ mod moderation;
 #[path = "tests_picture_hint.rs"]
 mod picture_hint;
 
-// "Leute holen" and a ring's card (GEL-202).
+// "Mitglieder anrufen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]
 mod ring;
 

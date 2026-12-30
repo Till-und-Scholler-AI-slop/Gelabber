@@ -18,6 +18,7 @@ use crate::screens::layout::{self, ChatLayout};
 use crate::screens::shell::common::{self, line};
 // A preview counts and holds as a toast does (design review F3).
 use crate::screens::shell::overlays::message_toasts::{self, Countdown};
+use crate::screens::shell::overlays::shortcut_sheet;
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, motion};
 use crate::widgets::motion::toggled_in;
@@ -310,6 +311,7 @@ pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32, wo
     } else {
         texts::chat_show()
     };
+    let tip = shortcut_sheet::tip(label, shortcut_sheet::Row::VoiceChat);
     let word = word.then_some(name);
     let icon = Icon::ChatLines;
     let response = chips::header_button(ui, toggle_id(), right, mid, icon, word, plan.shown);
@@ -331,7 +333,7 @@ pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32, wo
         ui.painter().circle_filled(corner, 6.0, c.bg);
         ui.painter().circle_filled(corner, 4.0, c.accent);
     }
-    Tooltip::new(label).on_hover(&response, Side::Below);
+    Tooltip::new(&tip).on_hover(&response, Side::Below);
     if response.clicked() {
         set_shown(ui.ctx(), plan, !plan.shown);
     }

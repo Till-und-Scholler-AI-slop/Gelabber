@@ -309,7 +309,7 @@ impl Pictures {
         let (mut submitted, mut cancelled) = (false, false);
         let empty = dialog.typed.trim().is_empty();
         let mut footer = |ui: &mut Ui| {
-            let main = Button::new(common::crop_apply()).primary().disabled(empty);
+            let main = Button::new(common::crop_apply()).primary().needs(!empty);
             let pressed = modal::buttons(ui, main, None);
             submitted = pressed.main.clicked();
             cancelled = pressed.cancel.clicked();

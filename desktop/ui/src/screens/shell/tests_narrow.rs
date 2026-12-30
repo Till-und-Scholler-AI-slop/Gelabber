@@ -164,7 +164,7 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
     for name in [
         shell::channel_list_toggle(),
         "allgemein",
-        "Nachschlagen",
+        "Suche",
         chat::header_members_show(),
     ] {
         assert!(named(name), "{name}: {header:?}");

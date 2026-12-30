@@ -3444,7 +3444,7 @@ mod tests {
         );
         assert_eq!(
             screen_failed(" timeout "),
-            "Screen capture could not be started (timeout)."
+            "Screen capture not started (timeout)."
         );
     }
 

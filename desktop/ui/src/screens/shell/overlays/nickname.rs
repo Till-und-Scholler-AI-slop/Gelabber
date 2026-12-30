@@ -47,11 +47,7 @@ pub fn show(ui: &mut Ui, app: &AppCtx, d: &mut NicknameDialog) -> bool {
             let mut submit = field.submitted && valid.is_some();
             crate::widgets::modal::footer(ui, |ui| {
                 submit |= ui
-                    .add(
-                        Button::new(common::save())
-                            .primary()
-                            .disabled(valid.is_none()),
-                    )
+                    .add(Button::new(common::save()).primary().needs(valid.is_some()))
                     .clicked();
                 done = ui.add(Button::new(common::cancel()).ghost()).clicked();
             });

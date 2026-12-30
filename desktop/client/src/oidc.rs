@@ -590,12 +590,12 @@ mod tests {
             (
                 gelabber_i18n::Locale::De,
                 "lang=\"de\"",
-                "Du kannst dieses Fenster schließen und zu Gelabber zurückkehren.",
+                "Fertig. Geh zurück zu Gelabber.",
             ),
             (
                 gelabber_i18n::Locale::En,
                 "lang=\"en\"",
-                "You can close this window and return to Gelabber.",
+                "Done. Go back to Gelabber.",
             ),
         ] {
             let _language = gelabber_i18n::on_this_thread(locale);

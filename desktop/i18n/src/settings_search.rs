@@ -60,10 +60,11 @@ crate::strings! {
     video_codec = "AV1, H.264, VP9" | "AV1, H.264, VP9";
     media_troubleshooting = "Problem, Ruckeln, Ton geht nicht, Kein Bild"
         | "Problem, stutter, no sound, no picture";
+    media_simple_filters = "WebRTC, Rauschfilter" | "WebRTC, noise filter";
     media_reset = "Standard, Werkseinstellung" | "Defaults";
     appearance_text_size = "Schriftgröße, Zoom, Skalierung" | "Font size, zoom, scale";
     appearance_message_display = "Kompakt, Gemütlich" | "Compact, cozy";
-    appearance_density = "Kompakt, Abstand" | "Compact, spacing";
+    appearance_density = "Dichte, Kompakt" | "Density, compact";
     appearance_motion = "Animationen, Bewegung reduzieren" | "Animations, reduce motion";
     appearance_app_icon = "Logo, Symbol" | "Logo, icon";
     appearance_gifs = "Automatisch abspielen, Autoplay" | "Autoplay";

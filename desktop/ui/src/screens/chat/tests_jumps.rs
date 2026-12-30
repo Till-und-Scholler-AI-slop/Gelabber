@@ -365,7 +365,7 @@ fn looked_up(api: &FakeApi) -> (Harness<'static>, egui::Rect) {
     let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, "Nachricht 120");
     wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Button, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });

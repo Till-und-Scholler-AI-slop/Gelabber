@@ -183,15 +183,8 @@ fn a_request_answers_the_servers_question() {
     // All of the question is readable, over as many lines as it takes.
     let field = h.get_by_role_and_label(Role::TextInput, question).rect();
     assert!(field.width() < 500.0);
-    click_role(&mut h, Role::Button, "Anfrage senden");
-    wait_until_idle(&mut h);
-    let refused = h
-        .get_by_role_and_label(Role::TextInput, question)
-        .accesskit_node()
-        .description();
-    assert!(refused.is_some_and(|text| text.contains("Angabe fehlt")));
+    assert!(!crate::app::testkit::pressable(&h, "Anfrage senden"));
     let post = format!("POST /directory/listings/{GARTEN}/request");
-    assert!(!api.saw(&post));
     h.get_by_role_and_label(Role::TextInput, question).focus();
     h.step();
     h.get_by_role_and_label(Role::TextInput, question)

@@ -23,8 +23,8 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
-    Button, Checkbox, FormError, IconButton, Link, Modal, float, focus_ring, keyboard_focus,
-    modal::ModalWidth,
+    Button, Checkbox, FormError, IconButton, Link, Modal, filled, float, focus_ring,
+    keyboard_focus, modal::ModalWidth,
 };
 
 /// From this many characters the dialog counts down (`COUNTER_FROM`).
@@ -392,14 +392,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
     }
 }
 
-/// "Senden": a text is required; the image goes up first, then the entry
+/// "Senden", once there is a text: the image goes up first, then the entry
 /// is created.
 fn send(app: &AppCtx, d: &mut Dialog, offers: bool) {
-    if d.draft.text.trim().is_empty() {
-        d.errors
-            .set_fields(vec![("text", texts::text_required().to_owned())]);
-        return;
-    }
     d.errors = FormErrors::default();
     let http = app.client.http().clone();
     let mut body = NewFeedback {
@@ -617,6 +612,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
             .add(
                 Button::new(texts::submit())
                     .primary()
+                    .needs(filled(&[&d.draft.text]))
                     .pending(pending.then_some(texts::sending())),
             )
             .clicked()

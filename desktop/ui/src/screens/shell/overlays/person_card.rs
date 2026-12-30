@@ -290,7 +290,7 @@ pub struct Bar {
     /// The role picker's writes, shown ahead of the server's answers; its
     /// own, so the settings page's state is left alone.
     pub(super) roles: Box<Roles>,
-    /// "Besitz übertragen" to the person (GEL-134).
+    /// "Server übergeben" to the person (GEL-134).
     transfer: Option<transfer::Dialog>,
 }
 

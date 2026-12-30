@@ -739,7 +739,7 @@ enum Pick {
     Lift,
     /// While the member has a nickname in the server (GEL-91).
     ResetNickname,
-    /// "Besitz übertragen", the owner's (GEL-134).
+    /// "Server übergeben", the owner's (GEL-134).
     Transfer,
     Kick,
     Ban,

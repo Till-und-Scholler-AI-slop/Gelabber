@@ -144,7 +144,7 @@ impl Shown {
         } else {
             texts::tray_in_call()
         };
-        vec![format!("{} · {state}", call.channel), unread]
+        vec![format!("{}, {state}", call.channel), unread]
     }
 
     pub fn mark(&self) -> Option<CallMark> {
@@ -557,17 +557,17 @@ mod tests {
         };
         assert_eq!(
             tip(Control::On, Control::On),
-            ["Plauderecke · Im Anruf", "Gelabber: 2 neue Nachrichten"]
+            ["Plauderecke, Im Anruf", "Gelabber: 2 neue Nachrichten"]
         );
-        assert_eq!(tip(Control::Off, Control::On)[0], "Plauderecke · Stumm");
+        assert_eq!(tip(Control::Off, Control::On)[0], "Plauderecke, Stumm");
         assert_eq!(
             tip(Control::Locked(Lock::NoSpeak), Control::On)[0],
-            "Plauderecke · Stumm"
+            "Plauderecke, Stumm"
         );
-        assert_eq!(tip(Control::Off, Control::Off)[0], "Plauderecke · Taub");
+        assert_eq!(tip(Control::Off, Control::Off)[0], "Plauderecke, Taub");
         assert_eq!(
             tip(Control::On, Control::Locked(Lock::Moderator))[0],
-            "Plauderecke · Taub"
+            "Plauderecke, Taub"
         );
     }
 

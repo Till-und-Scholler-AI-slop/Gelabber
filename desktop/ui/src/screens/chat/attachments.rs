@@ -1654,7 +1654,7 @@ pub(super) fn text_action(
     response
 }
 
-/// `AttachmentImageFailed`: name, "Bild konnte nicht geladen werden." (or
+/// `AttachmentImageFailed`: name, "Bild nicht geladen." (or
 /// why it never shows), "Erneut laden" and "Herunterladen", centred in a
 /// dashed box.
 fn paint_failed(
@@ -3922,7 +3922,7 @@ mod tests {
     fn a_picture_that_did_not_load_says_so() {
         let (mut harness, images) = harness(vec![attachment(1, "banner.png", "image/png")], None);
         settle(&mut harness, &images);
-        harness.get_by_label("Bild konnte nicht geladen werden.");
+        harness.get_by_label("Bild nicht geladen.");
         harness.get_by_label("Herunterladen");
         // "Erneut laden" asks again; here it fails again, a failure of its own.
         let url = attachment_url(Uuid::from_u128(1));
@@ -3934,7 +3934,7 @@ mod tests {
             images.failed_at(&url).is_some_and(|at| Some(at) != first)
         });
         harness.run_steps(2);
-        harness.get_by_label("Bild konnte nicht geladen werden.");
+        harness.get_by_label("Bild nicht geladen.");
         images.retry(&url);
         assert!(matches!(
             images.get(&harness.ctx, &url),
@@ -3956,11 +3956,11 @@ mod tests {
             &origin,
         );
         settle(&mut harness, &images);
-        harness.get_by_label("Zu groß für die Vorschau. Lade das Bild herunter.");
+        harness.get_by_label("Zu groß für die Vorschau. Lade es herunter.");
         harness.get_by_label("Herunterladen");
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         harness.run_steps(2);
-        harness.get_by_label("Too large to preview. Download the image.");
+        harness.get_by_label("Too large to preview. Download it.");
     }
 
     #[test]
@@ -3990,11 +3990,7 @@ mod tests {
         );
         assert_eq!(harness.query_all_by_label("Wartet").count(), 2);
         // A picture still uploading is no failed picture.
-        assert!(
-            harness
-                .query_by_label("Bild konnte nicht geladen werden.")
-                .is_none()
-        );
+        assert!(harness.query_by_label("Bild nicht geladen.").is_none());
         assert_eq!(upload_text(UploadState::Done), None);
     }
 

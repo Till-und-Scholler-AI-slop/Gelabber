@@ -68,6 +68,11 @@ impl RequestMessage {
         !self.text.trim().is_empty()
     }
 
+    /// Whether what the server asks for is written.
+    pub fn there(&self, required: bool) -> bool {
+        !required || self.started()
+    }
+
     /// The message to send, or `None` with the reason at the field.
     pub fn checked(&mut self, required: bool) -> Option<String> {
         if let Some(code) = validate(&self.text, required) {
