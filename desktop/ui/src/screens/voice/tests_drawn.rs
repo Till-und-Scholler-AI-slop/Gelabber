@@ -164,11 +164,7 @@ fn the_connecting_mark_stands_still_under_reduced_motion() {
 
 /// Push-to-talk on `KeyA`, the call following the device settings.
 fn push_to_talk_on(ctx: &egui::Context, call: &Call) {
-    prefs::update(ctx, |p| {
-        p.voice_input = "ptt".into();
-        p.set_ptt_key("KeyA", "");
-    });
-    call.set_settings(crate::screens::voice::sync::settings(&prefs::get(ctx)));
+    push_to_talk_key(ctx, call, "KeyA", "");
 }
 
 /// Holding the key in the window opens the microphone; reading the
@@ -576,6 +572,12 @@ fn stage_rect() -> Rect {
     Rect::from_min_size(pos2(312.0, 116.0), vec2(944.0, 556.0))
 }
 
+/// `pic` of `owner` alone on the stage, over [`stage_rect`].
+fn stage_picture(ui: &mut Ui, app: &mut AppCtx, pic: &Picture, owner: &Person) -> tile::PictureOut {
+    let place = tile::Place::Stage;
+    super::show_picture(ui, app, stage_rect(), pic, Some(owner), place, None)
+}
+
 #[test]
 fn the_own_live_says_what_becomes_of_its_sound() {
     let notes = [
@@ -601,15 +603,7 @@ fn the_own_live_says_what_becomes_of_its_sound() {
             ..in_sofa(MicStatus::Live)
         });
         let mut h = harness(client, call, |ui, app| {
-            super::show_picture(
-                ui,
-                app,
-                stage_rect(),
-                &own_live(),
-                Some(&lena()),
-                tile::Place::Stage,
-                None,
-            );
+            stage_picture(ui, app, &own_live(), &lena());
         });
         h.run_steps(6);
         for note in notes {
@@ -664,15 +658,7 @@ fn camera_stage(embed: bool) -> H {
     let (jonas, camera) = jonas_camera();
     harness(client, call, move |ui, app| {
         ui.ctx().set_embed_viewports(embed);
-        super::show_picture(
-            ui,
-            app,
-            stage_rect(),
-            &camera,
-            Some(&jonas),
-            tile::Place::Stage,
-            None,
-        );
+        stage_picture(ui, app, &camera, &jonas);
         let room = crate::screens::voice::session::Room {
             occupants: vec![jonas.clone()],
             cameras: vec![camera.clone()],
@@ -815,23 +801,15 @@ fn the_microphone_test_says_silence_under_the_input_level() {
 fn the_microphone_test_offers_another_try_when_the_filter_falls_back() {
     use crate::screens::voice::dialogs;
     use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
-    use gelabber_call::{MicTest, MicTestPhase, NoiseFilterLevels};
+    use gelabber_call::{MicTest, MicTestPhase};
     let (client, call) = offline();
     let mut h = harness(client, call.clone(), dialogs::show);
     prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
     dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(4);
-    let levels = |used, strong| {
-        Some(NoiseFilterLevels {
-            used,
-            strong,
-            ms_per_block: 6.0,
-            max_ms: 7.0,
-        })
-    };
     call.set_mic_test(MicTest {
         phase: MicTestPhase::Active,
-        noise_filter: levels(NoiseFilterUsed::Strong, StrongFilterState::Active),
+        noise_filter: noise_filter(NoiseFilterUsed::Strong, StrongFilterState::Active),
         ..MicTest::default()
     });
     h.run_steps(4);
@@ -839,7 +817,7 @@ fn the_microphone_test_offers_another_try_when_the_filter_falls_back() {
 
     call.set_mic_test(MicTest {
         phase: MicTestPhase::Active,
-        noise_filter: levels(NoiseFilterUsed::Standard, StrongFilterState::Failed),
+        noise_filter: noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Failed),
         ..MicTest::default()
     });
     h.run_steps(4);
@@ -1364,15 +1342,7 @@ fn the_large_view_has_the_video_to_itself() {
     let (jonas, camera) = jonas_camera();
     let id = camera.id;
     let mut h = harness(client, call.clone(), move |ui, app| {
-        super::show_picture(
-            ui,
-            app,
-            stage_rect(),
-            &camera,
-            Some(&jonas),
-            tile::Place::Stage,
-            None,
-        );
+        stage_picture(ui, app, &camera, &jonas);
     });
     h.run_steps(2);
     assert!(call.video_request(key).is_some(), "the tile asks");
@@ -1431,15 +1401,7 @@ fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
         }
         let owner = person(pic.id.user, "Jonas", pic.own);
         let mut h = harness(client, call, move |ui, app| {
-            super::show_picture(
-                ui,
-                app,
-                stage_rect(),
-                &pic,
-                Some(&owner),
-                tile::Place::Stage,
-                None,
-            );
+            stage_picture(ui, app, &pic, &owner);
         });
         h.run_steps(2);
         assert_eq!(inhibit::watching(&h.ctx).last().is_some(), kept, "{what}");
@@ -1458,15 +1420,7 @@ fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
     show_picture(&call, live.key.expect("a Live's picture"));
     let jonas = person(JONAS, "Jonas", false);
     let mut h = harness(client, call, move |ui, app| {
-        super::show_picture(
-            ui,
-            app,
-            stage_rect(),
-            &live,
-            Some(&jonas),
-            tile::Place::Stage,
-            None,
-        );
+        stage_picture(ui, app, &live, &jonas);
     });
     let watching = inhibit::watching(&h.ctx);
     // On screen so far: the harness has drawn it once.
@@ -1583,15 +1537,7 @@ fn only_a_live_offers_to_reload_a_missing_picture() {
         pic.watching = true;
         let jonas = person(JONAS, "Jonas", false);
         let mut h = harness(client, call, move |ui, app| {
-            super::show_picture(
-                ui,
-                app,
-                stage_rect(),
-                &pic,
-                Some(&jonas),
-                tile::Place::Stage,
-                None,
-            );
+            stage_picture(ui, app, &pic, &jonas);
         });
         // Past `FRAME_STALLED` (8 s) at 60 frames a second.
         h.run_steps(500);
@@ -2379,15 +2325,7 @@ fn a_watched_live_offers_its_picture_quality() {
     let chosen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = chosen.clone();
     let mut h = harness(client, call, move |ui, app| {
-        let out = super::show_picture(
-            ui,
-            app,
-            stage_rect(),
-            &live,
-            Some(&jonas),
-            tile::Place::Stage,
-            None,
-        );
+        let out = stage_picture(ui, app, &live, &jonas);
         if let Some(tile::Act::Quality(mode)) = out.act {
             seen.lock().unwrap().push(mode);
         }
@@ -2434,15 +2372,7 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
         let mut live = picture(JONAS, Kind::Live, "Jonas — Live", own);
         live.watching = watching;
         let mut h = harness(client, call, move |ui, app| {
-            super::show_picture(
-                ui,
-                app,
-                stage_rect(),
-                &live,
-                Some(&jonas),
-                tile::Place::Stage,
-                None,
-            );
+            stage_picture(ui, app, &live, &jonas);
         });
         h.run_steps(6);
         assert_eq!(h.query_by_label("Weitere Aktionen").is_some(), own);

@@ -124,6 +124,23 @@ pub fn servers_of(reply: &mut Reply) -> Vec<&mut Value> {
     }
 }
 
+/// Members with these ids and names join the server `detail`, otherwise
+/// like its first.
+pub fn add_members<'a>(
+    detail: &mut Value,
+    people: impl IntoIterator<Item = (impl std::fmt::Display, &'a str)>,
+) {
+    let members = detail["members"].as_array_mut().expect("members");
+    for (id, name) in people {
+        let mut member = members[0].clone();
+        member["user_id"] = json!(id.to_string());
+        member["name"] = json!(name);
+        member["username"] = json!(name.to_lowercase());
+        member["role"] = json!("member");
+        members.push(member);
+    }
+}
+
 /// The stand-in API. Signed in as Lena (no servers, no DMs) or signed out.
 pub struct FakeApi {
     pub origin: String,
@@ -999,6 +1016,11 @@ pub fn wait_for(
     done: impl Fn(&Harness<'_, Launcher>) -> bool,
 ) {
     wait_until(harness, what, |h| done(h));
+}
+
+/// Steps until nothing is labelled `label`.
+pub fn gone(harness: &mut Harness<'_, Launcher>, label: &str) {
+    wait_for(harness, "it to go", |h| h.query_by_label(label).is_none());
 }
 
 /// Steps until `done`, which may reach into the app ([`Launcher::app`]).
