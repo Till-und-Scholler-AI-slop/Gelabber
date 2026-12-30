@@ -95,8 +95,7 @@ crate::strings! {
     forward_dm = "Direktnachricht" | "Direct message";
     forward_open = "Zum Original" | "Go to original";
     forward_title = "Weiterleiten" | "Forward";
-    forward_search = "Kanal oder Person" | "Channel or person";
-    forward_search_placeholder = "Kanal oder Person suchen" | "Search for a channel or person";
+    forward_search = "Kanal oder Person suchen" | "Search for a channel or person";
     forward_none = "Du kannst nirgends schreiben." | "There is nowhere you can write.";
     forward_limit = "Höchstens 5 Unterhaltungen." | "At most 5 conversations.";
     forward_comment = "Kommentar (optional)" | "Comment (optional)";

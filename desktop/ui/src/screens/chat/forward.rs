@@ -298,7 +298,7 @@ impl ForwardDialog {
             "forward",
             &mut self.picker,
             texts::forward_search(),
-            texts::forward_search_placeholder(),
+            texts::forward_search(),
             rows,
             &empty,
             self.sending,

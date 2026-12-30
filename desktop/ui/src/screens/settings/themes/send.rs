@@ -75,7 +75,7 @@ impl SendDialog {
                     "send-theme",
                     &mut self.picker,
                     chat::forward_search(),
-                    chat::forward_search_placeholder(),
+                    chat::forward_search(),
                     &rows,
                     &empty,
                     false,
