@@ -594,19 +594,19 @@ fn a_listing_waits_for_what_it_needs() {
     assert_eq!(first.as_deref(), Some("Beschreibung bearbeiten"));
     let error = |h: &Harness, label: &str| description(h, Role::ComboBox, label);
     let topic = "Wähle eine Kategorie.";
-    assert_eq!(error(&harness, "Thema").as_deref(), Some(topic));
+    assert_eq!(error(&harness, "Kategorie").as_deref(), Some(topic));
     assert_eq!(
         error(&harness, "Sprache").as_deref(),
         Some("Wähle eine Sprache.")
     );
     harness
-        .get_by_role_and_label(Role::ComboBox, "Thema")
+        .get_by_role_and_label(Role::ComboBox, "Kategorie")
         .scroll_to_me();
     harness.run_steps(4);
-    click_role(&mut harness, Role::ComboBox, "Thema");
+    click_role(&mut harness, Role::ComboBox, "Kategorie");
     click_role(&mut harness, Role::ListBoxOption, "Musik");
     wait_until_idle(&mut harness);
-    assert_ne!(error(&harness, "Thema").as_deref(), Some(topic));
+    assert_ne!(error(&harness, "Kategorie").as_deref(), Some(topic));
     // Its description is edited with the rest of what others see.
     harness
         .get_by_role_and_label(Role::Button, "Beschreibung bearbeiten")
@@ -630,7 +630,7 @@ fn the_last_choice_lists_the_server() {
     let mut harness = page(&api, "verzeichnis");
     flip(&mut harness, LISTED);
     assert_eq!(count(&sent, &put()), 0);
-    click_role(&mut harness, Role::ComboBox, "Thema");
+    click_role(&mut harness, Role::ComboBox, "Kategorie");
     click_role(&mut harness, Role::ListBoxOption, "Musik");
     wait_for(&mut harness, "the listing", |_| count(&sent, &put()) == 1);
     let body = last(&sent, &put());

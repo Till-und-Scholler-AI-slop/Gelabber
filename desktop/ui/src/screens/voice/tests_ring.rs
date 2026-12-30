@@ -23,7 +23,7 @@ const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
 const MIRA: &str = "00000000-0000-4000-8000-0000000000b8";
 const OPEN: &str = "Mitglieder anrufen";
-const NOTICE: &str = "Jonas holt dich in Wohnzimmer";
+const NOTICE: &str = "Jonas ruft dich in Wohnzimmer";
 
 /// Wohnzimmer with Jonas and Mira: whoever was rung waits 87 seconds.
 fn home() -> FakeApi {

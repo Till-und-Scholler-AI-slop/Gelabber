@@ -631,11 +631,10 @@ mod tests {
             crate::platform::files::take_notices(&ctx),
             [
                 Notice::Failed(
-                    "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                        .to_owned()
+                    "Browser nicht geöffnet. Die Adresse ist in der Zwischenablage.".to_owned()
                 ),
                 Notice::Failed(
-                    "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
+                    "E-Mail-Programm nicht geöffnet. Die Adresse ist in der Zwischenablage."
                         .to_owned()
                 ),
             ]
@@ -739,7 +738,7 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [Notice::Failed(format!(
-                "Die Datei ließ sich nicht öffnen: {}",
+                "Datei nicht geöffnet: {}",
                 shown(&report_shown)
             ))]
         );
@@ -762,7 +761,7 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [Notice::Failed(format!(
-                "Der Ordner ließ sich nicht öffnen: {}",
+                "Ordner nicht geöffnet: {}",
                 home.display()
             ))]
         );
@@ -822,8 +821,7 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [Notice::Failed(
-                "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                    .to_owned()
+                "Browser nicht geöffnet. Die Adresse ist in der Zwischenablage.".to_owned()
             )]
         );
     }

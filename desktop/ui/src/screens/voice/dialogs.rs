@@ -281,7 +281,7 @@ fn switch_call(ctx: &egui::Context, app: &mut AppCtx, join: Join, name: &str) {
     }
 }
 
-/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Auf dieses Gerät wechseln"
+/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher wechseln"
 /// joins and the other devices leave, "Zusätzlich beitreten" joins beside
 /// them.
 fn move_call(ctx: &egui::Context, app: &mut AppCtx, join: Join, sentence: &str) {

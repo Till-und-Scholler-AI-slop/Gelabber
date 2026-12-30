@@ -391,7 +391,7 @@ mod linux {
                 Some(PORTAL),
                 PORTAL_PATH,
                 Some(REGISTRY),
-                "Create account",
+                "Register",
                 &(
                     crate::platform::app_id(),
                     HashMap::<String, OwnedValue>::new(),

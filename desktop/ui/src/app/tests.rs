@@ -300,8 +300,8 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
         ALLGEMEIN, FakeApi, HOME, LENA, click, launcher, wait_for, wait_for_path, wait_until,
         workspace,
     };
-    // "Live von … in der schwebenden Ansicht".
-    let view = || By::new().label_contains("in der schwebenden Ansicht");
+    // "Schwebendes Live von …".
+    let view = || By::new().label_contains("Schwebendes Live von");
     // The voice channel Wohnzimmer of the fixture.
     const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -359,7 +359,7 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     });
     let view = harness.get(view()).rect();
     let live = harness
-        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.ends_with(" — Live"))))
+        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.starts_with("Live von "))))
         .map(|n| n.rect())
         .find(|r| view.contains_rect(*r));
     assert!(live.is_some(), "the watched Live in {view:?}");
@@ -370,7 +370,7 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     // pictures; the view is gone there.
     wait_for(&mut harness, "the stage on the call's page", |h| {
         h.query_by_label("Ansicht").is_some()
-            && h.query(By::new().label_contains("in der schwebenden Ansicht"))
+            && h.query(By::new().label_contains("Schwebendes Live von"))
                 .is_none()
     });
 }
@@ -731,7 +731,7 @@ fn an_app_too_old_for_its_server_says_so() {
     testkit::wait_for_label(&mut harness, "Update herunterladen");
     assert!(
         harness
-            .query_by_label_contains("Diese App ist zu alt")
+            .query_by_label_contains("Gelabber ist zu alt")
             .is_some()
     );
     let recording = crate::platform::open_testing::Recording::start();

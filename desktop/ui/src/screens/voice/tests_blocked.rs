@@ -16,7 +16,7 @@ use crate::platform::paths::testing::TempConfig;
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const MAX: &str = "00000000-0000-4000-8000-0000000000a9";
 const QUESTION: &str = "In diesem Kanal ist jemand, den du blockierst.";
-const ELSEWHERE: &str = "Du bist auf einem anderen Gerät im Sprachkanal Wohnzimmer.";
+const ELSEWHERE: &str = "Anruf auf einem anderen Gerät: Wohnzimmer";
 
 /// Lena blocks Max, who sits in the channel: "Abbrechen" joins nowhere and
 /// the next join asks again; "Trotzdem beitreten" joins, and from then on

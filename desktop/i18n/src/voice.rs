@@ -126,7 +126,7 @@ crate::strings! {
         | "Leave";
     /// The account sits in a call on another device (GEL-304): join here
     /// and the other device leaves.
-    call_move_here = "Auf dieses Gerät wechseln" | "Switch to this device";
+    call_move_here = "Hierher wechseln" | "Switch here";
     /// The same, and the other device stays in the call too.
     call_join_as_well = "Zusätzlich beitreten"
         | "Join as well";
@@ -603,7 +603,7 @@ pub fn call_elsewhere_conversation(name: &str) -> String {
 }
 
 /// The question before a join while the account sits in `channel` on
-/// another device (GEL-304), with "Hierher holen" and "Zusätzlich
+/// another device (GEL-304), with "Hierher wechseln" and "Zusätzlich
 /// beitreten".
 pub fn call_elsewhere(channel: &str) -> String {
     match get() {

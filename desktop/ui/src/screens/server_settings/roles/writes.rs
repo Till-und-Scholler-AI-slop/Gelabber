@@ -1339,11 +1339,8 @@ pub(super) mod tests {
         assert_eq!(
             p.question(),
             Some((
-                "„Sprachkanälen beitreten“ für „Moderation“ abschalten?".to_owned(),
-                Some(
-                    "2 Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."
-                        .to_owned()
-                )
+                "„Sprachkanälen beitreten“ für „Moderation“ ausschalten?".to_owned(),
+                Some("2 Personen im Sprachkanal werden sofort getrennt.".to_owned())
             ))
         );
         p.reply(false);
@@ -1409,7 +1406,7 @@ pub(super) mod tests {
         p.r = Roles::default();
         p.flip(lena, &[KAI], Choice::Base, Permission::GoLive, false);
         let (title, _) = p.question().expect("Kai loses it");
-        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ abschalten?");
+        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ ausschalten?");
         p.reply(false);
         // On never asks.
         p.r = Roles::default();

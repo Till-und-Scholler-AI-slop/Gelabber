@@ -2712,7 +2712,9 @@ mod tests {
             .find(|b| b.item == BarItem::Reply)
             .expect("reply");
         assert_eq!(reply.label, "Antworten");
-        assert_eq!(reply.tooltip, "Antworten ({shift}: ohne Benachrichtigung)");
+        let shift = crate::shortcuts::System::current().shift();
+        let hint = format!("Antworten ({shift}: ohne Benachrichtigung)");
+        assert_eq!(reply.tooltip, hint);
         for button in &buttons {
             if !matches!(
                 button.item,
@@ -3365,7 +3367,7 @@ mod tests {
             crate::screens::chat::time::format_clock("2026-12-10T08:30:00Z".parse().unwrap());
         assert_eq!(
             failure.text,
-            format!("Upload-Limit erreicht. Versuch es um {time} noch mal.")
+            format!("Zu viele Dateien. Wieder möglich um {time}.")
         );
         assert!(failure.retry);
     }
@@ -3394,7 +3396,7 @@ mod tests {
         let failure = failure_line(&p);
         assert_eq!(
             failure.text,
-            "Nachricht speichern fehlgeschlagen. liste.txt: Der Inhalt der Datei passt nicht zu ihrem Typ."
+            "Nachricht nicht gespeichert. liste.txt: Dateiinhalt und Dateityp passen nicht zusammen."
         );
         assert!(!failure.retry, "the same file is refused again");
         p.stage = SendStage::Upload;
@@ -3575,10 +3577,7 @@ mod tests {
             &quick,
         );
         harness.run_steps(2);
-        assert_eq!(
-            SendState::Queued.status(),
-            "Wartet auf die Verbindung"
-        );
+        assert_eq!(SendState::Queued.status(), "Wartet auf die Verbindung");
         assert_eq!(SendState::Queued.failure(), None);
         for gone in ["Erneut senden", "Bearbeiten", "Verwerfen"] {
             assert_eq!(harness.query_all_by_label(gone).count(), 0, "{gone}");

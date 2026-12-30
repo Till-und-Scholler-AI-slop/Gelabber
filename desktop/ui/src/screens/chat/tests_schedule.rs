@@ -542,11 +542,11 @@ fn the_line_counts_and_opens_the_list() {
     api.gateway.push(json!({"op": "sc"}));
     wait_for_label(
         &mut harness,
-        "Geplant: 1 Nachricht konnte nicht gesendet werden, 1 Nachricht geplant",
+        "1 geplante Nachricht nicht gesendet, 1 Nachricht geplant",
     );
     click(&mut harness, SHOW);
     wait_for(&mut harness, "the list", |h| row(h, "Zu spät").is_some());
-    let failed = "Zu spät Konnte nicht gesendet werden: Du durftest dort nicht schreiben.";
+    let failed = "Zu spät Nicht gesendet: Du durftest dort nicht schreiben.";
     let top = |words: &str| row(&harness, words).expect(words).rect().top();
     assert!(top(failed) < top("Hallo @Lena"));
     // Nothing is sent into a conversation that is gone.
@@ -619,7 +619,7 @@ fn the_list_edits_and_moves_a_message() {
     wait_for_label(&mut harness, label);
     harness.run_steps(2);
     harness.key_press(egui::Key::Escape);
-    let failed = "Konnte nicht gesendet werden: Eine Datei fehlt oder ist nicht erlaubt.";
+    let failed = "Nicht gesendet: Eine Datei fehlt oder ist nicht erlaubt.";
     wait_for(&mut harness, "the row", |h| row(h, failed).is_some());
     kept.changes.lock().clear();
     testing::act(&mut harness, ROW, "Verschieben");

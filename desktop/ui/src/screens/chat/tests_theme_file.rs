@@ -24,7 +24,7 @@ use crate::theme::Theme;
 type Harness = egui_kittest::Harness<'static, Launcher>;
 
 const FILE: &str = "00000000-0000-4000-8000-0000000000f1";
-const TRY_ON: &str = "Anprobieren: Strand";
+const TRY_ON: &str = "Vorschau: Strand";
 const SHOWN: &str = "„Strand“ wird angezeigt";
 
 /// The stand-in's account and what it was sent.
@@ -256,7 +256,7 @@ fn a_draft_is_tried_on_across_the_app() {
     click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
     click_role(&mut harness, Role::Button, "Zufällige Farben");
     try_on(&mut harness);
-    let shown = "„Gelabber Dunkel – Eigene“ wird angezeigt";
+    let shown = "„Gelabber Dunkel (Eigene)“ wird angezeigt";
     wait_for_label(&mut harness, shown);
     let tried = accent(&harness);
 
@@ -292,7 +292,7 @@ fn a_draft_outlives_a_discarded_profile() {
     click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
     click_role(&mut harness, Role::Button, "Zufällige Farben");
     try_on(&mut harness);
-    wait_for_label(&mut harness, "„Gelabber Dunkel – Eigene“ wird angezeigt");
+    wait_for_label(&mut harness, "„Gelabber Dunkel (Eigene)“ wird angezeigt");
     let tried = accent(&harness);
 
     go(&mut harness, "/settings/profile");

@@ -301,7 +301,7 @@ impl JoinRequests {
         result.is_ok() && matches!(answer, Answer::One(_, Reply::Ban))
     }
 
-    /// `JoinRequestQueue`: "Beitrittsanfragen" with "Offen" and "Verlauf",
+    /// `JoinRequestQueue`: "Beitrittsanfragen" with "Offen" and "Frühere Anfragen",
     /// then the one chosen.
     pub(super) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         self.head(ui);

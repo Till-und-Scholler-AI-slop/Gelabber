@@ -19,7 +19,7 @@ use crate::screens::auth::tests::{painted, wait_for_painted};
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
-const LABEL: &str = "Thema";
+const LABEL: &str = "Kanalthema";
 
 /// #allgemein's `topic` as the API holds it, and the bodies the app sent.
 struct Held {

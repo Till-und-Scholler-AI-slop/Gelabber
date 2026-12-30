@@ -552,7 +552,7 @@ fn lead_block(ui: &mut Ui, lead: &str) -> egui::Response {
     response
 }
 
-/// A lead sentence ending in a link ("Noch kein Konto? Registrieren");
+/// A lead sentence ending in a link ("Noch kein Konto? Konto anlegen");
 /// true when the link was clicked.
 pub fn lead_with_link(ui: &mut Ui, sentence: &str, link_label: &str) -> bool {
     let theme = Theme::of(ui.ctx());

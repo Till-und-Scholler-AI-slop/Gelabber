@@ -56,7 +56,7 @@ const GERMAN: &[Word] = &[
     word("audit-log", "Verlauf"),
     word("afk*", "Kanal für Abwesende"),
     word("anprobieren", "Vorschau"),
-    word("hierher holen", "Auf dieses Gerät wechseln"),
+    word("hierher holen", "Hierher wechseln"),
     word("leute holen", "Mitglieder anrufen"),
     word("nachlaufzeit", "Senden nach dem Loslassen"),
     word("dichte", "Abstände"),

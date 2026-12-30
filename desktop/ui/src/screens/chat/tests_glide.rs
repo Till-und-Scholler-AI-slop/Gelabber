@@ -238,8 +238,7 @@ fn placeholders_wait() {
     let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     prefs::update(&h.ctx, |p| p.motion = Motion::Full);
     wait_for(&mut h, "the channel", |h| {
-        h.query_by_label("Noch keine Nachrichten.")
-            .is_some()
+        h.query_by_label("Noch keine Nachrichten.").is_some()
             || painted_texts(h)
                 .iter()
                 .any(|(t, _)| t.starts_with("Noch keine"))

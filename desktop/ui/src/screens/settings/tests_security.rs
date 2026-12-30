@@ -244,7 +244,7 @@ fn all_other_devices_signed_out_this_one_stays() {
     assert!(!api.saw("POST /auth/logout"));
 }
 
-/// "Uploads" above the export: today's uploads against
+/// "Hochgeladene Dateien" above the export: today's uploads against
 /// the limit and when it resets, and that deleting files gives nothing
 /// back; a failed read says so and "Erneut versuchen" reads again
 /// (GEL-227).
@@ -270,8 +270,8 @@ fn todays_uploads_against_the_limit() {
     wait_for_label(&mut h, &line);
     assert!(h.query_by_label(failed).is_none());
     let y = |label: &str| h.get_by_label(label).rect().top();
-    assert!(y("Deine Daten") < y("Uploads"));
-    assert!(y("Uploads") < y("Daten exportieren"));
+    assert!(y("Deine Daten") < y("Hochgeladene Dateien"));
+    assert!(y("Hochgeladene Dateien") < y("Daten exportieren"));
 }
 
 /// A wrong password stays in the dialog; a failure of the request says

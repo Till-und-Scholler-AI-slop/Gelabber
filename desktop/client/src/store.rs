@@ -1790,7 +1790,7 @@ impl State {
     }
 }
 
-/// `"{name} tippt…"` and friends, as web/src/ws/live.ts.
+/// `"{name} tippt …"` and friends, as web/src/ws/live.ts.
 pub fn typing_text(names: &[String]) -> String {
     match names {
         [] => String::new(),

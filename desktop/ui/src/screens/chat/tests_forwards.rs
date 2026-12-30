@@ -258,7 +258,7 @@ fn what_failed_stays_chosen_with_its_reason() {
     click_last(&mut h, Role::Button, "Senden");
     wait_for_label(
         &mut h,
-        "#musik: Diese Nachricht lässt sich nicht weiterleiten.",
+        "#musik: Diese Nachricht kannst du nicht weiterleiten.",
     );
     wait_for(&mut h, "Mia has it", |h| !chosen(h, "Mia"));
     assert!(dialog_open(&h) && chosen(&h, "#musik"));

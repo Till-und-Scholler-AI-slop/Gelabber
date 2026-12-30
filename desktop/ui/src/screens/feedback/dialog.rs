@@ -392,14 +392,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
     }
 }
 
-/// "Senden": a text is required; the image goes up first, then the entry
+/// "Senden", once there is a text: the image goes up first, then the entry
 /// is created.
 fn send(app: &AppCtx, d: &mut Dialog, offers: bool) {
-    if d.draft.text.trim().is_empty() {
-        d.errors
-            .set_fields(vec![("text", texts::text_required().to_owned())]);
-        return;
-    }
     d.errors = FormErrors::default();
     let http = app.client.http().clone();
     let mut body = NewFeedback {

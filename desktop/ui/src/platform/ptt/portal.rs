@@ -269,7 +269,7 @@ fn run(
         let _ = portal.call(
             PATH,
             REGISTRY,
-            "Create account",
+            "Register",
             &(
                 crate::platform::app_id(),
                 HashMap::<String, OwnedValue>::new(),

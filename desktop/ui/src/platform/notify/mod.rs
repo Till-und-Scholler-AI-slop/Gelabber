@@ -1770,7 +1770,7 @@ mod tests {
         let first = fake.shown.lock()[0].clone();
         assert_eq!(
             (first.title.as_str(), first.body.as_str()),
-            ("Ada · Runde", "Ada holt dich in Lounge")
+            ("Ada · Runde", "Ada ruft dich in Lounge")
         );
         assert_eq!(notifier.pass(&st, at(2, false)), Outcome::default(), "once");
         notifier.clicks.lock().push(Report::Clicked {
@@ -1818,7 +1818,7 @@ mod tests {
         let hidden = fake.shown.lock()[2].clone();
         assert_eq!(
             (hidden.title.as_str(), hidden.body.as_str()),
-            ("Ada holt dich in einen Sprachkanal", "")
+            ("Ada ruft dich in einen Sprachkanal", "")
         );
     }
 

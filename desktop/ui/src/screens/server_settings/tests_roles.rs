@@ -139,7 +139,7 @@ fn a_role_takes_a_gradient_and_an_icon() {
             .count()
     };
     assert_eq!(violets(&harness), 1, "one colour: its swatches alone");
-    click_role(&mut harness, A11y::RadioButton, "Verlauf");
+    click_role(&mut harness, A11y::RadioButton, "Farbverlauf");
     wait_for(&mut harness, "the gradient sent", |_| sent(0).is_some());
     assert_eq!(sent(0), Some(look("green", "")));
     wait_for(&mut harness, "the second colour's swatches", |h| {

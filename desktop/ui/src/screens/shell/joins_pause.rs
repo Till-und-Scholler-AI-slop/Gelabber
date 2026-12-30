@@ -146,7 +146,7 @@ mod tests {
             .and_then(|t| t.parse().ok())
             .expect("the end");
         let banner = format!(
-            "Beitritte und neue Direktnachrichten pausiert bis {}",
+            "Beitritte und Direktnachrichten pausiert bis {}",
             crate::screens::chat::time::format_when(until, chrono::Utc::now())
         );
         wait_for_label(&mut h, &banner);

@@ -1132,13 +1132,13 @@ mod tests {
         // Frames arrive in order: Mara's typing is in before Jonas's.
         typing(WITH_MARA, MARA, true);
         typing(WITH_JONAS, JONAS, true);
-        wait_for_label(&mut h, "Jonas tippt…");
-        assert!(h.query_by_label("Mara tippt…").is_none(), "blocked");
+        wait_for_label(&mut h, "Jonas tippt …");
+        assert!(h.query_by_label("Mara tippt …").is_none(), "blocked");
         assert_eq!(h.get_by_label("Jonas").rect(), row);
-        assert!(row.contains_rect(h.get_by_label("Jonas tippt…").rect()));
+        assert!(row.contains_rect(h.get_by_label("Jonas tippt …").rect()));
         typing(WITH_JONAS, JONAS, false);
         wait_for(&mut h, "the dots to go", |h| {
-            h.query_by_label("Jonas tippt…").is_none()
+            h.query_by_label("Jonas tippt …").is_none()
         });
     }
 

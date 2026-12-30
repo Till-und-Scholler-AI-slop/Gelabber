@@ -814,8 +814,8 @@ mod tests {
             t.texts(),
             [
                 "Reaktion nicht gespeichert. Die Nachricht gibt es nicht mehr.",
-                "Reaktion nicht gespeichert. Dafür fehlt dir die Berechtigung.",
-                "Nachricht nicht gelöscht. Das gibt es nicht (mehr).",
+                "Reaktion nicht gespeichert. Dafür fehlt dir das Recht.",
+                "Nachricht nicht gelöscht. Das gibt es nicht mehr.",
             ]
         );
     }
@@ -964,7 +964,7 @@ mod tests {
                     toasts.show(ui);
                 });
             harness.run_steps(3);
-            let text = format!("{failed} Dafür fehlt dir die Berechtigung.");
+            let text = format!("{failed} Dafür fehlt dir das Recht.");
             harness.get_by_label(&text);
             drop(harness);
             assert_eq!(toasts.borrow().texts(), [text.as_str()]);
@@ -1030,7 +1030,7 @@ mod tests {
         assert_eq!(
             toasts.borrow().texts(),
             [
-                "Nachricht nicht gelöscht. Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815",
+                "Nachricht nicht gelöscht. Etwas ist schiefgelaufen. Referenz: 9f2c41d07ab3e815",
                 gateway.as_str(),
             ]
         );
@@ -1054,7 +1054,7 @@ mod tests {
         t.api_error(&fault(500, "internal"));
         assert_eq!(
             t.texts(),
-            ["Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
+            ["Etwas ist schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
         );
         assert!(
             matches!(&t.items[0].actions[..], [(_, Action::Copy(id))] if id == "9f2c41d07ab3e815")
@@ -1083,7 +1083,7 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(
             toasts.borrow().texts(),
-            ["Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
+            ["Etwas ist schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
         );
     }
 }

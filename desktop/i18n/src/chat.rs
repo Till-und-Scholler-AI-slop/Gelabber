@@ -650,7 +650,7 @@ pub fn time_clock_invalid() -> &'static str {
 pub fn send_upload_rate_limited_wait(time: &str) -> String {
     match get() {
         Locale::De => format!("Zu viele Dateien. Wieder möglich um {time}."),
-        Locale::En => format!("Upload limit reached. Try again at {time}."),
+        Locale::En => format!("Too many files. Possible again at {time}."),
     }
 }
 

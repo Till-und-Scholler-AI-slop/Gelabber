@@ -310,7 +310,7 @@ fn shortcuts_record_move_and_clear_keys() {
         record(&mut h, CallAction::Leave);
         key_press(&mut h, egui::Key::K, Mods::NONE);
         assert_eq!(effective(&h, CallAction::Leave), None);
-        assert!(painted(&h, "dazu, sonst löst Tippen sie aus."));
+        assert!(painted(&h, " dazu."));
         // Mute's keys for leaving: asked first, then moved.
         record(&mut h, CallAction::Leave);
         key_press(&mut h, egui::Key::M, mute.binding.mods);
@@ -569,7 +569,7 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
         };
         call.set_state(state.clone());
         h.run_steps(4);
-        let none = "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes.";
+        let none = "„Standard“ läuft nicht. Der Rauschfilter ist aus. Dieses Mikrofon passt nicht dazu. Wähle ein anderes.";
         assert!(h.query_by_label(none).is_none());
         assert!(h.query_by_label("Erneut versuchen").is_none());
 
@@ -588,7 +588,7 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
         call.set_state(state);
         h.run_steps(4);
         h.get_by_label(
-            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut.",
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es noch einmal.",
         );
         // Further down the page than the window reaches.
         h.get_by_label("Erneut versuchen").scroll_to_me();
@@ -937,6 +937,14 @@ fn only_the_removal_of_a_passkey_is_a_danger_button() {
         let mut h = security_with(with_passkeys(true, false, true, 1));
         row_button(&h, "Passwort", "Ändern").click();
         h.run_steps(4);
+        // Not before both passwords are there (GEL-918).
+        assert_eq!(written(&h, "Passwort ändern"), Some(c.subtle));
+        for field in ["Aktuelles Passwort", "Neues Passwort"] {
+            h.get_by_label(field).focus();
+            h.step();
+            h.get_by_label(field).type_text("correct horse");
+            h.run_steps(2);
+        }
         assert_eq!(written(&h, "Passwort ändern"), Some(c.accent_ink));
     });
 }

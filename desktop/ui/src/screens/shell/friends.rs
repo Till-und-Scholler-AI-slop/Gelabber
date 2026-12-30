@@ -1472,7 +1472,7 @@ mod tests {
         let (_config, mut h, _) = send("friends-declined", lena(), "K7QX-M2PD", 409, refusal);
         wait_for_label(
             &mut h,
-            "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
+            "Anfrage nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
         );
     }
 

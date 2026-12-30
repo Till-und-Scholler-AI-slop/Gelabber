@@ -376,7 +376,7 @@ fn roles_note(terms: &Terms) -> String {
     }
 }
 
-/// `termsSummary`: "gültig 7 Tage, unbegrenzt nutzbar, vergibt 2 Rollen".
+/// `termsSummary`: "gültig 1 Woche, unbegrenzt nutzbar, vergibt 2 Rollen".
 fn summary(terms: &Terms) -> String {
     let expiry = match EXPIRY[terms.expiry].1 {
         None => servers::terms_valid_forever().to_owned(),
@@ -1277,10 +1277,9 @@ mod tests {
         crate::app::testkit::wait_for_label(&mut harness, "1 Std.");
         click(&mut harness, "1 Std.");
         wait_for(&mut harness, "the held request", |_| posts() == 2);
-        crate::app::testkit::click_now(&mut harness, "24 Stunden", |h| {
+        crate::app::testkit::click_now(&mut harness, "1 Tag", |h| {
             use egui_kittest::kittest::Queryable;
-            h.query_by_label("24 Stunden")
-                .map(crate::app::testkit::id_of)
+            h.query_by_label("1 Tag").map(crate::app::testkit::id_of)
         });
         wait_for(&mut harness, "the newest link", |_| served_now() == 2);
         harness.run_steps(5);
@@ -1536,7 +1535,7 @@ mod tests {
         );
         s.invite = Some((invite("siebentage22"), Terms::default()));
         s.made = true;
-        assert_eq!(link_line(&s, now_ms), "gültig 7 Tage, unbegrenzt nutzbar");
+        assert_eq!(link_line(&s, now_ms), "gültig 1 Woche, unbegrenzt nutzbar");
     }
 
     /// A 7-day link the member made a day ago, as `…/invites/mine` lists it.
@@ -1778,7 +1777,7 @@ mod tests {
     fn invite_summaries() {
         assert_eq!(
             summary(&Terms::default()),
-            "gültig 7 Tage, unbegrenzt nutzbar"
+            "gültig 1 Woche, unbegrenzt nutzbar"
         );
         assert_eq!(summary(&terms(3, 0)), "unbegrenzt gültig, 1-mal nutzbar");
     }

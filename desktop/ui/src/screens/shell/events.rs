@@ -667,10 +667,11 @@ impl EventDialog {
         true
     }
 
-    fn fields(&mut self, ui: &mut Ui, channels: &[(String, String)], now: DateTime<Utc>) {
+    /// The fields; true when Enter was pressed in the title.
+    fn fields(&mut self, ui: &mut Ui, channels: &[(String, String)], now: DateTime<Utc>) -> bool {
         ui.spacing_mut().item_spacing.y = 0.0;
         let error = self.problem("title");
-        TextField::new("event-title", &mut self.form.title)
+        let title = TextField::new("event-title", &mut self.form.title)
             .label(texts::events_title())
             .error(error.as_deref())
             .autofocus(true)
@@ -717,6 +718,7 @@ impl EventDialog {
                     .reference(rules::shown_reference(failure)),
             );
         }
+        title.submitted
     }
 
     /// A row with the day, which opens its month under it, and the time.
@@ -845,6 +847,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
                 }
             }),
         );
+    submit |= output.inner && !sending;
     if submit {
         match dialog.plan() {
             Ok(plan) => {

@@ -576,7 +576,7 @@ fn lena() -> Person {
 }
 
 fn own_live() -> Picture {
-    picture(LENA, Kind::Live, "Lena (du) — Live", true)
+    picture(LENA, Kind::Live, "Live von Lena (du)", true)
 }
 
 fn stage_rect() -> Rect {
@@ -766,7 +766,7 @@ fn the_microphone_test_speaks_as_the_desktop_app() {
     for step in ["Aus", "Standard", "Stark"] {
         h.get_by_role_and_label(egui::accesskit::Role::RadioButton, step);
     }
-    assert!(h.query_by_label("WebRTC-Filter").is_none());
+    assert!(h.query_by_label("Einfache Filter").is_none());
 }
 
 /// GEL-515: a microphone that delivers nothing is said under the input
@@ -829,7 +829,7 @@ fn the_microphone_test_offers_another_try_when_the_filter_falls_back() {
     h.run_steps(4);
     assert_eq!(
         h.get_by_label(
-            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut."
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es noch einmal."
         )
         .accesskit_node()
         .role(),
@@ -1262,7 +1262,7 @@ fn show_picture(call: &Call, key: VideoKey) {
 fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
     use crate::platform::inhibit;
     let jonas_live = |watching: bool| {
-        let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+        let mut live = picture(JONAS, Kind::Live, "Live von Jonas", false);
         live.watching = watching;
         live
     };
@@ -1310,7 +1310,7 @@ fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
     use crate::platform::inhibit;
     let (client, call) = offline();
     call.set_state(in_sofa(MicStatus::Live));
-    let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+    let mut live = picture(JONAS, Kind::Live, "Live von Jonas", false);
     live.watching = true;
     show_picture(&call, live.key.expect("a Live's picture"));
     let jonas = person(JONAS, "Jonas", false);
@@ -1425,7 +1425,7 @@ fn only_a_live_offers_to_reload_a_missing_picture() {
         let (client, call) = offline();
         call.set_state(in_sofa(MicStatus::Live));
         let mut pic = if live {
-            picture(JONAS, Kind::Live, "Jonas — Live", false)
+            picture(JONAS, Kind::Live, "Live von Jonas", false)
         } else {
             picture(JONAS, Kind::Camera, "Jonas", false)
         };
@@ -1755,7 +1755,8 @@ fn a_filter_not_running_as_chosen_is_marked_with_the_way_back() {
     assert!(silent_mark(&mut h, "Stummschalten"));
     h.get_by_label("Eingabeeinstellungen").click();
     h.run_steps(4);
-    let line = "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut.";
+    let line =
+        "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es noch einmal.";
     assert_eq!(
         h.get_by_label(line).accesskit_node().role(),
         egui::Role::Status
@@ -1994,7 +1995,7 @@ fn mira_live() -> (CallState, crate::screens::voice::session::Room) {
 fn a_lives_count_lists_who_watches() {
     let (state, room) = mira_live();
     let mut h = page(state, room);
-    h.get_by_label("1 schaut zu – Liste anzeigen").click();
+    h.get_by_label("1 schaut zu. Liste anzeigen").click();
     h.run_steps(4);
     h.get_by_label("1 schaut zu");
     h.get_by_label("Live von Mira in Sofa");
@@ -2051,7 +2052,7 @@ fn a_watched_live_offers_its_picture_quality() {
     });
     call.set_state(state);
     let jonas = person(JONAS, "Jonas", false);
-    let mut live = picture(JONAS, Kind::Live, "Jonas — Live", false);
+    let mut live = picture(JONAS, Kind::Live, "Live von Jonas", false);
     live.watching = true;
     live.view_mode = Some(true);
     let chosen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2096,7 +2097,7 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
         let (client, call) = offline();
         call.set_state(in_sofa(MicStatus::Live));
         let jonas = person(JONAS, "Jonas", own);
-        let mut live = picture(JONAS, Kind::Live, "Jonas — Live", own);
+        let mut live = picture(JONAS, Kind::Live, "Live von Jonas", own);
         live.watching = watching;
         let mut h = harness(client, call, move |ui, app| {
             stage_picture(ui, app, &live, &jonas);
@@ -2374,12 +2375,12 @@ fn a_picture_that_moves_keeps_its_stream() {
         room_at(ui, app, &room, vec2(992.0, 720.0));
     });
     h.run_steps(60);
-    let mira = |h: &H| h.get_by_label("Mira — Live").rect();
+    let mira = |h: &H| h.get_by_label("Live von Mira").rect();
     let small = mira(&h);
     // What the sender was asked for in each frame.
     let key = live(super::MIRA);
     let mut asked = vec![call.video_request(key)];
-    h.get_by_label("Mira — Live").click();
+    h.get_by_label("Live von Mira").click();
     let mut widths = Vec::new();
     for _ in 0..60 {
         h.step();

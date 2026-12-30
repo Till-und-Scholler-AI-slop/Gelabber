@@ -255,7 +255,7 @@ fn call_name(app: &AppCtx, (server, channel): (Uuid, Uuid)) -> String {
 }
 
 /// Starts `join`; `move_here` takes the call from the account's other
-/// devices ("Auf dieses Gerät wechseln").
+/// devices ("Hierher wechseln").
 pub(super) fn start(ctx: &egui::Context, app: &mut AppCtx, join: Join, move_here: bool) {
     let (server, channel) = (join.server, join.channel);
     match join.way {

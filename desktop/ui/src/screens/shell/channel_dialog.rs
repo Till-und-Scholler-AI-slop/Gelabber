@@ -664,7 +664,7 @@ fn choice<T: Clone + PartialEq>(
     }
 }
 
-/// "Thema" (GEL-186), a forum's "Leitfaden" (GEL-272). It can name anyone
+/// "Kanalthema" (GEL-186), a forum's "Leitfaden" (GEL-272). It can name anyone
 /// and anything of the server, as nobody is notified.
 fn topic_field(
     ui: &mut Ui,

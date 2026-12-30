@@ -101,7 +101,7 @@ fn channels_are_pinned_moved_and_unpinned_from_their_menu() {
     pick(&mut h, "Anpinnen");
     let pinned = "planung regeln [Texte] allgemein musik [Lounge] kino [Leitung]";
     wait_for(&mut h, "the pinned channel", |h| shown(h) == pinned);
-    assert!(says(&h, "Position 1 von 1 in Angeheftet"));
+    assert!(says(&h, "Position 1 von 1 in Angepinnt"));
     wait_until_idle(&mut h);
     assert_eq!(focused_label(&h).as_deref(), Some("planung"));
     open_menu(&mut h, "musik");
@@ -115,7 +115,7 @@ fn channels_are_pinned_moved_and_unpinned_from_their_menu() {
     pick(&mut h, "Nach oben");
     let moved = "musik planung regeln [Texte] allgemein [Lounge] kino [Leitung]";
     wait_for(&mut h, "the new order", |h| shown(h) == moved);
-    assert!(says(&h, "Position 1 von 2 in Angeheftet"));
+    assert!(says(&h, "Position 1 von 2 in Angepinnt"));
     // Folding their category does not take them away.
     focus(&mut h, "Leitung");
     h.key_press(Key::Enter);

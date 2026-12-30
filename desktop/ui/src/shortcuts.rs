@@ -1019,7 +1019,7 @@ mod tests {
         assert_eq!(refused(CallAction::Camera, &other, "C"), None);
         assert_eq!(
             Refusal::Fixed(Fixed::Copy).text("Strg+C"),
-            "Strg+C gehört in Gelabber schon zu „Kopieren“."
+            "Strg+C gehört schon zu „Kopieren“."
         );
     }
 

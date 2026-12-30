@@ -261,7 +261,8 @@ fn someone_elses_message_asks_first() {
     menu(&mut h, "Wer kommt?");
     let delete = h.get_by_role_and_label(Role::MenuItem, "Löschen");
     let key = delete.accesskit_node().description();
-    assert_eq!(key.as_deref(), Some("Umschalt"));
+    let shift = crate::shortcuts::System::current().shift();
+    assert_eq!(key.as_deref(), Some(shift));
     click(&mut h, "Löschen");
     wait_for_label(&mut h, "Nachricht von Mia löschen?");
     assert_eq!(deletes(&asked), 0);

@@ -972,8 +972,7 @@ mod tests {
                 ..Failure::default()
             };
             errors.from_failure(&failure, &["name", "username"]);
-            let expected =
-                format!("Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.{when}");
+            let expected = format!("Nur zweimal in 7 Tagen änderbar.{when}");
             assert_eq!(errors.field("username"), Some(expected.as_str()));
             assert_eq!(errors.form, None);
             assert_eq!(errors.focus.as_deref(), Some("username"));
@@ -1329,10 +1328,7 @@ mod tests {
         let english = [
             (field_message("before", "invalid"), "List not loaded."),
             (field_message("limit", "invalid"), "List not loaded."),
-            (
-                field_message("user_id", "required"),
-                "Person not found.",
-            ),
+            (field_message("user_id", "required"), "Person not found."),
             (
                 field_message("nonsense", "invalid"),
                 "The request was not valid.",
@@ -1498,7 +1494,7 @@ mod tests {
         assert_eq!(shown_reference(&fault), Some("9f2c41d07ab3e815"));
         assert_eq!(
             failure_message(&fault, now),
-            "Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"
+            "Etwas ist schiefgelaufen. Referenz: 9f2c41d07ab3e815"
         );
         {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
@@ -1539,7 +1535,7 @@ mod tests {
         assert_eq!(errors.reference.as_deref(), Some("9f2c41d07ab3e815"));
         assert_eq!(
             errors.form.as_deref(),
-            Some("Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815")
+            Some("Etwas ist schiefgelaufen. Referenz: 9f2c41d07ab3e815")
         );
         let mut fields = fault.clone();
         fields.fields.insert("name".into(), "too_long".into());
@@ -1589,7 +1585,7 @@ mod tests {
         }
         assert_eq!(
             case(&busy, true),
-            ("Too many GIFs. Try again in 42 seconds.".into(), true)
+            ("Too many GIFs. Wait 42 seconds.".into(), true)
         );
         assert_eq!(
             case(&api(403, "forbidden", json!({})), false),
@@ -1643,14 +1639,14 @@ mod tests {
         }
         assert_eq!(
             case(&api(409, "conflict", json!({})), false),
-            ("Saving the message failed. (409 conflict)".into(), true)
+            ("Message not saved. (409 conflict)".into(), true)
         );
         // A server fault at the upload names its reference.
         let fault = with_id(api(500, "internal", json!({})), "9f2c41d07ab3e815");
         let upload = send_failure(Upload, &fault, false, Utc::now());
         assert_eq!(
             upload.text,
-            "File upload failed. Reference: 9f2c41d07ab3e815"
+            "File not uploaded. Reference: 9f2c41d07ab3e815"
         );
         assert!(upload.retry);
         let without = send_failure(Presign, &api(500, "internal", json!({})), false, Utc::now());
@@ -1726,7 +1722,7 @@ mod tests {
         }
         assert_eq!(
             send_failure(Bind, &busy, false, Utc::now()).text,
-            "Zu viele Nachrichten. Versuch es in 1 Sekunde noch mal."
+            "Zu viele Nachrichten. Warte 1 Sekunde."
         );
         assert_eq!(
             send_failure(Bind, &api(404, "not_found", json!({})), false, Utc::now()).text,
@@ -1750,7 +1746,7 @@ mod tests {
                 Utc::now()
             )
             .text,
-            "Dateiübertragung fehlgeschlagen. Referenz: 9f2c41d07ab3e815"
+            "Datei nicht hochgeladen. Referenz: 9f2c41d07ab3e815"
         );
     }
 
@@ -1789,7 +1785,7 @@ mod tests {
         assert_eq!(
             failure.text,
             format!(
-                "Upload-Limit erreicht. Versuch es um {} noch mal.",
+                "Zu viele Dateien. Wieder möglich um {}.",
                 clock("2026-12-10T22:45:30Z".parse().unwrap())
             )
         );
@@ -1808,10 +1804,7 @@ mod tests {
         assert!(no_wait.retry);
         // Another limit keeps its own words, in seconds.
         let messages = send_failure(Bind, &limited("rate_limited", None, Some(5.0)), false, at);
-        assert_eq!(
-            messages.text,
-            "Zu viele Nachrichten. Versuch es in 5 Sekunden noch mal."
-        );
+        assert_eq!(messages.text, "Zu viele Nachrichten. Warte 5 Sekunden.");
         let quota = send_failure(Presign, &limited("quota_exceeded", None, None), false, at);
         let midnight = clock("2026-12-11T00:00:00Z".parse().unwrap());
         assert_eq!(
@@ -1823,7 +1816,7 @@ mod tests {
         assert_eq!(
             send_failure(Presign, &hour, false, at).text,
             format!(
-                "Upload limit reached. Try again at {}.",
+                "Too many files. Possible again at {}.",
                 clock("2026-12-10T22:45:30Z".parse().unwrap())
             )
         );

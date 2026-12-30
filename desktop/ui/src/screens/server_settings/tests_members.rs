@@ -60,7 +60,7 @@ fn a_ban_shows_in_the_ban_list() {
     click_role(&mut harness, A11y::Button, "Sperren");
     wait_for_label(&mut harness, "Jonas sperren?");
     controls::answer_for_test(&harness.ctx, &format!("ban:{JONAS}"), true);
-    wait_for_label(&mut harness, "Jonas wurde gesperrt");
+    wait_for_label(&mut harness, "Jonas gesperrt");
     click_role(&mut harness, A11y::Link, "Gesperrt");
     wait_for_label(
         &mut harness,
@@ -114,9 +114,9 @@ fn a_kick_is_announced() {
     );
     wait_for_label(&mut harness, "Jonas vom Server entfernen?");
     controls::answer_for_test(&harness.ctx, &format!("kick:{JONAS}"), true);
-    wait_for_label(&mut harness, "Jonas wurde entfernt");
+    wait_for_label(&mut harness, "Jonas entfernt");
     let live = harness
-        .query_by_label("Jonas wurde entfernt")
+        .query_by_label("Jonas entfernt")
         .unwrap()
         .accesskit_node()
         .live();

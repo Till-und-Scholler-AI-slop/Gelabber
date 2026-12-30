@@ -1020,16 +1020,16 @@ fn excerpt_matches_the_server() {
 fn typing_text_is_german() {
     let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(typing_text(&n(&[])), "");
-    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt…");
-    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen…");
+    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt …");
+    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen …");
     assert_eq!(
         typing_text(&n(&["A", "B", "C", "D"])),
-        "A, B und 2 weitere tippen…"
+        "A, B und 2 weitere tippen …"
     );
     let mut s = State::default();
     let now = Instant::now();
     s.apply_typing(id(5), id(6), Some(TypingStyle::Dots), now);
-    assert_eq!(s.typing_text(id(5), now), "Jemand tippt…");
+    assert_eq!(s.typing_text(id(5), now), "Jemand tippt …");
     assert!(s.prune_typing(now + TYPING_TTL));
     assert_eq!(s.typing_text(id(5), now), "");
 }

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::files;
 use super::tests_forums::{Board, HILFE, Harness, first_message, page_of, tag_id, three, wrote};
 use crate::app::testkit::{
-    Dropped, EPOCH, HOME, Reply, click, click_role_now, wait_for, wait_for_label, wait_for_path,
-    wait_until_idle,
+    Dropped, EPOCH, HOME, Reply, click, click_role_now, pressable, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -124,7 +124,9 @@ fn what_is_missing_is_said_at_its_field() {
     let (board, _api, mut harness) = open(board);
     // Said before the first try, too.
     harness.get_by_label(TAG_MISSING);
-    click(&mut harness, POST);
+    // Nothing to press before all of it is there; Enter says why.
+    assert!(!pressable(&harness, POST));
+    harness.key_press(egui::Key::Enter);
     wait_for_painted(&mut harness, TEXT_MISSING);
     assert!(painted(&harness, "Titel: "));
     let refused = harness.get_by_label(TAG_MISSING);
@@ -136,6 +138,10 @@ fn what_is_missing_is_said_at_its_field() {
     for text in [TEXT_MISSING, "Titel: "] {
         assert!(!painted(&harness, text), "{text}");
     }
+    assert!(!pressable(&harness, POST), "the tag is still missing");
+    harness.get_all_by_label("Regeln").last().unwrap().click();
+    harness.run_steps(2);
+    assert!(pressable(&harness, POST));
 }
 
 /// The text stays, and a second try of the same post cannot make two.

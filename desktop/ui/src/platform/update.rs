@@ -1,7 +1,7 @@
 //! Updates as the Tauri app (up to 0.8) did them: shortly after the start
 //! and every six hours the manifest of the latest release is read, and a
-//! newer version shows the notice of its `BANNER` ([`Notice`];
-//! desktop/parity/reference/update-banner.js). A call does not hold it: the
+//! newer version shows a notice ([`Notice`]), laid out as that app's `BANNER`
+//! (desktop/parity/reference/update-banner.js). A call does not hold it: the
 //! restart keeps the call, and the new version joins it again (GEL-290,
 //! [`restarting`]).
 //!
@@ -1824,16 +1824,9 @@ mod tests {
     }
 
     #[test]
-    fn the_notice_says_what_the_tauri_banner_says() {
-        let banner = include_str!("../../../parity/reference/update-banner.js");
+    fn the_notice_says_where_the_update_stands() {
         let mut notice = Notice::new("0.9.1", Offer::Restart);
-        assert_eq!(
-            notice.text(),
-            "Gelabber 0.9.1 ist da. Zum Installieren startet die App neu."
-        );
-        assert!(
-            banner.contains("`Gelabber ${version} ist da. Zum Installieren startet die App neu.`")
-        );
+        assert_eq!(notice.text(), "Gelabber 0.9.1 ist da.");
         assert!(notice.enabled());
         notice.phase = Phase::Downloading {
             downloaded: 0,
@@ -1849,7 +1842,6 @@ mod tests {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
             assert_eq!(notice.text(), "Downloading the update… 40%");
         }
-        assert!(banner.contains("`Update wird geladen …${percent}`"));
         assert!(!notice.enabled());
         assert_eq!(notice.progress(), Some(19.0 / 47.0));
         notice.phase = Phase::Installing;
@@ -1857,7 +1849,6 @@ mod tests {
             notice.text(),
             "Update wird installiert, Gelabber startet neu …"
         );
-        assert!(banner.contains("\"Update wird installiert, Gelabber startet neu …\""));
         notice.phase = Phase::Failed("kaputt".into());
         assert_eq!(notice.text(), "kaputt");
         assert!(notice.enabled());
@@ -1871,7 +1862,7 @@ mod tests {
         let flatpak = Notice::new("0.9.1", Offer::PackageManager(Manager::Flatpak));
         assert_eq!(
             flatpak.text(),
-            "Gelabber 0.9.1 ist da. Updates kommen über die Softwareverwaltung."
+            "Gelabber 0.9.1 ist in der Softwareverwaltung."
         );
     }
 
@@ -1907,11 +1898,11 @@ mod tests {
         let failed = Some(texts::update_server_error());
         assert_eq!(
             view(false, None, true, failed).line(),
-            "Installiert: 0.9.0. Letzte Suche: Der Update-Server hat mit einem Fehler geantwortet."
+            "Installiert: 0.9.0. Updates nicht geprüft."
         );
         assert_eq!(
             view(false, Some("0.9.1"), true, failed).line(),
-            "Installiert: 0.9.0. Verfügbar: 0.9.1. Letzte Suche: Der Update-Server hat mit einem Fehler geantwortet."
+            "Installiert: 0.9.0. Verfügbar: 0.9.1. Updates nicht geprüft."
         );
 
         let mut downloading = view(false, Some("0.9.1"), true, None);
@@ -2101,7 +2092,7 @@ mod tests {
             panic!("{:?}", updater.phase)
         };
         assert!(
-            reason.starts_with("Die Signatur des Updates stimmt nicht"),
+            reason.starts_with("Update ungültig, nicht installiert."),
             "{reason}"
         );
         assert!(updater.notice().unwrap().enabled());

@@ -289,7 +289,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, Reply, click_last, launcher, password_only, wait_for, wait_for_label,
+        FakeApi, Reply, click_last, launcher, password_only, pressable, wait_for, wait_for_label,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into, wait_for_painted};
@@ -400,7 +400,10 @@ mod tests {
         assert_eq!(sent.lock()[0].1, json!({"device_code": "ABCD2345"}));
 
         // Without the account's code nothing is sent.
-        click_last(&mut h, Role::Button, "Anmelden");
+        assert!(!pressable(&h, "Anmelden"));
+        input(&h, TWO_FACTOR).focus();
+        h.step();
+        h.key_press(egui::Key::Enter);
         wait_for_painted(&mut h, "Code: Angabe fehlt.");
         assert_eq!(sent.lock().len(), 1);
         type_into(&mut h, TWO_FACTOR, "000000");

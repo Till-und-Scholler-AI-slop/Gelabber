@@ -1043,9 +1043,7 @@ mod tests {
         click_role(&mut h, Role::Button, "Löschen");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Passwort", "parity-pass-123");
-        click_last_button(&mut h, "Löschen");
-        wait_for_painted(&mut h, "Code: Angabe fehlt.");
-        assert!(bodies.lock().is_empty(), "nothing was sent without it");
+        assert!(!crate::app::testkit::pressable(&h, "Löschen"));
         type_into(&mut h, "Code aus der Authenticator-App", "123456");
         click_last_button(&mut h, "Löschen");
         wait_for_painted(&mut h, "Code schon benutzt. Warte auf den nächsten.");

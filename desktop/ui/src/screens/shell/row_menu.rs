@@ -2522,7 +2522,7 @@ pub(super) mod tests {
             [
                 "Leute einladen",
                 "—",
-                "Ansicht ▸ ( ) Stumme Kanäle ausblenden | ( ) Leute nur als Gesichter",
+                "Ansicht ▸ ( ) Stumme Kanäle ausblenden | ( ) Nur Profilbilder",
                 "Serverprofil bearbeiten",
                 "—",
                 "Mitglieder",
@@ -2590,14 +2590,14 @@ pub(super) mod tests {
             [
                 "Nach oben",
                 "Nach unten",
-                "Zu Ordner hinzufügen… ▾ Neuer Ordner"
+                "Zu Ordner hinzufügen … ▾ Neuer Ordner"
             ]
         );
         assert!(item_of(&alone[0]).disabled && !item_of(&alone[1]).disabled);
         assert_eq!(
             outline(&more(&["Spiele"], true))[2..4],
             [
-                "Zu Ordner hinzufügen… ▾ Spiele | Neuer Ordner",
+                "Zu Ordner hinzufügen … ▾ Spiele | Neuer Ordner",
                 "Aus Ordner entfernen"
             ]
         );

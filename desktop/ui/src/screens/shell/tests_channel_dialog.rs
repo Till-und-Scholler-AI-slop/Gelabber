@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::dialogs::{open_category, open_channel};
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, click, click_role, launcher,
-    wait_for, wait_for_label, wait_until_idle, workspace,
+    pressable, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -241,10 +241,12 @@ fn a_new_channel_asks_for_name_kind_and_who_sees_it() {
     let post = format!("POST /servers/{HOME}/channels");
 
     create(&mut h, None);
-    for gone in ["Kategorie", "Thema", "Inhaltshinweis"] {
+    for gone in ["Kategorie", "Kanalthema", "Inhaltshinweis"] {
         assert!(h.query_by_label(gone).is_none(), "{gone}");
     }
+    assert!(!pressable(&h, "Erstellen"), "a channel without a name");
     fill(&mut h, "Name", "offen");
+    assert!(pressable(&h, "Erstellen"));
     let body = send(&mut h, &sent, "Erstellen", &post);
     assert_eq!(body["kind"], "text");
     assert_eq!(body["limited"], false, "{body}");
@@ -541,7 +543,9 @@ fn a_new_channel_takes_the_lists_of_its_category() {
     // Opened to everyone in the dialog: sent as `limited: false`.
     create(&mut h, Some(PLAUDERN));
     flip(&mut h, "Privat");
+    assert!(!pressable(&h, "Erstellen"), "a channel without a name");
     fill(&mut h, "Name", "offen");
+    assert!(pressable(&h, "Erstellen"));
     let body = send(&mut h, &sent, "Erstellen", &post);
     assert_eq!(body["limited"], false, "{body}");
     assert_eq!(body["role_ids"], json!([]), "{body}");

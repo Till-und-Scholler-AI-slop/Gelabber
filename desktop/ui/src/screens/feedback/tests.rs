@@ -8,7 +8,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::json;
 
-use crate::app::testkit::{Dropped, click_node, click_now, click_role, click_role_now, id_of};
+use crate::app::testkit::{
+    Dropped, click_node, click_now, click_role, click_role_now, id_of, pressable,
+};
 use crate::app::testkit::{
     FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, wait_until_idle, workspace,
 };
@@ -223,13 +225,11 @@ fn sending_uploads_the_image_first_then_creates_the_entry() {
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
     open_dialog(&mut harness);
 
-    click_role(&mut harness, Role::Button, "Senden");
-    wait_for_label(&mut harness, "Schreib ein paar Worte.");
-    assert!(posts.lock().is_empty());
+    assert!(!pressable(&harness, "Senden"), "nothing is written");
 
     click_role(&mut harness, Role::RadioButton, "Problem");
     type_text(&mut harness, "Das Vorschaubild bleibt schwarz.");
-    assert!(harness.query_by_label("Schreib ein paar Worte.").is_none());
+    assert!(pressable(&harness, "Senden"));
 
     let gif = config.dir.join("bild.gif");
     std::fs::write(&gif, b"GIF89a\x01\0\x01\0\0\0\0;").expect("gif");

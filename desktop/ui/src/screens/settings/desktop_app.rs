@@ -374,7 +374,11 @@ mod tests {
             Some(offer(Offer::PackageManager(Manager::Pacman), Phase::Offer)),
         );
         harness.run_steps(3);
-        assert!(harness.query_by_label_contains("über pacman").is_some());
+        assert!(
+            harness
+                .query_by_label_contains("Aktualisiere das Paket")
+                .is_some()
+        );
         assert!(harness.query_by_label("Update herunterladen").is_none());
         // The Flatpak's: the software centre, nothing to download.
         show_setup(
@@ -384,7 +388,7 @@ mod tests {
         harness.run_steps(3);
         assert!(
             harness
-                .query_by_label_contains("über die Softwareverwaltung")
+                .query_by_label_contains("in der Softwareverwaltung")
                 .is_some()
         );
         assert!(harness.query_by_label("Update herunterladen").is_none());

@@ -355,12 +355,9 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn checked(name: &str) -> bool {
-    !name.starts_with("tests") && name != "testkit.rs"
-}
-
-#[test]
-fn interface_text_comes_from_the_catalogs() {
+/// Every string literal of the app's code, with its place, but for those
+/// on a line marked `// i18n-ok`.
+fn app_literals() -> Vec<(String, Literal)> {
     let desktop = desktop();
     let mut files = Vec::new();
     for root in ROOTS {
@@ -384,15 +381,56 @@ fn interface_text_comes_from_the_catalogs() {
             let marked = lines
                 .get(literal.line - 1)
                 .is_some_and(|l| l.contains("// i18n-ok"));
-            if !marked && looks_like_text(&literal.text) {
-                found.push(format!("{rel}:{}: {:?}", literal.line, literal.text));
+            if !marked {
+                found.push((rel.clone(), literal));
             }
         }
     }
+    found
+}
+
+fn checked(name: &str) -> bool {
+    !name.starts_with("tests") && name != "testkit.rs"
+}
+
+#[test]
+fn interface_text_comes_from_the_catalogs() {
+    let found: Vec<String> = app_literals()
+        .into_iter()
+        .filter(|(_, literal)| looks_like_text(&literal.text))
+        .map(|(file, literal)| format!("{file}:{}: {:?}", literal.line, literal.text))
+        .collect();
     assert!(
         found.is_empty(),
         "Text outside the catalogs (desktop/i18n/src; mark an intentional \
          literal with `// i18n-ok`):\n{}",
+        found.join("\n")
+    );
+}
+
+/// GEL-918: facts are not strung together with middle dots, as the texts
+/// of the catalogs are not (`wording.rs`).
+#[test]
+fn no_middle_dot_joins_two_facts() {
+    // Window titles and the system's notifications name a place in one line
+    // whose look is the system's; the technical details are a list of
+    // measurements.
+    let names = [
+        "ui/src/platform/title.rs",
+        "ui/src/platform/notify/",
+        "ui/src/screens/voice/diagnostics.rs",
+    ];
+    let found: Vec<String> = app_literals()
+        .into_iter()
+        .filter(|(file, literal)| {
+            literal.text.contains(" · ") && !names.iter().any(|name| file.starts_with(name))
+        })
+        .map(|(file, literal)| format!("{file}:{}: {:?}", literal.line, literal.text))
+        .collect();
+    assert!(
+        found.is_empty(),
+        "Show one fact and the others where they are looked for, or join \
+         them with a comma:\n{}",
         found.join("\n")
     );
 }

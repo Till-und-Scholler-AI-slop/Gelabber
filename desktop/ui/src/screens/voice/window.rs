@@ -270,7 +270,7 @@ mod tests {
             ctx.set_embed_viewports(false);
             show(ctx, &call);
         });
-        toggle(&harness.ctx, key, "Jonas — Live");
+        toggle(&harness.ctx, key, "Live von Jonas");
         harness.step();
         let viewports = &harness.output().viewport_output;
         let output = viewports
@@ -294,7 +294,7 @@ mod tests {
             Some("Jonas — Live (English) – Gelabber")
         );
         // "Fenster schließen" takes it away again.
-        toggle(&harness.ctx, key, "Jonas — Live");
+        toggle(&harness.ctx, key, "Live von Jonas");
         harness.step();
         assert!(
             !harness
