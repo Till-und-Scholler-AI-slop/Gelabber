@@ -57,6 +57,8 @@ pub fn tabs(
                 response
                     .widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, *label));
                 if response.clicked() {
+                    // The arrows go on from here.
+                    response.request_focus();
                     chosen = Some(i);
                 }
                 if response.has_focus() {

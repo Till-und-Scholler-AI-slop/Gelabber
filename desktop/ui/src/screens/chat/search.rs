@@ -77,6 +77,8 @@ pub struct SearchState {
     /// The filters set, as marks in the field.
     pub marks: Vec<Filter>,
     pub picking: Option<Picking>,
+    /// The field is to take the keyboard.
+    pub focus: bool,
     changed_at: f64,
     kinds: Kinds,
     /// What is looked for now, and what the hits were asked for.

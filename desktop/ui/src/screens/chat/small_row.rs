@@ -158,7 +158,11 @@ impl Reading<'_> {
     pub fn line(&self, message: &Message) -> String {
         let text = super::poll::one_line(message, self.names, self.channels);
         if text.is_empty() {
-            preview_text("", &message.attachments, message.gif.is_some())
+            let mut files = message.attachments.clone();
+            if self.spoilers_shown {
+                files.iter_mut().for_each(|file| file.spoiler = false);
+            }
+            preview_text("", &files, message.gif.is_some())
         } else {
             text
         }
@@ -556,4 +560,57 @@ pub fn show(
     pressed.action = ground.actions(ui, rows, look.actions, look.busy);
     ground.ring(ui, &response);
     pressed
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    use crate::app::testkit::{press_at, wait_until, wait_until_idle};
+
+    type Harness<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+
+    /// The rows of small messages, top to bottom, by their accessible names.
+    pub fn rows(h: &Harness<'_>) -> Vec<String> {
+        h.query_all_by_role(Role::Button)
+            .filter_map(|n| n.accesskit_node().label())
+            .filter(|label| label.starts_with("Zur Nachricht von"))
+            .collect()
+    }
+
+    fn row(h: &Harness<'_>, words: &str) -> Option<egui::Rect> {
+        h.query_all_by_role(Role::Button)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .is_some_and(|l| l.contains(words))
+            })
+            .map(|n| n.rect())
+    }
+
+    /// Lays the pointer on the row whose name contains `words`.
+    pub fn point(h: &mut Harness<'_>, words: &str) {
+        wait_until(h, words, |h| row(h, words).is_some());
+        wait_until_idle(h);
+        let at = row(h, words).expect("the row");
+        h.hover_at(egui::pos2(at.left() + 4.0, at.center().y));
+        h.run_steps(2);
+    }
+
+    /// Presses that row.
+    pub fn press(h: &mut Harness<'_>, words: &str) {
+        point(h, words);
+        let at = row(h, words).expect("the row");
+        press_at(h, egui::pos2(at.left() + 4.0, at.center().y));
+        h.run_steps(2);
+    }
+
+    /// Presses `action` of that row, which shows with the pointer on it.
+    pub fn act(h: &mut Harness<'_>, words: &str, action: &str) {
+        point(h, words);
+        let at = h.get_by_role_and_label(Role::Button, action).rect();
+        press_at(h, at.center());
+        h.run_steps(2);
+    }
 }

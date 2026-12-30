@@ -506,24 +506,24 @@ mod tests {
         let (mut h, call) = open(&api);
         seated(&api, HOME, &[(JONAS, LOUNGE, false)]);
         overlays::open_user(&h.ctx.clone(), id(JONAS));
-        let place = "In Wohnzimmer · Wohnzimmer";
+        let place = "In Wohnzimmer";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         seated(&api, EVENING, &[(JONAS, KINO, true)]);
-        let place = "Live in Kino · Spieleabend";
+        let place = "Live in Kino";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         seated(&api, EVENING, &[]);
-        let place = "In Wohnzimmer · Wohnzimmer";
+        let place = "In Wohnzimmer";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         wait_until_idle(&mut h);
         let link = h.get_by_role_and_label(Role::Link, place).rect();
         let button = h
-            .query_all_by_role_and_label(Role::Button, "Beitreten")
+            .query_all_by_role_and_label(Role::Button, "Dazukommen")
             .map(|n| n.rect())
             .find(|r| (r.center().y - link.center().y).abs() < 2.0)
             .expect("beside the channel");

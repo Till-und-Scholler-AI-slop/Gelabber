@@ -12,7 +12,6 @@ crate::strings! {
     /// reply and as a DM's other person.
     deleted_user = "Gelöschtes Konto" | "Deleted user";
     // Message list and its header.
-    pane_search_hint = "„Phrase“, from: und has: gehen auch." | "“Phrase”, from: and has: work too.";
     pane_search_placeholder = "Suchen" | "Search";
     pane_read_not_saved = "Lesestatus nicht gespeichert." | "Read status not saved.";
     pane_jump = "Springen" | "Jump";
@@ -43,7 +42,6 @@ crate::strings! {
     // Pinned messages (GEL-116).
     pins_done = "Nachricht angepinnt." | "Message pinned.";
     pins_unpin = "Abpinnen" | "Unpin";
-    pins_loading = "Angepinnte Nachrichten werden geladen…" | "Loading pinned messages…";
     pins_failed = "Angepinnte Nachrichten nicht geladen." | "Pinned messages not loaded.";
     pins_none = "Noch nichts angepinnt." | "Nothing pinned yet.";
     pins_not_pinned = "Nachricht nicht angepinnt." | "Message not pinned.";
@@ -60,7 +58,6 @@ crate::strings! {
     details_files = "Dateien" | "Files";
     details_links = "Links" | "Links";
     details_pins = "Angepinnt" | "Pinned";
-    details_loading = "Wird geladen…" | "Loading…";
     details_failed = "Liste nicht geladen." | "List not loaded.";
     details_no_media = "Noch keine Bilder oder Videos." | "No images or videos yet.";
     details_no_files = "Noch keine Dateien." | "No files yet.";
@@ -429,10 +426,8 @@ crate::strings! {
     search_order = "Reihenfolge" | "Order";
     search_filter = "Filter" | "Filter";
     search_clear = "Suche leeren" | "Clear search";
-    search_running = "Suche läuft…" | "Searching…";
     search_failed = "Suche nicht geladen." | "Search not loaded.";
     search_none = "Keine Nachrichten gefunden." | "No messages found.";
-    search_open_in_context = "Nachricht im Kontext öffnen" | "Open message in context";
     search_loading_more = "Lädt…" | "Loading…";
     search_older = "Ältere Treffer" | "Older results";
     search_newer = "Neuere Treffer" | "Newer results";
@@ -452,9 +447,7 @@ crate::strings! {
     search_has_video = "Video" | "Video";
     search_has_link = "Link" | "Link";
     search_no_people = "Niemand mit diesem Namen" | "Nobody with this name";
-    search_use_day = "Übernehmen" | "Apply";
     context_back_to_results = "Zurück zu den Treffern" | "Back to results";
-    context_loading = "Nachrichtenkontext wird geladen…" | "Loading message context…";
     context_missing = "Diese Nachricht gibt es nicht mehr." | "This message no longer exists.";
     context_failed = "Nachrichtenkontext nicht geladen." | "Message context not loaded.";
 

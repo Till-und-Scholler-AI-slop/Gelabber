@@ -6,7 +6,7 @@ use egui::{Rect, pos2, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use gelabber_i18n::{chat, members, settings, shell, voice, voice_settings};
 
-use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_until_idle, workspace};
+use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, click, launcher, wait_until_idle, workspace};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::layout;
 use crate::setup::Launcher;
@@ -95,7 +95,8 @@ fn close(a: f32, b: f32) -> bool {
 /// At 200 % a window 1280 pixels wide is drawn 640 points wide: the
 /// channel list folds to the rail (up to 800) and the member list leaves
 /// the page its room (up to 1130). Their buttons open them for now, one at
-/// a time; a wider window brings back what the user chose.
+/// a time, the member list in the page's place with the way back; a wider
+/// window brings back what the user chose.
 #[test]
 fn a_narrow_window_gives_the_page_the_side_columns_room() {
     let _config = TempConfig::new("narrow-columns");
@@ -114,16 +115,16 @@ fn a_narrow_window_gives_the_page_the_side_columns_room() {
     assert!(!shown(&h, "musik"));
     assert!(!shown(&h, &owner));
 
-    // The member list shows over the page, which keeps its width.
     h.get_by_label(chat::header_members_show()).click();
     h.run_steps(4);
+    wait_until_idle(&mut h);
     assert!(shown(&h, &owner));
-    assert!(close(
-        rect(&h, chat::header_members_hide()).right(),
-        640.0 - 12.0
-    ));
+    assert!(!shown(&h, chat::header_members_hide()));
+    click(&mut h, "Zurück");
+    h.run_steps(4);
+    wait_until_idle(&mut h);
+    assert!(!shown(&h, &owner));
 
-    // The channel list takes its place.
     h.get_by_label(shell::channel_list_toggle()).click();
     h.run_steps(4);
     assert!(shown(&h, "musik"));
@@ -159,7 +160,6 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
     for name in [
         shell::channel_list_toggle(),
         "allgemein",
-        "Suchen",
         "Nachschlagen",
         chat::header_members_show(),
     ] {

@@ -1715,6 +1715,11 @@ fn run_actions(
                 jump_to(chat, client, channel, id, from);
             }
             ListAction::Back => go_back(chat, client, channel),
+            ListAction::Menu(at) => {
+                let owner = row_menu::Owner::Post(channel);
+                let opener = Some(pane::post_title_id(channel));
+                row_menu::open(ui.ctx(), owner, at, opener);
+            }
             ListAction::Invite => {
                 if let Some(server) = conv.server {
                     start_note::invite(ui.ctx(), app, server);

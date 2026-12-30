@@ -555,3 +555,58 @@ fn more(
     }
     out
 }
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::app::testkit::{click_role, wait_until, wait_until_idle};
+
+    type Harness<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+
+    /// The names in the open "Mehr" of the person shown last.
+    pub fn entries(h: &Harness<'_>) -> Vec<String> {
+        use egui_kittest::kittest::NodeT as _;
+        h.query_all_by_role(Role::MenuItem)
+            .filter_map(|n| n.accesskit_node().label())
+            .collect()
+    }
+
+    /// Opens "Mehr" of the person shown last: the card's, else the whole
+    /// profile's.
+    pub fn more(h: &mut Harness<'_>) {
+        wait_until_idle(h);
+        wait_until(h, "the person's menu", |h| {
+            if !entries(h).is_empty() {
+                return true;
+            }
+            let more = h
+                .query_all_by_role_and_label(Role::Button, "Mehr")
+                .last()
+                .map(|n| n.rect().center());
+            if let Some(at) = more {
+                crate::app::testkit::press_at(h, at);
+                h.run_steps(2);
+            }
+            false
+        });
+        wait_until_idle(h);
+    }
+
+    /// Chooses `entry` of "Mehr".
+    pub fn choose(h: &mut Harness<'_>, entry: &str) {
+        more(h);
+        click_role(h, Role::MenuItem, entry);
+        wait_until(h, "the menu to close", |h| entries(h).is_empty());
+    }
+
+    /// From the card to the whole profile beside the page.
+    pub fn whole(h: &mut Harness<'_>) {
+        choose(h, "Ganzes Profil");
+        wait_until(h, "the whole profile", |h| {
+            h.query_by_role_and_label(Role::Heading, "Profil").is_some()
+        });
+        wait_until_idle(h);
+    }
+}

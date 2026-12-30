@@ -9,10 +9,11 @@ use egui_kittest::kittest::Queryable;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::small_row::testing;
 use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, wait_for,
-    wait_for_label, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, click_role, focused_label, launcher,
+    wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
@@ -187,7 +188,7 @@ fn a_line_the_server_wrote_is_not_offered_for_pinning() {
     // The row, then its text.
     let line = harness.query_all_by_label_contains("Mia hat etwas getan");
     line.last().expect("the line").click_secondary();
-    open_group(&mut harness, "Mehr", "An Moderation melden");
+    open_group(&mut harness, "Mehr", "Melden");
     assert!(harness.query_by_label("Anpinnen").is_none());
 }
 
@@ -208,29 +209,29 @@ fn a_new_pin_shows_a_dot_until_the_list_is_opened() {
         !*server.unseen.lock() && h.query_by_label(TITLE_NEW).is_none()
     });
     wait_until_idle(&mut harness);
-    harness.get_by_label("Plan.pdf");
-    assert_eq!(harness.query_all_by_label("Springen").count(), 2);
-
-    let first = harness.query_all_by_label("Abpinnen").next();
-    first.expect("a pin").click();
+    assert_eq!(
+        testing::rows(&harness),
+        [
+            "Zur Nachricht von Mia: Datei",
+            "Zur Nachricht von Mia: Lest die Regeln zuerst"
+        ]
+    );
+    testing::act(&mut harness, "Mia: Datei", "Abpinnen");
     wait_for(&mut harness, "the unpin", |h| {
-        *server.pinned.lock() == [1] && h.query_by_label("Plan.pdf").is_none()
+        *server.pinned.lock() == [1] && testing::rows(h).len() == 1
     });
     harness.key_press(Key::Escape);
     wait_for(&mut harness, "the list to close", |h| {
-        h.query_by_label("Springen").is_none()
+        testing::rows(h).is_empty()
     });
     assert_eq!(focused_label(&harness).as_deref(), Some(TITLE));
 
     open_pins(&mut harness);
-    wait_for_label(&mut harness, "Springen");
-    click(&mut harness, "Springen");
-    wait_for(&mut harness, "the history", |h| {
-        h.query_by_label("Springen").is_none()
-    });
+    testing::press(&mut harness, "Zur Nachricht von Mia: Lest");
     let chat = super::chat_state(&harness.ctx);
     let highlighted = chat.lock().panes.values().find_map(|p| p.highlight);
     assert_eq!(highlighted.map(|(m, _)| m.to_string()), Some(id(1)));
+    assert_eq!(testing::rows(&harness).len(), 1, "the list stays");
 }
 
 /// What a blocked person wrote stays folded in the list, as in the chat.
@@ -239,31 +240,33 @@ fn a_blocked_persons_pin_is_folded() {
     let _config = TempConfig::new("pins-blocked");
     let (_server, _api, mut harness) = Server::new(&[3], "pin_messages").open();
     open_pins(&mut harness);
-    wait_for_label(&mut harness, "Zurück zum Chat");
-    wait_until_idle(&mut harness);
-    assert!(harness.query_by_label("Etwas Gemeines").is_none());
-    click(&mut harness, "Anzeigen");
-    wait_for_label(&mut harness, "Etwas Gemeines");
+    wait_for(&mut harness, "the list beside the chat", |h| {
+        h.query_all_by_label("Anzeigen").count() == 2
+    });
+    assert!(testing::rows(&harness).is_empty());
+    click_last(&mut harness, Role::Link, "Anzeigen");
+    wait_for(&mut harness, "the pin", |h| {
+        testing::rows(h) == ["Zur Nachricht von Troll: Etwas Gemeines"]
+    });
 }
 
-/// A spoiler file says only that it is one, unless the settings always show
-/// spoilers (GEL-112).
+/// A spoiler picture is out of focus and unnamed, as in the chat, unless
+/// the settings always show spoilers (GEL-112).
 #[test]
 fn a_pinned_spoiler_file_stays_covered() {
     let _config = TempConfig::new("pins-spoiler");
-    let (_server, api, mut harness) = Server::new(&[5], "add_reactions").open();
+    let (_server, _api, mut harness) = Server::new(&[5], "add_reactions").open();
     open_pins(&mut harness);
-    wait_for_label(&mut harness, "Springen");
+    wait_for(&mut harness, "the pin", |h| testing::rows(h).len() == 1);
     wait_until_idle(&mut harness);
-    harness.get_by_label("Spoiler");
-    assert!(harness.query_by_label("Ende.png").is_none());
-    let picture = format!("GET /attachments/{}", id(51));
-    assert!(!api.saw(&picture));
+    harness.get_by_label("Spoiler anzeigen");
+    assert!(harness.query_by_label_contains("Ende.png").is_none());
 
     prefs::update(&harness.ctx, |p| p.spoilers = prefs::Spoilers::Always);
-    wait_for_label(&mut harness, "Ende.png");
-    assert!(harness.query_by_label("Spoiler").is_none());
-    wait_for(&mut harness, "the picture", |_| api.saw(&picture));
+    wait_for(&mut harness, "the picture's name", |h| {
+        testing::rows(h) == ["Zur Nachricht von Mia: Bild"]
+    });
+    assert!(harness.query_by_label("Spoiler anzeigen").is_none());
 }
 
 /// Without the permission the list only shows.
@@ -272,7 +275,7 @@ fn who_may_not_pin_only_reads_the_list() {
     let _config = TempConfig::new("pins-member");
     let (_server, _api, mut harness) = Server::new(&[1], "add_reactions").open();
     open_menu(&mut harness);
-    open_group(&mut harness, "Mehr", "An Moderation melden");
+    open_group(&mut harness, "Mehr", "Melden");
     assert!(harness.query_by_label("Abpinnen").is_none());
     harness.key_press(Key::Escape);
     harness.run_steps(2);
@@ -281,6 +284,6 @@ fn who_may_not_pin_only_reads_the_list() {
         h.query_by_label("Kopieren").is_none()
     });
     open_pins(&mut harness);
-    wait_for_label(&mut harness, "Springen");
+    testing::point(&mut harness, "Zur Nachricht von Mia: Lest");
     assert!(harness.query_by_label("Abpinnen").is_none());
 }

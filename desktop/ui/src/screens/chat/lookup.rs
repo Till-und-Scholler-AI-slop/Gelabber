@@ -94,8 +94,6 @@ pub struct Lookup {
     order: Vec<Stop>,
     /// The pointer came to a row, and when.
     rests: Option<(Stop, f64)>,
-    /// The field takes the keyboard.
-    focus: bool,
     /// The field was used: its choices stay under it.
     used: bool,
     /// Where the reader was before the chat followed.
@@ -110,17 +108,18 @@ pub struct Lookup {
 
 impl Lookup {
     pub fn open(tab: Tab, focus: bool) -> Self {
-        Self {
+        let mut lookup = Self {
             tab,
-            focus,
             used: focus,
             ..Self::default()
-        }
+        };
+        lookup.search.focus = focus;
+        lookup
     }
 
     /// The field takes the keyboard, once nothing over the page has it.
     pub fn focus_field(&mut self) {
-        (self.focus, self.used) = (true, true);
+        (self.search.focus, self.used) = (true, true);
     }
 
     /// The rows start over: nothing is lit.
@@ -183,9 +182,15 @@ pub fn show(ui: &mut Ui, rect: Rect, lookup: &mut Lookup, input: &Input) -> Vec<
     ui.spacing_mut().item_spacing = Vec2::ZERO;
 
     let field = search_field::id(channel);
-    if lookup.focus && !widgets::modal::any_open(ui.ctx()) {
-        lookup.focus = false;
-        ui.memory_mut(|m| m.request_focus(field));
+    // Not in the frame of a click: egui takes the keyboard from whatever the
+    // pointer is not on, in each of its passes.
+    if lookup.search.focus && !widgets::modal::any_open(ui.ctx()) {
+        if ui.input(|i| i.pointer.any_click()) {
+            ui.ctx().request_repaint();
+        } else {
+            lookup.search.focus = false;
+            search_field::enter(ui.ctx(), channel, &lookup.search);
+        }
     }
     keys(ui, lookup, field, &mut actions);
 

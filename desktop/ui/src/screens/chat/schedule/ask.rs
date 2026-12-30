@@ -80,6 +80,10 @@ impl AskTime {
     }
 }
 
+/// Its entries' level: the menu it was asked from, which has the first two,
+/// is still on its way out beside it.
+const LEVEL: usize = 2;
+
 fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime<Utc>) -> Menu {
     let shown = |at: DateTime<Utc>| time::format_moment(at.timestamp(), TimeStyle::Date, now);
     let offered = match purpose {
@@ -94,7 +98,7 @@ fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime
         .map(|(label, at)| (label, shown(at), at))
         .collect();
     let indices: Vec<usize> = (0..=offered.len()).collect();
-    row_menu::walk(ui, 0, &indices);
+    row_menu::walk(ui, LEVEL, &indices);
     let measure = |text: &str, style| Block::single(ui, text, style, egui::Color32::WHITE).width();
     let pick = texts::schedule_pick();
     let width = offered
@@ -124,7 +128,7 @@ fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime
                 aside: Some(shown),
                 ..RowLook::default()
             };
-            if row_menu::row(ui, row_menu::item_id(0, i), look, width.ceil()).clicked() {
+            if row_menu::row(ui, row_menu::item_id(LEVEL, i), look, width.ceil()).clicked() {
                 chosen = Menu::At(*at);
             }
         }
@@ -132,7 +136,7 @@ fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime
             label: pick,
             ..RowLook::default()
         };
-        let last = row_menu::item_id(0, offered.len());
+        let last = row_menu::item_id(LEVEL, offered.len());
         if row_menu::row(ui, last, look, width.ceil()).clicked() {
             chosen = Menu::Pick;
         }

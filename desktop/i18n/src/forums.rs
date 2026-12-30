@@ -11,7 +11,6 @@ crate::strings! {
     list_here = "Dieses Forum" | "This forum";
     list_here_channel = "Dieser Kanal" | "This channel";
     list_no_files = "Du darfst hier keine Dateien senden." | "You can’t send files here.";
-    list_back = "Zurück zu den Beiträgen" | "Back to the posts";
     list_tags = "Nach Tags filtern" | "Filter by tag";
     list_posts = "Beiträge" | "Posts";
     list_empty = "Noch keine Beiträge" | "No posts yet";

@@ -75,7 +75,7 @@ fn the_line_says_who_joined_and_leads_to_their_profile() {
     assert!(!painted(&harness, "Joni"));
     harness.get_by_role_and_label(Role::Link, "Jonas").click();
     wait_for(&mut harness, "the profile", |h| {
-        h.query_by_role_and_label(Role::Button, "Nachricht senden")
+        h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
             .is_some()
     });
 }

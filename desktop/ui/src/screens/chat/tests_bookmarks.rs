@@ -9,6 +9,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::small_row::testing;
 use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, wait_for, wait_for_label,
@@ -224,8 +225,8 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     });
 }
 
-/// The 501st is refused: the menu says it in a toast, the reminder's
-/// dialog itself, which stays open.
+/// The 501st is refused: a toast says it for the bookmark, the reminder's
+/// calendar itself, which stays open.
 #[test]
 fn a_full_list_says_to_remove_some_first() {
     const FULL: &str = "Höchstens 500 gespeichert. Entferne zuerst eine.";
@@ -259,21 +260,21 @@ fn the_list_ends_a_due_reminder_and_removes_a_bookmark() {
     open_list(&mut harness, "Gespeichert, 1 Erinnerung fällig");
     wait_for_text(&mut harness, "Fällig seit: ");
     assert_eq!(
-        harness.query_all_by_label("#allgemein · Zuhause").count(),
-        2
+        testing::rows(&harness),
+        [
+            "Zur Nachricht von Mia in #allgemein, Zuhause: Lest die Regeln zuerst",
+            "Zur Nachricht von Mia in #allgemein, Zuhause: Wer kommt mit?"
+        ]
     );
-    assert_eq!(harness.query_all_by_label("Erledigt").count(), 1);
-    click(&mut harness, "Erledigt");
+    testing::point(&mut harness, "Wer kommt mit?");
+    assert!(harness.query_by_label("Erledigt").is_none());
+    testing::act(&mut harness, "Zuhause: Lest", "Erledigt");
     wait_for(&mut harness, "the reminder to end", |h| {
         server.reminder().is_none() && h.query_by_label_contains("Fällig seit").is_none()
     });
     assert_eq!(server.kept.lock().len(), 2);
-    // The newest first: the rules go, the question stays.
-    let first = harness.query_all_by_label("Entfernen").next();
-    first.expect("a row").click();
-    wait_for(&mut harness, "one row", |h| {
-        h.query_all_by_label("Entfernen").count() == 1
-    });
+    testing::act(&mut harness, "Zuhause: Lest", "Entfernen");
+    wait_for(&mut harness, "one row", |h| testing::rows(h).len() == 1);
     assert_eq!(server.kept.lock()[0].message, 2);
 }
 
@@ -282,9 +283,9 @@ fn the_list_jumps_to_the_message() {
     let _config = TempConfig::new("bookmarks-jump");
     let (_server, _api, mut harness) = Server::new(vec![kept(1)]).open();
     open_list(&mut harness, TITLE);
-    click(&mut harness, "Springen");
+    testing::press(&mut harness, "Zuhause: Lest");
     wait_for(&mut harness, "the list to close", |h| {
-        h.query_by_label("Springen").is_none()
+        testing::rows(h).is_empty()
     });
     let chat = super::chat_state(&harness.ctx);
     wait_for(&mut harness, "the message", |_| {
@@ -305,11 +306,13 @@ fn a_message_out_of_reach_can_only_be_removed() {
     };
     let (_server, _api, mut harness) = Server::new(vec![gone]).open();
     open_list(&mut harness, "Gespeichert, 1 Erinnerung fällig");
-    wait_for_label(&mut harness, "Nachricht nicht mehr verfügbar");
-    for action in ["Springen", "Erledigt", "Erinnerung ändern…"] {
+    let gone = "Nachricht nicht mehr verfügbar";
+    testing::point(&mut harness, gone);
+    assert!(testing::rows(&harness).is_empty(), "it leads nowhere");
+    for action in ["Erledigt", "Erinnerung ändern…"] {
         assert!(harness.query_by_label(action).is_none(), "{action}");
     }
-    click(&mut harness, "Entfernen");
+    testing::act(&mut harness, gone, "Entfernen");
     wait_for_label(&mut harness, "Keine gespeicherten Nachrichten.");
 }
 

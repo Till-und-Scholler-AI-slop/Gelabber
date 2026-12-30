@@ -195,6 +195,8 @@ fn a_request_leads_to_the_person() {
     let api = api(&sent);
     let mut h = launcher(&api, &settings());
     click_role(&mut h, Role::Button, "Kai Darf ich mitmachen?");
+    // How old the account is helps to decide.
+    crate::screens::shell::overlays::person_card::testing::whole(&mut h);
     wait_for_label(&mut h, "Konto erstellt");
     h.key_press(egui::Key::Escape);
     wait_for(&mut h, "the profile to close", |h| {

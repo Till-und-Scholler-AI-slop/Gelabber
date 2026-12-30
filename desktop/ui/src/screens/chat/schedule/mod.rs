@@ -15,7 +15,7 @@ pub use line::{Line, Pressed};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, Utc};
-use egui::{Response, Ui};
+use egui::{Rect, Response, Ui};
 use gelabber_client::{Client, OpState, OutgoingFile, SendError, SendStatus};
 use uuid::Uuid;
 

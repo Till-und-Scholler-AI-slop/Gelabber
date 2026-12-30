@@ -120,7 +120,7 @@ pub fn name_id(channel: uuid::Uuid) -> egui::Id {
 }
 
 /// The arrow after the name, with its gap.
-const CHEVRON: f32 = 4.0 + 16.0;
+pub const CHEVRON: f32 = 4.0 + 16.0;
 /// The lock after the name of a limited channel, with its gap.
 const LOCK_ROOM: f32 = 10.0 + 14.0;
 /// With less room than this the name is left out, rather than run under
@@ -487,7 +487,9 @@ pub fn show(
             pos2(name_left - 6.0, mid - 16.0),
             pos2(end + 4.0, mid + 16.0),
         );
-        out.name = Some((rect, name_button(ui, rect, name, channel).clicked()));
+        let arrow = pos2(end - 16.0, mid - 8.0);
+        let button = name_button(ui, rect, arrow, name, name_id(channel));
+        out.name = Some((rect, button.clicked()));
         out.title_right = end;
     }
 
@@ -648,11 +650,16 @@ fn profile_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) {
 }
 
 /// The conversation's name with the arrow behind it: everything that
-/// belongs to the conversation is in its menu.
-fn name_button(ui: &Ui, rect: Rect, name: &str, channel: uuid::Uuid) -> egui::Response {
+/// belongs to the conversation is in its menu. `arrow`: its top left.
+pub fn name_button(
+    ui: &Ui,
+    rect: Rect,
+    arrow: egui::Pos2,
+    name: &str,
+    id: egui::Id,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let id = name_id(channel);
     let open = row_menu::is_open_from(ui.ctx(), id);
     let response = ui
         .interact(rect, id, Sense::click())
@@ -662,13 +669,7 @@ fn name_button(ui: &Ui, rect: Rect, name: &str, channel: uuid::Uuid) -> egui::Re
         .accesskit_node_builder(id, |node| node.set_expanded(open));
     let lit = open || response.hovered();
     let ink = eased(ui.ctx(), id.with("arrow"), lit, c.muted, c.text);
-    icons::paint(
-        ui.painter(),
-        Icon::Chevron,
-        pos2(rect.right() - 4.0 - 16.0, rect.center().y - 8.0),
-        16.0,
-        ink,
-    );
+    icons::paint(ui.painter(), Icon::Chevron, arrow, 16.0, ink);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }

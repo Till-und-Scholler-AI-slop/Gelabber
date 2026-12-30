@@ -18,6 +18,7 @@ use super::dm_note::{DmAction, DmNote};
 use super::draft_look::Names;
 use super::forum::chips;
 use super::glide::{Glide, Laid};
+use super::header;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
@@ -79,10 +80,15 @@ pub enum Start {
     Post { title: String, tags: Vec<String> },
 }
 
-/// A post's title over its first message, beside the forum's icon.
+/// A post's title over its first message, with room for the arrow behind it.
 fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::wrapped(ui, title, text::PAGE, c.text, width)
+    Block::wrapped(ui, title, text::PAGE, c.text, width - header::CHEVRON)
+}
+
+/// The large title of the post `channel`.
+pub fn post_title_id(channel: Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-post-title", channel))
 }
 
 /// A line under the start's first one, as "Nur für …"
@@ -505,6 +511,8 @@ pub enum ListAction {
     Invite,
     /// A button of a DM's history start (GEL-289).
     Dm(DmAction),
+    /// A post's large title was pressed, which opens the post's menu.
+    Menu(Rect),
 }
 
 /// A row of the list: a loaded message or my own pending send.
@@ -1954,14 +1962,26 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x, y));
         }
         Start::Post { title, tags } => {
-            let title = post_title(ui, title, width - 2.0 * input.pad_x);
-            title.paint(ui.painter(), pos2(x, y));
+            let block = post_title(ui, title, width - 2.0 * input.pad_x);
+            block.paint(ui.painter(), pos2(x, y));
+            // It stands for the header's name until it is scrolled away, and
+            // opens the same menu.
+            let end = block
+                .galley
+                .rows
+                .last()
+                .map_or(Rect::ZERO, |row| row.rect());
+            let size = vec2(block.width() + header::CHEVRON, block.height());
+            let place = Rect::from_min_size(pos2(x, y), size);
+            let arrow = pos2(x + end.right() + 4.0, y + end.center().y - 8.0);
+            let id = post_title_id(input.channel);
+            let pressed = header::name_button(ui, place, arrow, title, id).clicked();
             if !tags.is_empty() {
-                let mid = y + title.height() + 4.0 + chips::HEIGHT / 2.0;
+                let mid = y + block.height() + 4.0 + chips::HEIGHT / 2.0;
                 let id = egui::Id::unique("gelabber-post-start");
                 chips::line(ui, tags, (x, at.x + width - input.pad_x), mid, id);
             }
-            return None;
+            return pressed.then_some(ListAction::Menu(place));
         }
     }
     y += START_NAME;

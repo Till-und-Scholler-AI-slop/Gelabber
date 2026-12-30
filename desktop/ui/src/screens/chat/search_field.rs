@@ -177,7 +177,7 @@ pub fn show(
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
     if frame.clicked() {
-        ui.memory_mut(|m| m.request_focus(id));
+        state.focus = true;
     }
     if filled {
         let spot = Rect::from_center_size(pos2(field.right() - 18.0, mid(0)), Vec2::splat(28.0));
@@ -188,7 +188,7 @@ pub fn show(
             .at(spot);
         if ui.add(clear).clicked() {
             state.clear();
-            ui.memory_mut(|m| m.request_focus(id));
+            state.focus = true;
             return field.bottom();
         }
     }
@@ -197,9 +197,21 @@ pub fn show(
     }
     if let Some(n) = dropped {
         state.unmark(n, now);
-        ui.memory_mut(|m| m.request_focus(id));
+        state.focus = true;
     }
     field.bottom()
+}
+
+/// Puts the keyboard in the field, behind what it holds: a filter picked
+/// or given up brought other words into it.
+pub fn enter(ctx: &egui::Context, channel: Uuid, state: &SearchState) {
+    let id = id(channel);
+    let end = egui::text::CCursor::new(state.text.chars().count());
+    let mut edit = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    let caret = egui::text::CCursorRange::one(end);
+    edit.cursor.set_char_range(Some(caret));
+    edit.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
 }
 
 /// The field's keys before it sees them: Backspace at its start takes the
@@ -223,7 +235,7 @@ fn keys(ui: &Ui, id: Id, state: &mut SearchState, people: &[Member], now: f64) {
     }
     if take(Button::Escape) {
         state.drop_picking();
-        ui.memory_mut(|m| m.request_focus(id));
+        state.focus = true;
         return;
     }
     let offers = offers(state, people);
@@ -249,7 +261,7 @@ fn keys(ui: &Ui, id: Id, state: &mut SearchState, people: &[Member], now: f64) {
         if let Some(filter) = filter.or(typed) {
             state.pick(filter, now);
         }
-        ui.memory_mut(|m| m.request_focus(id));
+        state.focus = true;
     }
 }
 
@@ -343,7 +355,7 @@ pub fn pick(
     }
     if let Some(filter) = picked {
         state.pick(filter, now);
-        ui.memory_mut(|m| m.request_focus(id));
+        state.focus = true;
     }
 }
 
@@ -423,7 +435,7 @@ pub fn choices(ui: &mut Ui, rect: Rect, place: &Place, state: &mut SearchState) 
             key => key,
         };
         state.ask_for(key);
-        ui.memory_mut(|m| m.request_focus(id));
+        state.focus = true;
     }
     let orders = [texts::search_newest(), texts::search_oldest()];
     let (order, name) = (id.with("order"), texts::search_order());

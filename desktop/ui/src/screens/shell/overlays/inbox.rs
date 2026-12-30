@@ -838,6 +838,7 @@ mod tests {
         wait_for_label, wait_for_path, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::chat::small_row::testing;
 
     type Harness<'a> = egui_kittest::Harness<'a, crate::Launcher>;
 
@@ -973,9 +974,13 @@ mod tests {
             .filter_map(|n| n.accesskit_node().label())
             .filter(|l| l.contains("@Lena Nachricht"))
             .collect();
-        assert_eq!(rows.len(), 2, "{rows:?}");
-        assert!(rows[0].starts_with("Jonas,") && rows[0].contains("Wohnzimmer · #allgemein"));
-        assert!(rows[1].contains("Direktnachricht · Jonas"), "{rows:?}");
+        assert_eq!(
+            rows,
+            [
+                "Zur Nachricht von Jonas in #allgemein, Wohnzimmer: @Lena Nachricht 9",
+                "Zur Nachricht von Jonas in Direktnachricht: @Lena Nachricht 3"
+            ]
+        );
         assert!(mention_label(&h, "Nachricht 8").is_none(), "Mia is blocked");
 
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
@@ -1002,12 +1007,7 @@ mod tests {
         wait_for(&mut h, "the mention", |h| {
             mention_label(h, "Nachricht 9").is_some()
         });
-        let label = mention_label(&h, "Nachricht 9").expect("the row");
-        assert!(
-            label.ends_with("Wohnzimmer · #allgemein: @Lena Nachricht 9"),
-            "{label}"
-        );
-        click_role(&mut h, Role::Button, &label);
+        testing::press(&mut h, "Nachricht 9");
         wait_for_path(&mut h, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         let message = "00000000-0000-4000-8000-000000000009";
         wait_for(&mut h, "the message looked up", |_| {
@@ -1043,7 +1043,7 @@ mod tests {
                 .is_some()
         );
         assert!(in_inbox(&h, "Jonas, 2 ungelesene Nachrichten").is_some());
-        click(&mut h, "#spiele als gelesen markieren");
+        testing::act(&mut h, "#spiele, 4", "#spiele als gelesen markieren");
         wait_for(&mut h, "the mark", |_| {
             api.saw(&format!("PUT /channels/{SPIELE}/read"))
         });
@@ -1063,7 +1063,7 @@ mod tests {
         let mut h = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut h, "1 weiterer Kanal");
         click(&mut h, "1 weiterer Kanal");
-        wait_for_label(&mut h, "Nur Wohnzimmer");
+        wait_for_label(&mut h, "Nur Wohnzimmer, Filter entfernen");
         wait_for_label(&mut h, "#kino, 6 ungelesene Nachrichten");
         assert!(in_inbox(&h, "Jonas, 2 ungelesene Nachrichten").is_none());
         click_role(&mut h, Role::Button, "Alles als gelesen markieren");
@@ -1071,11 +1071,11 @@ mod tests {
             api.saw(&format!("PUT /servers/{HOME}/read"))
         });
         assert!(!api.saw("PUT /messages/read-all"));
-        click(&mut h, "Filter entfernen");
+        click(&mut h, "Nur Wohnzimmer, Filter entfernen");
         wait_for(&mut h, "the DMs back", |h| {
             in_inbox(h, "Jonas, 2 ungelesene Nachrichten").is_some()
         });
-        assert!(h.query_by_label("Nur Wohnzimmer").is_none());
+        assert!(h.query_by_label_contains("Nur Wohnzimmer").is_none());
     }
 
     /// A group's heading and its rows' names, unread and mentions.
@@ -1092,6 +1092,34 @@ mod tests {
         }
         s.apply_read_states(serde_json::from_value(value["read"].clone()).unwrap());
         s
+    }
+
+    /// The four lists share one window whose size never changes: from tab to
+    /// tab nothing moves, also in the smallest window, which holds it whole.
+    #[test]
+    fn the_tabs_change_nothing_around_them() {
+        let _config = TempConfig::new("inbox-tabs");
+        let api = api();
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "Posteingang");
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(480.0, 360.0)] {
+            h.set_size(size);
+            open_inbox(&h, InboxView::Mentions);
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let mut before = None;
+            for tab in ["Erwähnungen", "Ungelesen", "Gespeichert", "Geplant"] {
+                click_role(&mut h, Role::Tab, tab);
+                crate::app::testkit::wait_until_idle(&mut h);
+                let close = h.get_by_role_and_label(Role::Button, "Schließen").rect();
+                let tab = h.get_by_role_and_label(Role::Tab, tab).rect();
+                assert!(window.contains_rect(close) && window.contains_rect(tab));
+                assert_eq!(*before.get_or_insert(close), close);
+            }
+        }
+    }
+
+    fn open_inbox(h: &Harness<'_>, view: InboxView) {
+        super::super::open_inbox(&h.ctx, view);
     }
 
     /// The grouping: DMs first, servers in the rail's order and their

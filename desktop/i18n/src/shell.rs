@@ -364,8 +364,7 @@ crate::strings! {
     server_gone = "Server nicht gefunden oder kein Zugriff."
         | "Server not found, or you have no access.";
     channels_load_failed = "Die Kanäle konnten nicht geladen werden." | "Couldn’t load the channels.";
-    dms_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
-        | "Couldn’t load your direct messages.";
+    dms_load_failed = "Direktnachrichten nicht geladen." | "Direct messages not loaded.";
 
     /// The desktop app's own: a stored notification level this version
     /// does not know cannot be saved back.

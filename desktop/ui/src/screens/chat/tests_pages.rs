@@ -292,10 +292,7 @@ fn a_gone_dm_says_why_and_opens_the_list() {
     });
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_path(&mut harness, "/d");
-    wait_for_label(
-        &mut harness,
-        "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde.",
-    );
+    wait_for_label(&mut harness, "Diese Unterhaltung gibt es nicht mehr.");
     wait_until_idle(&mut harness);
     // Forgotten, so an opening in the same frame cannot act on it.
     let key = format!("dm_load:{DM}");
@@ -1466,14 +1463,12 @@ fn a_click_on_a_search_hit_text_opens_it() {
         _ => workspace(method, path),
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachschlagen");
+    click(&mut harness, "Nachschlagen");
     wait_for(&mut harness, "the search field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()
     });
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .focus();
-    harness.step();
     harness
         .get_by_role_and_label(Role::TextInput, "Suchen")
         .type_text("Film");
@@ -1482,7 +1477,7 @@ fn a_click_on_a_search_hit_text_opens_it() {
         "Zur Nachricht von Jonas in #allgemein: Film oder Spiel heute?",
     );
     harness.run_steps(2);
-    click_role(&mut harness, Role::Label, "Film oder Spiel heute?");
+    super::small_row::testing::press(&mut harness, "Film oder Spiel heute?");
     let context = format!("GET /channels/{ALLGEMEIN}/messages/{hit}/context");
     wait_for(&mut harness, "the hit in its context", |_| {
         api.saw(&context)
@@ -1743,7 +1738,7 @@ fn the_conversation_speaks_english() {
     let allgemein = crate::app::testkit::ALLGEMEIN;
     let mut harness = launcher(&api, &format!("/s/{home}/c/{allgemein}"));
     wait_for_label(&mut harness, "Message #allgemein");
-    harness.get_by_label("Search");
+    harness.get_by_label("Look up");
     assert!(harness.query_by_label("Nachricht an #allgemein").is_none());
     harness.run_steps(4);
     click(&mut harness, "Insert emoji");
@@ -2347,8 +2342,7 @@ fn a_dm_with_a_deleted_account_stays_readable() {
         _ => workspace(method, path),
     });
     let mut harness = launcher(&api, &format!("/d/{DM}"));
-    let note =
-        "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben.";
+    let note = "Dieses Konto wurde gelöscht.";
     wait_for_label(&mut harness, note);
     wait_for(&mut harness, "the messages", |h| {
         crate::screens::auth::tests::painted(h, "Mach's gut")

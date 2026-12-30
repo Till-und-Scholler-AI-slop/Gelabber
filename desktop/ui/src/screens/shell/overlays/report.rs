@@ -470,8 +470,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::Queryable;
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
     use parking_lot::Mutex;
     use serde_json::{Value, json};
 
@@ -568,8 +568,8 @@ mod tests {
             .map(|(_, b)| b.clone())
     }
 
-    /// The menu of Lena's own message has no "Nachricht melden"; Jonas's
-    /// has, and its report goes to the message's route. The thanks offer
+    /// The menu of Lena's own message has no "Melden"; Jonas's has one, and
+    /// for the operator it goes to the message's report route. The thanks offer
     /// to block Jonas, which asks first and then is gone.
     #[test]
     fn a_message_is_reported_and_its_author_can_be_blocked() {
@@ -591,12 +591,11 @@ mod tests {
         harness
             .get_by_label("Kauft billige Uhren!")
             .click_secondary();
-        open_group(&mut harness, "Mehr", "An Betreiber melden");
-        click_role(&mut harness, Role::MenuItem, "An Betreiber melden");
-        wait_for_label(
-            &mut harness,
-            "Der Betreiber sieht die Nachricht, wie sie jetzt ist.",
-        );
+        open_group(&mut harness, "Mehr", "Melden");
+        click_role(&mut harness, Role::MenuItem, "Melden");
+        wait_for_label(&mut harness, "Betreiber von Gelabber");
+        wait_until_idle(&mut harness);
+        click_role(&mut harness, Role::RadioButton, "Betreiber von Gelabber");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");
@@ -624,8 +623,8 @@ mod tests {
         harness.get_by_label("Danke, der Betreiber sieht es sich an.");
     }
 
-    /// Jonas's profile has "Melden" beside "Blockieren": the report takes
-    /// the profile's place and goes to the person's route.
+    /// Jonas's card has "Melden" under "Mehr": the report takes the card's
+    /// place and goes to the person's route.
     #[test]
     fn a_person_is_reported_from_their_profile() {
         let _config = TempConfig::new("report-account");
@@ -635,17 +634,17 @@ mod tests {
         let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
         super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        wait_for(&mut harness, "the profile", |h| {
-            h.query_by_role_and_label(Role::Button, "Blockieren")
+        let card = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
                 .is_some()
-        });
-        wait_until_idle(&mut harness);
-        click_role(&mut harness, Role::Button, "Melden");
+        };
+        wait_for(&mut harness, "the card", card);
+        super::super::person_card::testing::choose(&mut harness, "Melden");
         wait_for_label(
             &mut harness,
             "Der Betreiber sieht das Profil, wie es jetzt ist.",
         );
-        assert!(harness.query_by_label("Nachricht senden").is_none());
+        assert!(!card(&harness));
         click_role(&mut harness, Role::RadioButton, "Belästigung");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");
@@ -671,10 +670,10 @@ mod tests {
         assert!(sent_to(&sent, &format!("PUT /users/me/blocks/{JONAS}")).is_none());
     }
 
-    /// "An Moderation melden" (GEL-136) is its own entry beside "An
-    /// Betreiber melden", on Jonas's message only. Its dialog says who sees it and
-    /// shows the message; the flag goes to the message's flag route and
-    /// closes with the moderators' thanks, not the operator's.
+    /// "Melden" on a server's message asks who should see it, the
+    /// moderators first (GEL-136), and shows the message; to them it goes to
+    /// the message's flag route and closes with their thanks, not the
+    /// operator's.
     #[test]
     fn a_message_is_flagged_to_the_moderators() {
         let _config = TempConfig::new("report-flag");
@@ -683,25 +682,18 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "Bitte nicht.");
         wait_until_idle(&mut harness);
-        harness.get_by_label("Bitte nicht.").click_secondary();
-        // Mine has nothing under "Mehr", where the reports are.
-        wait_for_label(&mut harness, "Kopieren");
-        assert!(harness.query_by_label("Mehr").is_none());
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Kopieren").is_none()
-        });
-
         harness
             .get_by_label("Kauft billige Uhren!")
             .click_secondary();
-        open_group(&mut harness, "Mehr", "An Moderation melden");
-        harness.get_by_role_and_label(Role::MenuItem, "An Betreiber melden");
-        click_role(&mut harness, Role::MenuItem, "An Moderation melden");
-        wait_for_label(
-            &mut harness,
-            "Geht an die Moderation, nicht an den Betreiber.",
-        );
+        open_group(&mut harness, "Mehr", "Melden");
+        click_role(&mut harness, Role::MenuItem, "Melden");
+        let moderators = "Moderation dieses Servers";
+        wait_for(&mut harness, "who should see it", |h| {
+            h.query_by_role_and_label(Role::RadioButton, moderators)
+                .is_some()
+        });
+        let first = harness.get_by_role_and_label(Role::RadioButton, moderators);
+        assert_eq!(first.accesskit_node().toggled(), Some(Toggled::True));
         harness.get_by_label("Jonas: Kauft billige Uhren!");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);

@@ -28,7 +28,7 @@ use crate::screens::settings::profile::is_stored_avatar;
 use crate::screens::shell::common;
 use crate::screens::voice::summary::name_list_dative;
 use crate::screens::voice::{session, volume};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::{Button, IconButton, Presence, edge_v, hairline_h};
 
@@ -213,8 +213,6 @@ fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
     }
 }
 
-const DT: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
-
 /// A date as the details say it (`dateStyle: "medium"`), in local time.
 fn medium_date(at: &chrono::DateTime<chrono::Utc>) -> String {
     let local = at.with_timezone(&chrono::Local);
@@ -237,7 +235,12 @@ fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
-    let left = Block::single(ui, members::profile_roles(), DT, c.muted);
+    let left = Block::single(
+        ui,
+        members::profile_roles(),
+        text::UI.weight(400.0),
+        c.muted,
+    );
     let room = (width - left.width() - 20.0).max(0.0);
     let lines = roles::chip_lines(ui, chips, room);
     let h = roles::chip_lines_height(lines.len());
@@ -264,13 +267,13 @@ fn detail_row(ui: &mut Ui, dt: &str, dd: &str) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
-    let left = Block::single(ui, dt, DT, c.muted);
+    let left = Block::single(ui, dt, text::UI.weight(400.0), c.muted);
     let right = Block::wrapped(ui, dd, text::BODY, c.text, width - left.width() - 20.0);
     let h = right.height().max(left.height());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
     let dd_at = pos2(rect.right() - right.width(), rect.top());
     right.paint(ui.painter(), dd_at);
-    let top = common::baseline_top(text::BODY, rect.top(), DT);
+    let top = common::baseline_top(text::BODY, rect.top(), text::UI);
     left.paint(ui.painter(), pos2(rect.left(), top));
     for (id, at, size, text) in [
         ("dt", pos2(rect.left(), top), left.size(), dt),
@@ -697,6 +700,8 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
     use serde_json::json;
 
+    use super::super::person_card;
+    use super::super::person_card::testing::{choose, entries, more};
     use crate::app::testkit::{
         FakeApi, HOME, LENA, Reply, launcher, wait_for, wait_until_idle, workspace,
     };
@@ -704,6 +709,24 @@ mod tests {
 
     const JONAS: &str = "00000000-0000-4000-8000-000000000038";
     const MIA: &str = "00000000-0000-4000-8000-000000000039";
+
+    type Harness<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+
+    /// Opens Jonas's card in Wohnzimmer.
+    fn open_card(h: &mut Harness<'_>) {
+        let ctx = h.ctx.clone();
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        wait_for(h, "his card", |h| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
+                .is_some()
+        });
+    }
+
+    /// Opens Jonas's whole profile, from his card.
+    fn open_whole(h: &mut Harness<'_>) {
+        open_card(h);
+        person_card::testing::whole(h);
+    }
 
     type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
@@ -784,7 +807,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his account's date", |h| {
             dd_of(h, "Konto erstellt").is_some()
         });
@@ -802,7 +825,7 @@ mod tests {
                 .query_by_role_and_label(Role::Label, "Moderation")
                 .is_some()
         );
-        click_role(&mut harness, Role::Button, "Rollen bearbeiten");
+        choose(&mut harness, "Rollen bearbeiten");
         wait_for_label(&mut harness, "Rollen verwalten");
         click_role(&mut harness, Role::CheckBox, "Stammgäste");
         wait_for(&mut harness, "the roles saved", |_| !log.lock().is_empty());
@@ -815,19 +838,19 @@ mod tests {
 
         // Her own profile: the owner holds no roles, and nobody edits them.
         harness.key_press(egui::Key::Escape);
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the dialog closed", |h| {
-            h.query_by_label("Rollen bearbeiten").is_none()
+        wait_for(&mut harness, "the picker closed", |h| {
+            h.query_by_label("Rollen verwalten").is_none()
         });
         super::super::open_member(&ctx, HOME.parse().unwrap(), LENA.parse().unwrap());
         wait_for_label(&mut harness, "Dein Profil");
+        more(&mut harness);
         // Nobody reports themselves (GEL-131).
-        assert!(harness.query_by_label("Melden").is_none());
+        assert_eq!(entries(&harness), ["Ganzes Profil"]);
+        person_card::testing::whole(&mut harness);
         assert_eq!(
             dd_of(&harness, "Konto erstellt"),
             Some(date("2026-01-01T00:00:00Z"))
         );
-        assert!(harness.query_by_label("Rollen bearbeiten").is_none());
         assert!(
             harness
                 .query_by_role_and_label(Role::Label, "Rollen")
@@ -836,7 +859,7 @@ mod tests {
     }
 
     /// GEL-134: the owner hands the server on from the member's profile:
-    /// the dialog names them, and closed it gives way to the profile again.
+    /// the dialog names them, and closed it gives way to the card again.
     #[test]
     fn the_owner_starts_a_transfer_from_a_members_profile() {
         use crate::app::testkit::{click_role, wait_for_label};
@@ -853,13 +876,9 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        // The moderation lies at the end of the card: all of it in the window.
-        harness.set_size(egui::vec2(1280.0, 1400.0));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        click_role(&mut harness, Role::Button, "Moderation");
-        click_role(&mut harness, Role::Button, "Besitz übertragen");
+        open_card(&mut harness);
+        choose(&mut harness, "Besitz übertragen");
         wait_for_label(&mut harness, "Jonas @jonas");
         assert!(
             harness
@@ -868,7 +887,10 @@ mod tests {
                 .is_disabled()
         );
         click_role(&mut harness, Role::Button, "Abbrechen");
-        wait_for_label(&mut harness, "Besitz übertragen");
+        wait_for(&mut harness, "the card again", |h| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
+                .is_some()
+        });
         assert!(!api.saw(&format!("POST /servers/{HOME}/transfer")));
     }
 
@@ -883,14 +905,13 @@ mod tests {
         let _config = TempConfig::new("member-profile-username");
         let api = FakeApi::start(true, jonas_route(false, Log::default()));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his account's date", |h| {
             dd_of(h, "Konto erstellt").is_some()
         });
         harness.get_by_role_and_label(Role::Label, "@jonas");
-        crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
+        crate::screens::chat::clipboard::set_copier(&harness.ctx.clone(), |_, text| {
             COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));
             true
         });
@@ -914,19 +935,19 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             wait_for(&mut harness, "his account's date", |h| {
                 dd_of(h, "Konto erstellt").is_some()
             });
-            harness.run_steps(2);
-            assert_eq!(
-                harness
-                    .query_by_role_and_label(Role::Label, "Deaktiviert")
-                    .is_some(),
-                deactivated
-            );
+            wait_until_idle(&mut harness);
+            let says = |h: &Harness<'_>| {
+                h.query_all_by_role_and_label(Role::Label, "Deaktiviert")
+                    .count()
+            };
+            assert_eq!(says(&harness), usize::from(deactivated));
+            open_card(&mut harness);
+            assert_eq!(says(&harness), 2 * usize::from(deactivated));
         }
     }
 
@@ -963,9 +984,8 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             let shown = |rest: &[&str]| -> Vec<String> {
                 let operator = operator.then_some("Betreiber");
                 let all = operator.into_iter().chain(rest.iter().copied());
@@ -974,7 +994,8 @@ mod tests {
             wait_for(&mut harness, "the badges in the server", |h| {
                 badges(h) == shown(&["Server-Inhaber", "5 Jahre dabei"])
             });
-            super::super::open_user(&ctx, JONAS.parse().unwrap());
+            super::super::open_user(&harness.ctx.clone(), JONAS.parse().unwrap());
+            person_card::testing::whole(&mut harness);
             wait_for(&mut harness, "the badges outside it", |h| {
                 badges(h) == shown(&["5 Jahre dabei"])
             });
@@ -1019,18 +1040,15 @@ mod tests {
         let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
         super::super::open_user(&ctx, JONAS.parse().unwrap());
+        person_card::testing::whole(&mut harness);
         wait_for_label(&mut harness, "Überall.");
         assert!(harness.query_by_label("Serverprofil").is_none());
         let loaded = |api: &FakeApi, url: &str| api.asked_starting(&format!("GET {url}"));
         wait_for(&mut harness, "the account's picture", |_| {
             loaded(&api, &account)
         });
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the card closed", |h| {
-            h.query_by_label("Überall.").is_none()
-        });
 
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for_label(&mut harness, "Nur hier.");
         wait_for_label(&mut harness, "Serverprofil");
         // The tag is the account's everywhere (GEL-98).
@@ -1065,9 +1083,8 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             wait_for(&mut harness, "his account's date", |h| {
                 dd_of(h, "Konto erstellt").is_some()
             });
@@ -1091,13 +1108,13 @@ mod tests {
         }
     }
 
-    /// GEL-316: Lena blocks her friend Jonas from his profile. A toast says
-    /// so, and while the block stands the profile offers "Blockierung
-    /// aufheben" and no friendship. Lifting it brings back "Blockieren" and
-    /// "Freund hinzufügen", not the friendship, which the block ended.
+    /// GEL-316: Lena blocks her friend Jonas from his card. A toast says so,
+    /// and while the block stands the card offers "Blockierung aufheben" and
+    /// no friendship. Lifting it brings back "Blockieren" and "Freund
+    /// hinzufügen", not the friendship, which the block ended.
     #[test]
     fn blocking_from_the_profile_says_so_and_offers_no_friendship() {
-        use crate::app::testkit::{click_last, click_role, wait_for_label};
+        use crate::app::testkit::{click_role, wait_for_label};
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
         let _config = TempConfig::new("member-profile-block");
@@ -1139,38 +1156,39 @@ mod tests {
             }
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
-            h.query_by_role_and_label(Role::Button, label).is_some()
-        };
-        wait_for(&mut harness, "his profile", |h| {
-            button(h, "Befreundet") && button(h, "Blockieren")
-        });
-
-        click_role(&mut harness, Role::Button, "Blockieren");
+        open_card(&mut harness);
+        let button =
+            |h: &Harness<'_>, label: &str| h.query_by_role_and_label(Role::Button, label).is_some();
+        more(&mut harness);
+        assert!(entries(&harness).contains(&"Freund entfernen".to_owned()));
+        click_role(&mut harness, Role::MenuItem, "Blockieren");
         wait_for_label(&mut harness, "Jonas blockieren?");
-        click_last(&mut harness, Role::Button, "Blockieren");
+        click_role(&mut harness, Role::Button, "Blockieren");
         wait_for_label(&mut harness, "Jonas blockiert.");
         wait_for(&mut harness, "the block", |h| {
             button(h, "Blockierung aufheben")
         });
-        wait_until_idle(&mut harness);
         assert!(blocked.load(Ordering::SeqCst));
-        for friendship in ["Befreundet", "Freund hinzufügen"] {
-            assert!(!button(&harness, friendship), "{friendship}");
-        }
+        let friendship = |h: &Harness<'_>| {
+            let offers = entries(h);
+            ["Freund entfernen", "Freund hinzufügen"]
+                .map(|entry| offers.iter().any(|offer| offer == entry))
+        };
+        more(&mut harness);
+        assert_eq!(friendship(&harness), [false, false]);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the menu closed", |h| entries(h).is_empty());
 
         click_role(&mut harness, Role::Button, "Blockierung aufheben");
-        wait_for(&mut harness, "the block lifted", |h| {
-            button(h, "Blockieren") && button(h, "Freund hinzufügen")
-        });
-        assert!(!button(&harness, "Befreundet"));
+        wait_for(&mut harness, "the block lifted", |h| button(h, "Nachricht"));
+        more(&mut harness);
+        assert!(entries(&harness).contains(&"Blockieren".to_owned()));
+        assert_eq!(friendship(&harness), [false, true]);
     }
 
-    /// GEL-320: Jonas's profile offers "Nachricht senden" and "Freund
-    /// hinzufügen" unless the server says it would refuse them.
+    /// GEL-320: Jonas's card offers "Nachricht" and "Freund hinzufügen"
+    /// unless the server says it would refuse them.
     #[test]
     fn the_profile_offers_only_what_the_server_allows() {
         for (can_message, can_friend) in [(true, true), (false, true), (true, false)] {
@@ -1185,19 +1203,23 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-            let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            open_card(&mut harness);
+            let button = |h: &Harness<'_>, label: &str| {
                 h.query_by_role_and_label(Role::Button, label).is_some()
             };
-            wait_for(&mut harness, "his profile", |h| {
-                dd_of(h, "Konto erstellt").is_some() && button(h, "Blockieren")
+            let first = match can_message {
+                true => "Nachricht",
+                false => "Freund hinzufügen",
+            };
+            wait_for(&mut harness, "what the card offers first", |h| {
+                button(h, first)
             });
-            wait_until_idle(&mut harness);
+            more(&mut harness);
+            let friend = entries(&harness).contains(&"Freund hinzufügen".to_owned());
             let case = format!("{can_message:?} {can_friend:?}");
-            assert_eq!(button(&harness, "Nachricht senden"), can_message, "{case}");
-            assert_eq!(button(&harness, "Freund hinzufügen"), can_friend, "{case}");
+            assert_eq!(button(&harness, "Nachricht"), can_message, "{case}");
+            assert_eq!(friend, can_message && can_friend, "{case}");
         }
     }
 
@@ -1221,9 +1243,8 @@ mod tests {
                 Some(reply)
             });
             let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
             wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            open_whole(&mut harness);
             wait_for(&mut harness, "his account's date", |h| {
                 dd_of(h, "Konto erstellt").is_some()
             });
@@ -1261,9 +1282,8 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his bio", |h| {
             h.query_by_role_and_label(Role::Link, "Blog").is_some()
         });
@@ -1283,96 +1303,48 @@ mod tests {
         let _config = TempConfig::new("member-profile-roles-shown");
         let api = FakeApi::start(true, jonas_route(true, Log::default()));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        open_whole(&mut harness);
         wait_for(&mut harness, "his roles", |h| {
             h.query_by_role_and_label(Role::Label, "Moderation")
                 .is_some()
                 && dd_of(h, "Konto erstellt").is_some()
         });
-        wait_until_idle(&mut harness);
-        assert!(harness.query_by_label("Rollen bearbeiten").is_none());
+        more(&mut harness);
+        assert!(!entries(&harness).contains(&"Rollen bearbeiten".to_owned()));
     }
 
-    /// Lena opens Jonas, who is no friend and not blocked: five actions, in
-    /// German wider than the dialog. None reaches past the body's 24px
-    /// padding (GEL-39), and the main one stands in the footer.
+    /// In the smallest window the card stands whole in it, and every entry
+    /// of its menu can be pressed; "Ganzes Profil" takes the page's place.
     #[test]
-    fn the_actions_stay_inside_the_dialog() {
-        let _config = TempConfig::new("member-profile-wrap");
-        let api = FakeApi::start(true, |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            }))),
-            ("GET", p) if p == format!("/servers/{HOME}") => {
-                let mut detail = workspace(method, path)?.body;
-                detail["members"].as_array_mut()?.push(json!({
-                    "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false, "bot": false,
-                    "avatar_url": null,
-                    "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
-                    "accent_color": null, "avatar_decoration": null, "role": "member",
-                    "role_ids": []
-                }));
-                Some(Reply::json(detail))
-            }
-            ("GET", "/friends") => Some(Reply::json(
-                json!({"friends": [], "incoming": [], "outgoing": []}),
-            )),
-            ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
-            _ => workspace(method, path),
-        });
+    fn the_card_and_its_menu_stay_in_the_smallest_window() {
+        let _config = TempConfig::new("person-card-small");
+        let api = FakeApi::start(true, jonas_route(false, Log::default()));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        let ctx = harness.ctx.clone();
-        fn shown(h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str) -> bool {
-            h.query_all_by_label(label).next().is_some()
-        }
-        // Opened once the server's members are in: the dialog closes
-        // without them, and no member is on screen to open before then.
+        let window = egui::vec2(480.0, 360.0);
+        harness.set_size(window);
         wait_until_idle(&mut harness);
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        wait_for(&mut harness, "the dialog", |h| {
-            shown(h, "Freund hinzufügen") && shown(h, "Blockieren")
+        open_card(&mut harness);
+        wait_for(&mut harness, "what it offers", |h| {
+            h.query_by_role_and_label(Role::Button, "Nachricht")
+                .is_some()
         });
-        wait_until_idle(&mut harness);
-        let button = |label: &str| {
-            harness
-                .query_all_by_label(label)
-                .filter(|n| n.accesskit_node().role() == Role::Button)
-                .map(|n| n.rect())
-                .collect::<Vec<_>>()
-        };
-        // The header's ✕ is the square "Schließen", 12 in from the card.
-        let closes = button("Schließen");
-        let x = closes
-            .iter()
-            .find(|r| (r.width() - r.height()).abs() < 0.5)
-            .expect("the header's close");
-        let content_right = x.max.x + 12.0 - 1.0 - 24.0;
-        let footer = closes
-            .iter()
-            .find(|r| (r.width() - r.height()).abs() >= 0.5)
-            .expect("the footer's close");
-        let actions = [
-            button("Nachricht senden")[0],
-            button("Freund hinzufügen")[0],
-            button("Blockieren")[0],
-            button("Melden")[0],
-            *footer,
-        ];
-        let first = actions[0];
-        for a in &actions {
-            assert!(
-                f64::from(a.max.x) <= f64::from(content_right) + 0.5,
-                "{a:?} past {content_right}"
-            );
-            assert!((a.height() - first.height()).abs() < 0.5, "{a:?}");
+        more(&mut harness);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, window);
+        for name in ["Nachricht", "Mehr"] {
+            let button = harness.get_by_role_and_label(Role::Button, name).rect();
+            assert!(window.contains_rect(button), "{name}: {button:?}");
         }
-        // What ends the dialog and its main action stay under the rest.
-        assert!(
-            first.min.y > actions[1..4].iter().fold(0.0, |y, a| a.max.y.max(y)),
-            "the footer lies under the other actions: {actions:?}"
-        );
+        for entry in entries(&harness) {
+            let node = harness.get_by_role_and_label(Role::MenuItem, &entry);
+            node.scroll_to_me();
+            harness.run_steps(8);
+            let rect = harness.get_by_role_and_label(Role::MenuItem, &entry).rect();
+            assert!(window.contains_rect(rect), "{entry}: {rect:?}");
+        }
+        crate::app::testkit::click_role(&mut harness, Role::MenuItem, "Ganzes Profil");
+        wait_for(&mut harness, "the whole profile", |h| {
+            dd_of(h, "Konto erstellt").is_some()
+        });
     }
 }
