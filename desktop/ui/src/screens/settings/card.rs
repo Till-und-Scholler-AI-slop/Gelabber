@@ -356,13 +356,7 @@ impl LaidCard<'_> {
                 _ => None,
             });
         match texture {
-            Some(t) => {
-                let uv = crate::images::cover_uv(t.resolution_vec2(), banner.size());
-                painter.add(
-                    egui::epaint::RectShape::filled(banner, banner_radius, Color32::WHITE)
-                        .with_texture(t.id(), uv),
-                );
-            }
+            Some(t) => crate::images::paint_cover(&painter, banner, banner_radius, &t),
             None if has_banner(person) => {
                 painter.rect_filled(banner, banner_radius, fill);
             }
@@ -665,5 +659,20 @@ mod tests {
                 assert!(harness.output().shapes == rest, "{effect} rests");
             }
         }
+    }
+
+    #[test]
+    fn a_cards_banner_is_the_persons_picture() {
+        let url = "/api/banners/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002";
+        let person = super::CardPerson {
+            name: "Lena".into(),
+            banner_url: Some(url.into()),
+            ..Default::default()
+        };
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            let laid = super::lay_card(ui, 320.0, &person, None, &Default::default());
+            laid.paint(ui, images, egui::pos2(10.0, 10.0));
+        });
+        assert!(at.width() > 300.0 && at.top() < 20.0, "{at:?}");
     }
 }

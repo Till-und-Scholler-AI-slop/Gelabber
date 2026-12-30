@@ -211,6 +211,34 @@ fn a_read_line_folds_away() {
     }
 }
 
+/// A shared picture shows as itself.
+#[test]
+fn a_shared_picture_shows() {
+    let _config = TempConfig::new("overview-shared-picture");
+    let picture = format!("/api/attachments/{JONAS}");
+    let url = picture.clone();
+    let api = FakeApi::start(true, move |method, path, _| {
+        if path.starts_with("/attachments/") {
+            return Some(Reply::file(crate::images::tests::png(80, 60)));
+        }
+        if path == format!("/servers/{HOME}/attachments") {
+            let mut file = message(1, ALLGEMEIN, &relay(), "");
+            file["message_id"] = file["id"].clone();
+            file["id"] = json!(JONAS);
+            file["filename"] = json!("hund.png");
+            file["content_type"] = json!("image/png");
+            file["size"] = json!(2048);
+            file["url"] = json!(url);
+            return Some(Reply::json(json!([file])));
+        }
+        workspace(method, path)
+    });
+    let mut h = launcher(&api, &format!("/s/{HOME}"));
+    wait_for(&mut h, "the shared picture", |h| {
+        crate::images::tests::pictured(h, &picture).is_some()
+    });
+}
+
 /// GEL-292: a bot's name has its label on a channel's line and under a
 /// shared file; a person's has none.
 #[test]

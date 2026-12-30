@@ -2933,3 +2933,24 @@ fn the_login_page_names_the_deletion_day() {
         wait_for_label(&mut harness, &said);
     }
 }
+
+#[test]
+fn an_invite_shows_the_servers_picture() {
+    const ICON: &str = "/api/invites/k7xm2pqrstuv/public/icon";
+    let _config = TempConfig::new("auth-invite-icon");
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {"name": "Spieleabend", "icon_url": ICON, "member_count": 3},
+            "expires_at": null,
+        }))),
+        ("GET", "/invites/k7xm2pqrstuv/public/icon") => {
+            Some(Reply::file(crate::images::tests::png(64, 64)))
+        }
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for(&mut harness, "the picture", |h| {
+        crate::images::tests::pictured(h, ICON).is_some_and(|at| at.width() == 56.0)
+    });
+}

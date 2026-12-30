@@ -3117,10 +3117,7 @@ impl Card {
                     .rect_filled(place, corner(theme.radius.xs), Color32::BLACK);
             }
             if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
-                ui.painter().add(
-                    egui::epaint::RectShape::filled(place, CornerRadius::same(5), Color32::WHITE)
-                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), place.size())),
-                );
+                crate::images::paint_cover(ui.painter(), place, CornerRadius::same(5), &t);
             }
             let response = ui.interact(place, id.with(("image", n)), Sense::click());
             response.widget_info(|| {
@@ -3211,13 +3208,7 @@ impl PictureCard {
             images.frame(ui.ctx(), &self.image, playing, Fit::Inline)
         {
             let inner = rect.shrink(1.0);
-            ui.painter().add(
-                egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        cover_uv(texture.resolution_vec2(), inner.size()),
-                    ),
-            );
+            crate::images::paint_cover(ui.painter(), inner, CornerRadius::same(6), &texture);
         }
         ui.painter().rect_stroke(
             rect,
@@ -4497,6 +4488,26 @@ mod tests {
                     assert!(seen.is_sorted_by(|a, b| a >= b), "{seen:?}");
                 }
             }
+        }
+    }
+
+    /// A page's card and a picture's card show the picture the server kept.
+    #[test]
+    fn preview_cards_show_their_picture() {
+        for (preview, url) in [
+            (page_preview(1), "/api/previews/x/0"),
+            (
+                picture_preview("https://a.example/b.png", false),
+                "/api/previews/x/y",
+            ),
+        ] {
+            let at = crate::images::tests::drawn_picture(url, |ui, images| {
+                let one = std::slice::from_ref(&preview);
+                let laid = layout_previews(ui, Uuid::nil(), one, 500.0, false).expect("a card");
+                let id = egui::Id::unique("card");
+                laid.paint(ui, images, pos2(10.0, 10.0), id, None, &mut None);
+            });
+            assert!(at.width() > 200.0, "{at:?}");
         }
     }
 }

@@ -7,7 +7,7 @@ mod missed;
 pub(crate) mod rooms;
 
 use chrono::{Local, Timelike, Utc};
-use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_client::{
     Attachment, Author, ChannelKind, Client, Permission, ServerDetail, SharedFile,
 };
@@ -22,7 +22,7 @@ use super::welcome;
 use crate::app::AppCtx;
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::images::{Fit, ImageState, cover_uv};
+use crate::images::{Fit, ImageState};
 use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::{self, attachments, pictures, time};
 use crate::screens::settings::prefs;
@@ -456,12 +456,7 @@ fn picture(ui: &Ui, app: &AppCtx, theme: &Theme, att: &Attachment, rect: Rect, r
     };
     match app.images.shown(ui.ctx(), &url, Fit::Inline) {
         ImageState::Ready(texture) => {
-            painter.add(
-                egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE).with_texture(
-                    texture.id(),
-                    cover_uv(texture.resolution_vec2(), rect.size()),
-                ),
-            );
+            crate::images::paint_cover(painter, rect, corner(radius), &texture);
         }
         _ => {
             let under = pictures::placeholder(att).unwrap_or(c.panel);

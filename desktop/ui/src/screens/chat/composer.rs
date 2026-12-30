@@ -2003,15 +2003,8 @@ fn paint_thumb(ui: &Ui, file: &OutgoingFile, tile: Rect) {
     let c = Theme::of(ui.ctx()).c;
     match super::thumbs::thumb(ui.ctx(), file) {
         super::thumbs::Thumb::Picture(texture) => {
-            let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
-            ui.painter().add(
-                egui::epaint::RectShape::filled(
-                    tile,
-                    corner(Theme::of(ui.ctx()).radius.xs),
-                    Color32::WHITE,
-                )
-                .with_texture(texture.id(), uv),
-            );
+            let round = corner(Theme::of(ui.ctx()).radius.xs);
+            crate::images::paint_cover(ui.painter(), tile, round, &texture);
         }
         super::thumbs::Thumb::Pending => {
             ui.painter()
