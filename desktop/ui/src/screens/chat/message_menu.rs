@@ -381,7 +381,7 @@ impl Menu<'_> {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 match (*open, entries) {
                     (Some(sub), Some(entries)) if inside => {
-                        if back(ui) {
+                        if back(ui, self.lines[sub.line].look(None).1) {
                             turn = Some(None);
                         }
                         rule(ui);
@@ -714,13 +714,13 @@ fn later(ui: &mut Ui, id: Id, saved: Saved, soon: &[Soon]) -> (egui::Response, O
     (response, chosen)
 }
 
-/// Back from a group that took the menu's place.
-fn back(ui: &mut Ui) -> bool {
-    let row = Row::new(common::back()).lead(float::Lead::Room);
-    let response = row.show_as(ui, row_menu::item_id(1, BACK));
-    let muted = Theme::of(ui.ctx()).c.muted;
-    let at = row.lead_rect(response.rect).min;
-    crate::icons::paint_turned(ui.painter(), Icon::Chevron, at, crate::icons::MD, muted, 1);
+/// Back from the group `name`, which took the menu's place.
+fn back(ui: &mut Ui, name: &str) -> bool {
+    let id = row_menu::item_id(1, BACK);
+    let row = Row::new(name).lead(float::Lead::Icon(Icon::Back));
+    let response = row.show_as(ui, id);
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_description(common::back()));
     response.clicked()
 }
 
