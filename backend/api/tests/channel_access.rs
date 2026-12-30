@@ -2700,3 +2700,202 @@ async fn channel_and_category_routes_write_the_audit_log(pool: PgPool) {
     );
     assert_eq!(channels[4]["target"]["id"], json!(plain.to_string()));
 }
+
+/// Fills the database with random servers in every state that decides who
+/// sees what. `setseed` comes first, so a round always builds the same.
+const RANDOM_SERVERS: &str = r#"
+INSERT INTO users (email, name, username, password_hash, created_at)
+    SELECT 'u' || n || '@example.test', 'u' || n, 'user' || n, 'unused',
+           now() - random() * interval '10 days'
+    FROM generate_series(1, 12) n;
+INSERT INTO servers (name, owner_id, member_permissions, blocked_at, rules_text, rules_required, rules_version)
+    SELECT 's' || n, (SELECT id FROM users WHERE n > 0 ORDER BY random() LIMIT 1),
+           (random() * 262143)::int & ~512, CASE WHEN random() < 0.2 THEN now() END, 'Regeln', random() < 0.5, 1
+    FROM generate_series(1, 3) n;
+INSERT INTO users (email, name, username, kind, bot_server_id)
+    SELECT 'bot' || row_number() OVER () || '@example.test', 'bot', 'bot' || row_number() OVER (), 'bot', id FROM servers;
+-- Whoever is left out has left, was kicked or was banned.
+INSERT INTO server_members (server_id, user_id, joined_at)
+    SELECT s.id, u.id, now() - random() * interval '1 day' FROM servers s CROSS JOIN users u
+    WHERE u.id = s.owner_id OR u.bot_server_id = s.id OR u.kind = 'person' AND random() < 0.7;
+INSERT INTO server_bans (server_id, user_id)
+    SELECT s.id, u.id FROM servers s CROSS JOIN users u WHERE random() < 0.3 AND NOT EXISTS
+        (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = u.id);
+INSERT INTO server_roles (server_id, name, color, position, permissions)
+    SELECT s.id, 'r' || n, 'red', n,
+           CASE WHEN random() < 0.15 THEN 512 WHEN random() < 0.4 THEN 0 ELSE (random() * 262143)::int & ~512 END
+    FROM servers s CROSS JOIN generate_series(1, 5) n;
+UPDATE server_roles SET self_assignable = true WHERE permissions = 0 AND random() < 0.7;
+INSERT INTO server_member_roles (server_id, user_id, role_id)
+    SELECT m.server_id, m.user_id, r.id FROM server_members m JOIN server_roles r USING (server_id) WHERE random() < 0.2;
+INSERT INTO categories (server_id, name, limited, send_limited)
+    SELECT s.id, 'k' || n, random() < 0.5, random() < 0.5 FROM servers s CROSS JOIN generate_series(1, 2) n;
+INSERT INTO category_roles (server_id, category_id, role_id)
+    SELECT server_id, k.id, r.id FROM categories k JOIN server_roles r USING (server_id) WHERE random() < 0.3;
+INSERT INTO channels (server_id, category_id, name, kind, limited, send_limited)
+    SELECT s.id, (SELECT id FROM categories k WHERE k.server_id = s.id AND n < 6 ORDER BY random() LIMIT 1),
+           'c' || n, (ARRAY['text', 'text', 'voice', 'voice', 'voice', 'forum', 'media'])[n], random() < 0.6, random() < 0.6
+    FROM servers s CROSS JOIN generate_series(1, 7) n;
+-- A post follows its forum, whatever its own row says.
+INSERT INTO channels (server_id, parent_id, name, kind, limited, send_limited)
+    SELECT server_id, id, 'post', 'post', random() < 0.5, random() < 0.5 FROM channels WHERE kind IN ('forum', 'media');
+UPDATE servers s SET afk_channel_id = (SELECT id FROM channels c WHERE c.server_id = s.id AND kind = 'voice' ORDER BY random() LIMIT 1)
+    WHERE random() < 0.6;
+INSERT INTO channel_roles (server_id, channel_id, role_id)
+    SELECT server_id, c.id, r.id FROM channels c JOIN server_roles r USING (server_id) WHERE random() < 0.25;
+INSERT INTO channel_send_roles (server_id, channel_id, role_id)
+    SELECT server_id, c.id, r.id FROM channels c JOIN server_roles r USING (server_id) WHERE random() < 0.25;
+INSERT INTO channel_access_members (server_id, channel_id, user_id)
+    SELECT server_id, c.id, m.user_id FROM channels c JOIN server_members m USING (server_id) WHERE random() < 0.15;
+INSERT INTO server_timeouts (server_id, user_id, until)
+    SELECT s.id, u.id, now() + (random() - 0.4) * interval '1 day' FROM servers s CROSS JOIN users u WHERE random() < 0.25;
+INSERT INTO server_safety (server_id, wait_minutes, min_account_age_days)
+    SELECT id, (ARRAY[NULL, 10, 60, 1440])[1 + floor(random() * 4)::int], (ARRAY[NULL, 1, 7])[1 + floor(random() * 3)::int]
+    FROM servers WHERE random() < 0.7;
+INSERT INTO channels (name, kind, pair_key)
+    SELECT '', CASE WHEN n < 5 THEN 'dm' ELSE 'group' END, CASE WHEN n < 5 THEN 'paar' || n END FROM generate_series(1, 7) n;
+INSERT INTO channel_members (channel_id, user_id)
+    SELECT c.id, u.id FROM channels c CROSS JOIN users u WHERE c.server_id IS NULL AND random() < 0.3;
+"#;
+
+/// The gateway's check reads a user's access to many channels and servers at
+/// once. On random servers it answers for everyone, members or not, what the
+/// SQL functions say channel by channel and server by server.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
+    use gelabber_api::servers::membership::{ChannelAccess, channel_access, revisions};
+    type Revision = (Uuid, chrono::DateTime<chrono::Utc>, i32);
+    let mut answers = std::collections::HashMap::<(bool, bool), usize>::new();
+    let mut held_back = 0;
+    for round in 0..40 {
+        // One transaction, so one `now()` for both answers.
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT setseed($1)")
+            .bind(f64::from(round) / 40.0)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::raw_sql(RANDOM_SERVERS)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let all = async |tx: &mut sqlx::PgConnection, table: &str| -> Vec<Uuid> {
+            let ids = format!("SELECT id FROM {table} ORDER BY id");
+            sqlx::query_scalar(sqlx::AssertSqlSafe(ids))
+                .fetch_all(tx)
+                .await
+                .unwrap()
+        };
+        let users = all(&mut tx, "users").await;
+        let servers = all(&mut tx, "servers").await;
+        let mut channels = all(&mut tx, "channels").await;
+        // A channel that is gone.
+        channels.push(Uuid::new_v4());
+        for user in users {
+            let expected: Vec<ChannelAccess> = sqlx::query_as(
+                "SELECT id, channel_visible_to(id, $1) AS sees, channel_talks_to(id, $1) AS talks \
+                 FROM channels ORDER BY id",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+            let mut got = channel_access(&mut *tx, user, &channels).await.unwrap();
+            got.sort_by_key(|channel| channel.id);
+            assert_eq!(got, expected, "round {round}, user {user}");
+            for channel in &expected {
+                *answers.entry((channel.sees, channel.talks)).or_default() += 1;
+            }
+            let one = channel_access(&mut *tx, user, &channels[..1])
+                .await
+                .unwrap();
+            assert_eq!(one, expected[..1], "round {round}, user {user}, alone");
+
+            let mut expected: Vec<Revision> = sqlx::query_as(
+                "SELECT m.server_id, m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $2 \
+                     ELSE server_member_call_bits(m.server_id, m.user_id) END \
+                 FROM server_members m JOIN servers s ON s.id = m.server_id \
+                 WHERE m.user_id = $1 AND s.blocked_at IS NULL",
+            )
+            .bind(user)
+            .bind(gelabber_api::servers::permissions::Permissions::ALL.bits())
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+            expected.sort_unstable();
+            let mut got: Vec<Revision> = revisions(&mut *tx, user, &servers)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(server, (joined_at, bits))| (server, joined_at, bits))
+                .collect();
+            got.sort_unstable();
+            assert_eq!(got, expected, "round {round}, user {user}");
+            held_back += expected.iter().filter(|(.., bits)| bits & 4 == 0).count();
+        }
+        tx.rollback().await.unwrap();
+    }
+    // Every answer came up often: the servers are neither all open nor all shut.
+    let total: usize = answers.values().sum();
+    assert_eq!(answers.len(), 4, "{answers:?}");
+    assert!(answers.values().all(|n| n * 20 > total), "{answers:?}");
+    assert!(held_back > 100, "{held_back}");
+}
+
+/// Every subscribe checks all the socket's topics again. That reads the
+/// user's roles once: the number of rule checks grows with the subscribes,
+/// not with subscribes times channels, seats in the server or not.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn subscribes_do_not_check_each_channel_on_its_own(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let Team {
+        mut ada, bob, sid, ..
+    } = team(&state).await;
+    let mut topics = vec![json!({"op": "s", "s": sid})];
+    for n in 0..12 {
+        let channel = create_channel(&mut ada, sid, json!({"name": format!("raum {n}")})).await;
+        topics.push(json!({"op": "s", "s": sid, "c": channel.body["id"]}));
+    }
+    let lobby = create_channel(&mut ada, sid, json!({"name": "Lobby", "kind": "voice"})).await;
+    let _seat = join_voice(addr, &ada, sid, id(&lobby.body["id"])).await;
+    sqlx::raw_sql(
+        "CREATE TABLE asked (user_id UUID); \
+         ALTER FUNCTION channel_visible_to(UUID, UUID) RENAME TO visible_unlogged; \
+         ALTER FUNCTION channel_talks_to(UUID, UUID) RENAME TO talks_unlogged; \
+         ALTER FUNCTION server_member_call_bits(UUID, UUID) RENAME TO bits_unlogged; \
+         CREATE FUNCTION channel_visible_to(c UUID, u UUID) RETURNS BOOLEAN LANGUAGE sql VOLATILE \
+             AS $$ INSERT INTO asked VALUES (u); SELECT visible_unlogged(c, u) $$; \
+         CREATE FUNCTION channel_talks_to(c UUID, u UUID) RETURNS BOOLEAN LANGUAGE sql VOLATILE \
+             AS $$ INSERT INTO asked VALUES (u); SELECT talks_unlogged(c, u) $$; \
+         CREATE FUNCTION server_member_call_bits(s UUID, u UUID) RETURNS INTEGER LANGUAGE sql VOLATILE \
+             AS $$ INSERT INTO asked VALUES (u); SELECT bits_unlogged(s, u) $$;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut ws = connect(addr, &bob).await;
+    for (n, topic) in topics.iter().enumerate() {
+        send(&mut ws, topic.clone()).await;
+        until(&mut ws, |f| f["op"] == "ok").await;
+        let roster = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "r").await;
+        assert!(seated(&roster, ada.user_id()), "{roster}");
+        // What connecting asks once does not count.
+        if n == 0 {
+            sqlx::query("DELETE FROM asked")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM asked WHERE user_id = $1::uuid")
+        .bind(bob.user_id())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let subscribes = topics.len() as i64 - 1;
+    assert!(
+        asked <= subscribes,
+        "{asked} rule checks for {subscribes} subscribes"
+    );
+}
