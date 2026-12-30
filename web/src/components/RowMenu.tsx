@@ -81,11 +81,11 @@ const ICONS = {
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
   if (!icon) return null;
   const Icon = ICONS[icon];
-  return <Icon size={18} />;
+  return <Icon size={16} />;
 }
 
 /** The submenu's padding and border: its first entry meets its opener. */
-const SUBMENU_INSET = 9;
+const SUBMENU_INSET = 5;
 
 /** Marks a menu or submenu and its entries; the keys move within one. */
 const LEVEL = "data-menu-level";
@@ -242,7 +242,7 @@ export function RowMenu({
                     </small>
                   ) : null}
                 </span>
-                <ChevronIcon size={16} className="shell-menu-chevron" />
+                <ChevronIcon size={14} className="shell-menu-chevron" />
               </button>
               {sub === index ? (
                 <Submenu
@@ -305,13 +305,9 @@ function Entry({
         onPointerEnter={onPointerEnter}
         {...{ [ITEM]: "" }}
       >
-        {entry.checked ? (
-          <CheckIcon size={18} />
-        ) : (
-          <span className="shell-menu-icon-space" aria-hidden="true" />
-        )}
         {entry.swatch ? <RoleDot color={entry.swatch} /> : null}
         <span className="shell-menu-label">{entry.label}</span>
+        {entry.checked ? <CheckIcon size={16} /> : null}
       </button>
     );
   // A disabled entry stays in the arrow keys' way, as menus do, but does
@@ -396,7 +392,7 @@ function Submenu({
       ref={panel}
       role="menu"
       aria-label={label}
-      className={`shell-submenu${inline ? " is-inline" : ""}`}
+      className={inline ? "shell-submenu is-inline" : "shell-submenu ui-float"}
       {...{ [LEVEL]: "sub" }}
     >
       {children}

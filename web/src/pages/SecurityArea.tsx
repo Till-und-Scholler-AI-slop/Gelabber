@@ -96,7 +96,7 @@ import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { Badge } from "../components/ui/Badge.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import {
@@ -1597,13 +1597,13 @@ function ConfirmLeaveDialog({
               <legend className="ui-label mb-2">
                 {t("delete.messages.legend")}
               </legend>
-              <RadioCard
+              <ChoiceRow
                 name="delete-messages"
                 label={t("delete.messages.keep")}
                 checked={keepMessages}
                 onChange={() => setKeepMessages(true)}
               />
-              <RadioCard
+              <ChoiceRow
                 name="delete-messages"
                 label={t("delete.messages.delete")}
                 checked={!keepMessages}

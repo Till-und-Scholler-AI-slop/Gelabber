@@ -26,7 +26,7 @@ import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
@@ -99,7 +99,7 @@ export function FriendsPage({ tab, code }: FriendsSearch) {
     <div className="friends-page">
       <header className="friends-page__header">
         <h1>{t("page.title")}</h1>
-        <ChipGroup<FriendsTab>
+        <Strip<FriendsTab>
           label={t("tabs.label")}
           value={shown ?? null}
           onChange={show}

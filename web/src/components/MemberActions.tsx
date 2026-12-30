@@ -53,7 +53,7 @@ import {
 import { ChevronIcon, MoreIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { FormField } from "./ui/FormField.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -258,7 +258,7 @@ function RemovalForm({
             <span className="ui-label" aria-hidden="true">
               {t("moderation.deleteMessages")}
             </span>
-            <ChipGroup
+            <Strip
               label={t("moderation.deleteMessages")}
               options={DELETE_MESSAGES_SECONDS.map((seconds) => ({
                 value: String(seconds),
@@ -358,7 +358,7 @@ function TimeoutForm({
           <span className="ui-label" aria-hidden>
             {label}
           </span>
-          <ChipGroup
+          <Strip
             label={label}
             options={TIMEOUT_SECONDS.map((value) => ({
               value: String(value),

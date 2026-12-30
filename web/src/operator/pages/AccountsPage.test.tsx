@@ -41,8 +41,8 @@ vi.mock("../queries.ts", () => ({
   useOperatorAction: () => ({ isPending: false, mutate: vi.fn() }),
   useOperatorRefresh: () => vi.fn(),
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: {
     label: string;
     options: { value: string; label: string }[];
   }) => {

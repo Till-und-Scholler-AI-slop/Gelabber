@@ -40,8 +40,8 @@ vi.mock("../queries.ts", () => ({
   useOperatorOverview: () => ({ data: undefined }),
 }));
 // The chips' values are the API's filters; record what the page offers.
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: {
     label: string;
     options: { value: string; label: string }[];
   }) => {

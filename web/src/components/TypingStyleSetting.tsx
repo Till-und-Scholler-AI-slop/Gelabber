@@ -10,7 +10,7 @@ import { TYPING_STYLES, formatTyping } from "../ws/live.ts";
 import { SettingsGroup } from "./SettingsGroup.tsx";
 import { TypingDots } from "./TypingDots.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
 
 /** "My typing indicator" (GEL-81): the style others see while only this
@@ -28,7 +28,7 @@ export function TypingStyleSetting() {
         {TYPING_STYLES.map((style) => (
           // Not disabled while a choice saves: a disabled radio would drop
           // the keyboard focus that just picked it.
-          <RadioCard
+          <ChoiceRow
             key={style}
             name="typing-style"
             label={t(`chat.typingStyle.${style}`)}

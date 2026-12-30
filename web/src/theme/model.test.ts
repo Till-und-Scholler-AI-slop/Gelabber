@@ -345,6 +345,38 @@ describe("derived interface colours", () => {
     },
   );
 
+  it.each(BUILTIN_THEMES.map((theme) => [theme.name, theme] as const))(
+    "%s: what floats has an edge of its own, a band that shows and text that reads",
+    (_, theme) => {
+      const high = isHighContrast(theme);
+      for (const { key } of SATURATIONS) {
+        const of = themeVariables(fadeTheme(theme, key), key);
+        const float = of["--lr-float"],
+          band = of["--lr-float-band"],
+          edge = of["--lr-float-edge"];
+        expect(contrast(band, float)).toBeGreaterThanOrEqual(1.12);
+        expect(contrast(edge, float)).toBeGreaterThanOrEqual(high ? 4.5 : 1.7);
+        expect(contrast(edge, float)).toBeGreaterThanOrEqual(
+          contrast(of["--lr-border"], float),
+        );
+        for (const name of [
+          "--lr-text",
+          "--lr-float-muted",
+          "--lr-float-subtle",
+          "--lr-float-accent-text",
+          "--lr-float-danger",
+          "--lr-float-online-text",
+          "--lr-float-warning",
+        ])
+          for (const on of [float, band])
+            expect(
+              contrast(of[name], on),
+              `${name} on ${on}`,
+            ).toBeGreaterThanOrEqual(high ? 7 : 4.5);
+      }
+    },
+  );
+
   it.each(["high-contrast-light", "high-contrast-dark"])(
     "%s has text at 7:1 and borders at 4.5:1 on every surface",
     (id) => {

@@ -12,7 +12,7 @@ import { LoadError } from "../components/LoadError.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
@@ -45,7 +45,7 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
         <h3 id={JOIN_REQUESTS_FRAGMENT} tabIndex={-1}>
           {t("joinRequests.title")}
         </h3>
-        <ChipGroup<View>
+        <Strip<View>
           label={t("joinRequests.view")}
           options={[
             { value: "open", label: t("joinRequests.open") },

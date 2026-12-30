@@ -147,7 +147,6 @@ function SharePicker({
         <ConversationPicker
           files={text === ""}
           textOnly={text !== ""}
-          hint={t("share.hint")}
           busy={limitsLoading}
           onPick={onPick}
         />

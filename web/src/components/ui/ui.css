@@ -8,13 +8,67 @@
 @layer properties, theme, base, components, utilities;
 
 @layer components {
+  /* What floats is a window of its own: as dark as the sidebars, one crisp
+     edge, one shadow, and rows, bands and lines from edge to edge. It takes
+     the palette `--lr-float-*` of the theme (theme/model.ts) in place of the
+     page's, so whatever is drawn in it follows. */
+  :where(
+    .ui-popover,
+    .ui-sheet,
+    .gel-modal,
+    .ui-tooltip,
+    .ui-toast,
+    .ui-message-toast,
+    .ui-float
+  ) {
+    --lr-bg: var(--lr-float);
+    --lr-panel: var(--lr-float);
+    --lr-panel-image: initial;
+    --lr-elevated: var(--lr-float);
+    --lr-surface: var(--lr-float-band);
+    --lr-hover: var(--lr-float-band);
+    --lr-selected: var(--lr-float-band);
+    --lr-border-strong: var(--lr-float-edge);
+    --lr-muted: var(--lr-float-muted);
+    --lr-subtle: var(--lr-float-subtle);
+    --lr-accent-text: var(--lr-float-accent-text);
+    --lr-danger: var(--lr-float-danger);
+    --lr-online-text: var(--lr-float-online-text);
+    --lr-warning: var(--lr-float-warning);
+    --lr-field-bg: var(--lr-float);
+    --lr-field-border: var(--lr-float-edge);
+    --lr-field-border-focus: color-mix(
+      in srgb,
+      var(--lr-float-edge),
+      var(--lr-text)
+    );
+    --lr-field-radius: var(--lr-float-control-radius);
+    --lr-radius-xs: var(--lr-float-control-radius);
+    --lr-radius-sm: var(--lr-float-control-radius);
+    --lr-radius-md: var(--lr-float-control-radius);
+    --lr-radius-lg: var(--lr-float-control-radius);
+    --lr-radius: var(--lr-float-control-radius);
+    border: 1px solid var(--lr-float-edge);
+    border-radius: var(--lr-float-radius);
+    background: var(--lr-float);
+    color: var(--lr-text);
+    box-shadow: var(--lr-float-shadow);
+  }
+  @media (pointer: fine) {
+    :where(.ui-popover, .ui-sheet, .gel-modal, .ui-toast, .ui-message-toast) {
+      --lr-control-md: 32px;
+      --lr-control-sm: 30px;
+      --lr-button-md: 30px;
+    }
+  }
+
   /* Buttons */
   .ui-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: var(--lr-space-2);
-    min-height: var(--lr-control-md);
+    min-height: var(--lr-button-md, var(--lr-control-md));
     padding: 0 var(--lr-space-4);
     border: 1px solid transparent;
     border-radius: var(--lr-radius-sm);
@@ -200,7 +254,7 @@
      - `.ui-field-shell`: a container is the frame (icon, input, badge,
        buttons); the input inside is `.ui-field-bare`, with no frame,
        background or ring of its own.
-     In focus the frame takes the focus colour and a flush 1px ring
+     In focus the frame takes a brighter colour and a flush 1px ring
      outside it: 2px, no gap, no second box (WCAG 2.2 2.4.13). */
   .ui-field,
   .ui-field-shell {
@@ -335,6 +389,87 @@
     color: var(--lr-muted);
     pointer-events: none;
   }
+  /* Where the browser lets a page draw the list, it is a menu like the
+     others; a finger gets the system's own. */
+  @supports (appearance: base-select) {
+    @media (pointer: fine) {
+      .ui-select select,
+      .ui-select select::picker(select) {
+        appearance: base-select;
+      }
+      .ui-select select {
+        align-items: center;
+        text-align: start;
+      }
+      .ui-select select::picker-icon {
+        display: none;
+      }
+      .ui-select select::picker(select) {
+        inset: auto;
+        top: calc(anchor(bottom) + 4px);
+        left: anchor(left);
+        min-width: anchor-size(width);
+        max-height: min(360px, calc(var(--lr-100dvh) - 16px));
+        margin: 0;
+        padding: var(--lr-space-1) 0;
+        overflow-y: auto;
+        border: 1px solid var(--lr-float-edge);
+        border-radius: var(--lr-float-radius);
+        background: var(--lr-float);
+        color: var(--lr-text);
+        box-shadow: var(--lr-float-shadow);
+        scrollbar-width: thin;
+        position-try-fallbacks: flip-block;
+        opacity: 0;
+        translate: 0 -4px;
+        transition:
+          opacity var(--lr-dur-float-exit) var(--lr-ease-exit),
+          translate var(--lr-dur-float-exit) var(--lr-ease-exit),
+          display var(--lr-dur-float-exit) allow-discrete,
+          overlay var(--lr-dur-float-exit) allow-discrete;
+      }
+      .ui-select select:open::picker(select) {
+        opacity: 1;
+        translate: none;
+        transition-duration: var(--lr-dur-float);
+        transition-timing-function: var(--lr-ease-enter);
+      }
+      @starting-style {
+        .ui-select select:open::picker(select) {
+          opacity: 0;
+          translate: 0 -4px;
+        }
+      }
+      .ui-select option {
+        gap: 10px;
+        min-height: 28px;
+        padding: 0 var(--lr-space-3);
+        font: var(--lr-type-ui);
+      }
+      .ui-select option:is(:hover, :focus-visible, :checked) {
+        outline: none;
+        background: var(--lr-float-band);
+        box-shadow: none;
+      }
+      .ui-select option:focus-visible {
+        box-shadow: inset 0 0 0 1px var(--lr-focus);
+      }
+      .ui-select option:disabled {
+        background: none;
+        color: var(--lr-float-subtle);
+      }
+      .ui-select option::checkmark {
+        order: 1;
+        width: 12px;
+        height: 9px;
+        margin-left: auto;
+        background: currentColor;
+        clip-path: polygon(0 52%, 11% 40%, 36% 72%, 89% 6%, 100% 18%, 37% 100%);
+        color: var(--lr-text);
+        content: "";
+      }
+    }
+  }
   .ui-password {
     position: relative;
     display: flex;
@@ -365,7 +500,7 @@
     color: var(--lr-warning);
   }
 
-  /* Switch, checkbox, radio card */
+  /* Switch, checkbox, choice */
   .ui-switch {
     appearance: none;
     position: relative;
@@ -475,36 +610,68 @@
     font: var(--lr-type-meta);
     color: var(--lr-muted);
   }
-  .ui-radio-card {
+  /* One of several (ChoiceRow): plain rows from edge to edge, the chosen one
+     with a band and a check mark. `--lr-side` is what the surface keeps free
+     beside its content. */
+  .ui-choice {
+    position: relative;
     display: flex;
-    align-items: flex-start;
-    gap: var(--lr-space-3);
-    min-height: 44px;
-    padding: var(--lr-space-3);
-    border: 1px solid var(--lr-border-strong);
-    border-radius: var(--lr-radius-md);
-    background: var(--lr-panel);
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    margin-inline: calc(-1 * var(--lr-side, 0px));
+    padding: var(--lr-space-1_5) var(--lr-side, var(--lr-space-3));
+    font: var(--lr-type-ui);
     cursor: pointer;
-    transition:
-      background-color var(--lr-dur-fast) var(--lr-ease),
-      border-color var(--lr-dur-fast) var(--lr-ease);
   }
-  .ui-radio-card:hover {
+  .ui-choice:is(:hover, :has(:checked)) {
     background: var(--lr-hover);
   }
-  .ui-radio-card:has(:checked) {
-    border-color: var(--lr-accent);
+  .ui-choice:has(:checked) {
     background: var(--lr-selected);
   }
-  .ui-radio-card:has(:disabled) {
-    opacity: 0.6;
+  .ui-choice:has(:focus-visible) {
+    outline: 2px solid var(--lr-focus);
+    outline-offset: -2px;
+  }
+  .ui-choice:has(:disabled) {
+    background: none;
+    color: var(--lr-subtle);
     cursor: not-allowed;
   }
-  .ui-radio-card .ui-check {
-    margin-top: 1px;
+  /* Kept for the keyboard and assistive technology; the row draws it. */
+  .ui-choice > input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+  .ui-choice__text {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--lr-space-2);
+    min-width: 0;
+  }
+  .ui-choice__text small {
+    color: var(--lr-muted);
+    font: var(--lr-type-meta);
+  }
+  .ui-choice > .ui-choice__check {
+    flex-shrink: 0;
+    visibility: hidden;
+  }
+  .ui-choice:has(:checked) > .ui-choice__check {
+    visibility: visible;
+  }
+  @media (pointer: coarse) {
+    .ui-choice {
+      min-height: 48px;
+    }
   }
 
-  /* Badge and chips */
+  /* Badge, strip and chips */
   .ui-badge {
     display: inline-flex;
     align-items: center;
@@ -514,9 +681,7 @@
     border-radius: var(--lr-radius-xs);
     background: var(--lr-surface);
     color: var(--lr-muted);
-    font: var(--lr-type-caps);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font: 500 12px / 1.3 var(--lr-font);
     white-space: nowrap;
   }
   .ui-badge--accent {
@@ -544,8 +709,54 @@
     background: var(--lr-accent-image, var(--lr-accent));
     color: var(--lr-accent-ink);
     font: 700 11px / 1 var(--lr-font);
-    letter-spacing: 0;
-    text-transform: none;
+  }
+  /* A few short values, one of them chosen (Strip): joined, with a thin line
+     between two. In a narrow place the cells wrap and stay joined. */
+  .ui-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1px;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--lr-border-strong);
+    border-radius: var(--lr-field-radius);
+    background: var(--lr-border);
+  }
+  .ui-strip--fill {
+    width: 100%;
+  }
+  .ui-strip > button {
+    flex: 1 0 auto;
+    min-height: 28px;
+    padding: 0 var(--lr-space-3);
+    background: var(--lr-panel);
+    color: var(--lr-text);
+    font: var(--lr-type-ui);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--lr-dur-fast) var(--lr-ease-standard);
+  }
+  .ui-strip > button:hover:not(:disabled) {
+    background: var(--lr-hover);
+  }
+  .ui-strip > button[aria-checked="true"] {
+    background: var(--lr-strip-chosen, var(--lr-hover));
+    font-weight: 600;
+  }
+  .ui-strip > button:focus-visible {
+    outline: 2px solid var(--lr-focus);
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+  .ui-strip > button:disabled {
+    color: var(--lr-subtle);
+    cursor: not-allowed;
+  }
+  @media (pointer: coarse) {
+    .ui-strip > button {
+      min-height: 42px;
+    }
   }
   .ui-chip-group {
     display: flex;
@@ -575,8 +786,8 @@
     background: var(--lr-hover);
   }
   .ui-chip:is([aria-checked="true"], [aria-pressed="true"]) {
-    border-color: var(--lr-accent);
-    background: var(--lr-selected);
+    border-color: var(--lr-text);
+    background: var(--lr-hover);
     font-weight: 600;
   }
   .ui-chip:disabled {
@@ -746,12 +957,7 @@
     gap: 2px;
     width: max-content;
     max-width: 260px;
-    padding: 7px 10px;
-    border: 1px solid var(--lr-border);
-    border-radius: var(--lr-radius-sm);
-    background: var(--lr-elevated);
-    color: var(--lr-text);
-    box-shadow: var(--lr-shadow-1);
+    padding: 5px 10px;
     font: var(--lr-type-ui);
     pointer-events: none;
     transition:
@@ -781,23 +987,29 @@
     max-width: min(360px, calc(var(--lr-100vw) - 16px));
     max-height: calc(var(--lr-100dvh) - 16px);
     margin: 0;
-    padding: var(--lr-space-2);
+    --lr-side: var(--lr-space-3);
+    padding: var(--lr-space-3) var(--lr-side);
     overflow: auto;
-    border: 1px solid var(--lr-border);
-    border-radius: var(--lr-radius-lg);
-    background: var(--lr-elevated);
-    color: var(--lr-text);
-    box-shadow: var(--lr-shadow-1);
-    /* Grows out of its anchor (transform-origin from Popover.tsx) and
-       shrinks back into it, a little faster. */
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    /* Comes from its anchor and goes back to it, a little faster. */
+    --lr-from: -4px;
     transition:
-      opacity var(--lr-dur) var(--lr-ease-enter),
-      scale var(--lr-dur) var(--lr-ease-enter);
+      opacity var(--lr-dur-float) var(--lr-ease-enter),
+      translate var(--lr-dur-float) var(--lr-ease-enter);
+  }
+  .ui-popover[data-placement^="top"] {
+    --lr-from: 4px;
+  }
+  .ui-popover[role="menu"] {
+    --lr-side: 0px;
+    min-width: 200px;
+    padding-block: var(--lr-space-1);
   }
   .ui-popover[data-state="closed"] {
     opacity: 0;
-    scale: 0.96;
-    transition-duration: var(--lr-dur-exit);
+    translate: 0 var(--lr-from);
+    transition-duration: var(--lr-dur-float-exit);
     transition-timing-function: var(--lr-ease-exit);
   }
   .ui-sheet {
@@ -805,16 +1017,13 @@
     max-width: none;
     max-height: calc(var(--lr-100dvh) * 0.9);
     margin: auto 0 0;
-    padding: var(--lr-space-2) var(--lr-space-4)
+    --lr-side: var(--lr-space-4);
+    padding: var(--lr-space-2) var(--lr-side)
       calc(var(--lr-space-4) + var(--lr-safe-bottom));
     overflow: auto;
     overscroll-behavior: contain;
-    border: 0;
-    border-top: 1px solid var(--lr-border);
-    border-radius: var(--lr-radius-xl) var(--lr-radius-xl) 0 0;
-    background: var(--lr-elevated);
-    color: var(--lr-text);
-    box-shadow: var(--lr-shadow-2);
+    border-width: 1px 0 0;
+    border-radius: var(--lr-float-radius) var(--lr-float-radius) 0 0;
     transition:
       translate var(--lr-dur-large) var(--lr-ease-enter),
       opacity var(--lr-dur) var(--lr-ease-enter);
@@ -882,7 +1091,7 @@
   @starting-style {
     .ui-popover {
       opacity: 0;
-      scale: 0.96;
+      translate: 0 var(--lr-from, -4px);
     }
     .ui-sheet[open] {
       translate: 0 100%;
@@ -897,7 +1106,8 @@
   .gel-modal {
     flex-direction: column;
     width: calc(100% - 2rem);
-    max-width: 28rem;
+    --lr-side: var(--lr-space-4);
+    max-width: 400px;
     max-height: calc(
       var(--lr-100dvh) - 32px - 2 *
         max(var(--lr-safe-top), var(--lr-safe-bottom))
@@ -905,21 +1115,15 @@
     margin: auto;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--lr-border);
-    border-radius: var(--lr-radius-xl);
-    background: var(--lr-elevated);
-    color: var(--lr-text);
-    box-shadow: var(--lr-shadow-2);
     transition:
-      opacity var(--lr-dur-large) var(--lr-ease-enter),
-      scale var(--lr-dur-large) var(--lr-ease-enter),
-      translate var(--lr-dur-large) var(--lr-ease-enter);
+      opacity var(--lr-dur-float) var(--lr-ease-enter),
+      translate var(--lr-dur-float) var(--lr-ease-enter);
   }
   .gel-modal[open] {
     display: flex;
   }
   .gel-modal--wide {
-    max-width: 32rem;
+    max-width: 520px;
   }
   .gel-modal--large {
     max-width: 40rem;
@@ -931,60 +1135,147 @@
   }
   .gel-modal::backdrop {
     background: var(--lr-backdrop);
-    transition: opacity var(--lr-dur-large) var(--lr-ease-standard);
+    transition: opacity var(--lr-dur-float) var(--lr-ease-standard);
   }
   /* Leaving: closed and inert, it fades out (kept drawn, see .ui-sheet). */
   .gel-modal[data-state="closed"] {
     opacity: 0;
-    scale: 0.97;
-    transition-duration: var(--lr-dur-large-exit);
+    translate: 0 4px;
+    transition-duration: var(--lr-dur-float-exit);
     transition-timing-function: var(--lr-ease-exit);
   }
   .gel-modal[data-state="closed"]::backdrop {
     opacity: 0;
-    transition-duration: var(--lr-dur-large-exit);
+    transition-duration: var(--lr-dur-float-exit);
   }
   /* A centred card has no handle. */
   .gel-modal > .ui-sheet__grip {
     display: none;
   }
+  /* The title and, muted beside it, what the dialog is about. */
   .gel-modal__header {
+    display: flex;
     flex-shrink: 0;
-    padding: var(--lr-space-5) 64px var(--lr-space-3) var(--lr-space-6);
+    align-items: baseline;
+    gap: var(--lr-space-2);
+    min-height: 44px;
+    padding: 12px 48px 11px var(--lr-side);
+    border-bottom: 1px solid var(--lr-border);
   }
   .gel-modal__header h2 {
-    font: var(--lr-type-title-sm);
+    flex-shrink: 0;
+    max-width: 100%;
+    font: 600 14px / 20px var(--lr-font);
     overflow-wrap: anywhere;
+  }
+  .gel-modal__about {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--lr-muted);
+    font: 400 13px / 20px var(--lr-font);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .gel-modal__close {
     position: absolute;
-    top: 12px;
-    right: 12px;
+    top: 7px;
+    right: 8px;
+    width: 30px;
+    height: 30px;
   }
   .gel-modal__body {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--lr-space-5);
+    gap: var(--lr-space-4);
     min-height: 0;
-    padding: var(--lr-space-2) var(--lr-space-6) var(--lr-space-6);
+    padding: var(--lr-space-4) var(--lr-side);
+    --lr-picker-top: var(--lr-space-4);
     overflow-y: auto;
     overscroll-behavior: contain;
-    font: var(--lr-type-body);
+    scrollbar-width: thin;
+    font: 400 13px / 1.5 var(--lr-font);
+  }
+  /* A dialog that starts or ends with rows: they carry the space. */
+  .gel-modal__body:has(> :is(.ui-choice, .ui-choices):first-child) {
+    padding-top: var(--lr-space-1_5);
+  }
+  .gel-modal__body:has(> :is(.ui-choice, .ui-choices):last-child) {
+    padding-bottom: var(--lr-space-1_5);
   }
   .gel-modal__footer {
     display: flex;
     flex-shrink: 0;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
     gap: var(--lr-space-2);
-    padding: var(--lr-space-3) var(--lr-space-6) var(--lr-space-4);
+    padding: var(--lr-space-3) var(--lr-side);
+    border-top: 1px solid var(--lr-border);
+  }
+  .gel-modal__footer > .ui-button--secondary {
+    border-color: transparent;
+    background: transparent;
+  }
+  .gel-modal__footer > .ui-button--secondary:hover:not(:disabled) {
+    background: var(--lr-hover);
+  }
+  /* Only what the title says, for a search: the field is the top row
+     (Picker.tsx). */
+  .gel-modal--search {
+    max-width: 520px;
+  }
+  .gel-modal--search > .gel-modal__body {
+    gap: 0;
+    padding-block: 0;
+    --lr-picker-top: 0px;
+    overflow: hidden;
+  }
+  /* A field's name, and the words over a part (Section). */
+  :is(.gel-modal, .ui-popover, .ui-sheet) .ui-label,
+  .ui-section {
+    color: var(--lr-muted);
+    font: 500 12px / 1.4 var(--lr-font);
+  }
+  :is(.gel-modal, .ui-popover, .ui-sheet) :is(.ui-field, .ui-field-shell) {
+    font-size: 13px;
+  }
+  @media (pointer: fine) {
+    :is(.gel-modal, .ui-popover) .ui-field {
+      padding-block: 5px;
+    }
+  }
+  @media (pointer: coarse) {
+    :is(.gel-modal, .ui-popover, .ui-sheet) :is(.ui-field, .ui-field-shell) {
+      font-size: var(--lr-type-input-touch);
+    }
+  }
+  .ui-choices {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .ui-section {
+    margin: 0;
+    padding: 0;
+  }
+  .ui-choices > .ui-section {
+    padding-block: var(--lr-space-2) var(--lr-space-1);
+  }
+  /* A line from edge to edge. */
+  .ui-rule {
+    height: 0;
+    margin: var(--lr-space-1) calc(-1 * var(--lr-side, 0px));
+    border: 0;
     border-top: 1px solid var(--lr-border);
   }
   @starting-style {
     .gel-modal[open] {
       opacity: 0;
-      scale: 0.97;
+      translate: 0 4px;
     }
     .gel-modal[open]::backdrop {
       opacity: 0;
@@ -1000,30 +1291,24 @@
       max-height: calc(var(--lr-100dvh) * 0.9);
       margin: auto 0 0;
       border-width: 1px 0 0;
-      border-radius: var(--lr-radius-xl) var(--lr-radius-xl) 0 0;
+      border-radius: var(--lr-float-radius) var(--lr-float-radius) 0 0;
+      transition-duration: var(--lr-dur-large);
     }
     .gel-modal > .ui-sheet__grip {
       display: block;
     }
     .gel-modal__header {
-      padding-top: 0;
-      padding-inline: var(--lr-space-4) 60px;
+      padding-top: 2px;
+      padding-right: 60px;
       touch-action: pinch-zoom;
     }
     .gel-modal__close {
-      top: 8px;
-      right: 8px;
-    }
-    .gel-modal__body {
-      padding-inline: var(--lr-space-4);
+      top: 9px;
     }
     /* Whatever ends the sheet clears the home indicator. */
     .gel-modal:not(:has(> .gel-modal__footer)) > .gel-modal__body,
     .gel-modal__footer {
       padding-bottom: calc(var(--lr-space-4) + var(--lr-safe-bottom));
-    }
-    .gel-modal__footer {
-      padding-inline: var(--lr-space-4);
     }
     .gel-modal__footer > .ui-button {
       flex: 1;
@@ -1031,13 +1316,12 @@
     /* The bottom sheet rises and sinks instead. */
     .gel-modal[data-state="closed"] {
       opacity: 1;
-      scale: 1;
       translate: 0 100%;
+      transition-duration: var(--lr-dur-large-exit);
     }
     @starting-style {
       .gel-modal[open] {
         opacity: 1;
-        scale: 1;
         translate: 0 100%;
       }
     }
@@ -1074,14 +1358,10 @@
     align-items: center;
     gap: var(--lr-space-3);
     width: 100%;
-    padding: var(--lr-space-3) var(--lr-space-2) var(--lr-space-3)
+    min-height: 44px;
+    padding: var(--lr-space-2) var(--lr-space-2) var(--lr-space-2)
       var(--lr-space-3);
-    border: 1px solid var(--lr-border);
-    border-radius: var(--lr-radius-lg);
-    background: var(--lr-elevated);
-    color: var(--lr-text);
-    box-shadow: var(--lr-shadow-2);
-    font: var(--lr-type-body);
+    font: var(--lr-type-ui);
     pointer-events: auto;
   }
   /* Toasts rise into their stack and fade away, with a slight settle. */
@@ -1090,14 +1370,12 @@
     transition:
       opacity var(--lr-dur) var(--lr-ease-enter),
       translate var(--lr-dur) var(--lr-ease-enter),
-      scale var(--lr-dur) var(--lr-ease-enter),
       background-color var(--lr-dur-micro) var(--lr-ease-standard);
   }
   .ui-toast[data-state="closed"],
   .ui-message-toast[data-state="closed"] {
     opacity: 0;
-    scale: 0.98;
-    transition-duration: var(--lr-dur-exit);
+    transition-duration: var(--lr-dur-float-exit);
     transition-timing-function: var(--lr-ease-exit);
   }
   @starting-style {
@@ -1158,10 +1436,6 @@
     gap: var(--lr-space-3);
     padding: var(--lr-space-3) var(--lr-space-10) var(--lr-space-3)
       var(--lr-space-3);
-    border: 1px solid var(--lr-border);
-    border-radius: var(--lr-radius-lg);
-    background: var(--lr-elevated);
-    box-shadow: var(--lr-shadow-2);
     pointer-events: auto;
   }
   .ui-message-toast__open {
@@ -1186,7 +1460,7 @@
     border-radius: inherit;
   }
   .ui-message-toast:hover {
-    background: color-mix(in srgb, var(--lr-elevated) 92%, var(--lr-text));
+    background: var(--lr-hover);
   }
   /* One that mentions me, in the colours of such a message in the chat
      (.lr-message-row.is-mentioned; GEL-217). */
@@ -1195,7 +1469,7 @@
     background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-elevated));
     box-shadow:
       inset 2px 0 0 var(--lr-warning),
-      var(--lr-shadow-2);
+      var(--lr-float-shadow);
   }
   .ui-message-toast[data-mentioned]:hover {
     background: color-mix(in srgb, var(--lr-warning) 13%, var(--lr-elevated));

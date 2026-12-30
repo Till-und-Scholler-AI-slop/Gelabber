@@ -249,7 +249,7 @@ function useNameTip(of?: RailTips, keys?: string) {
   });
   const node = tip ? (
     <div
-      className="server-tile-tip"
+      className="server-tile-tip ui-float"
       aria-hidden="true"
       style={{ top: tip.top, left: tip.left }}
     >
@@ -472,7 +472,7 @@ export function UnreadDms({
         ))}
         {tip ? (
           <div
-            className="server-tile-tip"
+            className="server-tile-tip ui-float"
             aria-hidden="true"
             style={{ top: tip.top, left: tip.left }}
           >
@@ -1291,7 +1291,11 @@ function ServerTip({
 }) {
   const info = useTileInfo(server);
   return (
-    <div className="server-tile-tip" aria-hidden="true" style={{ top, left }}>
+    <div
+      className="server-tile-tip ui-float"
+      aria-hidden="true"
+      style={{ top, left }}
+    >
       <strong>{server.name}</strong>
       <CallLines lines={info.callLines} more={info.moreCalls} />
       {info.summary ? <span>{info.summary}</span> : null}

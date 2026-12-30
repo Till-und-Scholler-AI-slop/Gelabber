@@ -7,7 +7,7 @@ import { Avatar } from "../../components/Avatar.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
 import { useDebouncedValue } from "../../components/useDebouncedValue.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
@@ -82,7 +82,7 @@ export function AccountsPage({ q }: { q?: string }) {
           value={input}
           onChange={setInput}
         />
-        <ChipGroup
+        <Strip
           label={t("accounts.filterLabel")}
           options={ACCOUNT_FILTERS.map((value) => ({
             value,

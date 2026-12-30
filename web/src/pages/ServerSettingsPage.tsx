@@ -56,7 +56,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
@@ -729,7 +729,7 @@ function NotifyDefault({ server }: { server: ServerDetail }) {
     >
       <legend className="ui-label">{t("general.notifyLabel")}</legend>
       {NOTIFY_DEFAULTS.map((level) => (
-        <RadioCard
+        <ChoiceRow
           key={level}
           name={`server-notify-default-${server.id}`}
           value={level}

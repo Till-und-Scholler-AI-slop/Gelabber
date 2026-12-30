@@ -146,17 +146,20 @@ it("returns to the place before on Enter, for this account", async () => {
   });
 });
 
-it("explains the prefixes under the field and follows them", async () => {
+it("keeps the search to one kind by a button or its sign", async () => {
   fixture.dms = [dm("d1", "Jonas")];
-  await paste("@");
-  await expect
-    .element(page.getByRole("combobox"))
-    .toHaveAccessibleDescription(
-      "Beginne mit # für Textkanäle und Foren, ! für Sprachkanäle, * für Server oder @ für Personen.",
-    );
+  await paste("jon");
+  await page.getByRole("button", { name: "Nur Personen" }).click();
+  await expect.element(page.getByRole("combobox")).toHaveValue("@jon");
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
   await expect
     .element(page.getByRole("option", { name: /Jonas/ }))
     .toBeVisible();
+  // Another one takes its place, the same one again ends it.
+  await page.getByRole("button", { name: "Nur Kanäle" }).click();
+  await expect.element(page.getByRole("combobox")).toHaveValue("#jon");
+  await page.getByRole("button", { name: "Nur Kanäle" }).click();
+  await expect.element(page.getByRole("combobox")).toHaveValue("jon");
   await page.getByRole("combobox").fill("#");
   await expect
     .element(page.getByText("Nichts gefunden für „#“."))

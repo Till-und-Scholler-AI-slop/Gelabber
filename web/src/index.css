@@ -147,6 +147,9 @@
   --lr-dur-large: 240ms;
   --lr-dur-exit: 130ms;
   --lr-dur-large-exit: 170ms;
+  /* What floats beside the pointer: menus, popovers, dialogs. */
+  --lr-dur-float: 120ms;
+  --lr-dur-float-exit: 80ms;
   --lr-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --lr-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --lr-ease-enter: var(--lr-ease);
@@ -202,6 +205,8 @@ html[data-reduced-motion="true"] {
   --lr-dur-large: 0ms;
   --lr-dur-exit: 0ms;
   --lr-dur-large-exit: 0ms;
+  --lr-dur-float: 0ms;
+  --lr-dur-float-exit: 0ms;
   --lr-press-scale: 1;
 }
 /* "Limit HDR brightness" (GEL-255). Inherited, so it reaches every picture and
@@ -711,7 +716,7 @@ summary {
 .server-home-link:hover,
 .server-home-link.is-active {
   background: var(--lr-hover);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The inbox (GEL-221), under the direct messages: the same quiet button. */
 .server-inbox-tile {
@@ -731,7 +736,7 @@ summary {
 }
 .server-inbox-button:hover {
   background: var(--lr-hover);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The marker at the rail's edge: a short accent pill for something unread,
    a tall pill in the text colour for where you are (the v0.8 design). Only
@@ -1113,12 +1118,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   gap: 2px;
   max-width: 260px;
-  padding: 7px 10px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-sm);
-  background: var(--lr-elevated);
-  color: var(--lr-text);
-  box-shadow: var(--lr-shadow-1);
+  padding: 5px 10px;
   font: var(--lr-type-ui);
   translate: 12px -50%;
   pointer-events: none;
@@ -1197,13 +1197,13 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .server-discover-tile:hover {
   border-radius: var(--lr-radius-lg);
   background: var(--lr-hover);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The directory open: selected like an open server, with its edge pill. */
 .server-discover-tile.is-active {
   border-radius: var(--lr-radius-lg);
   background: var(--lr-selected);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 
 .channel-sidebar {
@@ -1316,35 +1316,35 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   top: calc(100% + 6px);
   left: 0;
   z-index: 35;
-  width: max(100%, 208px);
-  transform-origin: top left;
+  width: max-content;
+  min-width: max(100%, 200px);
 }
-/* The server's <details> menu opens like a Popover: out of its button,
-   scaling up and fading in. Where ::details-content transitions, it also
-   closes that way; elsewhere it vanishes at once. */
+/* The server's <details> menu opens like a Popover. Where
+   ::details-content transitions, it also closes that way; elsewhere it
+   vanishes at once. */
 .server-sidebar-menu > .shell-menu {
   transition:
-    opacity var(--lr-dur-exit) var(--lr-ease-exit),
-    scale var(--lr-dur-exit) var(--lr-ease-exit);
+    opacity var(--lr-dur-float-exit) var(--lr-ease-exit),
+    translate var(--lr-dur-float-exit) var(--lr-ease-exit);
 }
 .server-sidebar-menu:not([open]) > .shell-menu {
   opacity: 0;
-  scale: 0.96;
+  translate: 0 -4px;
   pointer-events: none;
 }
 .server-sidebar-menu[open] > .shell-menu {
   transition:
-    opacity var(--lr-dur) var(--lr-ease-enter),
-    scale var(--lr-dur) var(--lr-ease-enter);
+    opacity var(--lr-dur-float) var(--lr-ease-enter),
+    translate var(--lr-dur-float) var(--lr-ease-enter);
 }
 @starting-style {
   .server-sidebar-menu[open] > .shell-menu {
     opacity: 0;
-    scale: 0.96;
+    translate: 0 -4px;
   }
 }
 .server-sidebar-menu::details-content {
-  transition: content-visibility var(--lr-dur-exit) allow-discrete;
+  transition: content-visibility var(--lr-dur-float-exit) allow-discrete;
 }
 .sidebar-overview {
   display: flex;
@@ -1364,7 +1364,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   font-weight: 600;
 }
 .sidebar-overview.is-active svg {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 .sidebar-overview:hover {
   background: var(--lr-hover);
@@ -1651,7 +1651,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   color: var(--lr-muted);
 }
 .channel-row.is-active .channel-row-icon {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The voice channel the own call runs in, Live or not. */
 .channel-row.is-in-voice {
