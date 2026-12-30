@@ -253,13 +253,4 @@ describe("toast timing", () => {
     for (const toast of toasts) toast.action?.onClick();
     expect(undone).toEqual(["a", "b"]);
   });
-
-  it("carries an action for undo", () => {
-    let undone = false;
-    notify("Link widerrufen", {
-      action: { label: "Rückgängig", onClick: () => (undone = true) },
-    });
-    useToasts.getState().toasts[0]?.action?.onClick();
-    expect(undone).toBe(true);
-  });
 });

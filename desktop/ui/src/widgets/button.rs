@@ -1,8 +1,9 @@
 //! `.ui-button` and `.ui-icon-button` (components/ui/Button.tsx,
 //! IconButton.tsx, ui.css).
 
-use egui::{Color32, Rect, Response, Sense, Stroke, Ui, Vec2, Widget};
+use egui::{Color32, Rect, Response, Sense, Ui, Vec2, Widget};
 
+use super::motion::settle;
 use super::{eased_fill, focus_ring, keyboard_focus, snap};
 use crate::gradient::Fill;
 use crate::icons::{self, Icon};
@@ -47,6 +48,10 @@ impl ButtonSize {
     }
 }
 
+/// The chevron of [`Button::dropdown`], and with the gap before it.
+const CHEVRON: f32 = 14.0;
+const CHEVRON_ROOM: f32 = 20.0;
+
 /// A button as `<Button variant size>`: `ui.add(Button::new("…").primary())`.
 #[must_use]
 pub struct Button<'a> {
@@ -65,6 +70,8 @@ pub struct Button<'a> {
     text_color: Option<Color32>,
     /// Opens the browser: the mark after the label ([`super::external`]).
     external: bool,
+    /// Opens a menu: the chevron after the label.
+    dropdown: bool,
     /// The accessible name where the label alone does not say what it
     /// acts on (`aria-label`).
     name: Option<&'a str>,
@@ -86,6 +93,7 @@ impl<'a> Button<'a> {
             pending: None,
             text_color: None,
             external: false,
+            dropdown: false,
             name: None,
         }
     }
@@ -99,6 +107,12 @@ impl<'a> Button<'a> {
     /// A click that opens the browser: the mark after the label.
     pub fn external(mut self) -> Self {
         self.external = true;
+        self
+    }
+
+    /// A click that opens a menu: the chevron after the label.
+    pub fn dropdown(mut self) -> Self {
+        self.dropdown = true;
         self
     }
 
@@ -201,6 +215,8 @@ impl<'a> Button<'a> {
         let icon_w = if self.icon.is_some() { 16.0 + 8.0 } else { 0.0 };
         let mark_w = if self.external {
             super::external::ROOM
+        } else if self.dropdown {
+            CHEVRON_ROOM
         } else {
             0.0
         };
@@ -280,12 +296,20 @@ impl Widget for Button<'_> {
         }
         let icon_w = if self.icon.is_some() { 16.0 + 8.0 } else { 0.0 };
         let content_w = block.width() + self.adornments_width();
-        let width = if self.fill_width {
+        let mut width = if self.fill_width {
             ui.available_width()
         } else {
             self.width
                 .unwrap_or(content_w + 2.0 * self.size.padding() + 2.0)
         };
+        let mut leaving = None;
+        // The main button of a dialog says what came of the press: its word
+        // crosses over and its width glides.
+        if super::modal::in_footer(ui) {
+            let id = ui.next_auto_id();
+            width = settle(ui.ctx(), id.with("width"), width, motion::FEEDBACK);
+            leaving = last_word(ui.ctx(), id.with("word"), label);
+        }
         let height = self.height.unwrap_or_else(|| self.size.height());
         let busy = self.pending.is_some();
         let enabled = !self.disabled && !busy;
@@ -335,7 +359,7 @@ impl Widget for Button<'_> {
             } else {
                 1.0
             },
-            motion::time(ui.ctx(), motion::MICRO),
+            motion::time(ui.ctx(), motion::FEEDBACK),
         );
         let shown = Rect::from_center_size(rect.center(), rect.size() * scale);
         let painter = ui.painter();
@@ -348,7 +372,7 @@ impl Widget for Button<'_> {
             painter,
             box_rect,
             corner(radius),
-            Stroke::new(1.0, look.border),
+            super::line(ui.ctx(), look.border),
         );
         let line = style.line_px();
         let top = rect.center().y - line / 2.0;
@@ -363,10 +387,26 @@ impl Widget for Button<'_> {
             );
             x += icon_w;
         }
-        block.paint_tinted(painter, egui::pos2(x, top), Some(look.text));
+        if let Some((word, share)) = leaving {
+            let painter = painter.with_clip_rect(box_rect.intersect(painter.clip_rect()));
+            let last = Block::single(ui, &word, style, Color32::WHITE);
+            let at = egui::pos2(rect.center().x - last.width() / 2.0, top);
+            last.paint_tinted(&painter, at, Some(look.text.gamma_multiply(1.0 - share)));
+            let color = look.text.gamma_multiply(share);
+            block.paint_tinted(&painter, egui::pos2(x, top), Some(color));
+        } else {
+            block.paint_tinted(painter, egui::pos2(x, top), Some(look.text));
+        }
         if self.external {
             let right = x + block.width() + super::external::ROOM;
             super::external::paint(painter, right, rect.center().y, look.text);
+        }
+        if self.dropdown {
+            let at = egui::pos2(
+                x + block.width() + CHEVRON_ROOM - CHEVRON,
+                rect.center().y - CHEVRON / 2.0,
+            );
+            icons::paint(painter, Icon::Chevron, at, CHEVRON, look.text);
         }
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -377,6 +417,29 @@ impl Widget for Button<'_> {
         }
         response
     }
+}
+
+/// The word a button showed before `label`, while it fades, and how much of
+/// `label` is there.
+fn last_word(ctx: &egui::Context, id: egui::Id, label: &str) -> Option<(String, f32)> {
+    let (last, now): (String, String) = ctx
+        .data(|d| d.get_temp(id))
+        .unwrap_or_else(|| (String::new(), label.to_owned()));
+    let (last, turned) = if now == label {
+        (last, false)
+    } else {
+        (now, true)
+    };
+    // 0 or 1: which of two values `settle` is on its way to.
+    let side: f32 = ctx.data(|d| d.get_temp(id.with("side"))).unwrap_or(0.0);
+    let side = if turned { 1.0 - side } else { side };
+    let at = settle(ctx, id.with("share"), side, motion::FEEDBACK);
+    ctx.data_mut(|d| {
+        d.insert_temp(id, (last.clone(), label.to_owned()));
+        d.insert_temp(id.with("side"), side);
+    });
+    let share = 1.0 - (side - at).abs();
+    (share < 1.0).then_some((last, share))
 }
 
 /// `.ui-icon-button`: a square, transparent button with a muted icon.
@@ -396,6 +459,8 @@ pub struct IconButton<'a> {
     title: Option<&'a str>,
     /// The icon turned clockwise by quarters (`rotate`).
     turn: u8,
+    /// Its left and right change places.
+    mirrored: bool,
 }
 
 impl<'a> IconButton<'a> {
@@ -405,7 +470,7 @@ impl<'a> IconButton<'a> {
             icon,
             label,
             size: control::MD,
-            icon_size: 16.0,
+            icon_size: icons::MD,
             secondary: false,
             pressed: false,
             disabled: false,
@@ -413,6 +478,7 @@ impl<'a> IconButton<'a> {
             plain: false,
             title: None,
             turn: 0,
+            mirrored: false,
         }
     }
 
@@ -425,6 +491,12 @@ impl<'a> IconButton<'a> {
     /// The icon turned clockwise by `quarters` × 90°.
     pub fn turned(mut self, quarters: u8) -> Self {
         self.turn = quarters;
+        self
+    }
+
+    /// The icon as in a mirror: what goes back goes on.
+    pub fn mirrored(mut self) -> Self {
+        self.mirrored = true;
         self
     }
 
@@ -444,7 +516,7 @@ impl<'a> IconButton<'a> {
         self
     }
 
-    /// `aria-pressed`: an accent fill.
+    /// It is on (`aria-pressed`).
     pub fn pressed(mut self, pressed: bool) -> Self {
         self.pressed = pressed;
         self
@@ -509,8 +581,8 @@ impl Widget for IconButton<'_> {
             if self.plain {
                 fg = c.text;
             } else {
-                fill = theme.accent_fill();
-                fg = c.accent_ink;
+                fill = c.selected.into();
+                fg = c.text;
             }
         }
         if self.disabled {
@@ -531,7 +603,7 @@ impl Widget for IconButton<'_> {
             } else {
                 1.0
             },
-            motion::time(ui.ctx(), motion::MICRO),
+            motion::time(ui.ctx(), motion::FEEDBACK),
         );
         let shown = snap(
             ui.ctx(),
@@ -546,14 +618,16 @@ impl Widget for IconButton<'_> {
             painter,
             shown,
             corner(theme.radius.sm),
-            Stroke::new(1.0, border),
+            super::line(ui.ctx(), border),
         );
         // Inside a field (the password eye): ring along its own edge.
         if ring && self.plain {
             super::focus_ring_edge(painter, shown, theme.radius.sm, &theme);
         }
         let size = self.icon_size * scale;
-        if self.turn == 0 {
+        if self.mirrored {
+            icons::paint_mirrored(painter, self.icon, rect.center(), size, fg);
+        } else if self.turn == 0 {
             icons::paint_centered(painter, self.icon, rect, size, fg);
         } else {
             let min = rect.center() - Vec2::splat(size / 2.0);

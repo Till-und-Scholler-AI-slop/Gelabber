@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "../api/client.ts";
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { previewText } from "../messages/notify.ts";
 import {
@@ -8,7 +9,15 @@ import {
 } from "../messages/pending.ts";
 import { sendMessageAttempt } from "../messages/queries.ts";
 import { asGif, type Gif } from "../messages/types.ts";
-import { favouriteOf, gifBox, gifLabel, gifMediaUrl, gifPage } from "./api.ts";
+import {
+  favouriteFailure,
+  favouriteOf,
+  gifBox,
+  gifLabel,
+  gifMediaUrl,
+  gifPage,
+} from "./api.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 const gif: Gif = {
   provider: "klipy",
@@ -20,22 +29,12 @@ const gif: Gif = {
   still: "https://static.klipy.com/ii/a/b.jpg",
 };
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (status: number, body: unknown) => Response.json(body, { status });
 
-const user = {
-  id: "a",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const user = fakeUser("a", "Ada", {
   email: "a@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 const author = { id: user.id, name: user.name, avatar_url: null };
 
 let calls: { key: string; body: unknown }[];
@@ -69,6 +68,19 @@ afterEach(() => {
 });
 
 describe("gif helpers", () => {
+  it("names a server fault that kept a star from changing", () => {
+    expect(
+      favouriteFailure(
+        new ApiError("internal", 500, "", {}, null, {
+          error: "internal",
+          request_id: "0123456789abcdef",
+        }),
+      ),
+    ).toBe(
+      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+    );
+  });
+
   it("loads media only through the relay", () => {
     const relayed = gifMediaUrl(gif.url);
     expect(relayed.startsWith("/api/gifs/media?url=")).toBe(true);

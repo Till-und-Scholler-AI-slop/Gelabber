@@ -23,9 +23,6 @@ crate::strings! {
     card_closed = "Geschlossen" | "Closed";
     card_blocked = "Beitrag einer blockierten Person" | "Post by someone you blocked";
     post_follow = "Folgen" | "Follow";
-    post_following = "Folge ich" | "Following";
-    post_follow_hint = "Du bekommst neue Antworten als ungelesen und als Benachrichtigung."
-        | "New replies show as unread and notify you.";
     post_unfollow = "Nicht mehr folgen" | "Stop following";
     post_here = "Dieser Beitrag" | "This post";
     post_saving = "Speichert…" | "Saving…";
@@ -61,14 +58,8 @@ crate::strings! {
     new_submit = "Veröffentlichen" | "Post";
     new_submitting = "Wird veröffentlicht…" | "Posting…";
     kind = "Forum" | "Forum";
-    kind_hint = "Beiträge mit Titel, Tags und eigenen Antworten"
-        | "Posts with a title, tags and their own replies";
     kind_media = "Medien" | "Media";
-    kind_media_hint = "Bilder, Videos und Dateien als Galerie"
-        | "Pictures, videos and files as a gallery";
     guideline = "Leitfaden" | "Guidelines";
-    guideline_hint = "Was hierher gehört. Steht oben im Kanal und im Fenster für neue Beiträge. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten."
-        | "What belongs here. Shows at the top of the channel and in the window for new posts. Formatting, links, @names, #channels and emoji work as in messages.";
     guideline_open = "Ganzen Leitfaden anzeigen" | "Show all the guidelines";
     tags_gone = "Ein gewählter Tag wurde inzwischen gelöscht."
         | "A chosen tag has been deleted in the meantime.";

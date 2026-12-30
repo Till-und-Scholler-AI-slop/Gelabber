@@ -96,7 +96,7 @@ function OpenRequests({ server }: { server: ServerDetail }) {
     error,
     isFetching,
     refetch,
-  } = useJoinRequests(server.id, true);
+  } = useJoinRequests(server.id);
   const answer = useAnswerJoinRequest(server.id);
   const declineAll = useDeclineJoinRequests(server.id);
   const dropRequest = useDropJoinRequest(server.id);

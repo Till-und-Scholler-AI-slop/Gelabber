@@ -4,7 +4,7 @@
 
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_client::ChannelKind;
-use gelabber_i18n::{chat, shell};
+use gelabber_i18n::chat;
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
@@ -152,15 +152,6 @@ impl Roved {
     pub fn has_focus_within(&self, row: usize) -> bool {
         self.within == Some(row)
     }
-}
-
-/// The hints the web reads once per list (sr-only).
-pub fn list_hint_text() -> &'static str {
-    shell::channels_key_hint()
-}
-
-pub fn row_hint_text() -> &'static str {
-    shell::channels_key_hint_actions()
 }
 
 /// A whole list is one Tab stop: ↑/↓ move between its rows, ←/→/Pos1/Ende
@@ -313,7 +304,7 @@ pub fn avatar(
         radius,
         fade(theme.tile(person_tone(id, name))),
     );
-    let style = TextStyle::new(font, 600.0, 1.5);
+    let style = crate::text::glyph(font);
     let block = Block::single(ui, &initials(name), style, fade(theme.c.text));
     block.paint(
         painter,
@@ -350,7 +341,7 @@ pub fn server_icon(
         return;
     }
     fill(painter, rect, theme.radius.sm, tint);
-    let block = Block::single(ui, initials, TextStyle::new(font, 600.0, 1.0), theme.c.text);
+    let block = Block::single(ui, initials, crate::text::glyph(font), theme.c.text);
     block.paint(painter, rect.center() - block.size() / 2.0);
 }
 
@@ -391,22 +382,6 @@ pub fn own_presence(
 /// `filled_rect` with a uniform CSS radius.
 pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, crate::theme::corner(radius), color);
-}
-
-/// `.role-name__dot` (roleDot.css): 8px in the role's colour after a name
-/// the theme cannot colour (GEL-321), with the 1px inset ring in `border`;
-/// nothing for a role without a colour.
-pub fn role_name_dot(
-    painter: &Painter,
-    theme: &Theme,
-    center: Pos2,
-    color: gelabber_client::RoleColor,
-) {
-    let Some(fill) = theme.role_color(color) else {
-        return;
-    };
-    painter.circle_filled(center, 4.0, fill);
-    painter.circle_stroke(center, 3.5, egui::Stroke::new(1.0, theme.c.border));
 }
 
 #[cfg(test)]
@@ -540,14 +515,22 @@ mod tests {
         );
         harness.key_press(egui::Key::Enter);
         harness.run_steps(2);
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(2);
-        // The channel header's details button, the page's first control.
-        assert_eq!(focused_label(&harness).as_deref(), Some("Details"));
+        // The channel header from left to right: its name comes first.
+        for there in ["allgemein", "Suchen", "Nachschlagen"] {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(2);
+            assert_eq!(focused_label(&harness).as_deref(), Some(there));
+        }
         // Back: the channel list's button at the page's start, its edge,
         // then the user panel's last control, the gear, which ends the
         // navigation (GEL-34).
-        for back in ["Kanalliste", "Breite der Kanalliste", "Einstellungen"] {
+        for back in [
+            "Suchen",
+            "allgemein",
+            "Kanalliste",
+            "Breite der Kanalliste",
+            "Einstellungen",
+        ] {
             harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
             harness.run_steps(2);
             assert_eq!(focused_label(&harness).as_deref(), Some(back));

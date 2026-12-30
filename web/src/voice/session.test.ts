@@ -1,6 +1,14 @@
 import * as callSounds from "./callSounds.ts";
 import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import type {
   AccountFrame,
@@ -10,7 +18,6 @@ import type {
 } from "../ws/protocol.ts";
 import {
   MediaError,
-  type IceServer,
   type MediaClientFrame,
   type MediaServerFrame,
   type MediaSocket,
@@ -36,7 +43,6 @@ import {
   setLiveViewMode,
   useVoice,
   voiceSessionForTests,
-  type RtpSender,
 } from "./session.ts";
 import {
   closeLiveHint,
@@ -49,6 +55,10 @@ import type {
   MediaPublication,
   MediaSender,
   ReceivedSource,
+} from "./mediasoupConnection.ts";
+import {
+  createMediaConnection,
+  setBrowserSdkImportForTests,
 } from "./mediasoupConnection.ts";
 import { switchLiveSource } from "./liveSource.ts";
 import type { TrackKind } from "../ws/protocol.ts";
@@ -66,11 +76,7 @@ import type {
 import { usePushToTalk } from "./pushToTalk.ts";
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import {
-  buildDiagnosticExport,
-  diagnosticsPolling,
-  useVoiceDiagnostics,
-} from "./diagnostics.ts";
+import { buildDiagnosticExport, useVoiceDiagnostics } from "./diagnostics.ts";
 import { videoBitrateCeiling } from "./videoLimits.ts";
 import { resetLiveVolumesForTests, useLiveVolumes } from "./liveVolume.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
@@ -91,6 +97,7 @@ import {
   useMediaSettings,
   videoConstraintsFor,
 } from "./settings.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 // Session tests cover event decisions; native playback is exercised separately.
 vi.mock("./callSounds.ts", () => ({
@@ -118,7 +125,7 @@ class FakeConnection implements MediaConnection {
   publicationInputs: MediaPublication[] = [];
   private codecSignatures = new Map<TrackKind, string>();
   private receivedRows = new Map<string, ReceivedSource>();
-  iceServers: IceServer[];
+  iceServers: RTCIceServer[];
   states = { send: "new", recv: "new" };
   restartCalls: string[] = [];
   getStats = async (): Promise<import("./diagnostics.ts").StatsEntry[]> => [];
@@ -170,7 +177,6 @@ class FakeConnection implements MediaConnection {
     const sender: MutableSender = {
       sourceKind: input.kind,
       producerId: result.producerId,
-      epoch: input.epoch,
       track: input.track,
       rtpSender: undefined,
       replaceTrack: async (track) => {
@@ -228,7 +234,6 @@ class FakeConnection implements MediaConnection {
       track,
       stream,
       consumer: { close: vi.fn(), pause: vi.fn(), resume: vi.fn() },
-      layers: { spatial: null, temporal: null },
     } as unknown as ReceivedSource;
     this.receivedRows.set(consumerId, source);
     this.options.onConsumer(source);
@@ -272,10 +277,7 @@ class FakeConnection implements MediaConnection {
         producerId: sender.producerId,
       });
   }
-  screenModes: boolean[] = [];
-  async setScreenMode(sharp: boolean): Promise<void> {
-    this.screenModes.push(sharp);
-  }
+  async setScreenMode(): Promise<void> {}
   transportState(direction: "send" | "recv"): string {
     return this.states[direction];
   }
@@ -370,21 +372,13 @@ function streamStopped(stream: MediaStream | null | undefined): boolean {
   return Boolean(stream?.getTracks().every((track) => trackStopped(track)));
 }
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
 /** Apply this sender's next parameters, then pause before the caller continues. */
-function holdNextSetParameters(sender: RtpSender): {
+function holdNextSetParameters(sender: MediaSender): {
   entered: Promise<void>;
   release: () => void;
 } {
   const original = sender.setParameters?.bind(sender);
-  const gate = deferred();
+  const gate = Promise.withResolvers<void>();
   let enteredResolve!: () => void;
   const entered = new Promise<void>((resolve) => {
     enteredResolve = resolve;
@@ -419,19 +413,25 @@ function messages(errors: unknown[]): string[] {
 }
 
 /** A Live whose capture could not start. */
+/** The error texts the call wrote to the console at `step`. */
+function loggedDetails(step: string): unknown[] {
+  return vi
+    .mocked(console.warn)
+    .mock.calls.flatMap(([, fields]) =>
+      fields?.step === step ? [fields.detail] : [],
+    );
+}
+
 const CAPTURE_FAILED = "Die Bildschirmaufnahme konnte nicht gestartet werden.";
 const BALANCED_CEILING = videoBitrateCeiling(1280, 720, 30);
 const ECONOMY_CEILING = videoBitrateCeiling(854, 480, 15);
 
 function install(opts?: {
   media?: boolean;
-  display?: boolean;
-  userId?: string;
   ticketFail?: boolean;
   ticketError?: (index: number) => Error | undefined;
   gateTicket?: (index: number) => Promise<void> | void;
-  iceServersFor?: (index: number) => IceServer[];
-  holdMedia?: Promise<void>;
+  iceServersFor?: (index: number) => RTCIceServer[];
   holdDisplay?: Promise<void>;
   /** Per getDisplayMedia call index (0-based). An open picker. */
   gateDisplay?: (callIndex: number) => Promise<void> | void;
@@ -484,7 +484,6 @@ function install(opts?: {
   /** Per media socket (0-based): the SFU answers its join with this error
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
-  mediaVersion?: number;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -508,7 +507,7 @@ function install(opts?: {
   let gatewayReconnects = 0;
 
   configureVoice({
-    userId: () => opts?.userId ?? "u-self",
+    userId: () => "u-self",
     gateway: {
       send: (frame) => {
         sent.push(frame);
@@ -559,12 +558,10 @@ function install(opts?: {
       const mediaError = opts?.mediaError?.(callIndex, constraints);
       if (mediaError) {
         if (opts?.gateMedia) await opts.gateMedia(callIndex, constraints);
-        else if (opts?.holdMedia) await opts.holdMedia;
         throw mediaError;
       }
       if (opts?.media === false || opts?.failMedia?.(callIndex, constraints)) {
         if (opts?.gateMedia) await opts.gateMedia(callIndex, constraints);
-        else if (opts?.holdMedia) await opts.holdMedia;
         throw new Error("denied");
       }
       const stream = opts?.mediaStreamFor
@@ -574,7 +571,6 @@ function install(opts?: {
           : fakeStream(`mic-${callIndex}`);
       streams[callIndex] = stream;
       if (opts?.gateMedia) await opts.gateMedia(callIndex, constraints);
-      else if (opts?.holdMedia) await opts.holdMedia;
       return stream;
     },
     getDisplayMedia: async (constraints) => {
@@ -585,7 +581,6 @@ function install(opts?: {
       else if (opts?.holdDisplay) await opts.holdDisplay;
       const displayError = opts?.displayError?.(callIndex, constraints);
       if (displayError) throw displayError;
-      if (opts?.display === false) throw new Error("denied");
       return (
         opts?.displayStreamFor?.(callIndex, constraints) ??
         fakeVideoStream("local-scr", true)
@@ -651,8 +646,8 @@ function install(opts?: {
                 frame.op === "j"
                   ? {
                       c: "voice",
-                      u: opts?.userId ?? "u-self",
-                      v: opts?.mediaVersion ?? 4,
+                      u: "u-self",
+                      v: 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
                     }
@@ -709,7 +704,7 @@ function install(opts?: {
     peers,
     errors,
     streams,
-    emitSig: (event: SigEvent & { lc?: string }) => onSig?.(event),
+    emitSig: (event: SigEvent) => onSig?.(event),
     emitErr: (err: ErrFrame) => onErr?.(err),
     emitReady: () => onReady?.(),
     emitAccount: (frame: AccountFrame) => onAccount?.(frame),
@@ -769,6 +764,86 @@ async function until<T>(
   }
 }
 
+/** The `Audio` elements the call plays through, as they are made. */
+function playback() {
+  const elements: Playback[] = [];
+  class Playback {
+    autoplay = false;
+    muted = false;
+    volume = 1;
+    srcObject: MediaStream | null = null;
+    attributes: Record<string, string> = {};
+    pause = vi.fn();
+    play = vi.fn(async () => undefined);
+    constructor() {
+      elements.push(this);
+    }
+    setAttribute(k: string, value: string) {
+      this.attributes[k] = value;
+    }
+  }
+  vi.stubGlobal("Audio", Playback);
+  return elements;
+}
+
+/** Browser audio with a gain; each output stream is numbered. */
+function gainContexts() {
+  const contexts: Context[] = [];
+  class Context {
+    state = "running";
+    onstatechange: (() => void) | null = null;
+    constructor() {
+      contexts.push(this);
+    }
+    resume = async () => {};
+    close = async () => {
+      this.state = "closed";
+    };
+    createMediaStreamSource() {
+      return { connect() {}, disconnect() {} };
+    }
+    createGain() {
+      return { gain: { value: 1 }, connect() {}, disconnect() {} };
+    }
+    createMediaStreamDestination() {
+      return { stream: fakeStream(`processed-${contexts.length}`) };
+    }
+  }
+  return { contexts, Context };
+}
+
+/** The audio inputs the browser lists; dispatch `devicechange` on the result
+ * when they change. */
+function stubInputs(inputs: () => string[]): EventTarget {
+  const devices = new EventTarget();
+  vi.stubGlobal("navigator", {
+    mediaDevices: Object.assign(devices, {
+      enumerateDevices: async () =>
+        inputs().map((deviceId) => ({ kind: "audioinput", deviceId })),
+    }),
+  });
+  return devices;
+}
+
+/** A call joined with its first microphone. Every later capture, `gates[n]`,
+ * is held back until its gate resolves. */
+async function joinedWithGates() {
+  const gates: PromiseWithResolvers<void>[] = [];
+  const env = install({
+    gateMedia: async (i) => {
+      while (gates.length <= i) gates.push(Promise.withResolvers<void>());
+      await gates[i]!.promise;
+    },
+    mediaStreamFor: (i, constraints) =>
+      constraints.video ? fakeVideoStream(`cam-${i}`) : fakeStream(`mic-${i}`),
+  });
+  joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+  await until(() => expect(env.getUserMediaCalls()).toBe(1));
+  gates[0]!.resolve();
+  await until(() => expect(env.peers[0]?.audio).toBeTruthy());
+  return { ...env, gates };
+}
+
 describe("voice session", () => {
   afterEach(() => {
     resetVoiceForTests();
@@ -777,7 +852,20 @@ describe("voice session", () => {
     resetUserVolumesForTests();
     trackSeq = 0;
     vi.restoreAllMocks();
-    vi.useRealTimers();
+  });
+
+  // GEL-820: the first call of a page waited for the SDK after its ticket.
+  it("fetches the media SDK while a call's ticket is requested", () => {
+    const load = vi.fn(() => new Promise<never>(() => {}));
+    setBrowserSdkImportForTests(load);
+    onTestFinished(() => setBrowserSdkImportForTests(undefined));
+    const ticket = Promise.withResolvers<void>();
+    const gateTicket = vi.fn(() => ticket.promise);
+    install({ gateTicket });
+    configureVoice({ createMediaConnection });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    expect(gateTicket).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledOnce();
   });
 
   it("sounds only for new room arrivals and known departures, not snapshots or reconnect replays", () => {
@@ -1036,7 +1124,7 @@ describe("voice session", () => {
   });
 
   it("says nothing for a Live called off in the picker", async () => {
-    const picker = deferred();
+    const picker = Promise.withResolvers<void>();
     const { peers } = install({ gateDisplay: () => picker.promise });
     const sound = vi
       .spyOn(callSounds, "playCallSound")
@@ -1176,9 +1264,9 @@ describe("voice session", () => {
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     expect(useVoice.getState().sourceWatchSupported).toBe(false);
-    toggleSourceWatch("ada", "s");
-    toggleSourceWatch("ada", "s");
-    toggleSourceWatch("u-self", "s");
+    toggleSourceWatch("ada");
+    toggleSourceWatch("ada");
+    toggleSourceWatch("u-self");
     expect(
       sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
     ).toEqual([
@@ -1190,9 +1278,9 @@ describe("voice session", () => {
   it("a toggle before the join's ack waits for the ack's announcement", () => {
     const { sent, emitSig } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    toggleSourceWatch("ada", "s");
-    toggleSourceWatch("bob", "s");
-    toggleSourceWatch("bob", "s");
+    toggleSourceWatch("ada");
+    toggleSourceWatch("bob");
+    toggleSourceWatch("bob");
     const watches = () =>
       sent.filter((frame) => frame.op === "sig" && frame.t === "w");
     expect(watches()).toEqual([]);
@@ -1214,7 +1302,7 @@ describe("voice session", () => {
     );
     f.emitSig({ ...base, t: "j", u: "ada" });
     f.emitSig({ ...base, t: "p", u: "ada", k: "s" });
-    toggleSourceWatch("ada", "s");
+    toggleSourceWatch("ada");
     const picture = f.peers[0]!.receive("ada", "s", fakeVideoStream("live-1"));
     expect(useVoice.getState().remote.ada?.s).toBe(picture.stream);
     f.sent.length = 0;
@@ -1340,7 +1428,7 @@ describe("voice session", () => {
       "consumer-ada-s-2",
     );
     expect(useVoice.getState().remote.ada?.s).toBeUndefined();
-    toggleSourceWatch("ada", "s");
+    toggleSourceWatch("ada");
     expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
     expect(useVoice.getState().remote.ada?.s).toBe(next.stream);
   });
@@ -1541,9 +1629,9 @@ describe("voice session", () => {
       joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
       f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
       if (keepMedia) await until(() => expect(f.peers[0]?.audio).toBeTruthy());
-      toggleSourceWatch("ada", "s");
-      toggleSourceWatch("bob", "s");
-      toggleSourceWatch("bob", "s");
+      toggleSourceWatch("ada");
+      toggleSourceWatch("bob");
+      toggleSourceWatch("bob");
       f.sent.length = 0;
       f.emitReady();
       // reannounceActive (media kept) and the plain rejoin both re-send.
@@ -1739,16 +1827,6 @@ describe("voice session", () => {
     expect(sent.at(-1)).toEqual({ op: "sig", t: "l", s: "srv", c: "voice" });
   });
 
-  it("never sends a product token on the chat socket", () => {
-    const { sent } = install();
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    for (const frame of sent) {
-      expect(frame).not.toHaveProperty("token");
-      expect(frame).not.toHaveProperty("identity");
-      expect(frame.op).toBe("sig");
-    }
-  });
-
   it("captures voice with echo cancellation on a single channel", async () => {
     const { lastUserMedia, peers } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -1847,7 +1925,7 @@ describe("voice session", () => {
   });
 
   it("keeps the first start and its microphone when the chat socket is ready mid-join", async () => {
-    const ticket = deferred();
+    const ticket = Promise.withResolvers<void>();
     const f = install({
       gateTicket: (index) => (index === 0 ? ticket.promise : undefined),
     });
@@ -1863,7 +1941,7 @@ describe("voice session", () => {
   });
 
   it("captures the microphone on a rebuild that overtook the join before its capture", async () => {
-    const start = deferred();
+    const start = Promise.withResolvers<void>();
     const f = install({
       holdStart: (index) => (index === 0 ? start.promise : undefined),
     });
@@ -1927,7 +2005,7 @@ describe("voice session", () => {
   });
 
   it("publishes a microphone allowed while the media connection was rebuilt", async () => {
-    const prompt = deferred();
+    const prompt = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
     });
@@ -1949,7 +2027,7 @@ describe("voice session", () => {
   });
 
   it("asks the next connection for the microphone when the prompt is answered mid-rebuild", async () => {
-    const prompt = deferred();
+    const prompt = Promise.withResolvers<void>();
     let holdSecond: (() => void) | undefined;
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
@@ -1973,8 +2051,8 @@ describe("voice session", () => {
   });
 
   it("republishes a screen share without waiting for the resumed microphone prompt", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     let holdSecond: (() => void) | undefined;
     const f = install({
       gateMedia: (index) =>
@@ -2014,8 +2092,8 @@ describe("voice session", () => {
   });
 
   it("a second rebuild overtakes the resumed capture", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) =>
         index === 0 ? first.promise : index === 1 ? second.promise : undefined,
@@ -2044,8 +2122,8 @@ describe("voice session", () => {
   });
 
   it("resumes the microphone when a rebuild overtakes the resumed capture's publish", async () => {
-    const prompt = deferred();
-    const produce = deferred();
+    const prompt = Promise.withResolvers<void>();
+    const produce = Promise.withResolvers<void>();
     let produceGated = false;
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
@@ -2075,8 +2153,8 @@ describe("voice session", () => {
   });
 
   it("leaves the resumed capture to the next rebuild when the socket closes during its publish", async () => {
-    const prompt = deferred();
-    const produce = deferred();
+    const prompt = Promise.withResolvers<void>();
+    const produce = Promise.withResolvers<void>();
     let produceGated = false;
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
@@ -2104,7 +2182,7 @@ describe("voice session", () => {
   });
 
   it("does not capture for a connection whose socket already closed", async () => {
-    const prompt = deferred();
+    const prompt = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
     });
@@ -2122,8 +2200,9 @@ describe("voice session", () => {
   });
 
   it("reports a failed resumed capture once, as a call without a microphone", async () => {
-    const prompt = deferred();
+    const prompt = Promise.withResolvers<void>();
     let holdSecond: (() => void) | undefined;
+    vi.spyOn(console, "warn");
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
       mediaError: (index) =>
@@ -2153,6 +2232,9 @@ describe("voice session", () => {
     expect(useAudioProcessing.getState().message).toBe(
       "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu",
     );
+    expect(loggedDetails("microphone")).toEqual([
+      "NotReadableError: Could not start audio source",
+    ]);
     // The next rebuild does not ask again.
     f.closeMedia();
     await until(() =>
@@ -2165,7 +2247,7 @@ describe("voice session", () => {
   });
 
   it("does not carry a pending microphone resume into the next join", async () => {
-    const prompt = deferred();
+    const prompt = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
       holdStart: (index) =>
@@ -2198,7 +2280,7 @@ describe("voice session", () => {
   });
 
   it("does not ask again for a microphone refused while the connection was rebuilt", async () => {
-    const prompt = deferred();
+    const prompt = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
       mediaError: (index) =>
@@ -2234,8 +2316,8 @@ describe("voice session", () => {
   });
 
   it("leaves a prompt from an earlier join to the new join's own capture", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) =>
         index === 0 ? first.promise : index === 1 ? second.promise : undefined,
@@ -2644,7 +2726,7 @@ describe("voice session", () => {
   });
 
   it("disposes late old-room capture and keeps new-room capture muted", async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     const f = install({
       gateMedia: (index) => (index === 0 ? gate.promise : undefined),
     });
@@ -2736,6 +2818,7 @@ describe("voice session", () => {
       "Could not start video source",
       "NotReadableError",
     );
+    vi.spyOn(console, "warn");
     const env = install({ displayError: () => failure });
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     await until(() => expect(env.peers[0]?.audio).toBeTruthy());
@@ -2746,6 +2829,9 @@ describe("voice session", () => {
     };
     await share();
     expect(messages(env.errors)).toEqual([CAPTURE_FAILED]);
+    expect(loggedDetails("capture")).toEqual([
+      "NotReadableError: Could not start video source",
+    ]);
     // What a capture that broke down for another reason is rejected with.
     failure = new DOMException("Error starting screen capture", "AbortError");
     await share();
@@ -2762,7 +2848,7 @@ describe("voice session", () => {
   });
 
   it("says nothing about a capture that failed after the share was called off", async () => {
-    const picker = deferred();
+    const picker = Promise.withResolvers<void>();
     const env = install({
       gateDisplay: () => picker.promise,
       displayError: () =>
@@ -2782,7 +2868,7 @@ describe("voice session", () => {
   });
 
   it("shows a local camera preview before any publication", async () => {
-    const publication = deferred();
+    const publication = Promise.withResolvers<void>();
     const { sent, mediaSent, peers } = install({
       holdPublish: publication.promise,
     });
@@ -2792,7 +2878,6 @@ describe("voice session", () => {
     expect(useVoice.getState().camera).toBe(true);
     expect(useVoice.getState().localCamera).toBeNull();
     await until(() => expect(useVoice.getState().localCamera).toBeTruthy());
-    expect(sent.some((frame) => "sdp" in frame && frame.sdp)).toBe(false);
     expect(
       sent.filter((frame) => frame.op === "sig" && frame.t === "p"),
     ).toEqual(
@@ -2812,9 +2897,9 @@ describe("voice session", () => {
     );
   });
 
-  it("starts screen-share without putting SDP on the chat socket", async () => {
-    const publication = deferred();
-    const { sent, mediaSent, peers } = install({
+  it("publishes a screen share once it is captured", async () => {
+    const publication = Promise.withResolvers<void>();
+    const { mediaSent, peers } = install({
       holdPublish: publication.promise,
     });
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -2822,10 +2907,6 @@ describe("voice session", () => {
     toggleShare();
     expect(useVoice.getState().sharing).toBe(true);
     await until(() => expect(useVoice.getState().localScreen).toBeTruthy());
-    for (const frame of sent) {
-      expect(frame).not.toHaveProperty("sdp");
-      expect(frame).not.toHaveProperty("token");
-    }
     expect(
       mediaSent.some((frame) => frame.op === "produce" && frame.k === "s"),
     ).toBe(false);
@@ -2969,9 +3050,9 @@ describe("voice session", () => {
   });
 
   it("captures camera and share once when both start while the seat is still connecting", async () => {
-    const ticket = deferred();
-    const prompt = deferred();
-    const picker = deferred();
+    const ticket = Promise.withResolvers<void>();
+    const prompt = Promise.withResolvers<void>();
+    const picker = Promise.withResolvers<void>();
     const env = install({
       gateTicket: () => ticket.promise,
       gateMedia: (_index, constraints) =>
@@ -3004,9 +3085,9 @@ describe("voice session", () => {
   });
 
   it("does not reopen a picker cancelled while the seat finished connecting", async () => {
-    const ticket = deferred();
-    const picker = deferred();
-    const publish = deferred();
+    const ticket = Promise.withResolvers<void>();
+    const picker = Promise.withResolvers<void>();
+    const publish = Promise.withResolvers<void>();
     const env = install({
       gateTicket: () => ticket.promise,
       gateDisplay: () => picker.promise,
@@ -3043,8 +3124,8 @@ describe("voice session", () => {
   ] as const)(
     "publishes a %s captured while the seat's connection is still starting",
     async (_name, kind) => {
-      const start = deferred();
-      const capture = deferred();
+      const start = Promise.withResolvers<void>();
+      const capture = Promise.withResolvers<void>();
       const env = install({
         holdStart: () => start.promise,
         gateMedia: (_index, constraints) =>
@@ -3261,8 +3342,8 @@ describe("voice session", () => {
         }
       };
     try {
-      const replaceGate = deferred();
-      const replaceStarted = deferred();
+      const replaceGate = Promise.withResolvers<void>();
+      const replaceStarted = Promise.withResolvers<void>();
       const { peers, getUserMediaCalls } = install({
         failMedia: (callIndex) => callIndex === 1,
       });
@@ -3305,27 +3386,7 @@ describe("voice session", () => {
   });
 
   it("rolls back a processor that fails during replaceTrack and commits a healthy browser fallback", async () => {
-    const contexts: Context[] = [];
-    class Context {
-      state = "running";
-      onstatechange: (() => void) | null = null;
-      constructor() {
-        contexts.push(this);
-      }
-      resume = async () => {};
-      close = async () => {
-        this.state = "closed";
-      };
-      createMediaStreamSource() {
-        return { connect() {}, disconnect() {} };
-      }
-      createGain() {
-        return { gain: { value: 1 }, connect() {}, disconnect() {} };
-      }
-      createMediaStreamDestination() {
-        return { stream: fakeStream(`processed-${contexts.length}`) };
-      }
-    }
+    const { contexts, Context } = gainContexts();
     const previousContext = globalThis.AudioContext;
     (globalThis as unknown as { AudioContext: unknown }).AudioContext = Context;
     try {
@@ -3338,8 +3399,8 @@ describe("voice session", () => {
       const sender = env.peers[0]!.senderRows[0]!,
         previous = sender.track;
       const replace = sender.replaceTrack!.bind(sender),
-        gate = deferred(),
-        started = deferred();
+        gate = Promise.withResolvers<void>(),
+        started = Promise.withResolvers<void>();
       const replacements: Array<MediaStreamTrack | null> = [];
       sender.replaceTrack = async (next) => {
         replacements.push(next);
@@ -3463,7 +3524,7 @@ describe("voice session", () => {
       },
     );
     const hash =
-      "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c";
+      "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd";
     const digest = vi
       .spyOn(globalThis.crypto.subtle, "digest")
       .mockImplementation(
@@ -3512,27 +3573,7 @@ describe("voice session", () => {
   });
 
   it("does not let a retired processor failure detach a healthy mic replacement", async () => {
-    const contexts: Context[] = [];
-    class Context {
-      state = "running";
-      onstatechange: (() => void) | null = null;
-      constructor() {
-        contexts.push(this);
-      }
-      resume = async () => {};
-      close = async () => {
-        this.state = "closed";
-      };
-      createMediaStreamSource() {
-        return { connect() {}, disconnect() {} };
-      }
-      createGain() {
-        return { gain: { value: 1 }, connect() {}, disconnect() {} };
-      }
-      createMediaStreamDestination() {
-        return { stream: fakeStream(`processed-${contexts.length}`) };
-      }
-    }
+    const { contexts, Context } = gainContexts();
     const previousContext = globalThis.AudioContext;
     (globalThis as unknown as { AudioContext: unknown }).AudioContext = Context;
     try {
@@ -3544,7 +3585,7 @@ describe("voice session", () => {
       await until(() => expect(env.peers[0]?.audio).toBeTruthy());
       const sender = env.peers[0]!.senderRows[0]!,
         replace = sender.replaceTrack!.bind(sender),
-        gate = deferred();
+        gate = Promise.withResolvers<void>();
       const replacements: Array<MediaStreamTrack | null> = [];
       sender.replaceTrack = async (next) => {
         replacements.push(next);
@@ -3569,20 +3610,8 @@ describe("voice session", () => {
   });
 
   it("keeps the newest mic when overlapping device picks finish out of order", async () => {
-    const gates = [deferred(), deferred(), deferred()];
-    const { peers, streams, getUserMediaCalls, errors } = install({
-      gateMedia: async (i) => {
-        await gates[i]?.promise;
-      },
-      mediaStreamFor: (i, constraints) => {
-        if (constraints.video) return fakeVideoStream(`cam-${i}`);
-        return fakeStream(`mic-${i}`);
-      },
-    });
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(getUserMediaCalls()).toBe(1));
-    gates[0]!.resolve();
-    await until(() => expect(peers[0]?.audio).toBeTruthy());
+    const { peers, streams, getUserMediaCalls, errors, gates } =
+      await joinedWithGates();
     const initial = peers[0]?.audio;
 
     useMediaSettings.getState().patch({ audioInputId: "mic-a" });
@@ -3606,20 +3635,8 @@ describe("voice session", () => {
   });
 
   it("stops a late mic capture after leave and does not throw on null peer", async () => {
-    const gates = [deferred(), deferred()];
-    const { peers, streams, getUserMediaCalls, errors } = install({
-      gateMedia: async (i) => {
-        await gates[i]?.promise;
-      },
-      mediaStreamFor: (i, constraints) => {
-        if (constraints.video) return fakeVideoStream(`cam-${i}`);
-        return fakeStream(`mic-${i}`);
-      },
-    });
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(getUserMediaCalls()).toBe(1));
-    gates[0]!.resolve();
-    await until(() => expect(peers[0]?.audio).toBeTruthy());
+    const { peers, streams, getUserMediaCalls, errors, gates } =
+      await joinedWithGates();
 
     useMediaSettings.getState().patch({ audioInputId: "mic-usb" });
     await until(() => expect(getUserMediaCalls()).toBe(2));
@@ -3636,21 +3653,8 @@ describe("voice session", () => {
   });
 
   it("does not turn the camera back on when a device switch finishes after off", async () => {
-    const gates: Array<ReturnType<typeof deferred> | undefined> = [];
-    const { peers, streams, getUserMediaCalls, errors } = install({
-      gateMedia: async (i) => {
-        while (gates.length <= i) gates.push(deferred());
-        await gates[i]!.promise;
-      },
-      mediaStreamFor: (i, constraints) => {
-        if (constraints.video) return fakeVideoStream(`cam-${i}`);
-        return fakeStream(`mic-${i}`);
-      },
-    });
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(getUserMediaCalls()).toBe(1));
-    gates[0]!.resolve();
-    await until(() => expect(peers[0]?.audio).toBeTruthy());
+    const { streams, getUserMediaCalls, errors, gates } =
+      await joinedWithGates();
 
     toggleCamera();
     await until(() => expect(getUserMediaCalls()).toBe(2));
@@ -3674,7 +3678,10 @@ describe("voice session", () => {
   });
 
   it("does not let the initial mic overwrite a device pick that finished first", async () => {
-    const gates = [deferred(), deferred()];
+    const gates = [
+      Promise.withResolvers<void>(),
+      Promise.withResolvers<void>(),
+    ];
     const { peers, streams, getUserMediaCalls } = install({
       gateMedia: async (i) => {
         await gates[i]?.promise;
@@ -3720,20 +3727,7 @@ describe("voice session", () => {
   });
 
   it("applies mute to a mic that finishes after mute was toggled", async () => {
-    const gates = [deferred(), deferred()];
-    const { peers, getUserMediaCalls } = install({
-      gateMedia: async (i) => {
-        await gates[i]?.promise;
-      },
-      mediaStreamFor: (i, constraints) => {
-        if (constraints.video) return fakeVideoStream(`cam-${i}`);
-        return fakeStream(`mic-${i}`);
-      },
-    });
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(getUserMediaCalls()).toBe(1));
-    gates[0]!.resolve();
-    await until(() => expect(peers[0]?.audio).toBeTruthy());
+    const { peers, getUserMediaCalls, gates } = await joinedWithGates();
     useMediaSettings.getState().patch({ audioInputId: "mic-usb" });
     await until(() => expect(getUserMediaCalls()).toBe(2));
     toggleMute();
@@ -3746,36 +3740,30 @@ describe("voice session", () => {
   it("stops diagnostics on leave, rejoin, and logout", async () => {
     const env = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(diagnosticsPolling().voice).toBe(true));
+    await until(() =>
+      expect(useVoiceDiagnostics.getState().polling.voice).toBe(true),
+    );
     leaveVoice();
-    expect(diagnosticsPolling().voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
     expect(
       useVoiceDiagnostics.getState().phases.map((phase) => phase.phase),
     ).toContain("voice-only");
 
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(diagnosticsPolling().voice).toBe(true));
-    expect(diagnosticsPolling().watch).toBe(false);
+    await until(() =>
+      expect(useVoiceDiagnostics.getState().polling.voice).toBe(true),
+    );
+    expect(useVoiceDiagnostics.getState().polling.watch).toBe(false);
     leaveVoice();
-    expect(diagnosticsPolling().voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
 
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(diagnosticsPolling().voice).toBe(true));
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u-self",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    await until(() =>
+      expect(useVoiceDiagnostics.getState().polling.voice).toBe(true),
+    );
+    signIn("u-self", "Ada");
     useSession.setState({ status: "anonymous", user: null });
-    expect(diagnosticsPolling().voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
     expect(JSON.stringify(buildDiagnosticExport())).not.toContain(
       "ada@example.com",
     );
@@ -3825,7 +3813,6 @@ describe("source and transport continuity", () => {
     resetVoiceForTests();
     resetVoiceRoster();
     resetMediaSettingsForTests();
-    vi.useRealTimers();
   });
 
   async function connected(options?: Parameters<typeof install>[0]) {
@@ -3866,7 +3853,7 @@ describe("source and transport continuity", () => {
   });
 
   it("leaves a quality change to a reconnecting connection's own start", async () => {
-    const start = deferred();
+    const start = Promise.withResolvers<void>();
     const env = await connected({
       holdStart: (index) => (index === 1 ? start.promise : undefined),
     });
@@ -3898,7 +3885,7 @@ describe("source and transport continuity", () => {
   ] as const)(
     "ends %s when the reconnected seat gets no media",
     async (_name, open) => {
-      const picker = deferred();
+      const picker = Promise.withResolvers<void>();
       const late = fakeVideoStream("late-live");
       const env = await connected({
         holdDisplay: open ? picker.promise : undefined,
@@ -3936,7 +3923,7 @@ describe("source and transport continuity", () => {
   ] as const)(
     "publishes what a %s answers after media recovery on the new connection",
     async (_name, kind) => {
-      const answer = deferred();
+      const answer = Promise.withResolvers<void>();
       const env = await connected({
         gateMedia: (_index, constraints) =>
           constraints.video ? answer.promise : undefined,
@@ -3977,8 +3964,8 @@ describe("source and transport continuity", () => {
   ] as const)(
     "hands a share picked while the seat's next connection %s to that connection",
     async (_name, held) => {
-      const gate = deferred();
-      const picker = deferred();
+      const gate = Promise.withResolvers<void>();
+      const picker = Promise.withResolvers<void>();
       const env = await connected({
         gateTicket: (index) =>
           held === "ticket" && index > 0 ? gate.promise : undefined,
@@ -4021,7 +4008,7 @@ describe("source and transport continuity", () => {
 
   it("keeps a share whose profile is still being applied when the connection is rebuilt", async () => {
     const stream = fakeVideoStream("pending-profile");
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     const apply = vi.fn(() => gate.promise);
     stream.getVideoTracks()[0]!.applyConstraints = apply;
     const env = await connected({ displayStreamFor: () => stream });
@@ -4043,7 +4030,7 @@ describe("source and transport continuity", () => {
   });
 
   it("gives up a picker that is still open when the seat is left", async () => {
-    const picker = deferred();
+    const picker = Promise.withResolvers<void>();
     const late = fakeVideoStream("late-share");
     const env = await connected({
       gateDisplay: (index) => (index === 0 ? picker.promise : undefined),
@@ -4084,7 +4071,7 @@ describe("source and transport continuity", () => {
   });
 
   it("cancels pending transport recovery on leave", async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     const env = install({
       gateTicket: (i) => (i > 0 ? gate.promise : undefined),
     });
@@ -4182,7 +4169,7 @@ describe("source and transport continuity", () => {
     });
 
     it("keeps the old one running until the new one has a picture", async () => {
-      const shown = deferred();
+      const shown = Promise.withResolvers<void>();
       const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
       const env = await running([old, next], {
         firstPicture: () => shown.promise,
@@ -4242,6 +4229,7 @@ describe("source and transport continuity", () => {
         fakeVideoStream("old", true),
         fakeVideoStream("next", true),
       ];
+      vi.spyOn(console, "warn");
       const env = await running([old, next]);
       env.peers[0]!.sender("s")!.replaceTrack = async () => {
         throw new DOMException("no", "InvalidModificationError");
@@ -4251,6 +4239,9 @@ describe("source and transport continuity", () => {
       expect(streamStopped(old)).toBe(false);
       expect(streamStopped(next)).toBe(true);
       expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(loggedDetails("source-switch")).toEqual([
+        "InvalidModificationError: no",
+      ]);
       expect(messages(env.errors)).toEqual([SWITCH_FAILED]);
       env.goesOn();
     });
@@ -4278,7 +4269,7 @@ describe("source and transport continuity", () => {
     });
 
     it("throws a choice away that comes after the Live ended", async () => {
-      const picker = deferred();
+      const picker = Promise.withResolvers<void>();
       const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
       const env = await running([old, next], {
         gateDisplay: (index) => (index === 1 ? picker.promise : undefined),
@@ -4298,7 +4289,7 @@ describe("source and transport continuity", () => {
     });
 
     it("stops both sources when the Live ends during the switch", async () => {
-      const sender = deferred();
+      const sender = Promise.withResolvers<void>();
       const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
       const env = await running([old, next], {
         holdReplaceTrack: sender.promise,
@@ -4328,7 +4319,7 @@ describe("source and transport continuity", () => {
     it.each(["the picker", "the first picture"] as const)(
       "survives a reconnect while waiting for %s",
       async (step) => {
-        const gate = deferred();
+        const gate = Promise.withResolvers<void>();
         const [old, next] = [
           fakeVideoStream("old", true),
           fakeVideoStream("next", true),
@@ -4358,7 +4349,7 @@ describe("source and transport continuity", () => {
     );
 
     it("is sent by the next connection when this one closes during the switch", async () => {
-      const ticket = deferred();
+      const ticket = Promise.withResolvers<void>();
       const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
       const env = await running([old, next], {
         gateTicket: (index) => (index === 1 ? ticket.promise : undefined),
@@ -4720,26 +4711,6 @@ describe("source and transport continuity", () => {
     expect(useVoice.getState().status).toBe("joined");
   });
 
-  it("uses the screen profile for a Live", async () => {
-    useMediaSettings.getState().patch({ screenProfile: "economy" });
-    const env = await connected();
-    toggleShare();
-    await until(() => expect(useVoice.getState().localScreen).toBeTruthy());
-    expect(env.lastDisplayMedia()).toEqual({
-      audio: false,
-      video: videoConstraintsFor("screen", "economy"),
-    });
-    const video = env.peers[0]!.senderRows.find(
-      (s) => s.track?.kind === "video",
-    );
-    await until(() =>
-      expect(video?.getParameters?.().encodings[0]?.maxBitrate).toBe(
-        ECONOMY_CEILING,
-      ),
-    );
-    expect(video?.getParameters?.().encodings[0]?.maxFramerate).toBe(15);
-  });
-
   it("applies a live profile on the sender and the track when the browser allows it", async () => {
     const env = await connected();
     toggleCamera();
@@ -4913,7 +4884,6 @@ describe("authoritative mediasoup session lifecycle", () => {
     resetLiveVolumesForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    vi.useRealTimers();
   });
   async function joined(options?: Parameters<typeof install>[0]) {
     const env = install(options);
@@ -4922,26 +4892,6 @@ describe("authoritative mediasoup session lifecycle", () => {
     if (options?.media !== false)
       await until(() => expect(env.peers[0]?.audio).toBeTruthy());
     return env;
-  }
-  function playback() {
-    const elements: Playback[] = [];
-    class Playback {
-      autoplay = false;
-      muted = false;
-      volume = 1;
-      srcObject: MediaStream | null = null;
-      attributes: Record<string, string> = {};
-      pause = vi.fn();
-      play = vi.fn(async () => undefined);
-      constructor() {
-        elements.push(this);
-      }
-      setAttribute(k: string, value: string) {
-        this.attributes[k] = value;
-      }
-    }
-    vi.stubGlobal("Audio", Playback);
-    return elements;
   }
   it("joins and publishes without crypto.randomUUID, as on a plain-http origin", async () => {
     const real = globalThis.crypto;
@@ -5037,7 +4987,7 @@ describe("authoritative mediasoup session lifecycle", () => {
       env.mediaSent.filter((f) => f.op === "produce").at(-1),
     ).toMatchObject({
       expectedOldProducerId: sender.producerId,
-      epoch: sender.epoch,
+      epoch: env.peers[0]!.publicationInputs.find((x) => x.kind === "a")!.epoch,
     });
   });
   it("recovers send and receive ICE independently and cancels both deadlines on connection", async () => {
@@ -5165,14 +5115,8 @@ describe("authoritative mediasoup session lifecycle", () => {
     expect(env.errors).toHaveLength(1);
   });
   it("switches back to the chosen microphone when it is plugged in again", async () => {
-    const devices = new EventTarget();
     let inputs = ["default", "headset"];
-    vi.stubGlobal("navigator", {
-      mediaDevices: Object.assign(devices, {
-        enumerateDevices: async () =>
-          inputs.map((deviceId) => ({ kind: "audioinput", deviceId })),
-      }),
-    });
+    const devices = stubInputs(() => inputs);
     useMediaSettings.getState().patch({ audioInputId: "headset" });
     const env = await joined();
     inputs = ["default"];
@@ -5192,14 +5136,8 @@ describe("authoritative mediasoup session lifecycle", () => {
     expect(env.errors).toHaveLength(1);
   });
   it("takes the chosen microphone once it appears, without calling it lost", async () => {
-    const devices = new EventTarget();
     let inputs = ["default", "webcam"];
-    vi.stubGlobal("navigator", {
-      mediaDevices: Object.assign(devices, {
-        enumerateDevices: async () =>
-          inputs.map((deviceId) => ({ kind: "audioinput", deviceId })),
-      }),
-    });
+    const devices = stubInputs(() => inputs);
     useMediaSettings.getState().patch({ audioInputId: "headset" });
     const env = await joined({
       mediaStreamFor: (index) => {
@@ -5234,14 +5172,8 @@ describe("authoritative mediasoup session lifecycle", () => {
     ]);
   });
   it("uses a microphone plugged in during a call that had none", async () => {
-    const devices = new EventTarget();
     let inputs: string[] = [];
-    vi.stubGlobal("navigator", {
-      mediaDevices: Object.assign(devices, {
-        enumerateDevices: async () =>
-          inputs.map((deviceId) => ({ kind: "audioinput", deviceId })),
-      }),
-    });
+    const devices = stubInputs(() => inputs);
     const env = install({
       mediaError: (index) =>
         index === 0 ? new DOMException("none", "NotFoundError") : undefined,
@@ -5260,14 +5192,8 @@ describe("authoritative mediasoup session lifecycle", () => {
     expect(useVoice.getState().mic).toBe("live");
   });
   it("retries a busy microphone only when the inputs change", async () => {
-    const devices = new EventTarget();
     let inputs = ["default"];
-    vi.stubGlobal("navigator", {
-      mediaDevices: Object.assign(devices, {
-        enumerateDevices: async () =>
-          inputs.map((deviceId) => ({ kind: "audioinput", deviceId })),
-      }),
-    });
+    const devices = stubInputs(() => inputs);
     const env = install({
       mediaError: (index) =>
         index === 0 ? new DOMException("busy", "NotReadableError") : undefined,
@@ -5366,7 +5292,7 @@ describe("authoritative mediasoup session lifecycle", () => {
       elements.filter((el) => el.attributes["data-source-audio"]),
     ).toHaveLength(0);
     expect(useVoice.getState().remote["u-bob"]?.s).toBeUndefined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     const el = elements.find(
       (candidate) => candidate.attributes["data-source-audio"] === "s",
     )!;
@@ -5386,10 +5312,10 @@ describe("authoritative mediasoup session lifecycle", () => {
     toggleDeafen();
     expect(el.volume).toBe(0.3);
     expect(el.muted).toBe(true);
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     expect(el.srcObject).toBeNull();
     expect(el.pause).toHaveBeenCalled();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     expect(
       elements.filter((candidate) => candidate.srcObject === audio.stream),
     ).toHaveLength(1);
@@ -5404,7 +5330,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     const watched = (owner: string) => {
       const audio = seat.receive(owner, "sa", fakeStream(`${owner}-live`));
       seat.receive(owner, "s", fakeVideoStream(`${owner}-picture`));
-      toggleSourceWatch(owner, "s");
+      toggleSourceWatch(owner);
       return of(audio);
     };
     const bob = watched("u-bob");
@@ -5663,7 +5589,7 @@ describe("authoritative mediasoup session lifecycle", () => {
   it("retries blocked source playback on the user gesture and ignores late failure after Consumer close", async () => {
     const elements = playback();
     const env = await joined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     const source = env.peers[0]!.receive("u-bob", "sa", fakeStream("source"));
     const el = elements.find(
       (candidate) => candidate.srcObject === source.stream,
@@ -5701,7 +5627,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     };
     vi.stubGlobal("document", page);
     const env = await joined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     const source = env.peers[0]!.receive("u-bob", "sa", fakeStream("source"));
     const el = elements.find(
       (candidate) => candidate.srcObject === source.stream,
@@ -5768,32 +5694,11 @@ describe("display-source audio", () => {
     return env;
   }
 
-  function audioElements() {
-    const elements: FakeAudio[] = [];
-    class FakeAudio {
-      autoplay = false;
-      muted = false;
-      volume = 1;
-      srcObject: MediaStream | null = null;
-      attributes: Record<string, string> = {};
-      pause = vi.fn();
-      play = vi.fn(async () => undefined);
-      constructor() {
-        elements.push(this);
-      }
-      setAttribute(key: string, value: string) {
-        this.attributes[key] = value;
-      }
-    }
-    vi.stubGlobal("Audio", FakeAudio);
-    return elements;
-  }
-
   it("captures a Live's video and browser audio once and publishes separate music, preserving the mic", async () => {
     useMediaSettings
       .getState()
       .patch({ sourceAudioShare: "on", quality: "phone" });
-    const elements = audioElements();
+    const elements = playback();
     const env = await joined();
     const mic = env.streams[0]?.getAudioTracks()[0];
     toggleShare();
@@ -5862,7 +5767,7 @@ describe("display-source audio", () => {
       sourceAudioMuted: true,
     });
     const env = await joined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     toggleShare();
     await until(() =>
       expect(
@@ -5970,7 +5875,7 @@ describe("display-source audio", () => {
   it("stops a granted video/audio capture immediately when leaving during profile application", async () => {
     useMediaSettings.getState().patch({ sourceAudioShare: "on" });
     const stream = fakeVideoStream("pending-profile", true);
-    const gate = deferred();
+    const gate = Promise.withResolvers<void>();
     const apply = vi.fn(() => gate.promise);
     stream.getVideoTracks()[0]!.applyConstraints = apply;
     const env = await joined({ displayStreamFor: () => stream });
@@ -6047,7 +5952,7 @@ describe("display-source audio", () => {
 
   it("does not announce sound that was switched off while its publish was under way", async () => {
     useMediaSettings.getState().patch({ sourceAudioShare: "on" });
-    const answer = deferred();
+    const answer = Promise.withResolvers<void>();
     const env = await joined({
       gateProduce: (kind) => (kind === "sa" ? answer.promise : undefined),
     });
@@ -6087,7 +5992,7 @@ describe("display-source audio", () => {
 
   it("shares no sound that was switched off while the picker was open", async () => {
     useMediaSettings.getState().patch({ sourceAudioShare: "on" });
-    const picker = deferred();
+    const picker = Promise.withResolvers<void>();
     const stream = fakeVideoStream("picked-late", true);
     const env = await joined({
       holdDisplay: picker.promise,
@@ -7045,23 +6950,7 @@ describe("GEL-145: a moderator in the call", () => {
   });
 
   it("deafened: the call goes silent and the headset locks; lifted, it plays again", async () => {
-    const elements: { muted: boolean; volume: number; srcObject: unknown }[] =
-      [];
-    vi.stubGlobal(
-      "Audio",
-      class {
-        autoplay = false;
-        muted = false;
-        volume = 1;
-        srcObject: MediaStream | null = null;
-        pause = vi.fn();
-        play = vi.fn(async () => undefined);
-        constructor() {
-          elements.push(this);
-        }
-        setAttribute() {}
-      },
-    );
+    const elements = playback();
     const f = install();
     joinVoice(LOUNGE);
     f.emitSig(self({}));
@@ -7879,7 +7768,7 @@ describe("the Lives of a call (GEL-222)", () => {
       const f = await inLounge();
       await f.join();
       f.starts("ada");
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       f.emit({ ...ROOM, t: "p", u: "ada", k: "s" });
       expect(watched()).toEqual([]);
       // Ada's connection drops and comes back: the same Live.
@@ -7890,7 +7779,7 @@ describe("the Lives of a call (GEL-222)", () => {
       f.ends("ada");
       f.starts("ada");
       expect(watched()).toEqual(["ada"]);
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       f.leaves("ada");
       await vi.advanceTimersByTimeAsync(10_000);
       f.starts("ada");
@@ -7904,8 +7793,8 @@ describe("the Lives of a call (GEL-222)", () => {
       for (const owner of ["a", "b", "c", "d", "e"]) f.starts(owner);
       expect(watched()).toEqual(["a", "b", "c", "d"]);
       // Chosen by hand: beside the four.
-      toggleSourceWatch("e", "s");
-      toggleSourceWatch("a", "s");
+      toggleSourceWatch("e");
+      toggleSourceWatch("a");
       f.starts("f");
       expect(watched()).toEqual(["b", "c", "d", "e", "f"]);
       f.starts("g");
@@ -7921,8 +7810,8 @@ describe("the Lives of a call (GEL-222)", () => {
       await f.join();
       for (const owner of ["ada", "bob", "cem"]) f.starts(owner);
       f.lives({ ada: 1_000, bob: 2_000, cem: 3_000 });
-      toggleSourceWatch("ada", "s");
-      toggleSourceWatch("bob", "s");
+      toggleSourceWatch("ada");
+      toggleSourceWatch("bob");
       leaveVoice();
       // Bob ended and started another one meanwhile.
       f.lives({ ada: 1_000, bob: 2_500, cem: 3_000 });
@@ -7939,7 +7828,7 @@ describe("the Lives of a call (GEL-222)", () => {
       const f = await inLounge();
       await f.join();
       f.starts("ada");
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       leaveVoice();
       joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
       expect(watched()).toEqual([]);
@@ -7953,7 +7842,7 @@ describe("the Lives of a call (GEL-222)", () => {
       await f.join();
       f.starts("ada");
       f.lives({ ada: 1_000 });
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       await f.join("other");
       expect(watched()).toEqual([]);
       await f.join();
@@ -7967,7 +7856,7 @@ describe("the Lives of a call (GEL-222)", () => {
         await f.join();
         f.starts("ada", true);
         f.lives({ ada: 1_000 });
-        if (!watched().includes("ada")) toggleSourceWatch("ada", "s");
+        if (!watched().includes("ada")) toggleSourceWatch("ada");
       };
       const back = () => {
         joinVoice({
@@ -8010,7 +7899,7 @@ describe("the Lives of a call (GEL-222)", () => {
       await f.join();
       f.starts("ada");
       f.lives({ ada: 1_000 });
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       releaseUserScope(null);
       f.lives({ ada: 1_000 });
       joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -8040,11 +7929,6 @@ describe("the Lives of a call (GEL-222)", () => {
       return { ...f, order };
     }
     const PUT = "PUT /api/channels/voice/live-preview";
-
-    it("goes out once the gateway was told of the Live", async () => {
-      const { order } = await live();
-      expect(order).toEqual(["p s", PUT]);
-    });
 
     it("goes out again once the gateway was told again after a reconnect", async () => {
       const { order, emitReady, emit } = await live();

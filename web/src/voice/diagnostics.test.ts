@@ -12,12 +12,11 @@ import {
   applyStatsReport,
   callQuality,
   callQualitySummary,
-  callQualityVerdict,
+  callQualityDetail,
   attachDiagnostics,
   buildDiagnosticExport,
   detachDiagnostics,
   defaultCaps,
-  diagnosticsPolling,
   diffCounter,
   formatBps,
   formatRatio,
@@ -31,10 +30,11 @@ import {
   watchPictures,
   type Caps,
   type ConnectionSnapshot,
-  type FlowStats,
   type StatsEntry,
 } from "./diagnostics.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeFlow } from "./diagnostics.testing.ts";
 
 const caps: Caps = {
   audioMaxBitrate: 64_000,
@@ -44,10 +44,6 @@ const caps: Caps = {
 
 const CHROME_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
-
-function entry(partial: StatsEntry): StatsEntry {
-  return partial;
-}
 
 describe("voice diagnostics", () => {
   beforeEach(() => {
@@ -78,12 +74,12 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: new Map(),
       entries: [
-        entry({
+        {
           id: "opus",
           type: "codec",
           mimeType: "audio/opus",
-        }),
-        entry({
+        },
+        {
           id: "out",
           type: "outbound-rtp",
           kind: "audio",
@@ -91,8 +87,8 @@ describe("voice diagnostics", () => {
           timestamp: 1_000,
           bytesSent: 0,
           packetsSent: 0,
-        }),
-        entry({
+        },
+        {
           id: "remote",
           type: "remote-inbound-rtp",
           kind: "audio",
@@ -101,8 +97,8 @@ describe("voice diagnostics", () => {
           packetsLost: 0,
           jitter: 0.01,
           roundTripTime: 0.04,
-        }),
-        entry({
+        },
+        {
           id: "in",
           type: "inbound-rtp",
           kind: "audio",
@@ -114,7 +110,7 @@ describe("voice diagnostics", () => {
           jitter: 0.012,
           concealedSamples: 0,
           totalSamplesReceived: 0,
-        }),
+        },
       ],
     });
     const firstSend = previous.snapshot.flows.find(
@@ -130,8 +126,8 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: previous.next,
       entries: [
-        entry({ id: "opus", type: "codec", mimeType: "audio/opus" }),
-        entry({
+        { id: "opus", type: "codec", mimeType: "audio/opus" },
+        {
           id: "out",
           type: "outbound-rtp",
           kind: "audio",
@@ -139,8 +135,8 @@ describe("voice diagnostics", () => {
           timestamp: 3_000,
           bytesSent: 16_000,
           packetsSent: 100,
-        }),
-        entry({
+        },
+        {
           id: "remote",
           type: "remote-inbound-rtp",
           kind: "audio",
@@ -149,8 +145,8 @@ describe("voice diagnostics", () => {
           packetsLost: 2,
           jitter: 0.01,
           roundTripTime: 0.04,
-        }),
-        entry({
+        },
+        {
           id: "in",
           type: "inbound-rtp",
           kind: "audio",
@@ -162,7 +158,7 @@ describe("voice diagnostics", () => {
           jitter: 0.02,
           concealedSamples: 50,
           totalSamplesReceived: 1_000,
-        }),
+        },
       ],
     });
     const send = next.snapshot.flows.find((flow) => flow.direction === "send");
@@ -189,14 +185,14 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: new Map(),
       entries: [
-        entry({
+        {
           id: "out",
           type: "outbound-rtp",
           kind: "audio",
           timestamp: 1_000,
           bytesSent: 5_000,
           packetsSent: 10,
-        }),
+        },
       ],
     });
     const reset = reduceConnection({
@@ -205,14 +201,14 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: first.next,
       entries: [
-        entry({
+        {
           id: "out",
           type: "outbound-rtp",
           kind: "audio",
           timestamp: 2_000,
           bytesSent: 100,
           packetsSent: 1,
-        }),
+        },
       ],
     });
     expect(diffCounter(5_000, 100)).toEqual({ delta: null, reset: true });
@@ -225,14 +221,14 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: reset.next,
       entries: [
-        entry({
+        {
           id: "out",
           type: "outbound-rtp",
           kind: "audio",
           timestamp: 3_000,
           bytesSent: 1_100,
           packetsSent: 4,
-        }),
+        },
       ],
     });
     expect(after.snapshot.flows[0]?.measuredBitrateBps).toBe(8_000);
@@ -245,13 +241,13 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: new Map(),
       entries: [
-        entry({
+        {
           id: "out-a",
           type: "outbound-rtp",
           kind: "audio",
           timestamp: 1_000,
           bytesSent: 8_000,
-        }),
+        },
       ],
     });
     const replaced = reduceConnection({
@@ -260,13 +256,13 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: first.next,
       entries: [
-        entry({
+        {
           id: "out-b",
           type: "outbound-rtp",
           kind: "audio",
           timestamp: 2_000,
           bytesSent: 16_000,
-        }),
+        },
       ],
     });
     expect(replaced.snapshot.flows[0]?.measuredBitrateBps).toBeNull();
@@ -276,13 +272,13 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: replaced.next,
       entries: [
-        entry({
+        {
           id: "out-b",
           type: "outbound-rtp",
           kind: "audio",
           timestamp: 3_000,
           bytesSent: 32_000,
-        }),
+        },
       ],
     });
     expect(settled.snapshot.flows[0]?.measuredBitrateBps).toBe(128_000);
@@ -329,15 +325,15 @@ describe("voice diagnostics", () => {
       videoSources: { cam: "camera" },
       previous: new Map(),
       entries: [
-        entry({
+        {
           id: "in",
           type: "inbound-rtp",
           kind: "audio",
           timestamp: 1_000,
           bytesReceived: 0,
           packetsReceived: 100,
-        }),
-        entry({
+        },
+        {
           id: "cam-out",
           type: "outbound-rtp",
           kind: "video",
@@ -345,7 +341,7 @@ describe("voice diagnostics", () => {
           timestamp: 1_000,
           bytesSent: 0,
           framesDecoded: 0,
-        }),
+        },
       ],
     });
     const reduced = reduceConnection({
@@ -354,15 +350,15 @@ describe("voice diagnostics", () => {
       videoSources: { cam: "camera" },
       previous: seeded.next,
       entries: [
-        entry({
+        {
           id: "in",
           type: "inbound-rtp",
           kind: "audio",
           timestamp: 2_000,
           bytesReceived: 4_000,
           packetsReceived: 150,
-        }),
-        entry({
+        },
+        {
           id: "cam-out",
           type: "outbound-rtp",
           kind: "video",
@@ -370,16 +366,16 @@ describe("voice diagnostics", () => {
           timestamp: 2_000,
           bytesSent: 100_000,
           framesDecoded: 30,
-        }),
-        entry({
+        },
+        {
           id: "pair",
           type: "candidate-pair",
           selected: true,
           state: "succeeded",
           localCandidateId: "local",
           remoteCandidateId: "remote",
-        }),
-        entry({ id: "local", type: "local-candidate", candidateType: "host" }),
+        },
+        { id: "local", type: "local-candidate", candidateType: "host" },
       ],
     });
     const recv = reduced.snapshot.flows.find(
@@ -413,7 +409,7 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: new Map(),
       entries: [
-        entry({
+        {
           id: "pair",
           type: "candidate-pair",
           selected: true,
@@ -422,14 +418,14 @@ describe("voice diagnostics", () => {
           remoteCandidateId: "remote",
           currentRoundTripTime: 0.08,
           availableOutgoingBitrate: 1_200_000,
-        }),
-        entry({ id: "local", type: "local-candidate", candidateType: "relay" }),
-        entry({
+        },
+        { id: "local", type: "local-candidate", candidateType: "relay" },
+        {
           id: "remote",
           type: "remote-candidate",
           candidateType: "host",
-        }),
-        entry({
+        },
+        {
           id: "vin",
           type: "inbound-rtp",
           kind: "video",
@@ -437,7 +433,7 @@ describe("voice diagnostics", () => {
           frameWidth: 1280,
           frameHeight: 720,
           framesPerSecond: 24,
-        }),
+        },
       ],
     });
     expect(turn.snapshot.transport.path).toBe("turn");
@@ -457,24 +453,24 @@ describe("voice diagnostics", () => {
       videoSources: {},
       previous: new Map(),
       entries: [
-        entry({
+        {
           id: "transport",
           type: "transport",
           selectedCandidatePairId: "pair",
-        }),
-        entry({
+        },
+        {
           id: "pair",
           type: "candidate-pair",
           state: "succeeded",
           localCandidateId: "local",
           remoteCandidateId: "remote",
-        }),
-        entry({ id: "local", type: "local-candidate", candidateType: "srflx" }),
-        entry({
+        },
+        { id: "local", type: "local-candidate", candidateType: "srflx" },
+        {
           id: "remote",
           type: "remote-candidate",
           candidateType: "host",
-        }),
+        },
       ],
     });
     expect(direct.snapshot.transport.path).toBe("direct");
@@ -646,13 +642,13 @@ describe("voice diagnostics", () => {
       applyStatsReport(
         "voice",
         [
-          entry({
+          {
             id: "out",
             type: "outbound-rtp",
             kind: "audio",
             timestamp: index * 1_000,
             bytesSent: index * 1_000,
-          }),
+          },
         ],
         {
           streaming: false,
@@ -1014,16 +1010,16 @@ describe("voice diagnostics", () => {
         return calls === 1 ? first : Promise.resolve([]);
       },
     });
-    expect(diagnosticsPolling().voice).toBe(true);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(true);
     detachDiagnostics("voice");
     releaseFirst([
-      entry({
+      {
         id: "out",
         type: "outbound-rtp",
         kind: "audio",
         timestamp: 1,
         bytesSent: 50_000,
-      }),
+      },
     ]);
     await first;
     await vi.advanceTimersByTimeAsync(0);
@@ -1051,28 +1047,16 @@ describe("voice diagnostics", () => {
     });
     await vi.advanceTimersByTimeAsync(DIAGNOSTIC_LIMITS.intervalMs * 4);
     await Promise.resolve();
-    expect(diagnosticsPolling().voice).toBe(true);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(true);
     const afterRejoin = calls;
     await vi.advanceTimersByTimeAsync(DIAGNOSTIC_LIMITS.intervalMs);
     expect(calls).toBeGreaterThan(afterRejoin);
     expect(calls - afterRejoin).toBe(1);
 
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
     useSession.setState({ status: "anonymous", user: null });
-    expect(diagnosticsPolling().voice).toBe(false);
-    expect(diagnosticsPolling().watch).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.watch).toBe(false);
     expect(useVoiceDiagnostics.getState().samples).toHaveLength(0);
     expect(JSON.stringify(buildDiagnosticExport())).not.toContain(
       "ada@example.com",
@@ -1119,79 +1103,58 @@ describe("source-audio diagnostics", () => {
     ]);
   });
   it("separates microphone and music send caps and reports received Live audio", () => {
-    const result = reduceConnection({
-      role: "voice",
-      previous: new Map(),
-      caps: defaultCaps(),
-      videoSources: {},
-      audioSources: { "native-capture": "screen-audio" },
-      entries: [
-        {
-          id: "mic",
-          type: "outbound-rtp",
-          kind: "audio",
-          trackIdentifier: "microphone",
-          bytesSent: 100,
-        },
-        {
-          id: "music",
-          type: "outbound-rtp",
-          kind: "audio",
-          trackIdentifier: "native-capture",
-          bytesSent: 200,
-        },
-        {
-          id: "screen",
-          type: "inbound-rtp",
-          kind: "audio",
-          trackIdentifier: "u-bob:sa-123",
-          packetsReceived: 30,
-        },
-      ],
+    const reduce = (sendCaps: Partial<Caps>) =>
+      reduceConnection({
+        role: "voice",
+        previous: new Map(),
+        caps: { ...defaultCaps(), ...sendCaps },
+        videoSources: {},
+        audioSources: { "native-capture": "screen-audio" },
+        entries: [
+          {
+            id: "mic",
+            type: "outbound-rtp",
+            kind: "audio",
+            trackIdentifier: "microphone",
+            bytesSent: 100,
+          },
+          {
+            id: "music",
+            type: "outbound-rtp",
+            kind: "audio",
+            trackIdentifier: "native-capture",
+            bytesSent: 200,
+          },
+          {
+            id: "screen",
+            type: "inbound-rtp",
+            kind: "audio",
+            trackIdentifier: "u-bob:sa-123",
+            packetsReceived: 30,
+          },
+        ],
+      });
+    const result = reduce({
+      audioLimits: { voice: 64_000, "screen-audio": 128_000 },
     });
     expect(result.snapshot.flows.map((flow) => flow.source)).toEqual([
       "voice",
       "screen-audio",
       "screen-audio",
     ]);
-    expect(result.snapshot.flows[0]?.configuredMaxBitrateBps).toBeNull();
-    expect(result.snapshot.flows[1]?.configuredMaxBitrateBps).toBeNull();
+    const limits = ({ snapshot }: typeof result) =>
+      snapshot.flows.map((flow) => flow.configuredMaxBitrateBps);
+    expect(limits(result)).toEqual([64_000, 128_000, null]);
+    // Before a sender reports its own limits, the settings' ones count.
     expect(
-      result.snapshot.flows
-        .slice(2)
-        .every((flow) => flow.configuredMaxBitrateBps === null),
-    ).toBe(true);
+      limits(
+        reduce({ audioMaxBitrate: 32_000, sourceAudioMaxBitrate: 96_000 }),
+      ),
+    ).toEqual([32_000, 96_000, null]);
   });
 });
 
 describe("call quality", () => {
-  function audioFlow(partial: Partial<FlowStats>): FlowStats {
-    return {
-      direction: "recv",
-      kind: "audio",
-      source: "voice",
-      codec: "opus",
-      measuredBitrateBps: null,
-      configuredMaxBitrateBps: null,
-      configuredMaxFps: null,
-      senderPriority: null,
-      senderNetworkPriority: null,
-      packetLoss: null,
-      packetsLost: null,
-      jitterMs: null,
-      rttMs: null,
-      concealedSamples: null,
-      totalSamplesReceived: null,
-      concealedRatio: null,
-      width: null,
-      height: null,
-      fps: null,
-      qualityLimitationReason: null,
-      encoder: null,
-      encoderHardware: null,
-      ...partial,
-    };
-  }
   function snapshot(
     rttMs: number | null,
     loss: (number | null)[],
@@ -1206,9 +1169,9 @@ describe("call quality", () => {
         availableOutgoingBps: null,
       },
       flows: [
-        ...loss.map((packetLoss) => audioFlow({ packetLoss })),
+        ...loss.map((packetLoss) => fakeFlow({ packetLoss })),
         // Video loss is no call quality.
-        audioFlow({ kind: "video", packetLoss: 0.5 }),
+        fakeFlow({ kind: "video", packetLoss: 0.5 }),
       ],
     };
   }
@@ -1235,7 +1198,7 @@ describe("call quality", () => {
 
   it("falls back to the flows' round trip without a transport figure", () => {
     const sample = snapshot(null, [0]);
-    sample.flows[0] = audioFlow({ packetLoss: 0, rttMs: 320 });
+    sample.flows[0] = fakeFlow({ packetLoss: 0, rttMs: 320 });
     expect(callQuality(sample)?.rttMs).toBe(320);
     expect(callQuality(sample)?.level).toBe(2);
   });
@@ -1245,16 +1208,16 @@ describe("call quality", () => {
     expect(callQualitySummary(good)).toBe(
       "Verbindung: gut · 38 ms · 0 % Verlust",
     );
-    expect(callQualityVerdict(good)).toBe(
-      "Verbindung gut. Direkt verbunden, kaum Verlust.",
-    );
+    expect(callQualityDetail(good)).toBe("Direkt verbunden, kaum Verlust.");
     const lossy = callQuality(snapshot(120, [0.03], "turn"))!;
-    expect(callQualityVerdict(lossy)).toBe(
-      "Verbindung ordentlich. Über einen Relay-Server verbunden, etwas Verlust (3 %).",
+    expect(lossy.label).toBe("ordentlich");
+    expect(callQualityDetail(lossy)).toBe(
+      "Über einen Relay-Server verbunden, etwas Verlust (3 %).",
     );
     const slow = callQuality(snapshot(612, [0.12], null))!;
-    expect(callQualityVerdict(slow)).toBe(
-      "Verbindung schlecht. Hoher Verlust (12 %), hohe Verzögerung (612 ms).",
+    expect(slow.label).toBe("schlecht");
+    expect(callQualityDetail(slow)).toBe(
+      "Hoher Verlust (12 %), hohe Verzögerung (612 ms).",
     );
     expect(callQualitySummary(callQuality(snapshot(90, [null]))!)).toBe(
       "Verbindung: gut · 90 ms",
@@ -1269,8 +1232,9 @@ describe("call quality", () => {
         "Connection: good · 38 ms · 0% loss",
       );
       const lossy = callQuality(snapshot(120, [0.03], "turn"))!;
-      expect(callQualityVerdict(lossy)).toBe(
-        "Connection fair. Connected through a relay server, some loss (3%).",
+      expect(lossy.label).toBe("fair");
+      expect(callQualityDetail(lossy)).toBe(
+        "Connected through a relay server, some loss (3%).",
       );
       expect(formatRatio(0.0125)).toBe("1.3%");
       expect(formatBps(1_500_000)).toBe("1.5 Mbit/s");

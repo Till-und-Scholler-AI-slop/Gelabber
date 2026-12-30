@@ -2,10 +2,10 @@
 //! floatingLive.ts and floating.css; GEL-147): while the call's page is not
 //! on screen, the Live this client watches stays in view in a corner of the
 //! main window. A bar over the picture has "Zurück zu Sofa", whose Live it
-//! is, with several Lives the step between them, the corner and size, and
-//! "Ausblenden"; the bar's free space is the handle to drag the view into
-//! another corner, and a press on the picture goes back to the call. It
-//! comes in, glides to a new corner or size and leaves on "Ausblenden" as
+//! is, with several Lives the step between them, and "Ausblenden"; dragged by
+//! the bar the view snaps into the nearest corner of the page, and its free
+//! corner makes it larger or smaller. A press on the picture goes back to
+//! the call. It comes in, glides to its corner and leaves on "Ausblenden" as
 //! the web's does, at once under less motion. A Live that ends in it says
 //! so in a toast.
 //!
@@ -26,18 +26,19 @@ use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
 use super::session::{self, Picture, Room};
-use super::stage::{self, PicId};
+use super::stage::{self, Front, PicId};
 use super::tile::{self, Place};
 use super::{video, window};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::route::Route;
 use crate::screens::layout::HEADER_HEIGHT;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, motion};
-use crate::widgets::{IconButton, Popover};
+use crate::widgets::IconButton;
+use crate::widgets::motion::ease_out;
 
 /// Where the view sits in its room (`FloatCorner`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,7 +52,6 @@ pub enum Corner {
 }
 
 impl Corner {
-    /// `FLOAT_CORNERS`, as the menu lists them.
     pub const ALL: [Corner; 4] = [
         Corner::TopLeft,
         Corner::TopRight,
@@ -85,6 +85,26 @@ impl Corner {
         }
     }
 
+    /// The corner that way from this one.
+    fn towards(self, way: Vec2) -> Self {
+        let left = if way.x == 0.0 {
+            self.left()
+        } else {
+            way.x < 0.0
+        };
+        let top = if way.y == 0.0 {
+            self.top()
+        } else {
+            way.y < 0.0
+        };
+        match (top, left) {
+            (true, true) => Self::TopLeft,
+            (true, false) => Self::TopRight,
+            (false, true) => Self::BottomLeft,
+            (false, false) => Self::BottomRight,
+        }
+    }
+
     fn top(self) -> bool {
         matches!(self, Self::TopLeft | Self::TopRight)
     }
@@ -94,46 +114,55 @@ impl Corner {
     }
 }
 
-/// The view's two widths (`FloatSize`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How wide the view is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Size {
     /// A third of the window, between a phone's and a desktop's size.
     #[default]
     Small,
-    /// Half of it, up to 640px, for a shared screen's text.
+    /// Half of it, up to 640px, for a shared screen's text; a choice of
+    /// versions that had a menu for it.
     Large,
+    /// As the viewer drew it.
+    Wide(f32),
 }
 
-impl Size {
-    pub const ALL: [Size; 2] = [Size::Small, Size::Large];
+/// The narrowest view, whose bar still has room for its words, and the
+/// widest.
+const WIDTHS: std::ops::RangeInclusive<f32> = 240.0..=960.0;
+/// An arrow key's step on the view's size.
+const SIZE_STEP: f32 = 32.0;
 
-    pub fn key(self) -> &'static str {
+impl Size {
+    /// As the device settings keep it.
+    pub fn key(self) -> String {
         match self {
-            Self::Small => "small",
-            Self::Large => "large",
+            Self::Small => "small".into(),
+            Self::Large => "large".into(),
+            Self::Wide(width) => format!("{width}"),
         }
     }
 
     pub fn parse(key: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|s| s.key() == key)
-            .unwrap_or_default()
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Small => texts::float_size_small(),
-            Self::Large => texts::float_size_large(),
+        match key {
+            "large" => Self::Large,
+            _ => key
+                .parse()
+                .ok()
+                .filter(|w: &f32| w.is_finite())
+                .map_or(Self::Small, Self::wide),
         }
     }
 
-    /// `clamp(240px, 30vw, 360px)` or `clamp(240px, 50vw, 640px)`: at 240
-    /// the bar has room for its words.
-    fn width(self) -> (f32, f32, f32) {
+    pub fn wide(width: f32) -> Self {
+        Self::Wide(width.clamp(*WIDTHS.start(), *WIDTHS.end()).round())
+    }
+
+    fn width(self, window: f32) -> f32 {
         match self {
-            Self::Small => (240.0, 0.3, 360.0),
-            Self::Large => (240.0, 0.5, 640.0),
+            Self::Small => (window * 0.3).clamp(*WIDTHS.start(), 360.0),
+            Self::Large => (window * 0.5).clamp(*WIDTHS.start(), 640.0),
+            Self::Wide(width) => width,
         }
     }
 }
@@ -145,6 +174,7 @@ const INSET_Y: f32 = 12.0;
 /// `.live-float`: 1px border, 3px padding, 3px between bar and picture.
 const BORDER: f32 = 1.0;
 const PAD: f32 = 3.0;
+const FRAME: f32 = 2.0 * (BORDER + PAD);
 /// The bar: a small button's height.
 const BAR: f32 = control::SM;
 /// Between the stepper's buttons and its words.
@@ -242,14 +272,9 @@ fn floor(ctx: &egui::Context, page: Rect) -> f32 {
 /// The view in `corner` of `room`: its picture 16:9 under the bar. A room
 /// too small for that makes the view narrower, then the picture lower.
 pub fn place(room: Rect, corner: Corner, size: Size, window_width: f32) -> Rect {
-    let (min, share, max) = size.width();
-    let width = (window_width * share)
-        .clamp(min, max)
-        .min(room.width())
-        .round();
-    let frame = 2.0 * (BORDER + PAD);
-    let picture = ((width - frame).max(0.0) * 9.0 / 16.0).round();
-    let height = (frame + BAR + PAD + picture).min(room.height());
+    let width = size.width(window_width).min(room.width()).round();
+    let picture = ((width - FRAME).max(0.0) * 9.0 / 16.0).round();
+    let height = (FRAME + BAR + PAD + picture).min(room.height());
     let x = if corner.left() {
         room.left()
     } else {
@@ -261,6 +286,22 @@ pub fn place(room: Rect, corner: Corner, size: Size, window_width: f32) -> Rect 
         room.bottom() - height
     };
     Rect::from_min_size(pos2(x, y), vec2(width, height))
+}
+
+/// The size of a view held in `corner`, whose free corner is pulled to
+/// `to`: the larger of what its width and its height ask for.
+pub fn pulled(view: Rect, corner: Corner, to: Pos2) -> Size {
+    let wide = if corner.left() {
+        to.x - view.left()
+    } else {
+        view.right() - to.x
+    };
+    let high = if corner.top() {
+        to.y - view.top()
+    } else {
+        view.bottom() - to.y
+    };
+    Size::wide(wide.max((high - FRAME - BAR - PAD) * 16.0 / 9.0 + FRAME))
 }
 
 /// `nearestCorner`: the corner of `room` a view dropped with its centre at
@@ -288,12 +329,12 @@ pub fn lives(room: &Room) -> Vec<Picture> {
 }
 
 /// `floatingLiveOf`: the one the viewer stepped to in the view, else the
-/// Live pinned on the stage, else the first.
-pub fn live_of(lives: &[Picture], pinned: Option<PicId>, chosen: Option<Uuid>) -> Option<Picture> {
+/// large Live of the stage, else the first.
+pub fn live_of(lives: &[Picture], front: Option<PicId>, chosen: Option<Uuid>) -> Option<Picture> {
     lives
         .iter()
         .find(|p| Some(p.id.user) == chosen)
-        .or_else(|| lives.iter().find(|p| Some(p.id) == pinned))
+        .or_else(|| lives.iter().find(|p| Some(p.id) == front))
         .or(lives.first())
         .cloned()
 }
@@ -325,8 +366,8 @@ struct Float {
     chosen: Option<Uuid>,
     /// How far the view is dragged from its corner, while it is.
     drag: Option<Vec2>,
-    /// The place and size menu is open.
-    menu: bool,
+    /// The size it is being drawn to, while it is.
+    pull: Option<Size>,
     /// The keyboard focus was in the view when it last showed.
     focus: bool,
     /// Whose Live the view showed last pass.
@@ -420,13 +461,26 @@ fn page_floor(ctx: &egui::Context) -> Option<PageFloor> {
         .filter(|f| f.pass == pass)
 }
 
+/// How much of `rect` a view over its right side covers, for the messages to
+/// keep clear of; nothing where they would be left with too little.
+pub fn covers_right(ctx: &egui::Context, rect: Rect) -> f32 {
+    const READABLE: f32 = 280.0;
+    let pass = ctx.cumulative_pass_nr();
+    let shown: Option<(Rect, Corner, u64)> = ctx.data(|d| d.get_temp(shown_id()));
+    shown
+        .filter(|(view, at, p)| !at.left() && *p + 1 >= pass && view.intersects(rect))
+        .map(|(view, ..)| rect.right() - view.left())
+        .filter(|covered| rect.width() - covered >= READABLE)
+        .unwrap_or(0.0)
+}
+
 fn shown_id() -> Id {
     Id::unique("gelabber-voice-floating-shown")
 }
 
 /// "Zur neuesten Nachricht" centres in the part of `rect` beside a view in
-/// a bottom corner (`--lr-live-float-shift`): the view as it was drawn
-/// last pass, after the page.
+/// a bottom corner (`--lr-live-float-shift`): where the view settles, as of
+/// the last pass, after the page.
 pub fn beside(ctx: &egui::Context, rect: Rect) -> Rect {
     let pass = ctx.cumulative_pass_nr();
     let shown: Option<(Rect, Corner, u64)> = ctx.data(|d| d.get_temp(shown_id()));
@@ -454,8 +508,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, route: &Route, page: Rect) {
     let Some(room) = session::room(app, call.0, call.1) else {
         return;
     };
-    let pinned = stage::choices(&ctx, call, Some(call)).pinned;
-    draw(ui, app, &room, on_call_page(route, call.1), pinned, page);
+    let front = match stage::choices(&ctx, call, Some(call)).front {
+        Some(Front::Picture(pic)) => Some(pic),
+        _ => None,
+    };
+    draw(ui, app, &room, on_call_page(route, call.1), front, page);
 }
 
 /// Whether `route` is the page of the call's `channel`, where the stage
@@ -470,7 +527,7 @@ pub(super) fn draw(
     app: &mut AppCtx,
     room: &Room,
     on_call_page: bool,
-    pinned: Option<PicId>,
+    front: Option<PicId>,
     page: Rect,
 ) {
     let ctx = ui.ctx().clone();
@@ -481,7 +538,7 @@ pub(super) fn draw(
     let reduced = settings.motion.reduced(&ctx);
     // "Ausblenden" played its way out: the picture goes for that Live.
     if let Some((owner, at)) = float.leaving
-        && (reduced || now - at >= f64::from(motion::EXIT))
+        && (reduced || now - at >= f64::from(motion::PANEL_EXIT))
     {
         float.hidden = Some(owner);
         float.leaving = None;
@@ -500,7 +557,7 @@ pub(super) fn draw(
         .filter(|p| !p.key.is_some_and(|k| window::is_open(&ctx, k)))
         .cloned()
         .collect();
-    let pic = live_of(&shown, pinned, float.chosen)
+    let pic = live_of(&shown, front, float.chosen)
         .filter(|_| !on_call_page && settings.live_float && float.hidden.is_none());
     let current = pic.as_ref().map(|p| Shown {
         channel: room.channel,
@@ -510,18 +567,14 @@ pub(super) fn draw(
             .map_or_else(|| texts::people_member().to_owned(), |p| p.name.clone()),
     });
     end_notice(app, room, &all, &mut float, current.as_ref(), now);
+    let name = current.as_ref().map(|s| s.name.clone());
     float.shown = current;
-    let Some(pic) = pic else {
+    let (Some(pic), Some(name)) = (pic, name) else {
         gone(&ctx, &mut float);
         store(&ctx, float);
         video::unprefer(&ctx, app.call);
         return;
     };
-    let name = float
-        .shown
-        .as_ref()
-        .map(|s| s.name.clone())
-        .unwrap_or_default();
     let at = Corner::parse(&settings.live_float_corner);
     let size = Size::parse(&settings.live_float_size);
     let bounds = clear_of(
@@ -534,9 +587,11 @@ pub(super) fn draw(
         claimed(&ctx, "chat-preview"),
         claimed(&ctx, "save-bar"),
     );
-    let target = place(bounds, at, size, ctx.content_rect().width());
+    let window_width = ctx.content_rect().width();
+    let target = place(bounds, at, size, window_width);
     // A new corner or size glides there from where the view was drawn
-    // (where a drag let go), the way the web's `useGlide` does.
+    // (where a drag let go), the way the web's `useGlide` does. Drawn larger
+    // or smaller it is there already.
     if let Some((was, was_at, was_size)) = float.last
         && (was_at != at || was_size != size)
     {
@@ -548,11 +603,11 @@ pub(super) fn draw(
     let progress = |since: Option<f64>, length: f32| {
         since.map_or(1.0, |at| ((now - at) as f32 / length).clamp(0.0, 1.0))
     };
-    let glided = progress(float.glide.map(|g| g.1), motion::STANDARD);
-    let came = progress(float.came, motion::STANDARD);
+    let glided = ease_out(progress(float.glide.map(|g| g.1), motion::PANEL));
+    let came = ease_out(progress(float.came, motion::PANEL));
     let leaving = float
         .leaving
-        .map_or(0.0, |(_, at)| progress(Some(at), motion::EXIT));
+        .map_or(0.0, |(_, at)| progress(Some(at), motion::PANEL_EXIT));
     if glided >= 1.0 {
         float.glide = None;
     }
@@ -560,14 +615,16 @@ pub(super) fn draw(
         float.came = None;
     }
     let mut rect = match float.glide {
-        Some((from, _)) => lerp_rect(from, target, ease_out(glided)),
-        None => target,
+        Some((from, _)) => lerp_rect(from, target, glided),
+        None => float
+            .pull
+            .map_or(target, |size| place(bounds, at, size, window_width)),
     }
     .translate(float.drag.unwrap_or_default());
-    float.last = Some((rect, at, size));
+    float.last = Some((rect, at, float.pull.unwrap_or(size)));
     // It comes in rising and leaves sinking, as the toasts do.
-    let opacity = ease_out(came) * (1.0 - leaving);
-    rect = rect.translate(vec2(0.0, 8.0 * (1.0 - ease_out(came)) + 8.0 * leaving));
+    let opacity = came * (1.0 - leaving);
+    rect = rect.translate(vec2(0.0, 8.0 * (1.0 - came) + 8.0 * leaving));
     if float.glide.is_some() || float.came.is_some() || float.leaving.is_some() {
         ctx.request_repaint();
     }
@@ -606,7 +663,16 @@ pub(super) fn draw(
             let inner = rect.shrink(BORDER + PAD);
             let bar = Rect::from_min_size(inner.min, vec2(inner.width(), BAR));
             // The bar between its buttons is the handle.
-            let handle = ui.interact(bar, id().with("bar"), Sense::drag());
+            let sense = Sense::DRAG | Sense::FOCUSABLE;
+            let handle = ui.interact(bar, id().with("bar"), sense);
+            handle.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, texts::float_place())
+            });
+            common::focus_visible(ui, &handle, bar, theme.radius.sm);
+            let steer = keys_of(ui, &handle);
+            if steer != Vec2::ZERO {
+                corner_to = Some(at.towards(steer));
+            }
             if handle.dragged() {
                 float.drag = Some(float.drag.unwrap_or_default() + handle.drag_delta());
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -643,7 +709,6 @@ pub(super) fn draw(
                 )
                 .clicked();
             let hide_at = button(bar.right() - control::XS / 2.0);
-            let place_at = hide_at.translate(vec2(-(control::XS + 2.0), 0.0));
             // "Ausblenden": the picture, not the watch; its tooltip says so.
             if ui
                 .put(
@@ -657,21 +722,6 @@ pub(super) fn draw(
             {
                 hide = true;
             }
-            let place_button = ui.put(
-                place_at,
-                IconButton::new(Icon::Move, texts::float_place())
-                    .size(control::XS)
-                    .icon_size(15.0),
-            );
-            if place_button.clicked() {
-                float.menu = !float.menu;
-            }
-            if float.menu {
-                let (picked, open) = place_menu(ui, place_at, at, size);
-                float.menu = open;
-                corner_to = corner_to.or(picked.0);
-                size_to = picked.1;
-            }
             // With several Lives: which one, and the way to the others.
             let stepper = (total > 1).then(|| {
                 let words =
@@ -681,20 +731,15 @@ pub(super) fn draw(
             let stepper_w = stepper.as_ref().map_or(0.0, |(words, w)| words.width() + w);
             // Whose Live it is, the bar's strongest words (`.live-float-who`):
             // the Live tag, then the name, cut where the room ends.
-            let tag = Block::single(
-                ui,
-                &texts::live_badge().to_uppercase(),
-                TextStyle::new(10.0, 700.0, 1.3).tracking(0.04),
-                c.on_live,
-            );
+            let tag = Block::single(ui, "LIVE", text::CAPS, c.on_live);
             let tag_rect = Rect::from_min_size(
                 pos2(back_at.right() + 4.0, bar.center().y - 9.0),
                 vec2(tag.width() + 12.0, 18.0),
             );
-            painter.rect_filled(tag_rect, corner(9.0), c.live);
+            painter.rect_filled(tag_rect, corner(tag_rect.height() / 2.0), c.live);
             common::paint_mid(&painter, &tag, tag_rect.left() + 6.0, tag_rect.center().y);
             let name_left = tag_rect.right() + 6.0;
-            let room_for_name = place_at.left() - GRIP_MIN - stepper_w - name_left;
+            let room_for_name = hide_at.left() - GRIP_MIN - stepper_w - name_left;
             let words = common::line(
                 ui,
                 &name,
@@ -752,7 +797,7 @@ pub(super) fn draw(
             }
             // The free space is the handle: a quiet mark of two rows of
             // three dots says so (`.live-float-grip`).
-            let free = Rect::from_min_max(pos2(x, bar.top()), pos2(place_at.left(), bar.bottom()));
+            let free = Rect::from_min_max(pos2(x, bar.top()), pos2(hide_at.left(), bar.bottom()));
             if free.width() >= GRIP_MIN {
                 grip(&painter, free.center(), c.muted.gamma_multiply(0.7));
             }
@@ -770,29 +815,28 @@ pub(super) fn draw(
             if picture.height() < 1.0 {
                 return;
             }
-            // Whose Live it is, for a screen reader (the web's `aria-label`).
-            ui.interact(picture, id().with("picture"), Sense::hover())
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &pic.label));
             let mut tile_ui = ui.new_child(UiBuilder::new().max_rect(picture));
-            let out = tile::picture(
-                &mut tile_ui,
-                app,
-                picture,
-                &pic,
-                room.person(pic.id.user),
-                Place::Float,
-                false,
-                false,
-                1.0,
-                None,
-            );
+            let drawn = tile::Shown {
+                place: Place::Float,
+                rect: picture,
+                target: picture.with_max_x(picture.left() + target.width() - FRAME),
+                radius: theme.radius.sm,
+            };
+            let person = room.person(pic.id.user);
+            let out = tile::picture(&mut tile_ui, app, &pic, person, drawn, None);
             // A press on the picture goes back to the call.
-            back |= out.select;
-            if let Some(on) = out.watch {
-                app.call.watch(pic.id.user, on);
+            back |= out.pressed;
+            if let Some(act) = out.act {
+                tile::act(ui.ctx(), app.call, &pic, act);
             }
-            if let Some(mode) = out.view_mode {
-                app.call.set_view_mode(pic.id.user, mode);
+            // Over the picture: the free corner draws the view larger.
+            match pull(ui, rect, at, size, window_width) {
+                Pull::None => {}
+                Pull::To(size) => float.pull = Some(size),
+                Pull::Keep(size) => {
+                    float.pull = None;
+                    size_to = Some(size);
+                }
             }
         });
     // Whether the keyboard focus is in the view, for when it goes.
@@ -815,20 +859,18 @@ pub(super) fn draw(
     let size_to = size_to.filter(|next| *next != size);
     if let Some(next) = corner_to {
         float.said = Some(texts::float_moved(next.label()));
-    } else if let Some(next) = size_to {
-        float.said = Some(texts::float_resized(next.label()));
     }
     if float.hidden.is_some() || back {
         gone(&ctx, &mut float);
     }
     store(&ctx, float);
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(shown_id(), (rect, at, pass)));
+    ctx.data_mut(|d| d.insert_temp(shown_id(), (target, at, pass)));
     if let Some(next) = corner_to {
         prefs::update(&ctx, |p| p.live_float_corner = next.key().into());
     }
     if let Some(next) = size_to {
-        prefs::update(&ctx, |p| p.live_float_size = next.key().into());
+        prefs::update(&ctx, |p| p.live_float_size = next.key());
     }
     if back {
         app.nav
@@ -846,11 +888,6 @@ fn grip(painter: &egui::Painter, center: Pos2, color: egui::Color32) {
             painter.circle_filled(center + vec2(dx, dy), 1.0, color);
         }
     }
-}
-
-/// `--lr-ease`: quick at first, settling at the end.
-fn ease_out(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(3)
 }
 
 fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
@@ -896,8 +933,8 @@ fn end_notice(
 /// was in it goes to the page's composer, as the web's goes to the page,
 /// and the view takes no space beside "Zur neuesten Nachricht".
 fn gone(ctx: &egui::Context, float: &mut Float) {
-    float.menu = false;
     float.drag = None;
+    float.pull = None;
     float.last = None;
     float.glide = None;
     float.came = None;
@@ -917,76 +954,90 @@ fn gone(ctx: &egui::Context, float: &mut Float) {
     }
 }
 
-/// The corner and the size, chosen from a menu under the button
-/// (`PlaceMenu`): the button stays under the pointer whatever is picked.
-/// Returns the choice and whether the menu stays open.
-fn place_menu(
-    ui: &mut Ui,
-    anchor: Rect,
-    at: Corner,
-    size: Size,
-) -> ((Option<Corner>, Option<Size>), bool) {
-    let ctx = ui.ctx().clone();
-    const WIDTH: f32 = 200.0;
-    let shown = Popover::new("voice-floating-place", anchor)
-        .align_end()
-        .min_width(WIDTH)
-        .show(&ctx, |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
-            let width = WIDTH - 18.0;
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let mut picked = (None, None);
-            let row = |ui: &mut Ui, first: bool, label: &str, checked: bool| {
-                // `.voice-menu-item`: 36 high, a 17px check, a 10px gap.
-                let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, checked, label)
-                });
-                if first {
-                    crate::widgets::popover::focus_first(&response);
-                }
-                if response.hovered() {
-                    ui.painter()
-                        .rect_filled(rect, corner(theme.radius.sm), c.hover);
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                common::focus_visible(ui, &response, rect, theme.radius.sm);
-                if checked {
-                    icons::paint(
-                        ui.painter(),
-                        Icon::Check,
-                        pos2(rect.left() + 10.0, rect.center().y - 8.5),
-                        17.0,
-                        c.muted,
-                    );
-                }
-                let block = Block::single(ui, label, text::UI, c.text);
-                common::paint_mid(ui.painter(), &block, rect.left() + 37.0, rect.center().y);
-                ui.add_space(2.0);
-                response.clicked()
-            };
-            for (i, corner) in Corner::ALL.into_iter().enumerate() {
-                if row(ui, i == 0, corner.label(), corner == at) {
-                    picked.0 = Some(corner);
-                }
-            }
-            // `.voice-menu-separator`.
-            let (line, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
-            crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.center().y);
-            for s in Size::ALL {
-                if row(ui, false, s.label(), s == size) {
-                    picked.1 = Some(s);
-                }
-            }
-            picked
-        });
-    match shown {
-        Some(picked) => {
-            let open = picked.0.is_none() && picked.1.is_none();
-            (picked, open)
-        }
-        None => ((None, None), false),
+/// The arrow keys on a focused handle, as a direction.
+fn keys_of(ui: &Ui, handle: &egui::Response) -> Vec2 {
+    if !handle.has_focus() {
+        return Vec2::ZERO;
+    }
+    let filter = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(handle.id, filter));
+    [
+        (egui::Key::ArrowLeft, vec2(-1.0, 0.0)),
+        (egui::Key::ArrowRight, vec2(1.0, 0.0)),
+        (egui::Key::ArrowUp, vec2(0.0, -1.0)),
+        (egui::Key::ArrowDown, vec2(0.0, 1.0)),
+    ]
+    .into_iter()
+    .filter(|(key, _)| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, *key)))
+    .fold(Vec2::ZERO, |sum, (_, way)| sum + way)
+}
+
+enum Pull {
+    None,
+    /// Under the pointer.
+    To(Size),
+    /// Let go, or an arrow key's.
+    Keep(Size),
+}
+
+/// The corner of the view that lies free in the page, which draws it larger
+/// or smaller: mostly outside, clear of the bar's buttons.
+fn pull(ui: &mut Ui, view: Rect, at: Corner, size: Size, window: f32) -> Pull {
+    const OUT: f32 = 20.0;
+    const IN: f32 = 6.0;
+    let c = Theme::of(ui.ctx()).c;
+    let tip = pos2(
+        if at.left() { view.right() } else { view.left() },
+        if at.top() { view.bottom() } else { view.top() },
+    );
+    // Out of the view.
+    let out = vec2(
+        if at.left() { 1.0 } else { -1.0 },
+        if at.top() { 1.0 } else { -1.0 },
+    );
+    let area = Rect::from_two_pos(tip + out * OUT, tip - out * IN);
+    let handle = ui.interact(area, id().with("size"), Sense::DRAG | Sense::FOCUSABLE);
+    handle.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Slider, true, texts::float_size());
+        info.value = Some(f64::from(view.width()));
+        info
+    });
+    let focused = handle.has_focus() && crate::widgets::keyboard_focus(ui.ctx());
+    if handle.hovered() || handle.dragged() {
+        let cursor = if out.x == out.y {
+            egui::CursorIcon::ResizeNwSe
+        } else {
+            egui::CursorIcon::ResizeNeSw
+        };
+        ui.ctx().set_cursor_icon(cursor);
+    }
+    if handle.hovered() || handle.dragged() || focused || ui.rect_contains_pointer(view) {
+        let strong = handle.hovered() || handle.dragged() || focused;
+        let color = if strong { c.accent } else { c.muted };
+        let reach = 14.0;
+        let corner = tip + out * 3.0;
+        let line = [
+            corner - vec2(out.x * reach, 0.0),
+            corner,
+            corner - vec2(0.0, out.y * reach),
+        ];
+        let line = egui::epaint::PathShape::line(line.to_vec(), Stroke::new(2.0, color));
+        ui.painter().add(line);
+    }
+    let steps = keys_of(ui, &handle).dot(out);
+    if steps != 0.0 {
+        return Pull::Keep(Size::wide(size.width(window) + steps.signum() * SIZE_STEP));
+    }
+    let to = handle.interact_pointer_pos().map(|to| pulled(view, at, to));
+    match to {
+        Some(size) if handle.dragged() => Pull::To(size),
+        Some(size) if handle.drag_stopped() => Pull::Keep(size),
+        _ if handle.drag_stopped() => Pull::Keep(size),
+        _ => Pull::None,
     }
 }
 
@@ -1058,7 +1109,7 @@ mod tests {
             assert!(room.bottom() <= floor - 12.0 || room.height() == 0.0);
             assert_eq!(room.top(), 52.0 + 12.0);
             for corner in Corner::ALL {
-                for size in Size::ALL {
+                for size in [Size::Small, Size::Large, Size::Wide(960.0)] {
                     let view = place(room, corner, size, 1280.0);
                     assert!(
                         room.contains_rect(view),
@@ -1115,6 +1166,26 @@ mod tests {
         assert_eq!(nearest(pos2(690.0, 600.0), room), Corner::BottomLeft);
     }
 
+    /// Pulled by its free corner the view follows the pointer and keeps the
+    /// corner it hangs in.
+    #[test]
+    fn the_free_corner_draws_the_view_larger() {
+        let room = room_rect(page(), 740.0);
+        for at in Corner::ALL {
+            let view = place(room, at, Size::Small, 1280.0);
+            let out = vec2(
+                if at.left() { 1.0 } else { -1.0 },
+                if at.top() { 1.0 } else { -1.0 },
+            );
+            let free = view.center() + view.size() / 2.0 * out;
+            let size = pulled(view, at, free + 80.0 * out);
+            let larger = place(room, at, size, 1280.0);
+            assert!(larger.width() > view.width() + 79.0, "{at:?}: {larger:?}");
+            assert_eq!(nearest(larger.center(), room), at);
+            assert_eq!(pulled(view, at, view.center()), Size::Wide(240.0));
+        }
+    }
+
     /// Top right and small until chosen otherwise; what the device
     /// settings keep reads back.
     #[test]
@@ -1122,11 +1193,13 @@ mod tests {
         for corner in Corner::ALL {
             assert_eq!(Corner::parse(corner.key()), corner);
         }
-        for size in Size::ALL {
-            assert_eq!(Size::parse(size.key()), size);
+        for size in [Size::Small, Size::Large, Size::Wide(432.0)] {
+            assert_eq!(Size::parse(&size.key()), size);
         }
         assert_eq!(Corner::parse("somewhere"), Corner::TopRight);
         assert_eq!(Size::parse("huge"), Size::Small);
+        assert_eq!(Size::parse("NaN"), Size::Small);
+        assert_eq!(Size::parse("100000"), Size::Wide(960.0));
         let defaults = prefs::Prefs::default();
         assert_eq!(Corner::parse(&defaults.live_float_corner), Corner::TopRight);
         assert_eq!(Size::parse(&defaults.live_float_size), Size::Small);

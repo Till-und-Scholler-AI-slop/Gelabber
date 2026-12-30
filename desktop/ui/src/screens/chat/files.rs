@@ -59,6 +59,7 @@ fn content_type(name: &str) -> &'static str {
 }
 
 /// `validateAttachment`: the field and code the API would give, or `None`.
+/// [`add_files`] leaves empty files out before.
 pub fn validate_attachment(
     file: &OutgoingFile,
     limits: AttachmentLimits,
@@ -76,9 +77,6 @@ pub fn validate_attachment(
         return Some(("filename", "too_long"));
     }
     let size = file.data.len();
-    if size == 0 {
-        return Some(("size", "required"));
-    }
     if size as u64 > limits.file {
         return Some(("size", "too_long"));
     }
@@ -226,7 +224,8 @@ pub type Loaded = (Vec<OutgoingFile>, Vec<String>);
 pub type Loading = std::sync::Arc<parking_lot::Mutex<Option<Loaded>>>;
 
 /// Reads `sources` on a worker thread; a file over `limits` by its size on
-/// disk is named, not read, and folders are named once, not opened.
+/// disk is named, not read, as is one that cannot be read, and folders are
+/// named once, not opened.
 pub fn load(
     ctx: &egui::Context,
     sources: Vec<Source>,
@@ -237,6 +236,7 @@ pub fn load(
     let out = slot.clone();
     let ctx = ctx.clone();
     let work = move || {
+        let unreadable = gelabber_i18n::chat::composer_unreadable;
         let mut files = Vec::new();
         let mut notes = Vec::new();
         let mut folder = false;
@@ -253,19 +253,26 @@ pub fn load(
                             crate::rules::attachment_message("size", "too_long", limits)
                         )),
                         Ok(meta) if meta.is_dir() => folder = true,
-                        Ok(meta) if meta.is_file() => {
-                            if let Ok(data) = std::fs::read(&path) {
-                                files.push(OutgoingFile {
-                                    content_type: content_type(&filename).into(),
-                                    filename,
-                                    data: std::sync::Arc::new(data),
-                                    description: None,
-                                    voice: None,
-                                    spoiler: false,
-                                });
+                        // Only a file: a pipe would never end.
+                        Ok(meta) if !meta.is_file() => notes.push(unreadable(&filename)),
+                        Ok(_) => match std::fs::read(&path) {
+                            Ok(data) => files.push(OutgoingFile {
+                                content_type: content_type(&filename).into(),
+                                filename,
+                                data: std::sync::Arc::new(data),
+                                description: None,
+                                voice: None,
+                                spoiler: false,
+                            }),
+                            Err(e) => {
+                                tracing::warn!("attach: {e}");
+                                notes.push(unreadable(&filename));
                             }
+                        },
+                        Err(e) => {
+                            tracing::warn!("attach: {e}");
+                            notes.push(unreadable(&filename));
                         }
-                        _ => {}
                     }
                 }
                 Source::Pasted(image) => files.extend(pasted_image(&image, now)),
@@ -440,6 +447,27 @@ mod tests {
         );
     }
 
+    /// One moved away before it was read; the others are attached.
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        let dir = std::env::temp_dir().join(format!("gelabber-unreadable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("da.txt"), "da").unwrap();
+        let sources = ["da.txt", "weg.txt"].map(|name| Source::Path(dir.join(name)));
+        let loading = load(
+            &egui::Context::default(),
+            sources.into(),
+            chrono::Utc::now(),
+            DEFAULT,
+        );
+        crate::app::testkit::eventually("the files", || loading.lock().is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (files, notes) = loading.lock().take().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].filename, "da.txt");
+        assert_eq!(notes, ["weg.txt konnte nicht gelesen werden."]);
+    }
+
     /// GEL-614: the server's own limit decides, and the note names it.
     #[test]
     fn the_servers_limit_decides_and_is_named() {
@@ -517,7 +545,7 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
+                "Ordner gehen nicht. Zieh die Dateien hierher.",
                 "leer.txt ist leer.",
             ]
         );

@@ -8,49 +8,22 @@ import { applyRailFrame, arrangeRailOptions } from "./rail.ts";
 import { layoutOf, type RailLayout } from "./railLayout.ts";
 import { serverKeys } from "./queries.ts";
 import type { Server } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import { fakeServer } from "./fixtures.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
-const me = {
-  id: "jonas",
-  name: "Jonas",
-  username: "jonas",
-  username_chosen: true,
+const me = fakeUser("jonas", "Jonas", {
   email: "jonas@test.invalid",
-  locale: "de",
-  avatar_url: null,
   created_at,
-};
-const server = (id: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  id,
-  name: id,
-  owner_id: "lena",
-  created_at,
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
 });
+const server = (id: string): Server =>
+  fakeServer({
+    id,
+    name: id,
+    owner_id: "lena",
+    role: "member",
+    permissions: [],
+  });
 const json = (body: unknown, status = 200) =>
   new Response(body === null ? null : JSON.stringify(body), {
     status,

@@ -8,15 +8,8 @@ import { CloseIcon } from "../components/Icons.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
+import { modalOpen } from "../voice/stage.ts";
 import { escapeClosesSettings, settingsOrigin } from "./settingsClose.ts";
-
-function modalOpen(): boolean {
-  try {
-    return document.querySelector("dialog:modal") !== null;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Closes settings: to where they were opened from, else to `fallback`. An

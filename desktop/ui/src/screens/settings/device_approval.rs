@@ -1,4 +1,4 @@
-//! Sicherheit › Angemeldete Geräte › "Gerät anmelden" (GEL-266): the code
+//! Anmeldung & Sicherheit › Geräte › "Neues Gerät" (GEL-266): the code
 //! a new device shows on its sign-in page, typed here; then what waits
 //! with it, worded as the device list words a device, and the approval,
 //! with the account's authenticator or recovery code while two-factor
@@ -6,12 +6,12 @@
 //! a passkey.
 
 use chrono::{DateTime, Utc};
-use egui::{Ui, Vec2};
+use egui::Ui;
 use gelabber_client::{ApiError, DeviceSignInLookup, normalize_device_code};
 use gelabber_i18n::{account, common, intl, settings as texts};
 
 use super::controls::{self, RowButton, action_row};
-use super::security::device_label;
+use super::devices::device_label;
 use super::sign_in::dialog_error;
 use super::two_factor::StepUpCode;
 use crate::app::AppCtx;
@@ -71,10 +71,10 @@ fn device_line(device: &DeviceSignInLookup, now: DateTime<Utc>) -> String {
 pub(super) fn row(ui: &mut Ui, app: &mut AppCtx, s: &mut DeviceApproval) {
     let clicked = action_row(
         ui,
-        texts::security_device_approve(),
-        texts::security_device_approve_hint(),
+        texts::security_device_approve_row(),
+        "",
         None,
-        Some(RowButton::new(texts::security_device_approve())),
+        Some(RowButton::new(texts::security_device_approve_open())),
     );
     if clicked && s.dialog.is_none() {
         s.dialog = Some(Dialog {
@@ -119,7 +119,7 @@ fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut Dialog) -> bool {
                 Step::Enter => {
                     let field = TextField::new("device_code", &mut d.typed)
                         .label(texts::security_device_approve_code())
-                        .hint(Some(texts::security_device_approve_code_hint()))
+                        .hint(Some(texts::security_device_approve_hint()))
                         .autofocus(true)
                         .error(d.errors.field("device_code"))
                         .show(ui);
@@ -153,38 +153,32 @@ fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut Dialog) -> bool {
             }
             dialog_error(ui, &d.errors);
             let mut out = (false, false);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let (label, busy) = match d.step {
-                        Step::Enter => (
-                            texts::security_device_approve_continue(),
-                            texts::security_device_approve_checking(),
-                        ),
-                        Step::Confirm { .. } => (
-                            texts::security_device_approve_submit(),
-                            texts::security_device_approve_submitting(),
-                        ),
-                        Step::Done => {
-                            out.0 = ui.add(Button::new(common::close()).primary()).clicked();
-                            return;
-                        }
-                    };
-                    let waiting =
-                        (cooldown > 0).then(|| gelabber_i18n::app::submit_cooldown(cooldown));
-                    out.1 = ui
-                        .add(
-                            Button::new(waiting.as_deref().unwrap_or(label))
-                                .primary()
-                                .disabled(cooldown > 0)
-                                .pending(pending.then_some(busy)),
-                        )
-                        .clicked();
-                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let (label, busy) = match d.step {
+                    Step::Enter => (
+                        texts::security_device_approve_continue(),
+                        texts::security_device_approve_checking(),
+                    ),
+                    Step::Confirm { .. } => (
+                        texts::security_device_approve_submit(),
+                        texts::security_device_approve_submitting(),
+                    ),
+                    Step::Done => {
+                        out.0 = ui.add(Button::new(common::close()).primary()).clicked();
+                        return;
+                    }
+                };
+                let waiting = (cooldown > 0).then(|| gelabber_i18n::app::submit_cooldown(cooldown));
+                out.1 = ui
+                    .add(
+                        Button::new(waiting.as_deref().unwrap_or(label))
+                            .primary()
+                            .disabled(cooldown > 0)
+                            .pending(pending.then_some(busy)),
+                    )
+                    .clicked();
+                out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
             (out.0, out.1 || submitted)
         },
         None,
@@ -299,7 +293,6 @@ mod tests {
     /// The bodies the app sent to the device sign-in routes.
     type Sent = Arc<Mutex<Vec<(String, Value)>>>;
 
-    const ROW: &str = "Gerät anmelden";
     const FIELD: &str = "Code des Geräts";
     const TWO_FACTOR: &str = "Code aus der Authenticator-App";
 
@@ -310,7 +303,7 @@ mod tests {
         )
     }
 
-    /// Lena's security page; `ABCD2345` waits with Firefox 133 on Windows,
+    /// Lena's devices; `ABCD2345` waits with Firefox 133 on Windows,
     /// her code is `123456`, and `ZZZZ2345` waited too long.
     fn server(two_factor: bool) -> (FakeApi, Sent) {
         let sent: Sent = Arc::default();
@@ -358,9 +351,9 @@ mod tests {
         (api, sent)
     }
 
-    fn security(api: &FakeApi) -> App {
-        let mut h = launcher(api, super::super::sign_in::SECURITY_PATH);
-        wait_for_label(&mut h, "Angemeldete Geräte");
+    fn devices(api: &FakeApi) -> App {
+        let mut h = launcher(api, "/settings/devices");
+        wait_for_label(&mut h, "Neues Gerät");
         h
     }
 
@@ -374,7 +367,7 @@ mod tests {
     }
 
     fn open(h: &mut App) {
-        click_last(h, Role::Button, ROW);
+        click_last(h, Role::Button, "Anmelden");
         wait_for(h, "the dialog", |h| {
             h.query_all_by_label(FIELD)
                 .any(|n| n.accesskit_node().role() == Role::TextInput)
@@ -388,14 +381,14 @@ mod tests {
     fn a_device_is_signed_in_with_the_accounts_code() {
         let _config = TempConfig::new("security-device-approve");
         let (api, sent) = server(true);
-        let mut h = security(&api);
+        let mut h = devices(&api);
         open(&mut h);
         type_into(&mut h, FIELD, "abcd 2345");
         click_last(&mut h, Role::Button, "Weiter");
         wait_for_label(&mut h, "Firefox 133 unter Windows, gerade eben");
         for label in [
             "Dieses Gerät anmelden?",
-            "Bestätige nur Geräte, die du gerade selbst benutzt. Bestätige nie einen Code, den dir jemand geschickt hat.",
+            "Gib nie einen Code ein, den dir jemand geschickt hat.",
         ] {
             assert!(h.query_by_label(label).is_some(), "{label}");
         }
@@ -447,7 +440,7 @@ mod tests {
     fn without_two_factor_no_code_is_asked() {
         let _config = TempConfig::new("security-device-approve-plain");
         let (api, sent) = server(false);
-        let mut h = security(&api);
+        let mut h = devices(&api);
         open(&mut h);
         type_into(&mut h, FIELD, "ABCD-2345");
         h.key_press(egui::Key::Enter);
@@ -462,12 +455,12 @@ mod tests {
     }
 
     /// A code that cannot be one is said at once; one the server does not
-    /// know is said under the field; after five the wait is the form's.
+    /// know is said under the field.
     #[test]
-    fn wrong_codes_are_said_at_the_field_and_then_wait() {
+    fn wrong_codes_are_said_at_the_field() {
         let _config = TempConfig::new("security-device-approve-wrong");
         let (api, sent) = server(false);
-        let mut h = security(&api);
+        let mut h = devices(&api);
         open(&mut h);
         let field_says = |h: &mut App, message: &str| {
             wait_for(h, message, |h| {
@@ -497,7 +490,7 @@ mod tests {
             ("GET", "/auth/sessions") => Some(Reply::json(json!({"sessions": []}))),
             _ => None,
         });
-        let mut h = security(&api);
+        let mut h = devices(&api);
         open(&mut h);
         type_into(&mut h, FIELD, "ABCD2345");
         click_last(&mut h, Role::Button, "Weiter");

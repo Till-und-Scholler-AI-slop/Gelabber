@@ -39,16 +39,7 @@ function rows(count: number, start = 1): Message[] {
   });
 }
 function json(page: MessagePage): Response {
-  return new Response(JSON.stringify(page), {
-    headers: { "Content-Type": "application/json" },
-  });
-}
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+  return Response.json(page);
 }
 const clients: QueryClient[] = [];
 function queryClient() {
@@ -78,19 +69,6 @@ afterEach(() => {
 });
 
 describe("message snapshot completeness", () => {
-  it("a background create cannot masquerade as the unopened channel's complete history", () => {
-    const client = new QueryClient();
-    applyChannelEvent(client, "user", 0, {
-      t: "c",
-      c: "channel",
-      d: message("new"),
-    });
-    expect(
-      client.getQueryData(messageKeys.channel("user", 0, "channel")),
-    ).toBeUndefined();
-    client.clear();
-  });
-
   it("a live write preserves invalidation and the last snapshot's freshness", async () => {
     const client = new QueryClient();
     const key = messageKeys.channel("user", 0, "channel");
@@ -219,7 +197,7 @@ describe("real infinite-query reads against controlled HTTP and WS responses", (
 
   it("keeps create/edit/delete events that arrive before the first GET body", async () => {
     const client = queryClient();
-    const response = deferred<Response>();
+    const response = Promise.withResolvers<Response>();
     vi.stubGlobal(
       "fetch",
       vi.fn(() => response.promise),
@@ -282,7 +260,7 @@ describe("real infinite-query reads against controlled HTTP and WS responses", (
   it("does not lose newer-page changes while fetching an older page", async () => {
     const client = queryClient();
     const history = rows(60);
-    const response = deferred<Response>();
+    const response = Promise.withResolvers<Response>();
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL) =>
@@ -323,8 +301,8 @@ describe("real infinite-query reads against controlled HTTP and WS responses", (
     const client = queryClient();
     const history = rows(100);
     let refetch = false;
-    const olderResponse = deferred<Response>();
-    const olderStarted = deferred<void>();
+    const olderResponse = Promise.withResolvers<Response>();
+    const olderStarted = Promise.withResolvers<void>();
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL) => {

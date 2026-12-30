@@ -1,39 +1,26 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import type { ReactNode } from "react";
 
+import { ApiError } from "../api/client.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 // The settings page's styles, which draw the rows.
 import "../pages/settings.css";
 
-// Outside a router: a link is its address (GEL-247).
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    params,
-    className,
-    children,
-  }: {
-    to: string;
-    params?: { area?: string };
-    className?: string;
-    children: ReactNode;
-  }) => (
-    <a href={to.replace("$area", params?.area ?? "")} className={className}>
-      {children}
-    </a>
-  ),
-}));
+vi.mock("@tanstack/react-router", () => import("./settingsLink.testing.tsx"));
 // No push service in a test browser: what a sync answers, and the re-syncs
 // a change of the device's push asks for.
 const push = vi.hoisted(() => ({
   result: "off" as string,
+  error: null as Error | null,
   resync: vi.fn(async () => undefined),
 }));
 vi.mock("../pwa/push.ts", () => ({
-  syncPush: async () => push.result,
+  syncPush: async () => {
+    if (push.error) throw push.error;
+    return push.result;
+  },
   resyncPush: push.resync,
 }));
 // What the browser answers about notifications.
@@ -56,14 +43,33 @@ afterEach(() => {
     .patch({ messageSound: true, openConversationSound: false });
   browser.permission = "default";
   useMediaSettings.getState().patch({ unreadDot: true, desktopNotify: false });
-  useMediaSettings
-    .getState()
-    .patch({
-      pushEnabled: true,
-      pushKinds: ["server", "dm", "request", "voice"],
-    });
+  useMediaSettings.getState().patch({
+    pushEnabled: true,
+    pushKinds: ["server", "dm", "request", "voice"],
+  });
   push.result = "off";
+  push.error = null;
   push.resync.mockClear();
+});
+
+it.each([
+  [
+    "the server could not be asked, which may pass",
+    new ApiError("network", 0, "Network error."),
+    "Push konnte gerade nicht eingerichtet werden. Öffne die Einstellungen später noch einmal.",
+  ],
+  [
+    "the browser refuses the subscription",
+    new DOMException("push service error", "AbortError"),
+    "Dieser Browser bekommt hier keinen Push.",
+  ],
+])("says why push does not work: %s", async (_, error, text) => {
+  browser.permission = "granted";
+  push.error = error;
+  await render(<MessageAlertSettings />);
+  await expect
+    .element(page.getByRole("switch", { name: /^Push auf diesem Gerät/ }))
+    .toHaveAccessibleDescription(expect.stringContaining(text));
 });
 
 // GEL-235: push per device, and what it brings, sent to the server at once;

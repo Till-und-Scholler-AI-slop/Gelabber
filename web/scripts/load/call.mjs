@@ -117,7 +117,8 @@ for (const target of STEPS) {
     producers: after.mediasoup_producers,
     consumers: after.mediasoup_consumers,
     forwardedMbitPerSecond:
-      ((after.sfu_forwarded_bytes_total - before.sfu_forwarded_bytes_total) *
+      ((after.media_forwarded_bytes_total -
+        before.media_forwarded_bytes_total) *
         8) /
       HOLD_S /
       1e6,

@@ -10,8 +10,9 @@ mod session;
 pub use accounts::{AccountChange, change_account, origin};
 
 pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
-use session::{RETRY, mail_check};
+use session::mail_check;
 pub use session::{Session, SessionStatus, account_locale, account_time_format};
+pub(crate) use session::{retry_wait, unanswered};
 
 use std::time::Duration;
 
@@ -218,8 +219,13 @@ impl GelabberApp {
             // A friend code's link (GEL-285): "Hinzufügen" with the code
             // in its field; signed out, the sign-in comes first.
             Route::Friend(code) if signed_in => {
-                screens::shell::friends::open_code(&self.ctx, code);
+                screens::shell::add_friend::open_code(&self.ctx, code);
                 self.nav.replace(&Route::Friends.path());
+            }
+            // An invite opens over the page the person was on.
+            Route::Invite(code) if signed_in => {
+                screens::shell::join::open_code(&self.ctx, self.client.http(), code);
+                self.nav.step_aside();
             }
             // A template link is for accounts only (GEL-142).
             route if (is_workspace(route) || matches!(route, Route::Template(_))) && !signed_in => {
@@ -312,15 +318,14 @@ impl GelabberApp {
     fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
-        crate::style::scroll_activity(&ctx);
         self.session.poll(now);
         self.follow_accounts(&ctx);
         match poll(&mut self.mail_check) {
             // Unknown, not "no mail" (offline, server restarting): asked
             // again on the session's backoff; "Passwort vergessen?" waits.
-            Some(Err(e)) if e.status().is_none_or(|s| s >= 500 || s == 429) => {
+            Some(Err(e)) if unanswered(&e) => {
                 let failures = self.mail_retry.map_or(0, |(n, _)| n) + 1;
-                self.mail_retry = Some((failures, now + RETRY[failures.min(4) - 1]));
+                self.mail_retry = Some((failures, now + retry_wait(failures)));
             }
             Some(result) => {
                 self.mail_retry = None;
@@ -387,6 +392,8 @@ impl GelabberApp {
         self.background.set(theme.c.bg);
         let screen = ctx.content_rect();
         crate::gradient::paint_page(ui.painter(), screen);
+        let page = crate::widgets::scroll::surface_of(theme.page_fill());
+        let ui = &mut crate::widgets::scroll::surface_ui(ui, page);
         // The first Tab stop of every page.
         let skip = skip_link(ui);
 
@@ -434,10 +441,10 @@ impl GelabberApp {
 
         self.sync_workspace();
         self.follow_account_locale(&ctx);
-        screens::settings::appearance::settle_language(&ctx, &self.client, || {
+        screens::settings::locale::settle_language(&ctx, &self.client, || {
             account_locale(&self.session, &self.client).map(|(_, l)| l)
         });
-        screens::settings::appearance::show_time_format(&ctx, &self.client, &self.session);
+        screens::settings::locale::show_time_format(&ctx, &self.client, &self.session);
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
         let in_call = call_busy(&self.call);
@@ -471,10 +478,8 @@ impl GelabberApp {
         screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);
         if signed_in {
-            let (status, refused) = self
-                .client
-                .with_state(|s| (s.gateway, s.gateway_refused.clone()));
-            screens::shell::connection::show(ui, status, refused.as_deref());
+            let (status, refused) = self.client.with_state(|s| (s.gateway, s.gateway_refused));
+            screens::shell::connection::show(ui, status, refused);
             // The operator's word to everyone (GEL-308).
             let notice = self.client.with_state(|s| s.notice.clone());
             screens::shell::operator_notice::show(&ctx, notice.as_ref());
@@ -506,7 +511,7 @@ impl GelabberApp {
             self.toasts.notify_action(
                 gelabber_i18n::app::whats_new_notice(&entry.version.to_string()),
                 gelabber_i18n::app::whats_new_view(),
-                "/settings/about",
+                "/settings/app#about",
             );
         }
     }
@@ -518,6 +523,9 @@ impl GelabberApp {
     /// or a closed conversation ("Rückgängig").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
+        let client = &self.client;
+        self.toasts
+            .while_deletable(|id| client.with_state(|s| s.can_undo_delete(id)));
         match self.toasts.show(ui, !is_workspace(self.nav.route())) {
             Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
@@ -533,6 +541,19 @@ impl GelabberApp {
             Some(crate::toasts::Acted::Undo(gelabber_client::Undo::ClosedDm { peer })) => {
                 self.client.reopen_dm(peer)
             }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Declined(request))) => {
+                self.client.keep_request(request)
+            }
+            Some(crate::toasts::Acted::ShowSteps(server)) => {
+                screens::shell::first_steps::show_again(ui.ctx(), &self.client, server);
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Deleted(id))) => {
+                self.client.undo_delete(id)
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Pinned {
+                channel,
+                message,
+            })) => self.client.set_pin(channel, message, false),
             None => {}
         }
     }
@@ -561,7 +582,7 @@ fn skip_link(ui: &mut Ui) -> SkipLink {
     ui.ctx().data_mut(|d| d.remove_temp::<bool>(skip_target()));
     let focused = ui.memory(|m| m.has_focus(id));
     let label = gelabber_i18n::app::skip_link();
-    let style = crate::text::TextStyle::new(16.0, 400.0, 1.5);
+    let style = crate::text::BODY;
     let block = crate::text::Block::single(ui, label, style, egui::Color32::PLACEHOLDER);
     // padding 12px 18px at left 12px, top 12px.
     let rect = egui::Rect::from_min_size(
@@ -601,15 +622,16 @@ pub fn content_anchor(ui: &Ui, at: egui::Pos2) {
 /// An element with `tabIndex={-1}` at `at` that takes the focus when
 /// `take` (a skip target, a heading focused on mount). It is a Tab stop
 /// only while it holds the focus, so the next Tab reaches what follows it.
-pub fn focus_anchor(ui: &Ui, id: egui::Id, at: egui::Pos2, take: bool) {
+pub fn focus_anchor(ui: &Ui, id: egui::Id, at: egui::Pos2, take: bool) -> Option<egui::Response> {
     if !take && !ui.memory(|m| m.has_focus(id)) {
-        return;
+        return None;
     }
     let rect = egui::Rect::from_min_size(at, egui::vec2(1.0, 1.0));
-    ui.interact(rect, id, egui::Sense::focusable_noninteractive());
+    let anchor = ui.interact(rect, id, egui::Sense::focusable_noninteractive());
     if take {
         ui.memory_mut(|m| m.request_focus(id));
     }
+    Some(anchor)
 }
 
 impl SkipLink {
@@ -626,14 +648,14 @@ impl SkipLink {
         theme.accent_fill().paint(
             &painter,
             self.rect,
-            theme::corner(theme.radius.md),
+            theme::corner(theme.radius.sm),
             egui::Stroke::NONE,
         );
-        crate::widgets::focus_ring(&painter, self.rect, theme.radius.md, &theme);
+        crate::widgets::focus_ring(&painter, self.rect, theme.radius.sm, &theme);
         let block = crate::text::Block::single(
             ui,
             gelabber_i18n::app::skip_link(),
-            crate::text::TextStyle::new(16.0, 400.0, 1.5),
+            crate::text::BODY,
             theme.c.accent_ink,
         );
         block.paint(&painter, self.rect.min + egui::vec2(18.0, 12.0));
@@ -685,7 +707,7 @@ fn logout_failed(ui: &mut Ui, client: &Client, signed_in: bool) {
             let painter = ui.painter();
             painter.rect(
                 outer,
-                theme::corner(theme.radius.md),
+                theme::corner(theme.radius.sm),
                 c.elevated,
                 egui::Stroke::new(1.0, c.border),
                 egui::StrokeKind::Inside,
@@ -695,7 +717,7 @@ fn logout_failed(ui: &mut Ui, client: &Client, signed_in: bool) {
                     outer.min,
                     egui::pos2(outer.left() + 3.0, outer.bottom()),
                 ))
-                .rect_filled(outer, theme::corner(theme.radius.md), c.warning);
+                .rect_filled(outer, theme::corner(theme.radius.sm), c.warning);
             let block = crate::text::Block::single(ui, message, crate::text::UI, c.text);
             let at = egui::pos2(outer.left() + 19.0, outer.center().y - block.height() / 2.0);
             block.paint(painter, at);
@@ -734,7 +756,6 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Dms
             | Route::Friends
             | Route::Friend(_)
-            | Route::DmRequests
             | Route::OperatorMessages
             | Route::Dm(_)
             | Route::Profile
@@ -760,7 +781,6 @@ impl eframe::App for GelabberApp {
         // After every kind of frame, also one with a notice in place of the
         // pages: what no page holds must not hold the window.
         self.nav.settle_unsaved();
-        screens::server_settings::settle_leave_question(ui.ctx(), &self.nav);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

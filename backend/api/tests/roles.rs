@@ -5,7 +5,7 @@ use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::servers::access;
-use gelabber_api::servers::permissions::Permission;
+use gelabber_api::servers::permissions::{Permission, Permissions};
 use gelabber_api::{AppState, EventKind, publish_server};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -126,7 +126,7 @@ async fn member_bits(pool: &PgPool, server: Uuid, user: Uuid) -> i32 {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool) {
     let (_owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -239,7 +239,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
 /// Without `view_channels` from the base role or a role a member sees no
 /// channel, not an open one and not one opened to them alone; the owner and
 /// administrators see every channel all the same.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn channel_visible_to_needs_view_channels(pool: PgPool) {
     let (owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -294,7 +294,7 @@ async fn channel_visible_to_needs_view_channels(pool: PgPool) {
     assert!(visible(&pool, his, bob).await, "an administrator");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool) {
     let (mut owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -359,7 +359,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
     assert_eq!(limited["role_ids"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_drops_the_role_assignments(pool: PgPool) {
     let (_owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -414,7 +414,7 @@ pub fn field(res: &common::Response, name: &str) -> Value {
     res.body["fields"][name].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn roles_are_created_edited_and_deleted(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -523,7 +523,7 @@ async fn roles_are_created_edited_and_deleted(pool: PgPool) {
     assert_eq!(res.body["position"], 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_bodies_are_validated(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -630,7 +630,7 @@ async fn role_bodies_are_validated(pool: PgPool) {
     assert_eq!(res.body["roles"][1]["id"], other.as_str());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_holds_at_most_fifty_roles(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -654,7 +654,7 @@ async fn a_server_holds_at_most_fifty_roles(pool: PgPool) {
     assert_eq!(field(&res, "roles"), "too_many");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_routes_need_manage_server_and_membership(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -755,7 +755,7 @@ async fn role_routes_need_manage_server_and_membership(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -894,7 +894,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn holders_are_the_owner_and_members_granted_the_flag(pool: PgPool) {
     let (mut owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -929,6 +929,235 @@ async fn holders_are_the_owner_and_members_granted_the_flag(pool: PgPool) {
     assert_eq!(held, vec![ada]);
 }
 
+/// Whom [`access::holders`] must name, decided member by member.
+async fn holders_one_by_one(pool: &PgPool, server: Uuid, any: Permissions) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT m.user_id FROM server_members m JOIN servers s ON s.id = m.server_id \
+         JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
+         WHERE m.server_id = $1 AND s.blocked_at IS NULL \
+           AND (m.user_id = s.owner_id OR server_member_bits(m.server_id, m.user_id) & $2 <> 0) \
+         ORDER BY m.joined_at, m.user_id",
+    )
+    .bind(server)
+    .bind(any.bits())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn run(pool: &PgPool, sql: &'static str, server: Uuid, member: Uuid) {
+    sqlx::query(sql)
+        .bind(server)
+        .bind(member)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Every way to be granted a flag and every way to have it taken away: what
+/// `holders` narrows its question to must never leave a holder out.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn holders_leave_out_nobody_whom_the_base_role_or_a_role_grants_the_flag(pool: PgPool) {
+    let (owner, member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let ada: Uuid = owner.user_id().parse().unwrap();
+    let plain: Uuid = member.user_id().parse().unwrap();
+    let join = "INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)";
+    let mut others = Vec::new();
+    for name in ["Cara", "Dora", "Emil", "Finn", "Gina", "Hugo"] {
+        let client = user(&pool, &format!("{name}@example.com"), name).await;
+        let id: Uuid = client.user_id().parse().unwrap();
+        run(&pool, join, sid, id).await;
+        others.push(id);
+    }
+    let [granted, admin, timed_out, to_accept, two_roles, newcomer] = others[..] else {
+        unreachable!()
+    };
+    let bot: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (kind, bot_server_id, email, name, username) \
+         VALUES ('bot', $1, 'bot@bot.invalid', 'Uhr', 'uhr4711') RETURNING id",
+    )
+    .bind(sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    run(&pool, join, sid, bot).await;
+
+    let role = insert_role(&pool, sid, "Rolle", 0, 0).await;
+    let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 1).await;
+    let empty = insert_role(&pool, sid, "Leer", 0, 2).await;
+    for holder in [granted, timed_out, to_accept, two_roles, bot] {
+        assign(&pool, sid, holder, role).await;
+    }
+    assign(&pool, sid, two_roles, empty).await;
+    assign(&pool, sid, admin, admins).await;
+    run(
+        &pool,
+        "INSERT INTO server_timeouts (server_id, user_id, until) \
+         VALUES ($1, $2, now() + interval '1 hour')",
+        sid,
+        timed_out,
+    )
+    .await;
+    // Everyone but `to_accept` has accepted the rules.
+    run(
+        &pool,
+        "WITH asked AS (UPDATE servers SET rules_text = 'Regeln', rules_required = true, \
+                               rules_version = 1 WHERE id = $1) \
+         UPDATE server_members SET rules_accepted_version = 1 \
+         WHERE server_id = $1 AND user_id <> $2",
+        sid,
+        to_accept,
+    )
+    .await;
+    // Whoever holds no role waits for a day after joining.
+    run(
+        &pool,
+        "WITH waits AS (INSERT INTO server_safety (server_id, wait_minutes) VALUES ($1, 1440) \
+                        ON CONFLICT (server_id) DO UPDATE SET wait_minutes = 1440) \
+         UPDATE server_members SET joined_at = now() - interval '2 days' \
+         WHERE server_id = $1 AND user_id <> $2",
+        sid,
+        newcomer,
+    )
+    .await;
+
+    let mut asked: Vec<Permissions> = Permission::ALL.map(Permissions::from).to_vec();
+    asked.push(Permissions::FLAG_MODERATION);
+    for any in asked {
+        let flags: Vec<Permission> = any.iter().collect();
+        // Nobody by a role, then by a role with one of the flags asked for.
+        for by_role in [None, flags.last()] {
+            let bits = by_role.map_or(0, |flag| *flag as i32);
+            run_bits(
+                &pool,
+                "UPDATE server_roles SET permissions = $2 WHERE id = $1",
+                role,
+                bits,
+            )
+            .await;
+            for by_base in [None, flags.first()] {
+                // The base role never holds it.
+                if by_base == Some(&Permission::Administrator) {
+                    continue;
+                }
+                let bits = by_base.map_or(0, |flag| *flag as i32);
+                run_bits(
+                    &pool,
+                    "UPDATE servers SET member_permissions = $2 WHERE id = $1",
+                    sid,
+                    bits,
+                )
+                .await;
+                let case = format!("{any}, role {by_role:?}, base role {by_base:?}");
+                let held = access::holders(&pool, sid, any).await.unwrap();
+                assert_eq!(held, holders_one_by_one(&pool, sid, any).await, "{case}");
+                assert!(held.contains(&ada) && held.contains(&admin), "{case}");
+                assert!(!held.contains(&bot), "{case}");
+                assert_eq!(held.contains(&plain), by_base.is_some(), "{case}");
+                let either = by_base.is_some() || by_role.is_some();
+                assert_eq!(held.contains(&granted), either, "{case}");
+                assert_eq!(held.contains(&two_roles), either, "{case}");
+                // Suspended members lose what the timeout mask covers.
+                let suspended = any.intersects(Permissions::TIMEOUT);
+                assert_eq!(held.contains(&timed_out), either && !suspended, "{case}");
+                assert_eq!(held.contains(&to_accept), either && !suspended, "{case}");
+                let waits = by_base.is_some() && !suspended;
+                assert_eq!(held.contains(&newcomer), waits, "{case}");
+            }
+        }
+    }
+
+    sqlx::query("UPDATE servers SET blocked_at = now() WHERE id = $1")
+        .bind(sid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let held = access::holders(&pool, sid, Permission::ViewChannels).await;
+    assert_eq!(held.unwrap(), Vec::<Uuid>::new(), "a blocked server");
+}
+
+async fn run_bits(pool: &PgPool, sql: &'static str, id: Uuid, bits: i32) {
+    sqlx::query(sql)
+        .bind(id)
+        .bind(bits)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Working out one member's flags is the expensive part, and a large server
+/// has thousands: it is done only for members someone granted the flag, and
+/// not at all for a member without invite links.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn holders_work_out_the_flags_of_nobody_without_a_grant(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let ada: Uuid = owner.user_id().parse().unwrap();
+    let bob: Uuid = member.user_id().parse().unwrap();
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked; \
+         ALTER FUNCTION server_member_bits(UUID, UUID) RENAME TO counted_member_bits; \
+         CREATE FUNCTION server_member_bits(p_server UUID, p_user UUID) RETURNS INTEGER \
+         LANGUAGE plpgsql STABLE AS $$ BEGIN \
+             PERFORM nextval('asked'); \
+             RETURN counted_member_bits(p_server, p_user); \
+         END $$; \
+         INSERT INTO users (email, name, username, password_hash) \
+         SELECT 'm' || n || '@example.com', 'M' || n, 'm' || n, 'x' FROM generate_series(1, 200) n;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO server_members (server_id, user_id) \
+         SELECT $1, id FROM users WHERE password_hash = 'x'",
+    )
+    .bind(sid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let asked = async || -> i64 {
+        let count = "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM asked";
+        let count = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        sqlx::query("SELECT setval('asked', 1, false)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        count
+    };
+    let mods = insert_role(&pool, sid, "Moderation", 256, 0).await;
+    assign(&pool, sid, bob, mods).await;
+    // With statistics Postgres plans as it does for a large server.
+    sqlx::query("ANALYZE").execute(&pool).await.unwrap();
+
+    asked().await;
+    let held = access::holders(&pool, sid, Permission::ModerateMembers).await;
+    assert_eq!(held.unwrap(), vec![ada, bob]);
+    let count = asked().await;
+    assert!(
+        (1..=2).contains(&count),
+        "asked about {count} of 202 members"
+    );
+
+    let own = format!("/api/servers/{sid}/invites/mine");
+    let res = member.send(Method::GET, &own, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!([]));
+    let without = asked().await;
+    let path = format!("/api/servers/{sid}/invites");
+    let res = member.send(Method::POST, &path, Some(json!({}))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    asked().await;
+    let res = member.send(Method::GET, &own, None).await;
+    assert_eq!(res.body[0]["admits_directly"], true, "{}", res.body);
+    assert!(without < asked().await, "no links, no question who admits");
+
+    let res = owner.send(Method::GET, &path, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body.as_array().unwrap().len(), 2);
+}
+
 /// The next `{"k": "a"}` server event, answering heartbeats on the way.
 pub async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
     let frame = until(ws, |f| f["op"] == "e" && f["d"]["k"] == "a").await;
@@ -938,7 +1167,7 @@ pub async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
     frame
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1154,7 +1383,7 @@ pub async fn ranked(pool: &PgPool) -> Ranked {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1266,7 +1495,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_edits_and_deletes_only_roles_below_their_own(pool: PgPool) {
     let Ranked {
         mut bob,
@@ -1326,7 +1555,7 @@ async fn a_member_edits_and_deletes_only_roles_below_their_own(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_assigns_and_removes_only_roles_below_their_own(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1367,7 +1596,7 @@ async fn a_member_assigns_and_removes_only_roles_below_their_own(pool: PgPool) {
     assert_eq!(res.body["role_ids"], json!([admin, regulars]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
     let (mut owner, mut bob, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1467,7 +1696,7 @@ fn order_of(res: &common::Response) -> Vec<(String, i64)> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_orders_every_role(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1526,7 +1755,7 @@ async fn the_owner_orders_every_role(pool: PgPool) {
     assert_eq!(detail.body["roles"][0]["id"], c.as_str(), "unchanged");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_orders_only_roles_below_their_own(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1617,7 +1846,7 @@ fn strangers(n: usize) -> Vec<String> {
     (0..n).map(|_| Uuid::new_v4().to_string()).collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_gains_and_loses_several_members_at_once(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1711,7 +1940,7 @@ pub async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<V
         .1
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn changing_a_roles_members_announces_only_a_change(pool: PgPool) {
     let (state, mut owner, member, sid, mut ws) = watched(pool).await;
     let ada = owner.user_id().to_owned();
@@ -1742,7 +1971,7 @@ async fn changing_a_roles_members_announces_only_a_change(pool: PgPool) {
     access_changed(&mut ws, sid).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_member_bodies_are_validated(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1800,7 +2029,7 @@ async fn role_member_bodies_are_validated(pool: PgPool) {
     assert_eq!(field(&res, "add"), "invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_members_need_manage_server_and_membership(pool: PgPool) {
     let Ranked {
         mut cara,
@@ -1825,7 +2054,7 @@ async fn role_members_need_manage_server_and_membership(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_changes_the_members_of_roles_below_their_own_only(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1882,7 +2111,7 @@ async fn a_member_changes_the_members_of_roles_below_their_own_only(pool: PgPool
     assert_eq!(res.body["user_ids"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
     let (mut owner, mut bob, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1923,14 +2152,14 @@ async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
 /// GEL-321: "In der Mitgliederliste getrennt anzeigen" is the role's
 /// `hoist`, off for a new role, set on create and edit like the name, and
 /// seen by every member in the server's detail.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn hoist_round_trips_and_follows_the_rank(pool: PgPool) {
     a_switch_round_trips_and_follows_the_rank(&pool, "hoist").await;
 }
 
 /// GEL-107: "Jeder darf diese Rolle erwähnen" is the role's `mentionable`,
 /// under the same rules as `hoist`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mentionable_round_trips_and_follows_the_rank(pool: PgPool) {
     a_switch_round_trips_and_follows_the_rank(&pool, "mentionable").await;
 }
@@ -2018,7 +2247,7 @@ const COLORS: [&str; 13] = [
     "fuchsia", "none",
 ];
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_takes_any_of_twelve_colours_or_none(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2072,7 +2301,7 @@ pub async fn patch_role(client: &mut Client, role: &str, body: Value) -> common:
 }
 
 /// GEL-82: a second palette colour draws the role's names as a gradient.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2171,7 +2400,7 @@ async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) 
 }
 
 /// GEL-82: a role's icon is one standard emoji, stored as a reaction is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_has_one_standard_emoji_as_its_icon(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2222,7 +2451,7 @@ async fn a_role_has_one_standard_emoji_as_its_icon(pool: PgPool) {
 
 /// Whoever may edit a role may set its gradient and icon (GEL-82); a role
 /// above their own stays as it is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn gradient_and_icon_follow_the_rank(pool: PgPool) {
     let Ranked {
         mut bob,
@@ -2247,7 +2476,7 @@ async fn gradient_and_icon_follow_the_rank(pool: PgPool) {
 
 /// `role.update` records the second colour and the icon (GEL-82), also when
 /// a new first colour drops the gradient.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn gradient_and_icon_changes_reach_the_audit_log(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2312,7 +2541,7 @@ async fn ranking(client: &mut Client, server: Uuid) -> Vec<(String, i64)> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_members(
     pool: PgPool,
 ) {
@@ -2434,7 +2663,7 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
     assert_eq!(res.body["color"], "none");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_copy_ranks_directly_below_its_original(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2460,7 +2689,7 @@ async fn a_copy_ranks_directly_below_its_original(pool: PgPool) {
     assert_eq!(ranking(&mut owner, sid).await, expected);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_copies_are_validated(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2503,7 +2732,7 @@ async fn role_copies_are_validated(pool: PgPool) {
     assert_eq!(ranking(&mut owner, sid).await.len(), 50);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_copies_only_roles_below_their_own_with_flags_they_hold(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -2542,7 +2771,7 @@ async fn a_member_copies_only_roles_below_their_own_with_flags_they_hold(pool: P
 
 // The administrator permission (GEL-319).
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) {
     let (_owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2576,7 +2805,7 @@ async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) 
     assert!(res.is_err(), "the check constraint refuses it");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_switches_administrator(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -2728,7 +2957,7 @@ fn logged(entry: &Value) -> (String, Value, Value) {
 
 /// Every role route writes its entry to the server's audit log (GEL-140),
 /// with the names at the time; a refused or no-op request writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_routes_write_the_audit_log(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);

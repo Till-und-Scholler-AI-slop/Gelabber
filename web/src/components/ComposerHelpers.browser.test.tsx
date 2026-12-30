@@ -22,17 +22,9 @@ import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { useToasts } from "./toasts.ts";
 import "../index.css";
 import "./chat.css";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const ada = {
-  id: "u1",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00.000Z",
-  locale: "de" as const,
-};
+const ada = fakeUser("u1", "Ada");
 let revision = 0;
 function message(
   id: string,
@@ -104,11 +96,7 @@ beforeEach(() => {
           revision: 100,
         };
       }
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });

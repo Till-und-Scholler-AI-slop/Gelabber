@@ -191,7 +191,6 @@ fn quality(ui: &Ui, call: &Call, id: Id, button: Rect, pressed: bool) {
         let before = p.clone();
         let shown = Popover::new(id, button)
             .above()
-            .scrolls()
             .min_width(320.0)
             .show(&ctx, |ui| {
                 ui.set_width(320.0 - 18.0);

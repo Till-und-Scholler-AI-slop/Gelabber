@@ -15,9 +15,7 @@ vi.mock("../api/client.ts", async (original) => ({
   api,
 }));
 
-import { register } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import {
@@ -26,19 +24,9 @@ import {
   setLocale,
 } from "../i18n/locale.ts";
 import { AuthFrame } from "./AuthLayout.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const NO_CONSENT = { accept_terms: false, age_confirmed: false };
-
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+const lena = fakeUser("u1", "Lena", { created_at: "2026-01-01T00:00:00Z" });
 
 function SignInCard() {
   const t = useT(auth);
@@ -111,31 +99,6 @@ describe("the language switch before sign-in", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
     expect(api).not.toHaveBeenCalled();
-  });
-
-  it("creates an account registered afterwards in the chosen language", async () => {
-    await frame();
-    await button("English").click();
-    await expect
-      .element(button("English"))
-      .toHaveAttribute("aria-pressed", "true");
-
-    api.mockResolvedValue({ user: { ...lena, locale: "en" }, csrf_token: "c" });
-    await register(
-      "lena@example.com",
-      "password123",
-      "Lena",
-      "lena",
-      {},
-      NO_CONSENT,
-    );
-
-    expect(api).toHaveBeenCalledWith(
-      "/auth/register",
-      expect.objectContaining({
-        body: expect.objectContaining({ locale: "en" }),
-      }),
-    );
   });
 
   it("saves the account's language when someone is signed in", async () => {

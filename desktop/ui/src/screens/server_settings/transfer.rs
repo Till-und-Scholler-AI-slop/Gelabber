@@ -16,7 +16,7 @@ use crate::screens::settings::{op_pending, settled};
 use crate::screens::shell::overlays::picker::{self, PickerState, Row, RowIcon};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
-use crate::widgets::field::{field_id, layout_unit, note_color};
+use crate::widgets::field::{field_id, layout_unit};
 use crate::widgets::{Avatar, Button, FormError, Modal};
 
 /// The members' list in the dialog, with the name to type under it.
@@ -187,7 +187,7 @@ impl Dialog {
         typed_name::line(ui, texts::transfer_message(), controls::HINT, c.muted);
         ui.add_space(20.0);
         typed_name::line(ui, texts::transfer_member(), text::UI, c.text);
-        ui.add_space(space::S1_5);
+        ui.add_space(space::S2);
         match chosen {
             Some(member) => {
                 if recipient(ui, app, member, !self.fixed && !pending) {
@@ -198,8 +198,8 @@ impl Dialog {
             None => self.search_field(ui, app, detail),
         }
         if let Some(error) = self.errors.field("user_id") {
-            ui.add_space(space::S1_5);
-            let block = Block::wrapped(ui, error, text::META, note_color(&theme, true), width);
+            ui.add_space(space::S2);
+            let block = Block::wrapped(ui, error, text::META, theme.c.danger, width);
             let at = Rect::from_min_size(
                 ui.cursor().min,
                 Vec2::new(width, layout_unit(block.height())),
@@ -222,24 +222,18 @@ impl Dialog {
             );
             ui.add_space(20.0);
         }
-        ui.allocate_ui_with_layout(
-            Vec2::new(width, 36.0),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let submit = ui
-                    .add(
-                        Button::new(texts::transfer_submit())
-                            .danger()
-                            .disabled(!ready)
-                            .pending(pending.then_some(texts::transfer_pending())),
-                    )
-                    .clicked();
-                let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                (cancel, ready && (submit || entered))
-            },
-        )
-        .inner
+        crate::widgets::modal::footer(ui, |ui| {
+            let submit = ui
+                .add(
+                    Button::new(texts::transfer_submit())
+                        .danger()
+                        .disabled(!ready)
+                        .pending(pending.then_some(texts::transfer_pending())),
+                )
+                .clicked();
+            let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            (cancel, ready && (submit || entered))
+        })
     }
 
     /// The search over the members; the one picked leads on to the name.
@@ -252,7 +246,6 @@ impl Dialog {
             .map(|member| Row {
                 label: member.name.clone(),
                 detail: Some(member.handle.clone()),
-                note: None,
                 trailing: None,
                 icon: RowIcon::Avatar {
                     id: Some(member.id),
@@ -298,7 +291,7 @@ fn recipient(ui: &mut Ui, app: &AppCtx, member: &Candidate, change: bool) -> boo
     );
     ui.painter().rect_stroke(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
     );
@@ -341,8 +334,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, click_role, click_section, launcher, wait_for, wait_for_label,
-        wait_until_idle, workspace,
+        FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_until_idle,
+        workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -394,15 +387,12 @@ mod tests {
     }
 
     fn route() -> String {
-        format!("/s/{HOME}/settings")
+        super::super::testing::at("weitergeben")
     }
 
     /// Opens the danger zone's dialog.
     fn open_dialog(harness: &mut Harness<'_, Launcher>) {
         wait_for_label(harness, "Übergeben…");
-        // Down the page first, as the scene does: a row out of view takes
-        // no click.
-        click_section(harness, "Gefahrenzone");
         click_role(harness, Role::Button, "Übergeben…");
         wait_for_label(harness, "Neuer Inhaber");
     }
@@ -442,7 +432,7 @@ mod tests {
         let api = api("owner", others, Arc::clone(&sent));
         let mut harness = launcher(&api, &route());
         wait_for_label(&mut harness, "Übergeben…");
-        harness.get_by_label("Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied.");
+        harness.get_by_label("Du bleibst Mitglied.");
         open_dialog(&mut harness);
         harness.get_by_role_and_label(Role::ListBoxOption, "Jonas");
         harness.get_by_role_and_label(Role::ListBoxOption, "Mira");
@@ -488,7 +478,7 @@ mod tests {
         gone["deactivated"] = json!(true);
         let others = vec![member(JONAS, "Jonas", "member"), gone];
         let api = api("owner", others, Arc::clone(&sent));
-        let page = format!("{}#server-settings-mitglieder", route());
+        let page = super::super::testing::at("mitglieder");
         let mut harness = launcher(&api, &page);
         wait_for_label(&mut harness, "Aktionen für Tom");
         wait_until_idle(&mut harness);
@@ -525,23 +515,21 @@ mod tests {
         let api = api("owner", Vec::new(), Arc::default());
         let mut harness = launcher(&api, &route());
         wait_for_label(&mut harness, "Übergeben…");
-        harness.get_by_label("Lade zuerst jemanden ein, dem du den Server übergeben kannst.");
+        harness.get_by_label("Lade zuerst jemanden ein.");
         let open = harness.get_by_role_and_label(Role::Button, "Übergeben…");
         assert!(open.accesskit_node().is_disabled());
         harness.get_by_role_and_label(Role::Button, "Server löschen");
-        // The deletion sentence is the row's hint, not the section's.
-        harness.get_by_label(
-            "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig.",
-        );
+        harness.get_by_label("Lässt sich nicht rückgängig machen.");
     }
 
-    /// Members only leave; the transfer row is the owner's.
+    /// The page is the owner's; a member's address of it shows Mitglieder.
     #[test]
     fn a_member_sees_no_transfer() {
         let _config = TempConfig::new("transfer-member");
         let api = api("member", Vec::new(), Arc::default());
         let mut harness = launcher(&api, &route());
-        wait_for_label(&mut harness, "Server verlassen");
+        wait_for_label(&mut harness, "Mitglieder");
+        wait_until_idle(&mut harness);
         assert!(harness.query_by_label("Übergeben…").is_none());
         assert!(harness.query_by_label("Server übergeben").is_none());
     }

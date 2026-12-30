@@ -98,7 +98,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
     };
     let dms = matches!(
         route,
-        Route::Dms | Route::Friends | Route::DmRequests | Route::OperatorMessages | Route::Dm(_)
+        Route::Dms | Route::Friends | Route::OperatorMessages | Route::Dm(_)
     );
     s.overlay = match s.overlay.take() {
         Some(Overlay::Member(m)) if Some(m.server()) != server => None,
@@ -108,8 +108,8 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
     drop(s);
     super::state::with(ctx, |s| {
         let keep = match &s.dialog {
-            Some(super::state::Dialog::Channel { server: id, .. })
-            | Some(super::state::Dialog::Category { server: id, .. }) => server == Some(*id),
+            Some(super::state::Dialog::Channel(form)) => server == Some(form.server),
+            Some(super::state::Dialog::Category(form)) => server == Some(form.server),
             Some(super::state::Dialog::Invite(invite)) => server == Some(invite.server),
             Some(super::state::Dialog::CallStatus(edit)) => server == Some(edit.server),
             Some(super::state::Dialog::ServerProfile(edit)) => server == Some(edit.server),
@@ -121,9 +121,15 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
             Some(super::state::Dialog::NewMessage(_)) => dms,
             // A group's dialog stays on its page (GEL-311).
             Some(super::state::Dialog::Group(group)) => *route == Route::Dm(group.group),
-            Some(super::state::Dialog::Add { .. } | super::state::Dialog::RailFolder(_)) | None => {
-                true
-            }
+            Some(
+                super::state::Dialog::Add
+                | super::state::Dialog::Create(_)
+                | super::state::Dialog::Join(_)
+                | super::state::Dialog::RailFolder(_)
+                | super::state::Dialog::AddFriend(_)
+                | super::state::Dialog::SentRequests,
+            )
+            | None => true,
         };
         if !keep {
             if let Some(super::state::Dialog::Invite(invite)) = &s.dialog {
@@ -362,20 +368,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     follow_route(&ctx, app.client, app.nav.route());
     for request in chat::take_requests(&ctx) {
         match request {
-            ChatRequest::Notifications {
-                channel,
-                server,
-                name,
-            } => open_notifications(
-                &ctx,
-                match server {
-                    Some(server) => Target {
-                        forum: app.client.with_state(|s| s.forum(channel).is_some()),
-                        ..Target::channel(channel, server, name)
-                    },
-                    None => Target::dm(channel, name),
-                },
-            ),
             ChatRequest::Profile { user } => open_user(&ctx, user),
             ChatRequest::Member { server, user } => open_member(&ctx, server, user),
             ChatRequest::Report {

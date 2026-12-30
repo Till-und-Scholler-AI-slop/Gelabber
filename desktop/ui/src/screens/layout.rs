@@ -40,18 +40,17 @@ pub const RAIL_PANEL_HEIGHT: f32 = 112.0;
 
 /// The chat beside a voice channel's stage (GEL-211,
 /// components/voiceChatState.ts): its narrowest, default and widest width.
-pub const CHAT_MIN: f32 = 272.0;
+pub const CHAT_MIN: f32 = 320.0;
 pub const CHAT_DEFAULT: f32 = 340.0;
 pub const CHAT_MAX: f32 = 560.0;
-/// The stage beside the chat keeps two of the room's cards in a row (two of
-/// 200 with 12 between and 28 on each side, voice/page.rs `room_content`).
-/// A window 1280 wide with both sidebars at their defaults leaves 744: the
-/// stage at this minimum and a chat of 276.
+/// The stage beside the chat keeps two cameras in a row. A window 1280 wide
+/// with both sidebars at their defaults leaves 744: the chat then folds the
+/// member list away.
 pub const STAGE_MIN: f32 = 468.0;
-/// A busy stage keeps three cards in a row (3 × 200 + 2 × 12 + 2 × 28):
-/// more than [`STAGE_BUSY_PEOPLE`] in the room, or a Live on stage (design
-/// review F24, GEL-512; voiceChatState.ts `stageMin`).
-pub const STAGE_MIN_BUSY: f32 = 680.0;
+/// A busy stage keeps three cameras in a row: more than
+/// [`STAGE_BUSY_PEOPLE`] in the room, or a Live on stage (design review
+/// F24, GEL-512; voiceChatState.ts `stageMin`).
+pub const STAGE_MIN_BUSY: f32 = 640.0;
 pub const STAGE_BUSY_PEOPLE: usize = 6;
 
 /// The stage's minimum beside the chat for a room of `people` (`live`:
@@ -446,16 +445,6 @@ fn members_id() -> Id {
     Id::unique("gelabber-members-visible")
 }
 
-/// The choice next to pictures (memberPanelState.ts `withVideo`).
-fn video_choice_id() -> Id {
-    Id::unique("gelabber-members-visible-video")
-}
-
-/// The page shows a voice channel whose pictures run.
-fn video_id() -> Id {
-    Id::unique("gelabber-members-video")
-}
-
 /// The open chat of the voice channel on the page needs the member list's
 /// room to stand beside its stage (GEL-211, memberPanelState.ts `chatRoom`).
 fn chat_room_id() -> Id {
@@ -467,9 +456,8 @@ fn kept_id() -> Id {
     Id::unique("gelabber-members-kept-over-chat")
 }
 
-/// Whether the member panel is open (the header's members button). Next
-/// to pictures it starts closed until chosen there. A voice channel's open
-/// chat folds it away where only its room lets the chat stand beside the
+/// Whether the member panel is open (the header's members button). A voice
+/// channel's open chat folds it away where only its room lets the chat stand beside the
 /// stage, until its button shows it again; neither is remembered. A narrow
 /// window shows it only while its button opened it there.
 pub fn members_visible(ctx: &Context) -> bool {
@@ -486,25 +474,11 @@ pub fn members_visible(ctx: &Context) -> bool {
 /// Whether the list is shown from the user's own choice, before any chat
 /// folds it (`useMemberPanelChosen`).
 pub fn members_chosen(ctx: &Context) -> bool {
-    if ctx
-        .data(|d| d.get_temp::<bool>(video_id()))
-        .unwrap_or(false)
-    {
-        return ctx.data(|d| d.get_temp(video_choice_id())).unwrap_or(false);
-    }
     ctx.data(|d| d.get_temp(members_id())).unwrap_or(true)
 }
 
 pub fn set_members_visible(ctx: &Context, visible: bool) {
-    let video = ctx
-        .data(|d| d.get_temp::<bool>(video_id()))
-        .unwrap_or(false);
-    let id = if video {
-        video_choice_id()
-    } else {
-        members_id()
-    };
-    ctx.data_mut(|d| d.insert_temp(id, visible));
+    ctx.data_mut(|d| d.insert_temp(members_id(), visible));
 }
 
 /// The member list's button (`toggleMemberPanel`). Over the chat that
@@ -574,11 +548,6 @@ pub fn set_members_chat_room(ctx: &Context, room: bool) {
 /// (`resetMemberPanelOverChat`).
 pub fn reset_members_over_chat(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(kept_id(), false));
-}
-
-/// The voice page says whether its pictures run (`setMemberPanelVideo`).
-pub fn set_members_video(ctx: &Context, video: bool) {
-    ctx.data_mut(|d| d.insert_temp(video_id(), video));
 }
 
 #[cfg(test)]
@@ -705,11 +674,13 @@ mod tests {
         let (sidebar, members) = fit(1280.0, Sidebars::default(), true);
         let page = 1280.0 - RAIL_WIDTH - sidebar - members;
         assert_eq!(page, 744.0);
+        assert_eq!(chat_layout(page, None, STAGE_MIN), ChatLayout::Panel);
+        // The member list's room is enough for the chat (vo21).
         assert_eq!(
-            chat_layout(page, None, STAGE_MIN),
+            chat_layout(page + members, None, STAGE_MIN),
             ChatLayout::Column {
-                chat: 276.0,
-                max: 276.0
+                chat: CHAT_DEFAULT,
+                max: 524.0
             }
         );
         // The chosen width gives way to the stage, not the stage to it.
@@ -742,14 +713,13 @@ mod tests {
     }
 
     /// Design review F24 (GEL-512), as voiceChatState.test.ts: a busy room
-    /// keeps three cards beside the chat.
+    /// keeps three cameras beside the chat.
     #[test]
-    fn a_busy_stage_keeps_three_cards_beside_the_chat() {
+    fn a_busy_stage_keeps_three_cameras_beside_the_chat() {
         assert_eq!(stage_min(0, false), STAGE_MIN);
         assert_eq!(stage_min(6, false), STAGE_MIN);
         assert_eq!(stage_min(7, false), STAGE_MIN_BUSY);
         assert_eq!(stage_min(2, true), STAGE_MIN_BUSY);
-        assert_eq!(STAGE_MIN_BUSY, 3.0 * 200.0 + 2.0 * 12.0 + 2.0 * 28.0);
         assert_eq!(chat_layout(744.0, None, STAGE_MIN_BUSY), ChatLayout::Panel);
         assert_eq!(
             chat_layout(STAGE_MIN_BUSY + CHAT_MIN, None, STAGE_MIN_BUSY),
@@ -773,8 +743,8 @@ mod tests {
             Some(Some(324.0))
         );
         assert_eq!(
-            chat_edge_key(Key::ArrowLeft, 300.0, 304.0),
-            Some(Some(304.0))
+            chat_edge_key(Key::ArrowLeft, 340.0, 344.0),
+            Some(Some(344.0))
         );
         assert_eq!(chat_edge_key(Key::Home, 340.0, 560.0), Some(Some(CHAT_MIN)));
         assert_eq!(chat_edge_key(Key::End, 340.0, 480.0), Some(Some(480.0)));
@@ -787,8 +757,8 @@ mod tests {
         assert!(chat_edge_moves(560.0));
         // A drag to the right narrows, well under the minimum closes.
         assert_eq!(chat_drag_width(340.0, -40.0, 560.0), Some(380.0));
-        assert_eq!(chat_drag_width(340.0, 40.0, 560.0), Some(300.0));
-        assert_eq!(chat_drag_width(340.0, 100.0, 560.0), Some(CHAT_MIN));
+        assert_eq!(chat_drag_width(380.0, 40.0, 560.0), Some(340.0));
+        assert_eq!(chat_drag_width(340.0, 60.0, 560.0), Some(CHAT_MIN));
         assert_eq!(chat_drag_width(340.0, -400.0, 480.0), Some(480.0));
         assert_eq!(
             chat_drag_width(340.0, 340.0 - CHAT_CLOSE_BELOW + 1.0, 560.0),

@@ -69,7 +69,15 @@ redis.call('SET', KEYS[1], '0', 'NX')
 return {redis.call('GET', KEYS[1]), epoch, redis.call('LRANGE', KEYS[2], 0, -1)}
 "#;
 
-/// Sequenced chat log (`publish` / `catch_up`). Messages live in Postgres;
+/// The keys and arguments of one [`PUBLISH_LUA`] call, and the event it
+/// publishes, without its seq and epoch.
+struct Turn {
+    keys: [String; 5],
+    args: [String; 5],
+    placeholder: Event,
+}
+
+/// Sequenced chat log (`publish` / `catch_up_epoch`). Messages live in Postgres;
 /// this is the replay buffer and the fan-out, not voice and not RTP.
 #[derive(Clone)]
 pub struct EventLog {
@@ -84,12 +92,38 @@ impl EventLog {
         self.publish_revision(draft, None).await
     }
 
-    pub(in crate::gateway) async fn publish_revision(
-        &self,
-        draft: EventDraft,
-        revision: Option<i64>,
-    ) -> Result<Event, ApiError> {
+    /// [`Self::publish`] for many events of one change, in their order and
+    /// many per round trip. Returns the servers whose event failed.
+    pub async fn publish_all(&self, drafts: Vec<EventDraft>) -> Vec<(Uuid, ApiError)> {
         self.connections.ensure_subscriber();
+        let script = redis::Script::new(PUBLISH_LUA);
+        // Every round trip brings the script: Redis forgets it on a restart,
+        // and `EVALSHA` in a pipeline cannot load it and try again.
+        let mut load = redis::cmd("SCRIPT");
+        load.arg("LOAD").arg(PUBLISH_LUA);
+        let mut failed = Vec::new();
+        let mut commands = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            let server_id = draft.server_id;
+            match self.turn(draft, None) {
+                Ok(turn) => {
+                    let mut command = redis::cmd("EVALSHA");
+                    command
+                        .arg(script.get_hash())
+                        .arg(turn.keys.len())
+                        .arg(&turn.keys)
+                        .arg(&turn.args);
+                    commands.push((server_id, command));
+                }
+                Err(err) => failed.push((server_id, err)),
+            }
+        }
+        failed.extend(self.connections.run_all(Some(load), commands).await);
+        failed
+    }
+
+    /// The call of [`PUBLISH_LUA`] that publishes `draft`.
+    fn turn(&self, draft: EventDraft, revision: Option<i64>) -> Result<Turn, ApiError> {
         let topic = draft.topic();
         let placeholder = Event {
             t: draft.kind,
@@ -103,10 +137,6 @@ impl EventLog {
         };
         let template = serde_json::to_string(&placeholder)
             .map_err(|err| ApiError::Internal(format!("serialize event: {err}")))?;
-        let replay_end = (self.replay - 1) as i64;
-        let seq_key = topic.seq_key();
-        let log_key = topic.log_key();
-        let channel = topic.redis_channel();
         // An event for its author alone (GEL-21) rewrites nothing: the
         // earlier entries hold what everyone else reads, and its own entry
         // is replayed to the author after them.
@@ -120,30 +150,45 @@ impl EventLog {
             }
             _ => String::new(),
         };
+        Ok(Turn {
+            keys: [
+                topic.seq_key(),
+                topic.log_key(),
+                topic.redis_channel(),
+                topic.epoch_key(),
+                topic.delivery_key(),
+            ],
+            args: [
+                template,
+                (self.replay - 1).to_string(),
+                Uuid::new_v4().to_string(),
+                revision.unwrap_or(0).to_string(),
+                rewrites,
+            ],
+            placeholder,
+        })
+    }
 
+    pub(in crate::gateway) async fn publish_revision(
+        &self,
+        draft: EventDraft,
+        revision: Option<i64>,
+    ) -> Result<Event, ApiError> {
+        self.connections.ensure_subscriber();
+        let Turn {
+            keys,
+            args,
+            placeholder,
+        } = self.turn(draft, revision)?;
+        let (keys, args) = (&keys, &args);
         let (n, raw): (u64, String) = self
             .connections
-            .with_conn(|mut conn| {
-                let seq_key = seq_key.clone();
-                let log_key = log_key.clone();
-                let channel = channel.clone();
-                let template = template.clone();
-                let rewrites = rewrites.clone();
-                async move {
-                    redis::Script::new(PUBLISH_LUA)
-                        .key(seq_key)
-                        .key(log_key)
-                        .key(channel)
-                        .key(topic.epoch_key())
-                        .key(topic.delivery_key())
-                        .arg(template)
-                        .arg(replay_end)
-                        .arg(Uuid::new_v4().to_string())
-                        .arg(revision.unwrap_or(0))
-                        .arg(rewrites)
-                        .invoke_async(&mut conn)
-                        .await
-                }
+            .with_conn(|mut conn| async move {
+                redis::Script::new(PUBLISH_LUA)
+                    .key(keys)
+                    .arg(args)
+                    .invoke_async(&mut conn)
+                    .await
             })
             .await
             .map_err(redis_err)?;
@@ -192,14 +237,6 @@ impl EventLog {
         Ok(events)
     }
 
-    pub async fn catch_up(
-        &self,
-        topic: Topic,
-        client_n: Option<u64>,
-    ) -> Result<(u64, CatchUp<Event>), ApiError> {
-        let (current, _, plan) = self.catch_up_epoch(topic, client_n, None).await?;
-        Ok((current, plan))
-    }
     pub async fn catch_up_epoch(
         &self,
         topic: Topic,

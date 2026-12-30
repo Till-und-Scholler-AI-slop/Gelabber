@@ -126,6 +126,11 @@ impl From<Color32> for Fill {
 }
 
 impl Fill {
+    /// Its colour, where it is the same everywhere.
+    pub fn flat(self) -> Option<Color32> {
+        self.gradient.is_none().then_some(self.from)
+    }
+
     /// Both colours through `f`: hover, fading.
     pub fn map(self, f: impl Fn(Color32) -> Color32) -> Self {
         Self {

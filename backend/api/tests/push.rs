@@ -283,7 +283,7 @@ async fn subscriptions(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_a_key_there_is_no_push(pool: PgPool) {
     let state = push_state(pool, None);
     let mut a = user(&state, "a@test.example", "Ada").await;
@@ -301,7 +301,7 @@ async fn without_a_key_there_is_no_push(pool: PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_subscription_is_checked_and_can_be_removed(pool: PgPool) {
     let World {
         mut a,
@@ -389,7 +389,7 @@ async fn choice(pool: &PgPool, browser: &Browser) -> (Uuid, bool, Vec<String>) {
 /// once; a kind this server does not know is refused. Subscribing again
 /// without a choice keeps it, and an account that takes the subscription
 /// over starts from every kind.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_device_takes_the_kinds_it_chose(pool: PgPool) {
     let World {
         state,
@@ -451,7 +451,7 @@ async fn a_device_takes_the_kinds_it_chose(pool: PgPool) {
 /// A device that turned its push off (GEL-235) takes none, not even of the
 /// kinds it chose, nor the last call before its session ends; subscribing
 /// again without a choice leaves it off.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_device_with_push_off_takes_nothing(pool: PgPool) {
     use gelabber_api::push::last_call::sweep;
     let World {
@@ -491,7 +491,7 @@ async fn a_device_with_push_off_takes_nothing(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
     let World {
         mut a,
@@ -566,7 +566,7 @@ async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
 }
 
 /// GEL-309: a voice message has no text; its push names it and its length.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_message_is_named_with_its_length(pool: PgPool) {
     let World {
         mut a,
@@ -610,7 +610,7 @@ async fn a_voice_message_is_named_with_its_length(pool: PgPool) {
 
 /// GEL-112: a push of files alone says "Spoiler" where one of them is, and a
 /// hidden text stays hidden.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_reveals_no_spoiler(pool: PgPool) {
     let World {
         mut a,
@@ -671,7 +671,7 @@ async fn channel(client: &mut Client, server: &str, name: &str) -> String {
     r.body["id"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_declares_its_notification(pool: PgPool) {
     let World {
         mut a,
@@ -732,7 +732,7 @@ async fn a_push_declares_its_notification(pool: PgPool) {
     assert_eq!(declared["data"]["message"], id);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_declared_notification_leads_to_the_public_address(pool: PgPool) {
     let World {
         mut a,
@@ -759,7 +759,7 @@ async fn a_declared_notification_leads_to_the_public_address(pool: PgPool) {
 }
 
 /// GEL-138: who joins is no news for anyone's device.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_line_that_someone_joined_pushes_to_nobody(pool: PgPool) {
     let World {
         state,
@@ -808,7 +808,7 @@ async fn a_line_that_someone_joined_pushes_to_nobody(pool: PgPool) {
     assert_eq!(pushed_to(&state, &mut hits).await, ["ada"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let World {
         state,
@@ -901,7 +901,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
     let World {
         mut a,
@@ -989,7 +989,7 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
 
 /// GEL-201: two servers may each have an #allgemein, so the title names the
 /// server, and the worker gets the author's picture to show.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: PgPool) {
     let World {
         mut a,
@@ -1086,7 +1086,7 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
 /// see them, by their nickname and picture there, the name also in what
 /// replaces it after a delete. A DM keeps the account's, and the private name the recipient gave
 /// the author (GEL-313) never goes into a push.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_push_shows_the_author_as_they_are_there(pool: PgPool) {
     let World {
         mut a,
@@ -1152,7 +1152,7 @@ async fn a_server_push_shows_the_author_as_they_are_there(pool: PgPool) {
     assert_eq!(payload["icon"], pictures[0]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gone_subscription_is_removed_and_a_logout_ends_pushes(pool: PgPool) {
     let World {
         mut a,
@@ -1183,7 +1183,7 @@ async fn a_gone_subscription_is_removed_and_a_logout_ends_pushes(pool: PgPool) {
 
 /// Someone who only knows an endpoint cannot move it to their account; the
 /// same browser signing in as someone else (same keys) can.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_endpoint_moves_only_with_its_keys(pool: PgPool) {
     let World {
         mut a,
@@ -1213,7 +1213,7 @@ async fn an_endpoint_moves_only_with_its_keys(pool: PgPool) {
 /// A subscription that keeps failing goes once it has not taken a push for
 /// a month and was not re-registered since; a recent one stays, and an
 /// outage on the service's side (5xx) costs none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_long_failing_subscription_is_removed(pool: PgPool) {
     let World {
         mut a,
@@ -1252,7 +1252,7 @@ async fn a_long_failing_subscription_is_removed(pool: PgPool) {
 
 /// When no push of a message went out, the failures are more likely the
 /// server's own (DNS, egress): even a month-old subscription stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_no_service_took_costs_no_subscription(pool: PgPool) {
     let World {
         state,
@@ -1314,7 +1314,7 @@ async fn endpoints_settled(state: &AppState, pool: &PgPool) -> Vec<String> {
 /// while it takes another push of the same message will not take it later
 /// either: it goes on that refusal, while a recent one that only failed
 /// stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refused_subscription_is_removed_at_once(pool: PgPool) {
     let World {
         mut a,
@@ -1340,7 +1340,7 @@ async fn a_refused_subscription_is_removed_at_once(pool: PgPool) {
 /// Refused by the service across the board, the fault is the server's (a
 /// rejected VAPID token, a clock off): no subscription goes, not even one
 /// silent for a month.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refusal_of_every_push_keeps_the_subscriptions(pool: PgPool) {
     let World {
         state,
@@ -1372,7 +1372,7 @@ async fn a_refusal_of_every_push_keeps_the_subscriptions(pool: PgPool) {
     assert!(left[1].ends_with("/denied/old"), "{left:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_lively_channel_pushes_once_in_a_while(pool: PgPool) {
     let World {
         state,
@@ -1441,7 +1441,7 @@ async fn default_level(owner: &mut Client, server: &str, level: &str) {
 /// member without a setting of their own: at "mentions" a message that
 /// names nobody pushes only to who chose "all" for the server or the
 /// channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_server_default_decides_who_hears_ordinary_messages(pool: PgPool) {
     let World {
         state,
@@ -1520,7 +1520,7 @@ async fn focus_is(state: &AppState, user: &str, on: bool) {
     panic!("focus never became {on}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_page_in_front_holds_pushes_back(pool: PgPool) {
     let World {
         state,
@@ -1600,7 +1600,7 @@ async fn receipts_are(pool: &PgPool, message: &str, expected: i64) {
     panic!("{expected} receipts expected for {message}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_message_recalls_its_push(pool: PgPool) {
     let World {
         state,
@@ -1660,7 +1660,7 @@ async fn a_deleted_message_recalls_its_push(pool: PgPool) {
     assert!(hits.try_recv().is_err(), "no recall past the TTL");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_recall_shows_who_wrote_only_where_content_is_hidden(pool: PgPool) {
     let World {
         mut a,
@@ -1720,7 +1720,7 @@ async fn read(client: &mut Client, channel: &str, message: Option<&str>) {
 /// GEL-239: what is read on one device leaves the screens of the others,
 /// also where the app is closed. Not the screen of the device that read:
 /// its own pages and worker see to that.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_read_elsewhere_withdraws_the_notification(pool: PgPool) {
     let World {
         state,
@@ -1787,7 +1787,7 @@ async fn a_read_elsewhere_withdraws_the_notification(pool: PgPool) {
 
 /// GEL-239: everything read at once, or a server, withdraws each of its
 /// conversations.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_read_withdraws_each_conversation(pool: PgPool) {
     let World {
         state,
@@ -1831,7 +1831,7 @@ async fn a_bulk_read_withdraws_each_conversation(pool: PgPool) {
 }
 
 /// Issue #515: a push is in its recipient's language, also a recall.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     let World {
         mut a,
@@ -1898,7 +1898,7 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
 
 /// GEL-260: a time in a message reads on the recipient's clock, in the push
 /// of the message and in that of a reaction to it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_writes_a_time_on_the_recipient_clock(pool: PgPool) {
     let World {
         mut a,
@@ -1933,7 +1933,7 @@ async fn a_push_writes_a_time_on_the_recipient_clock(pool: PgPool) {
 
 /// GEL-115: a push names an unrenamed starter channel, where it was written
 /// and where its text links one, in the recipient's language.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_names_a_starter_channel_in_the_recipient_language(pool: PgPool) {
     let World {
         mut a,
@@ -1973,7 +1973,7 @@ async fn a_push_names_a_starter_channel_in_the_recipient_language(pool: PgPool) 
 
 /// GEL-338: a push names a linked channel only where every member sees it,
 /// so no name of a hidden one leaks, and gives a time in UTC.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_names_a_linked_channel_only_if_everyone_sees_it(pool: PgPool) {
     let World {
         mut a,
@@ -2031,7 +2031,7 @@ async fn a_push_names_a_linked_channel_only_if_everyone_sees_it(pool: PgPool) {
     assert!(body.contains("in #unbekannter Kanal"), "{body}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_channel_pushes_nothing(pool: PgPool) {
     let World {
         state,
@@ -2075,7 +2075,7 @@ async fn a_hidden_channel_pushes_nothing(pool: PgPool) {
 /// A message request rings once, however its messages are deleted and
 /// sent again, and a friend request taken back and sent again within the
 /// hour rings no second time (#563).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_ring_once(pool: PgPool) {
     let World {
         state,
@@ -2156,7 +2156,7 @@ async fn asks_to_join(client: &mut Client, server: &str, message: &str) {
 /// GEL-146: a new request to join pushes to those who answer it: who asked
 /// and for which server, never the text, with the queue behind it. The ones
 /// of the next five minutes come as one push with their number.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
     let World {
         mut state,
@@ -2278,7 +2278,7 @@ async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
 /// GEL-150: a declined request to join pushes to who asked, with the server
 /// and the day a new request is possible; with the content hidden, neither.
 /// It is a push of the kind for requests, and do not disturb holds it back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_declined_join_request_pushes_to_who_asked(pool: PgPool) {
     let World {
         mut state,
@@ -2382,7 +2382,7 @@ async fn a_declined_join_request_pushes_to_who_asked(pool: PgPool) {
 /// with its text, where a DM from a stranger would be a message request:
 /// titled by the instance, opening the operators' conversation. An account
 /// that hides the content of its notifications gets no text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_message_pushes_to_anyone(pool: PgPool) {
     let World {
         state,
@@ -2438,7 +2438,7 @@ async fn an_operator_message_pushes_to_anyone(pool: PgPool) {
 
 /// Nothing from someone the recipient blocks (#565): not their mentions,
 /// not `@everyone`. Cara's mention after them is the only push.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nothing_pushes_from_someone_blocked(pool: PgPool) {
     let World {
         state,
@@ -2487,7 +2487,7 @@ async fn nothing_pushes_from_someone_blocked(pool: PgPool) {
 
 /// Do not disturb (#590) holds back every push, DMs and mentions alike,
 /// until it is lifted or runs out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn do_not_disturb_holds_back_every_push_until_it_ends(pool: PgPool) {
     let World {
         state,
@@ -2562,7 +2562,7 @@ async fn do_not_disturb_holds_back_every_push_until_it_ends(pool: PgPool) {
 
 /// `@here` pushes to an invisible member it reached (GEL-43), although the
 /// message others read does not name them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn here_pushes_to_an_invisible_member(pool: PgPool) {
     let World {
         state,
@@ -2617,7 +2617,7 @@ async fn here_pushes_to_an_invisible_member(pool: PgPool) {
 
 /// Do not disturb (#590) holds back friend and message requests (#563)
 /// too.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn do_not_disturb_holds_back_requests(pool: PgPool) {
     let World {
         state,
@@ -2699,7 +2699,7 @@ async fn warned(pool: &PgPool) -> i64 {
 
 /// A session nobody used takes its push subscription with it (#616): two
 /// days before, the device hears that once, and again only after a use.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_session_about_to_end_says_so_once(pool: PgPool) {
     use gelabber_api::push::last_call::sweep;
     let World {
@@ -2758,7 +2758,7 @@ async fn a_session_about_to_end_says_so_once(pool: PgPool) {
 
 /// At the end of a session's life opening the app no longer helps: the
 /// notice asks for a new sign-in, in the reader's language, once.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn at_the_end_of_its_life_a_session_asks_for_a_new_sign_in(pool: PgPool) {
     use gelabber_api::push::last_call::sweep;
     let World {
@@ -2817,7 +2817,7 @@ async fn at_the_end_of_its_life_a_session_asks_for_a_new_sign_in(pool: PgPool) {
 /// Without an absolute lifetime (the default, GEL-83) no session reaches
 /// the end of its life: however old, the notice says opening the app keeps
 /// it, which it does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_an_absolute_lifetime_the_notice_says_to_open_the_app(pool: PgPool) {
     use gelabber_api::push::last_call::sweep;
     let World {
@@ -2849,7 +2849,7 @@ async fn without_an_absolute_lifetime_the_notice_says_to_open_the_app(pool: PgPo
 
 /// Do not disturb (#590) holds the notice back until it ends; one no push
 /// service took comes again.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_last_call_waits_for_do_not_disturb_and_is_tried_again(pool: PgPool) {
     use gelabber_api::push::last_call::sweep;
     let World {
@@ -2892,7 +2892,7 @@ async fn a_last_call_waits_for_do_not_disturb_and_is_tried_again(pool: PgPool) {
 /// With the push service down, a round of the worker ends after one batch:
 /// it does not claim the same subscriptions again and again until the service
 /// is back. The next round tries them again.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_last_call_round_ends_while_the_push_service_is_down(pool: PgPool) {
     use gelabber_api::push::last_call::round;
     let World {
@@ -2949,7 +2949,7 @@ async fn voice(client: &mut Client, server: &str, name: &str) -> String {
 /// that names nobody at "all", a mention unless the channel is muted, and a
 /// tap leads to the voice channel's page with the chat open. Its title names
 /// the chat as the pages and the desktop app do (GEL-511).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_chat_pushes_like_a_text_channel(pool: PgPool) {
     let db = pool.clone();
     let World {
@@ -3040,7 +3040,7 @@ async fn shown_is(state: &AppState, user: &str, channel: &str, shown: bool) {
 /// mention goes to the phone. A text channel of the server in front is
 /// followed as before, and a page in front showing no conversation or
 /// another one spares no mention in the voice channel's chat.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     let World {
         state,
@@ -3166,7 +3166,7 @@ async fn serve(state: &AppState) -> std::net::SocketAddr {
 
 /// A Live reaches the closed apps as the pages announce it (#616): at the
 /// server's level "all", once in a while, and not who is in voice there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     let World {
         state,
@@ -3251,7 +3251,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
 
 /// In a server whose default is "mentions" (GEL-203) a Live reaches only
 /// who chose "all" for the server.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_live_in_a_quiet_server_reaches_who_chose_all(pool: PgPool) {
     let World {
         state,
@@ -3296,7 +3296,7 @@ async fn a_live_in_a_quiet_server_reaches_who_chose_all(pool: PgPool) {
 /// A Live follows its voice channel's level and mute, as the chat there
 /// does (GEL-512): the channel's level wins over the server's, and a mute of
 /// the channel keeps it quiet.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     let World {
         state,
@@ -3393,7 +3393,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
 /// GEL-171: a category's level and mute decide for a push about its
 /// channels, of a message, a Live, a call that begins and a reaction, unless
 /// the channel has a level of its own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_category_setting_decides_what_pushes_from_its_channels(pool: PgPool) {
     let World {
         state,
@@ -3534,7 +3534,7 @@ async fn live_choice(client: &mut Client, server: &str, live: bool) {
 /// A member's Live choice for a server (GEL-235) decides whatever the
 /// level: on, a Live reaches them in a server whose default is "mentions"
 /// and at "nothing"; off, it stays quiet at "all". A mute still holds.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_live_choice_for_the_server_wins_over_the_level(pool: PgPool) {
     let World {
         state,
@@ -3600,7 +3600,7 @@ async fn a_live_choice_for_the_server_wins_over_the_level(pool: PgPool) {
 
 /// With the account's Live notices off (GEL-235) a Live reaches a member at
 /// "all" only in a server where they turned Lives on.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_switch_silences_lives_where_the_server_has_no_choice(pool: PgPool) {
     let World {
         state,
@@ -3645,7 +3645,7 @@ async fn the_account_switch_silences_lives_where_the_server_has_no_choice(pool: 
 /// A streamer's Live pushes once per server in half an hour (GEL-235): a
 /// second Live there, in another voice channel too, pushes nothing, while
 /// one in another server does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_streamer_pushes_one_live_per_server_in_half_an_hour(pool: PgPool) {
     let World {
         state,
@@ -3705,7 +3705,7 @@ async fn a_streamer_pushes_one_live_per_server_in_half_an_hour(pool: PgPool) {
 
 /// Someone sits down in an empty voice channel (#616): a push for those who
 /// asked for it on the server's setting, and it wakes the phone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
     let World {
         state,
@@ -3831,7 +3831,7 @@ async fn ring(client: &mut Client, channel: &str, person: &str) {
 /// A ring into a voice channel (GEL-202) pushes to the one rung, whatever
 /// they chose for the server, and wakes the phone while the notice lasts.
 /// Answered on another device it goes from this one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ring_pushes_until_it_is_answered(pool: PgPool) {
     let World {
         state,
@@ -3882,7 +3882,7 @@ async fn a_ring_pushes_until_it_is_answered(pool: PgPool) {
 /// A call in a DM (GEL-322) pushes as long as it rings, and the push goes
 /// when it is answered elsewhere. None on Do not disturb or with the
 /// conversation muted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_call_pushes_until_it_is_answered(pool: PgPool) {
     let World {
         state,
@@ -3925,7 +3925,7 @@ async fn a_call_pushes_until_it_is_answered(pool: PgPool) {
 
 /// A call in a group names it, or with content hidden only who calls. Who
 /// does not want to be disturbed or muted the group gets no push.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_group_call_pushes_only_where_it_may_disturb(pool: PgPool) {
     let World {
         state,
@@ -4013,7 +4013,7 @@ async fn a_group_call_pushes_only_where_it_may_disturb(pool: PgPool) {
 /// No push of a ring on Do not disturb, with the server muted, on a device
 /// that takes no voice pushes, or with the app in front. With content
 /// hidden it says who, not where.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ring_pushes_only_where_it_may_disturb(pool: PgPool) {
     let World {
         state,
@@ -4097,7 +4097,7 @@ async fn a_ring_pushes_only_where_it_may_disturb(pool: PgPool) {
 /// A second seat of someone already in the call (another device, or a
 /// rejoin after a reconnect while the old seat lasts) begins no call: the
 /// channel was not empty.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_second_seat_in_the_call_rings_nobody(pool: PgPool) {
     let World {
         state,
@@ -4194,7 +4194,7 @@ async fn crowd_settings_left(pool: &PgPool, server: &str, left: i64) {
 /// ordinary message pages none of them; a mention still reaches whom it
 /// names. 500 who chose are paged even where the server's default "all"
 /// makes all 600 a crowd (GEL-203).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     let World {
         state,
@@ -4232,7 +4232,7 @@ async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
 
 /// The same for a voice push: more than 500 who asked to hear of a call
 /// beginning are a crowd, and nobody is rung.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_call_rings_no_crowd(pool: PgPool) {
     let World {
         state,
@@ -4276,7 +4276,7 @@ async fn a_call_rings_no_crowd(pool: PgPool) {
 
 /// A Live choice for the server (GEL-235) is a choice of one's own: in a
 /// crowd at the default "all" the 500 who turned Lives on are paged.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_live_choice_counts_as_chosen_in_a_crowd(pool: PgPool) {
     let World {
         state,
@@ -4312,7 +4312,7 @@ async fn a_live_choice_counts_as_chosen_in_a_crowd(pool: PgPool) {
 
 /// GEL-107: a role mention pushes to its holders as a mention, the role
 /// read by its name and one not of the server as "unbekannte Rolle".
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_mention_pushes_to_its_holders_by_name(pool: PgPool) {
     let World {
         mut a,
@@ -4369,7 +4369,7 @@ async fn edit(client: &mut Client, message: &Value, text: &str) -> Value {
 /// GEL-217: an edit that mentions someone for the first time pushes to
 /// them as a new mention does, and as new as the edit; taking the mention
 /// out and putting it back pushes nothing more.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_that_adds_a_mention_pushes_it_once(pool: PgPool) {
     let World {
         state,
@@ -4411,7 +4411,7 @@ async fn an_edit_that_adds_a_mention_pushes_it_once(pool: PgPool) {
 
 /// The sender hears when a request is accepted (GEL-242): a message
 /// request opens its DM, a friend request the friend list.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
     let World {
         state,
@@ -4482,7 +4482,7 @@ async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
 
 /// GEL-231: a reaction to Ada's message in a DM pushes to her, under a tag
 /// of that message's own, and without the text where she hides it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reaction_pushes_to_the_author(pool: PgPool) {
     let World {
         state,
@@ -4563,7 +4563,7 @@ async fn a_reaction_pushes_to_the_author(pool: PgPool) {
 
 /// GEL-120: a due reminder pushes to whoever set it, opens at the message,
 /// and says only that it is due where the account hides the content.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_due_reminder_pushes_to_its_owner(pool: PgPool) {
     let World {
         mut state,
@@ -4638,7 +4638,7 @@ async fn a_due_reminder_pushes_to_its_owner(pool: PgPool) {
 /// GEL-207: who ignores `@everyone` and `@here` in a server gets no
 /// mention push for them; `<@id>` still pushes as a mention. At "all" the
 /// crowd's message pushes as any message there does, titled as one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ignoring_crowds_pushes_only_personal_mentions(pool: PgPool) {
     let World {
         state,
@@ -4686,7 +4686,7 @@ async fn ignoring_crowds_pushes_only_personal_mentions(pool: PgPool) {
 
 /// GEL-311: a message in a group pushes every other member who has not
 /// muted it; the group's own lines (renamed, added) push nobody.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: PgPool) {
     let World {
         state,
@@ -4746,7 +4746,7 @@ async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: Pg
 /// and says only that an event starts where the account hides the content.
 /// A muted server, Do not disturb, a device without server pushes and a page
 /// in front hold it back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_start_of_an_event_pushes_to_those_going(pool: PgPool) {
     let World {
         mut state,
@@ -4839,7 +4839,7 @@ async fn the_start_of_an_event_pushes_to_those_going(pool: PgPool) {
 
 /// GEL-264: until a person confirms the notice of a marked channel, or of a
 /// server marked "18+", its pushes say only where something was written.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
     let World {
         mut a,
@@ -4911,7 +4911,7 @@ async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
 /// GEL-264, GEL-272: a post's title is behind the notice of its forum. Until
 /// the person confirms it, a push and its recall name the forum alone, and a
 /// link to the post elsewhere does for everyone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_hides_a_posts_title_behind_its_forums_notice(pool: PgPool) {
     let World {
         state,
@@ -4972,7 +4972,7 @@ async fn a_push_hides_a_posts_title_behind_its_forums_notice(pool: PgPool) {
 
 /// GEL-292: a push has no room for the label of a bot, so its name says that
 /// a programme wrote or reacted, also under a nickname and in the recall.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_says_that_a_bot_did_it(pool: PgPool) {
     let World {
         state,
@@ -5042,7 +5042,7 @@ async fn a_push_says_that_a_bot_did_it(pool: PgPool) {
 
 /// GEL-272: a reply in a forum post reaches those who follow the post, as an
 /// answer to their own message does, and nobody else.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
     let World {
         state,

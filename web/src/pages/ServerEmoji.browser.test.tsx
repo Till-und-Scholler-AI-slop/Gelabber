@@ -12,7 +12,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 
 import { ApiError } from "../api/client.ts";
 import { scopeGeneration } from "../auth/scope.ts";
-import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { serverKeys, useServer } from "../servers/queries.ts";
 import type {
@@ -22,6 +21,8 @@ import type {
 } from "../servers/types.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const emoji = (id: string, name: string, uploader_id: string | null) => ({
   id,
@@ -31,78 +32,33 @@ const emoji = (id: string, name: string, uploader_id: string | null) => ({
   created_at: "2026-12-19T10:00:00Z",
 });
 
-const detail = (
-  permissions: Permission[],
-  list: ServerEmoji[],
-): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Filmclub",
-  owner_id: "lena",
-  created_at: "2026-01-01T00:00:00Z",
-  role: "member",
-  permissions,
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [
-    {
-      user_id: "u1",
-      name: "Ada",
-      username: "ada",
-      avatar_url: null,
-      role: "member",
-      role_ids: [],
-      joined_at: "2026-01-01T00:00:00Z",
-      deactivated: false,
-      bot: false,
-    } as unknown as ServerDetail["members"][number],
-  ],
-  roles: [],
-  emoji: list,
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+const detail = (permissions: Permission[], list: ServerEmoji[]): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Filmclub",
+    owner_id: "lena",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "member",
+    permissions,
+    members: [
+      {
+        user_id: "u1",
+        name: "Ada",
+        username: "ada",
+        avatar_url: null,
+        role: "member",
+        role_ids: [],
+        joined_at: "2026-01-01T00:00:00Z",
+        deactivated: false,
+        bot: false,
+      } as unknown as ServerDetail["members"][number],
+    ],
+    emoji: list,
+  });
 
 beforeEach(() => {
   sent.api.mockReset();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 function Section() {

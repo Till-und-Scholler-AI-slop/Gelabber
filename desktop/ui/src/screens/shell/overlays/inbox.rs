@@ -15,7 +15,7 @@ use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::screens::chat::{mentions, poll, time};
 use crate::screens::shell::{channel_sidebar, common};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::{Avatar, AvatarSize, Button, IconButton, Modal, ModalWidth, mention_badge};
 
@@ -274,7 +274,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                 };
             }
             let readable = poll::one_line(message, &names, &channels);
-            let text = super::message_toasts::preview_text(
+            let text = crate::platform::notify::rules::preview_text(
                 &readable,
                 &message.attachments,
                 message.gif.is_some(),
@@ -452,7 +452,6 @@ fn mentions_tab(ui: &mut Ui, app: &mut AppCtx, now: Timestamp, act: &mut Option<
     }
 }
 
-const META_STYLE: TextStyle = text::META;
 /// Message lines shown at most.
 const TEXT_ROWS: usize = 3;
 
@@ -469,8 +468,8 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
     let bot = writer.and_then(|writer| BotLabel::of(ui, writer.kind));
     let author_w = author.width() + bot_label::width(bot.as_ref());
-    let when = common::line(ui, &row.when, META_STYLE, c.muted, inner - author_w - 8.0);
-    let place = writer.map(|_| common::line(ui, &row.place, META_STYLE, c.muted, inner));
+    let when = common::line(ui, &row.when, text::META, c.muted, inner - author_w - 8.0);
+    let place = writer.map(|_| common::line(ui, &row.place, text::META, c.muted, inner));
     let place_h = place.as_ref().map_or(0.0, |place| 2.0 + place.height());
     let mut job = text::job(&row.text, text::BODY, c.text, Some(inner));
     job.wrap.max_rows = TEXT_ROWS;
@@ -488,10 +487,10 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if response.hovered() {
-            common::fill(painter, rect, theme.radius.md, c.hover);
+            common::fill(painter, rect, theme.radius.sm, c.hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        common::focus_visible(ui, &response, rect, theme.radius.md);
+        common::focus_visible(ui, &response, rect, theme.radius.sm);
         if let Some(writer) = writer {
             Avatar::new(Some(writer.id), &writer.name)
                 .image(writer.avatar.as_deref(), app.images)
@@ -559,7 +558,7 @@ fn unread_tab(
         let words = shell::inbox_only(name);
         let block = common::line(ui, &words, text::UI, theme.c.text, width * 0.5);
         let chip = Rect::from_min_size(bar.min, vec2(12.0 + block.width() + 4.0 + 28.0, 32.0));
-        common::fill(ui.painter(), chip, theme.radius.md, theme.c.surface);
+        common::fill(ui.painter(), chip, theme.radius.sm, theme.c.surface);
         common::paint_mid(ui.painter(), &block, chip.left() + 12.0, chip.center().y);
         let chip_label = ui.interact(
             chip,
@@ -654,10 +653,10 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let painter = ui.painter().clone();
     if response.hovered() {
-        common::fill(&painter, rect, theme.radius.md, c.hover);
+        common::fill(&painter, rect, theme.radius.sm, c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    common::focus_visible(ui, &response, open_rect, theme.radius.md);
+    common::focus_visible(ui, &response, open_rect, theme.radius.sm);
     let sign = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.center().y - 16.0),
         Vec2::splat(32.0),
@@ -683,7 +682,7 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
     }
     let x = sign.right() + 12.0;
     let title = common::line(ui, &name, text::UI.weight(600.0), c.text, right - x);
-    let detail = common::line(ui, &count, META_STYLE, c.muted, right - x);
+    let detail = common::line(ui, &count, text::META, c.muted, right - x);
     common::paint_mid(&painter, &title, x, rect.center().y - 9.0);
     common::paint_mid(&painter, &detail, x, rect.center().y + 10.0);
     if ui.put(mark_rect, mark).clicked() {

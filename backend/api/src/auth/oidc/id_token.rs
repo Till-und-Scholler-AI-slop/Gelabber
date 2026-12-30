@@ -276,8 +276,7 @@ fn claims(claims: &Map<String, Value>, expect: Expect<'_>, now: i64) -> Result<C
 fn email(raw: &str) -> Option<String> {
     let mut errors = FieldErrors::new();
     let value = validate::email(raw, &mut errors)?;
-    let canonical = validate::canonical(&value);
-    Some(validate::ascii_domain(&canonical).unwrap_or(canonical))
+    Some(validate::canonical(&value))
 }
 
 /// Trimmed, without control characters, at most `NAME_MAX` characters.

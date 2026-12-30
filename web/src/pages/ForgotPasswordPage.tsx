@@ -4,12 +4,8 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useAccountMailStatus } from "../auth/mail.ts";
-import {
-  apiErrorMessage,
-  errorMessage,
-  fieldMessage,
-  validateEmail,
-} from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
+import { fieldMessage, validateEmail } from "../auth/rules.ts";
 import { requestPasswordReset, useSession } from "../auth/session.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
@@ -151,10 +147,7 @@ export function ResetMailSent({
         start(Math.ceil(error.retryAfter));
       show({
         tone: "error",
-        message:
-          error instanceof ApiError
-            ? apiErrorMessage(error)
-            : errorMessage("internal"),
+        message: errorText(error),
       });
     },
   });

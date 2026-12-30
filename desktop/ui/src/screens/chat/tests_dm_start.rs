@@ -228,8 +228,8 @@ fn no_wave_where_the_user_may_not_write() {
             "incoming",
             json!({"user": jonas(), "created_at": "2026-12-01T00:00:00Z"}),
         ))),
-        "Jonas möchte mit dir befreundet sein.",
-        &["Annehmen", "Ablehnen", "Profil", "Blockieren"],
+        "Jonas möchte dir schreiben.",
+        &["Profil"],
     );
     // The user's request has no message left.
     shows_no_wave(

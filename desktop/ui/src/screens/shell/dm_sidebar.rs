@@ -22,10 +22,10 @@ use crate::icons::Icon;
 use crate::route::Route;
 use crate::screens::chat::mentions::{self, Channels};
 use crate::screens::chat::{markdown, time};
-use crate::text::{self, Block};
+use crate::text;
 use crate::theme::{Theme, mix};
 use crate::widgets::{
-    AvatarFrame, Button, IconButton, TYPING_DOTS, count_badge, framed, hairline_h, typing_dots,
+    AvatarFrame, IconButton, TYPING_DOTS, count_badge, framed, hairline_h, typing_dots,
 };
 
 const SLOT: f32 = 48.0;
@@ -235,31 +235,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
         pos2(rect.right() - 1.0, rect.bottom()),
     );
     if dms.is_empty() {
-        let block = Block::wrapped(
-            ui,
-            dm_texts::sidebar_empty(),
-            text::BODY.line_height(1.6),
-            c.muted,
-            list.width() - 44.0,
-        );
-        block.paint(&painter, pos2(list.left() + 22.0, list.top() + 24.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-            pos2(
-                list.left() + 22.0,
-                list.top() + 24.0 + block.height() + 12.0,
-            ),
-            Vec2::new(list.width() - 44.0, 32.0),
-        )));
-        if child
-            .add(
-                Button::new(dm_texts::new_message())
-                    .small()
-                    .icon(Icon::Plus),
-            )
-            .clicked()
-        {
-            super::dialogs::open_new_message(ui.ctx());
-        }
         return;
     }
     let now = chrono::Utc::now();
@@ -297,7 +272,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 .collect();
             let preferred = dms.iter().position(|dm| active == Some(dm.id()));
             let roved = common::rove(ui, Id::unique("dm-list"), &nav, preferred);
-            common::list_hint(ui, area, Id::unique("dm-list"), common::list_hint_text());
+            common::list_hint(ui, area, Id::unique("dm-list"), shell::channels_key_hint());
             let drafts = crate::screens::chat::with_drafts(ui.ctx());
             for (i, conversation) in dms.iter().enumerate() {
                 let id = conversation.id();
@@ -361,7 +336,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 } else {
                     Color32::TRANSPARENT
                 };
-                common::fill(ui.painter(), row, theme.radius.md, fill);
+                common::fill(ui.painter(), row, theme.radius.sm, fill);
                 let under = if fill == Color32::TRANSPARENT {
                     c.panel
                 } else {
@@ -516,7 +491,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     let mark = ui.interact(at, item.with("second"), egui::Sense::hover());
                     crate::widgets::announce(&mark, egui::Role::Label, said);
                 }
-                common::focus_visible(ui, &response, row, theme.radius.md);
+                common::focus_visible(ui, &response, row, theme.radius.sm);
                 // `.sidebar-row-actions`: "…" over the row's end in its fill,
                 // only while in sight (hover, focus in the row, menu open).
                 if lit || within {
@@ -525,7 +500,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         pos2(row.right() - 3.0, row.center().y + 13.0),
                     );
                     ui.painter()
-                        .rect_filled(actions, crate::theme::corner(theme.radius.md), fill);
+                        .rect_filled(actions, crate::theme::corner(theme.radius.sm), fill);
                     let more = Rect::from_min_size(
                         pos2(actions.left() + 6.0, actions.top()),
                         Vec2::splat(26.0),
@@ -620,76 +595,56 @@ pub(crate) fn stacked_avatars(
 // border under it; index.css `.dm-row`: 44px high, `padding: 0 10px`.
 const NAV_PAD_TOP: f32 = 8.0;
 const NAV_PAD_BOTTOM: f32 = 4.0;
-const NAV_GAP: f32 = 2.0;
 const NAV_ROW: f32 = 44.0;
 const NAV_INSET: f32 = 10.0;
 
-/// "Freunde" and "Anfragen" above the conversations (#563), with counts of
-/// what waits for an answer. Returns where the list starts.
+/// "Leute" above the conversations (#563), with the count of what waits
+/// for an answer. Returns where the list starts.
 fn friend_nav(ui: &mut Ui, app: &mut AppCtx, rect: Rect) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let (friend_count, request_count) = app.client.with_state(|s| {
-        (
-            s.friends.as_ref().map_or(0, |f| f.incoming.len()),
-            s.dm_requests.as_ref().map_or(0, Vec::len),
-        )
-    });
-    let route = app.nav.route().clone();
-    let rows = [
-        (
-            friends::nav_friends(),
-            "/d/friends",
-            friend_count,
-            route == Route::Friends,
-        ),
-        (
-            friends::nav_requests(),
-            "/d/requests",
-            request_count,
-            route == Route::DmRequests,
-        ),
-    ];
+    let count = app
+        .client
+        .with_state(gelabber_client::State::pending_requests);
+    let active = *app.nav.route() == Route::Friends;
+    let label = friends::people();
     let top = rect.top() + 52.0 + NAV_PAD_TOP;
-    for (i, (label, href, count, active)) in rows.into_iter().enumerate() {
-        let row = Rect::from_min_size(
-            pos2(rect.left() + 8.0, top + (NAV_ROW + NAV_GAP) * i as f32),
-            Vec2::new(rect.width() - 1.0 - 16.0, NAV_ROW),
+    let row = Rect::from_min_size(
+        pos2(rect.left() + 8.0, top),
+        Vec2::new(rect.width() - 1.0 - 16.0, NAV_ROW),
+    );
+    let response = ui.interact(row, Id::unique("dm-nav"), egui::Sense::click());
+    let lit = response.hovered();
+    let fill = if lit {
+        c.hover
+    } else if active {
+        c.selected
+    } else {
+        Color32::TRANSPARENT
+    };
+    common::fill(ui.painter(), row, theme.radius.sm, fill);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    let mut right = row.right() - NAV_INSET;
+    if count > 0 {
+        let badge = count_badge(
+            ui.painter(),
+            ui,
+            pos2(right, row.center().y + 9.0),
+            u32::try_from(count).unwrap_or(u32::MAX),
+            None,
         );
-        let id = Id::unique(("dm-nav", href));
-        let response = ui.interact(row, id, egui::Sense::click());
-        let lit = response.hovered();
-        let fill = if lit {
-            c.hover
-        } else if active {
-            c.selected
-        } else {
-            Color32::TRANSPARENT
-        };
-        common::fill(ui.painter(), row, theme.radius.md, fill);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
-        let mut right = row.right() - NAV_INSET;
-        if count > 0 {
-            let r = count_badge(
-                ui.painter(),
-                ui,
-                pos2(right, row.center().y + 9.0),
-                count.min(u32::MAX as usize) as u32,
-                None,
-            );
-            right = r.left() - 10.0;
-        }
-        // A count leaves the label muted, as on the web (no `.is-unread`).
-        let color = if lit || active { c.text } else { c.muted };
-        let left = row.left() + NAV_INSET;
-        let name = line(ui, label, text::BODY, color, right - left);
-        paint_mid(ui.painter(), &name, left, row.center().y);
-        common::focus_visible(ui, &response, row, theme.radius.md);
-        if response.clicked() {
-            app.nav.navigate(href);
-        }
+        right = badge.left() - 10.0;
     }
-    let bottom = top + NAV_ROW * 2.0 + NAV_GAP + NAV_PAD_BOTTOM;
+    // A count leaves the label muted, as on the web (no `.is-unread`).
+    let color = if lit || active { c.text } else { c.muted };
+    let left = row.left() + NAV_INSET;
+    let name = line(ui, label, text::BODY, color, right - left);
+    paint_mid(ui.painter(), &name, left, row.center().y);
+    common::focus_visible(ui, &response, row, theme.radius.sm);
+    if response.clicked() {
+        app.nav.navigate(&Route::Friends.path());
+    }
+    let bottom = row.bottom() + NAV_PAD_BOTTOM;
     hairline_h(
         ui.painter(),
         &theme,
@@ -701,7 +656,9 @@ fn friend_nav(ui: &mut Ui, app: &mut AppCtx, rect: Rect) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
+    use crate::app::testkit::{
+        FakeApi, Reply, launcher, wait_for, wait_for_label, wait_until_idle, workspace,
+    };
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::Queryable;
     use serde_json::json;
@@ -880,6 +837,9 @@ mod tests {
                 .iter()
                 .all(|id| api.gateway.subscribed(id, Some(id)))
         });
+        // The list is read again once the socket is open, and the stand-in's
+        // answer knows nothing of the message pushed below.
+        wait_until_idle(&mut h);
         wait_for_label(&mut h, "Du: Bis morgen");
         let row = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, name: &str| {
             h.get_by_label(name).rect()
@@ -1098,7 +1058,7 @@ mod tests {
     /// and a border below, the conversations 8px under that border, the
     /// label 10px in.
     #[test]
-    fn friend_rows_sit_like_the_web() {
+    fn the_people_row_sits_over_the_conversations() {
         let _config = TempConfig::new("dm-nav-rows");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([{
@@ -1112,36 +1072,34 @@ mod tests {
         let mut h = launcher(&api, "/d");
         wait_for_label(&mut h, "Jonas");
         h.run_steps(4);
-        let friends = h.get_by_label("Freunde").rect();
-        let requests = h.get_by_label("Anfragen").rect();
+        let people = h.get_by_label("Leute").rect();
         let jonas = h.get_by_label("Jonas").rect();
         // The sidebar starts at the window's top: its 52px header, then 8px.
-        assert_eq!(friends.top(), 52.0 + 8.0, "under the header");
-        assert_eq!((friends.height(), requests.height()), (44.0, 44.0));
-        assert_eq!(requests.top() - friends.bottom(), 2.0, "gap");
+        assert_eq!(people.top(), 52.0 + 8.0, "under the header");
+        assert_eq!(people.height(), 44.0);
         // 4px padding, the 1px border, then the list's 8px.
-        assert_eq!(jonas.top() - requests.bottom(), 4.0 + 1.0 + 8.0);
+        assert_eq!(jonas.top() - people.bottom(), 4.0 + 1.0 + 8.0);
 
         let image = h.render().expect("render");
         let theme = crate::theme::Theme::dark();
         let is = |c: egui::Color32, x: f32, y: f32| {
             image.get_pixel(x as u32, y as u32).0[..3] == c.to_array()[..3]
         };
-        // The divider fills the pixel row 4px under "Anfragen", only that one.
-        let line = requests.bottom() + 4.0;
-        for x in [friends.left() + 20.0, friends.right() - 20.0] {
+        // The divider fills the pixel row 4px under "Leute", only that one.
+        let line = people.bottom() + 4.0;
+        for x in [people.left() + 20.0, people.right() - 20.0] {
             assert!(is(theme.c.border, x, line), "divider at {x},{line}");
             assert!(!is(theme.c.border, x, line - 1.0) && !is(theme.c.border, x, line + 1.0));
         }
         // The label's first ink is 10px in (plus the glyph's own bearing).
         let ink = (0..40)
-            .map(|dx| friends.left() + dx as f32)
+            .map(|dx| people.left() + dx as f32)
             .find(|&x| {
-                (friends.top() as u32..friends.bottom() as u32)
+                (people.top() as u32..people.bottom() as u32)
                     .any(|y| !is(theme.c.panel, x, y as f32))
             })
             .expect("the label");
-        let inset = ink - friends.left();
+        let inset = ink - people.left();
         assert!((10.0..12.0).contains(&inset), "label inset {inset}");
     }
 
@@ -1220,9 +1178,9 @@ mod tests {
         wait_for(&mut h, "the request", |_| {
             state.with_state(|s| s.dm_requests.as_ref().is_some_and(|r| r.len() == 1))
         });
-        wait_for_label(&mut h, "Anfragen");
+        wait_for_label(&mut h, "Leute");
         h.run_steps(4);
-        let row = h.get_by_label("Anfragen").rect();
+        let row = h.get_by_label("Leute").rect();
 
         let image = h.render().expect("render");
         let theme = crate::theme::Theme::dark();

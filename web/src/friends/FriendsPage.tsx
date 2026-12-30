@@ -6,6 +6,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  memo,
   useEffect,
   useId,
   useState,
@@ -41,7 +42,6 @@ import {
   activeCalls,
   personCall,
   type CallServer,
-  type PersonCall,
 } from "../voice/activeCalls.ts";
 import { useVoice } from "../voice/session.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
@@ -226,14 +226,19 @@ function FriendRows({
           className="friend-list"
           aria-label={tab === "online" ? t("tab.online") : t("tab.all")}
         >
-          {rows.map((friend) => (
-            <FriendRow
-              key={friend.user.id}
-              friend={friend}
-              place={personCall(calls, friend.user.id)}
-              onProfile={() => setProfile(friend)}
-            />
-          ))}
+          {rows.map((friend) => {
+            const place = personCall(calls, friend.user.id);
+            return (
+              <FriendRow
+                key={friend.user.id}
+                friend={friend}
+                channel={place?.channel.name}
+                server={place?.server.name}
+                live={place?.live}
+                onProfile={setProfile}
+              />
+            );
+          })}
         </ul>
       )}
       {profile ? (
@@ -252,14 +257,20 @@ function FriendRows({
   );
 }
 
-function FriendRow({
+/** `channel`, `server`, `live`: the call they are in, as plain values, so
+ * that a row is drawn again only when what it shows changes. */
+const FriendRow = memo(function FriendRow({
   friend,
-  place,
+  channel,
+  server,
+  live,
   onProfile,
 }: {
   friend: Friend;
-  place: PersonCall | null;
-  onProfile: () => void;
+  channel: string | undefined;
+  server: string | undefined;
+  live: boolean | undefined;
+  onProfile: (friend: Friend) => void;
 }) {
   const t = useT(friendsCatalog);
   const tm = useT(membersCatalog);
@@ -298,7 +309,7 @@ function FriendRow({
         aria-haspopup="dialog"
         aria-label={t("action.profile", { name: user.name })}
         title={t("action.profile", { name: user.name })}
-        onClick={onProfile}
+        onClick={() => onProfile(friend)}
       >
         <PresenceAvatar
           id={user.id}
@@ -326,14 +337,12 @@ function FriendRow({
             {statusLine(friend)}
           </>
         ) : null}
-        {place ? (
+        {channel !== undefined ? (
           <>
             {" · "}
-            {tm(place.live ? "profile.liveIn" : "profile.inRoom", {
-              channel: place.channel.name,
-            })}
+            {tm(live ? "profile.liveIn" : "profile.inRoom", { channel })}
             {" · "}
-            {place.server.name}
+            {server}
           </>
         ) : null}
       </PersonName>
@@ -352,7 +361,7 @@ function FriendRow({
       </span>
     </li>
   );
-}
+});
 
 /** A row's name over "@lena", with what else is said of the person. */
 function PersonName({

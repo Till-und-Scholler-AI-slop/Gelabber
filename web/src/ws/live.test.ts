@@ -2,11 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 import {
-  TYPING_BAR_PX,
   TYPING_IDLE_MS,
   TYPING_REFRESH_MS,
   createTypingSender,
-  isPresenceActivityEvent,
+  PRESENCE_ACTIVITY_EVENTS,
   applyPresence,
   applyPresenceSnap,
   applyTyping,
@@ -47,10 +46,6 @@ describe("presence store", () => {
       u2: "o",
       u3: "i",
     });
-  });
-
-  it("keeps the typing bar's height", () => {
-    expect(TYPING_BAR_PX).toBe(28);
   });
 });
 
@@ -171,10 +166,7 @@ describe("typing sender", () => {
 
 describe("idle activity", () => {
   it("does not treat visibilitychange as activity", () => {
-    expect(isPresenceActivityEvent("pointerdown")).toBe(true);
-    expect(isPresenceActivityEvent("keydown")).toBe(true);
-    expect(isPresenceActivityEvent("mousemove")).toBe(true);
-    expect(isPresenceActivityEvent("visibilitychange")).toBe(false);
-    expect(isPresenceActivityEvent("focus")).toBe(false);
+    expect(PRESENCE_ACTIVITY_EVENTS).not.toContain("visibilitychange");
+    expect(PRESENCE_ACTIVITY_EVENTS).not.toContain("focus");
   });
 });

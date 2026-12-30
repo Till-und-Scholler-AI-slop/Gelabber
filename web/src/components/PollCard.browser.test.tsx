@@ -13,7 +13,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 }));
 
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { useMessages } from "../messages/queries.ts";
 import type { Message, Poll } from "../messages/types.ts";
 import { useConfirm } from "./confirm.ts";
@@ -21,6 +20,7 @@ import { JumpTo } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { clearToasts, useToasts } from "./toasts.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const HOUR = 3_600_000;
 const QUESTION = "**Pizza** oder <@u1> :pizza: https://a.example?";
@@ -134,19 +134,7 @@ beforeEach(() => {
       ? { messages: [stored], has_more: false }
       : answer(path, init?.method ?? "GET"),
   );
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 afterEach(() => useConfirm.setState({ pending: null }));
 
@@ -296,6 +284,16 @@ describe("a poll", () => {
     await expect.element(dialog.getByText("Cara")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(count).toHaveFocus();
+  });
+
+  it("says that a broken list of voters could not be loaded, not that nobody voted", async () => {
+    answer = (path) => (path === "/users/me/blocks" ? [] : {});
+    await show(message({ poll: poll([2, 0], 2) }));
+    await page.getByRole("button", { name: /Stimmen für „Ja“$/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Stimmen für „Ja“" });
+    await expect
+      .element(dialog.getByRole("button", { name: "Erneut versuchen" }))
+      .toBeVisible();
   });
 
   it("is ended by its author or a moderator, who is asked first, and leaves the keyboard on the message", async () => {

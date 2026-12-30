@@ -158,8 +158,6 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.join_request_prompt) &&
   flag(value.join_message_required) &&
   flag(value.needs_rules) &&
-  flag(value.whiteboard) &&
-  flag(value.webhooks) &&
   (value.rail_folder === null || isRailFolder(value.rail_folder)) &&
   text(value.stats_since) &&
   flag(value.adult) &&
@@ -323,8 +321,7 @@ export const isServerDetail: Check<ServerDetail> = (
   texts((value as Fields).channel_notices) &&
   isWelcomeOrNull((value as Fields).welcome) &&
   isJoinModeOrNull((value as Fields).directory_join_mode) &&
-  isRulesOrNull((value as Fields).rules) &&
-  flag((value as Fields).forums);
+  isRulesOrNull((value as Fields).rules);
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 
@@ -406,12 +403,7 @@ export const isTemplatePreview: Check<TemplatePreview> = (
   text(value.updated_at) &&
   isLayout(value.layout);
 
-const isAuditPerson = (value: unknown) =>
-  value === null ||
-  (record(value) &&
-    text(value.id) &&
-    text(value.name) &&
-    textOrNull(value.avatar_url));
+const isAuditPerson = (value: unknown) => value === null || isAuthor(value);
 
 const isAuditValue = (value: unknown) =>
   value === null || text(value) || count(value) || flag(value) || texts(value);

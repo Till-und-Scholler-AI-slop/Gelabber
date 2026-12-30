@@ -1,8 +1,9 @@
 // TanStack Query layer for a channel's messages.
 //
 // Feel rule: a send lands in the pending overlay *before* the request
-// leaves, so the row is on screen in the same frame (< 50 ms). An error
-// drops that row (no ghost). Edit/delete patch the cache first and roll
+// leaves, so the row is on screen in the same frame (< 50 ms). After an
+// error the row stays, queued or failed, and offers the retry; only a
+// blocked peer's refusal removes it. Edit/delete patch the cache first and roll
 // back on failure. History is an infinite query: first page = latest,
 // `fetchNextPage` walks older via the id cursor.
 
@@ -20,6 +21,7 @@ import {
 import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { startReread } from "./reread.ts";
 import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
@@ -47,7 +49,6 @@ import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import { isPendingId } from "../servers/queries.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
@@ -432,6 +433,54 @@ export function useMessages(channelId: string | undefined, enabled: boolean) {
   });
 }
 
+/** `next`, or `previous` when it holds the same objects in the same order. */
+function keepList<T>(previous: T[] | undefined, next: T[]): T[] {
+  return previous?.length === next.length &&
+    next.every((item, index) => item === previous[index])
+    ? previous
+    : next;
+}
+
+/** `replaceEqualDeep` for the history, but it finds a message's previous
+ * object by id. By index, one new message shifts the full newest page and
+ * every row on screen renders again. */
+export function shareHistory(previous: Cache | undefined, next: Cache): Cache {
+  if (!previous) return next;
+  const known = new Map(
+    previous.pages.flatMap((page) =>
+      page.messages.map((message) => [message.id, message] as const),
+    ),
+  );
+  const pages = next.pages.map((page, at) => {
+    const old = previous.pages[at];
+    const messages = keepList(
+      old?.messages,
+      page.messages.map((message, index) => {
+        // Two pages can hold the same message: its own place comes first.
+        const here = old?.messages[index];
+        return replaceEqualDeep(
+          here?.id === message.id ? here : known.get(message.id),
+          message,
+        );
+      }),
+    );
+    const shared = { ...page, messages };
+    return messages === old?.messages ? replaceEqualDeep(old, shared) : shared;
+  });
+  const data = {
+    ...next,
+    pages: keepList(previous.pages, pages),
+    pageParams: replaceEqualDeep(previous.pageParams, next.pageParams),
+  };
+  return data.pages === previous.pages &&
+    data.pageParams === previous.pageParams
+    ? previous
+    : data;
+}
+
+/** Pages being read again, by the signal all reads of one fetch share. */
+const rereads = new WeakMap<AbortSignal, ReturnType<typeof startReread>>();
+
 /** Shared by the hook and recovery tests using the real infinite-query engine. */
 export function messageQueryOptions(
   client: QueryClient,
@@ -443,14 +492,19 @@ export function messageQueryOptions(
   const key = messageKeys.channel(userId, generation, channelId);
   return infiniteQueryOptions({
     queryKey: key,
-    queryFn: async ({ pageParam, signal }) =>
-      stampOlder(
-        await remote.listMessages(
-          channelId,
-          { before: pageParam, limit: PAGE_SIZE },
-          signal,
-        ),
-      ),
+    queryFn: ({ pageParam, signal }) => {
+      const read = async (before: string | undefined, limit: number) =>
+        stampOlder(
+          await remote.listMessages(channelId, { before, limit }, signal),
+        );
+      // Without a cursor it is the newest page: a first read, or the start
+      // of reading every loaded page again.
+      if (pageParam === undefined) {
+        const loaded = client.getQueryData<Cache>(key)?.pages ?? [];
+        if (loaded.length > 1) rereads.set(signal, startReread(loaded, read));
+      }
+      return rereads.get(signal)?.(pageParam) ?? read(pageParam, PAGE_SIZE);
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => olderCursor(page),
     structuralSharing: (previous, incoming) => {
@@ -481,7 +535,7 @@ export function messageQueryOptions(
               pages: applyMessageChanges(data.pages, read.changes.values()),
             }
           : data;
-      return replaceEqualDeep(previous, merged);
+      return shareHistory(previous as Cache | undefined, merged);
     },
     staleTime: STALE_MS,
     retry: false,
@@ -646,7 +700,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
     requireAttempt(attempt);
     attempt = { ...attempt, stage: "bind" };
     saveAttempt(attempt);
-    // A repeat carries the same nonce: a v0.18 server answers it with the
+    // A repeat carries the same nonce: the server answers it with the
     // message it saved the first time.
     const message = await remote.createMessage(
       channelId,
@@ -1428,5 +1482,3 @@ export function useDeleteMessage(channelId: string) {
     },
   });
 }
-
-export { isPendingId };

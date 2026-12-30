@@ -3,6 +3,7 @@
 // from the chat, which grows.
 
 import { VIEWS, type PersonId, type View } from "../people.ts";
+import { phone } from "./phone.ts";
 import { clock, play, type Screen, screensIn } from "./player.ts";
 
 type State = {
@@ -47,7 +48,6 @@ const SPEAKING: readonly (readonly [PersonId[], number])[] = [
 
 const MOVE = { duration: 420, easing: "cubic-bezier(0.2, 0.7, 0.1, 1)" };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const phone = matchMedia("(max-width: 759px)");
 
 export function demo(root: HTMLElement) {
   const all = <E extends HTMLElement>(selector: string) => [
@@ -272,11 +272,15 @@ export function demo(root: HTMLElement) {
   one("[data-deafen]").addEventListener("click", () =>
     change({ deafened: !state.deafened }),
   );
-  /** The state once your Live is over. */
+  /** The state once your Live is over. You were in front in the room you sit
+   * in, which a text channel may cover. */
   const offAir = (): Partial<State> => ({
     live: false,
     ...(state.front === "you"
-      ? { front: roomOf(state.channel)?.first ?? rooms[0].first, view: "grid" }
+      ? {
+          front: roomOf(state.seat ?? state.channel)?.first ?? rooms[0].first,
+          view: "grid",
+        }
       : {}),
   });
   one("[data-go-live]").addEventListener("click", () => {

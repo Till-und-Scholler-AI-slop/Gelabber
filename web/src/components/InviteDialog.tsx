@@ -6,9 +6,8 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { inviteUrl, listOwnInvites } from "../servers/api.ts";
@@ -217,7 +216,6 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
       show({ tone: "neutral", message: t("invite.making") });
       return false;
     }
-    if (!link) return false;
     // Taken from the start: the dialog may close before the copy settles.
     session.current?.handOut();
     if (await copyText(link)) {
@@ -238,10 +236,7 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     return (
       <LoadError
         message={t("invite.createFailed", {
-          reason:
-            create.error instanceof ApiError
-              ? apiErrorMessage(create.error)
-              : errorMessage("internal"),
+          reason: errorText(create.error),
         })}
         pending={create.isPending}
         onRetry={() => session.current?.request(terms, false)}
@@ -284,7 +279,7 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
             <Button
               icon={<ShareIcon size={16} />}
               onClick={() => {
-                if (!link || making) return;
+                if (making) return;
                 // Taken as the sheet opens: closing the dialog behind it must
                 // not revoke the link being shared.
                 session.current?.handOut();

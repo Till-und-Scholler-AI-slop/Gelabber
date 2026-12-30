@@ -30,7 +30,7 @@ use crate::platform::notify::rules::preview_text;
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::{channel_tag, line};
 use crate::task::{Pending, poll};
-use crate::text::{Block, Rich, TextStyle};
+use crate::text::{Block, Rich};
 use crate::theme::{Theme, corner};
 
 const DEBOUNCE: f64 = 0.25;
@@ -178,12 +178,15 @@ impl SearchState {
     /// `None` without a next page.
     pub fn more_button(&self) -> Option<(&'static str, bool)> {
         self.next_cursor()?;
+        // While the first page of another search is out, the hits shown are
+        // not its own: a next page from their end would leave out hits.
+        let own = self.request.is_none();
         Some(if self.more.is_some() {
             (texts::search_loading_more(), false)
         } else if self.pages_oldest {
-            (texts::search_newer(), true)
+            (texts::search_newer(), own)
         } else {
-            (texts::search_older(), true)
+            (texts::search_older(), own)
         })
     }
 
@@ -283,7 +286,7 @@ fn scope_switch(
     let rect = Rect::from_min_size(at, vec2(width, SWITCH));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let id = ("gelabber-search-scope", place.channel);
-    let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH, None);
+    let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH);
     (rect.right(), chosen.map(|i| i == 0))
 }
 
@@ -346,7 +349,7 @@ fn filter_row(
             days.join(", "),
         ),
     ];
-    let style = TextStyle::new(12.0, 400.0, 1.5);
+    let style = crate::text::META;
     let (mut x, mut y) = (at.x, at.y);
     let mut then = None;
     for (n, (name, keys, asks, value)) in chips.into_iter().enumerate() {
@@ -410,7 +413,7 @@ pub(super) fn back_label(ui: &Ui) -> Block {
 
 fn back_label_of(ui: &Ui, label: &str) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::single(ui, label, TextStyle::new(12.0, 600.0, 1.5), c.muted)
+    Block::single(ui, label, crate::text::META.weight(600.0), c.muted)
 }
 
 /// The button of [`back_label`], from `at`, the middle of its left side.
@@ -430,7 +433,8 @@ fn back_button_of(
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
-        ui.painter().rect_filled(rect, corner(7.0), c.hover);
+        ui.painter()
+            .rect_filled(rect, corner(Theme::of(ui.ctx()).radius.sm), c.hover);
     }
     back.paint_tinted(
         ui.painter(),
@@ -445,7 +449,7 @@ fn back_button_of(
 fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::Id) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = TextStyle::new(13.0, 400.0, 1.5);
+    let style = crate::text::UI.weight(400.0);
     let block = Block::single(ui, label, style, c.text);
     let rect = Rect::from_min_size(at, vec2(block.width() + 26.0, block.height() + 12.0));
     let response = ui.interact(
@@ -468,7 +472,7 @@ fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::
     };
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -527,7 +531,8 @@ fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[FoundPost], now: DateTime<Utc>) 
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         crate::widgets::announce(&response, egui::Role::Button, &post.name);
         if response.hovered() {
-            ui.painter().rect_filled(row, corner(7.0), c.hover);
+            ui.painter()
+                .rect_filled(row, corner(theme.radius.sm), c.hover);
         }
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), row, 7.0, &theme);
@@ -541,10 +546,10 @@ fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[FoundPost], now: DateTime<Utc>) 
             c.muted,
         );
         let when = time::format_from_now(post.at, now);
-        let when = Block::single(ui, &when, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+        let when = Block::single(ui, &when, crate::text::TIME, c.muted);
         let when_left = row.right() - 12.0 - when.width();
         when.paint(ui.painter(), pos2(when_left, mid - when.height() / 2.0));
-        let style = TextStyle::new(14.0, 700.0, 1.5);
+        let style = crate::text::BODY.weight(600.0);
         let room = when_left - left - 32.0;
         let title = line(ui, &post.name, style, c.text, room);
         title.paint(ui.painter(), pos2(left + 24.0, mid - title.height() / 2.0));
@@ -681,7 +686,7 @@ pub fn show(
         pos2(rect.left() + 12.0, head + 10.0),
         pos2(rect.right() - 12.0, rect.bottom()),
     );
-    let line_style = TextStyle::new(14.0, 400.0, 1.5);
+    let line_style = crate::text::BODY;
     if ui.rect_contains_pointer(body) {
         state.scroll = (state.scroll - ui.input(|i| i.smooth_scroll_delta.y)).max(0.0);
     }
@@ -775,7 +780,7 @@ pub fn show(
         let conversation = names_place
             .then(|| place_name(client, channels, &places, m.channel_id, hidden))
             .flatten();
-        let style = TextStyle::new(13.0, 400.0, 1.5);
+        let style = crate::text::UI.weight(400.0);
         if hidden {
             let place = conversation.unwrap_or_default();
             let at = pos2(body.left(), y);
@@ -793,7 +798,7 @@ pub fn show(
         let when = Rich::new(style)
             .push(
                 &time::format_when(m.created_at, now),
-                TextStyle::new(11.0, 400.0, 1.5),
+                crate::text::TIME,
                 c.muted,
             )
             .layout(ui);
@@ -803,7 +808,7 @@ pub fn show(
         let name = line(
             ui,
             m.author.shown_name(),
-            style.weight(700.0),
+            style.weight(600.0),
             c.text,
             if names_place { room * 0.6 } else { room },
         );
@@ -831,7 +836,7 @@ pub fn show(
         let open = Block::single(
             ui,
             texts::search_open_in_context(),
-            TextStyle::new(12.0, 400.0, 1.5),
+            crate::text::META,
             c.muted,
         );
         // Padding 10, the head line, the text after its top margin,
@@ -862,7 +867,7 @@ pub fn show(
             // the pointer's place, and a click on the text opens it too.
             let hot = ui.rect_contains_pointer(hit.intersect(body));
             if hot {
-                clip.rect_filled(hit, corner(7.0), c.hover);
+                clip.rect_filled(hit, corner(theme.radius.sm), c.hover);
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -923,7 +928,8 @@ pub fn show(
                     let still = gif.still.as_deref().unwrap_or(&gif.url);
                     let still = client.http().gif_media_url(still);
                     let rect = Rect::from_min_size(at, size);
-                    attachments::paint_gif(&mut inner, images, gif, &still, m.id, rect, id)
+                    attachments::paint_gif(&mut inner, images, gif, &still, m.id, rect, id);
+                    None
                 }
                 (None, None) => None,
             };
@@ -964,10 +970,10 @@ fn hidden_hit(
 ) -> (f32, bool) {
     let c = Theme::of(ui.ctx()).c;
     let width = body.width() - 24.0;
-    let style = TextStyle::new(13.0, 400.0, 1.5);
-    let stamp = Block::single(ui, when, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+    let style = crate::text::UI.weight(400.0);
+    let stamp = Block::single(ui, when, crate::text::TIME, c.muted);
     let room = width - stamp.width() - 8.0;
-    let name = line(ui, place, style.weight(700.0), c.text, room);
+    let name = line(ui, place, style.weight(600.0), c.text, room);
     let hidden = gelabber_i18n::servers::content_notice_hidden();
     let words = Block::wrapped(ui, hidden, style, c.muted, width);
     let height = 10.0 + name.height() + 4.0 + words.height() + 10.0;
@@ -978,7 +984,7 @@ fn hidden_hit(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let clip = ui.painter().with_clip_rect(body.intersect(ui.clip_rect()));
     if response.hovered() {
-        clip.rect_filled(rect, corner(7.0), c.hover);
+        clip.rect_filled(rect, corner(Theme::of(ui.ctx()).radius.sm), c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let x = at.x + 12.0;
@@ -1003,7 +1009,7 @@ fn count_and_order(
             total.to_string()
         };
         let text = texts::search_results(total, &n);
-        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let style = crate::text::META;
         let count = Block::single(ui, &text, style, Theme::of(ui.ctx()).c.muted);
         let at = Rect::from_min_size(
             pos2(left, top + (SWITCH - count.height()) / 2.0),
@@ -1020,7 +1026,7 @@ fn count_and_order(
     let rect = Rect::from_min_size(pos2(right - width, top), vec2(width, SWITCH));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let id = ("gelabber-search-order", channel);
-    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, SWITCH, None) {
+    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, SWITCH) {
         state.oldest_first = chosen == 1;
     }
 }
@@ -1246,5 +1252,21 @@ mod tests {
         };
         s.more = s.fetch(&client, s.next_cursor());
         assert_eq!(s.more_button(), Some(("Lädt…", false)));
+    }
+
+    /// The hits of the search before stay until the new ones come; their end
+    /// is no place to go on from in the new search.
+    #[test]
+    fn no_next_page_while_another_search_is_out() {
+        let client = Client::new("http://127.0.0.1:9").expect("client");
+        let mut s = SearchState {
+            asked: Search::read("Brot", &[]),
+            scope: Some(SearchScope::Channel(Uuid::nil())),
+            pages: vec![page(&[30], true)],
+            ..SearchState::default()
+        };
+        assert_eq!(s.more_button(), Some(("Ältere Treffer", true)));
+        s.request = s.fetch(&client, None);
+        assert_eq!(s.more_button(), Some(("Ältere Treffer", false)));
     }
 }

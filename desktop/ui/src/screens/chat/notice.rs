@@ -2,12 +2,12 @@
 //! ui.css `.ui-load-error`) for a channel or DM that could not be loaded,
 //! and `.lr-inline-notice` (chat.css) for a read mark that was not saved.
 
-use egui::{Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{OpState, State};
 use gelabber_i18n::common;
 use uuid::Uuid;
 
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::Button;
 
@@ -107,7 +107,7 @@ pub fn no_access(ui: &mut Ui) {
     let title = Block::wrapped(
         ui,
         gelabber_i18n::chat::no_access_title(),
-        text::TITLE,
+        text::PAGE,
         c.text,
         width,
     );
@@ -141,9 +141,9 @@ pub fn no_access(ui: &mut Ui) {
 pub fn inline_notice(ui: &mut Ui, rect: Rect, message: &str, action: &str) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = TextStyle::new(12.0, 400.0, 1.5);
+    let style = text::META;
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.md), c.panel);
+        .rect_filled(rect, corner(theme.radius.sm), c.panel);
     let block = Block::single(ui, message, style, c.muted);
     block.paint(
         ui.painter(),
@@ -169,7 +169,7 @@ pub fn inline_notice(ui: &mut Ui, rect: Rect, message: &str, action: &str) -> bo
         ui.painter().hline(
             r.left()..=r.right(),
             r.top() + style.baseline() + 1.5,
-            Stroke::new(1.0, c.text),
+            crate::widgets::line(ui.ctx(), c.text),
         );
     }
     response.clicked()
@@ -215,18 +215,12 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
                 let pending = c.with_state(|s| channel_error(s, server)).unwrap_or(false);
-                if load_error(
-                    ui,
-                    pos2(24.0, 24.0),
-                    700.0,
-                    "Dieser Kanal konnte nicht geladen werden.",
-                    pending,
-                ) {
+                if load_error(ui, pos2(24.0, 24.0), 700.0, "Kanal nicht geladen.", pending) {
                     pressed.set(true);
                 }
             });
         harness.run_steps(2);
-        harness.get_by_label("Dieser Kanal konnte nicht geladen werden.");
+        harness.get_by_label("Kanal nicht geladen.");
         harness.get_by_label("Erneut versuchen").click();
         harness.run_steps(2);
         assert!(pressed.get());

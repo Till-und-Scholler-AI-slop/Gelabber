@@ -237,7 +237,7 @@ fn a_click_votes_another_moves_the_vote_and_a_second_takes_it_back() {
     let api = server.start();
     let mut harness = server.open(&api);
     harness.get_by_label("Wähle eine Antwort");
-    harness.get_by_label("2 Personen haben abgestimmt · Noch 2 Tage");
+    harness.get_by_label("Noch 2 Tage, 2 Personen haben abgestimmt");
     assert!(harness.query_by_label("Umfrage beenden").is_none());
     let before = [
         "Pizza, 1 Stimme, 50 %",
@@ -247,7 +247,7 @@ fn a_click_votes_another_moves_the_vote_and_a_second_takes_it_back() {
     assert_eq!(pressed(&harness, &before), [false; 3]);
 
     click_role(&mut harness, Role::Button, before[0]);
-    wait_for_label(&mut harness, "3 Personen haben abgestimmt · Noch 2 Tage");
+    wait_for_label(&mut harness, "Noch 2 Tage, 3 Personen haben abgestimmt");
     let pizza = ["Pizza, 2 Stimmen, 67 %", "Pasta, 1 Stimme, 33 %"];
     assert_eq!(pressed(&harness, &pizza), [true, false]);
 
@@ -257,7 +257,7 @@ fn a_click_votes_another_moves_the_vote_and_a_second_takes_it_back() {
     assert_eq!(pressed(&harness, &pasta), [false, true]);
 
     click_role(&mut harness, Role::Button, pasta[1]);
-    wait_for_label(&mut harness, "2 Personen haben abgestimmt · Noch 2 Tage");
+    wait_for_label(&mut harness, "Noch 2 Tage, 2 Personen haben abgestimmt");
     wait_until_idle(&mut harness);
     assert_eq!(pressed(&harness, &before), [false; 3]);
     let path = |i| format!("/messages/{}/poll/votes/{i}", id(1));
@@ -298,7 +298,7 @@ fn without_the_right_to_react_only_my_vote_can_be_taken_back() {
     let pizza = harness.get_by_role_and_label(Role::Button, "Pizza, 1 Stimme, 50 %");
     assert!(pizza.accesskit_node().is_disabled());
     click_role(&mut harness, Role::Button, "Pasta, 1 Stimme, 50 %");
-    wait_for_label(&mut harness, "1 Person hat abgestimmt · Noch 2 Tage");
+    wait_for_label(&mut harness, "Noch 2 Tage, 1 Person hat abgestimmt");
     let pasta = harness.get_by_role_and_label(Role::Button, "Pasta, 0 Stimmen, 0 %");
     assert!(pasta.accesskit_node().is_disabled());
 }
@@ -338,11 +338,11 @@ fn an_ended_poll_names_every_answer_that_won_and_takes_no_vote() {
         let answer = harness.get_by_role_and_label(Role::Button, label);
         assert!(answer.accesskit_node().is_disabled(), "{label}");
     }
-    harness.get_by_label("4 Personen haben abgestimmt · Beendet");
+    harness.get_by_label("Beendet, 4 Personen haben abgestimmt");
     harness.get_by_label("Beendet");
     // The running one: the only hint and the only way to end one.
     harness.get_by_label("Mehrere Antworten möglich");
-    harness.get_by_label("Noch keine Stimmen · Noch 2 Tage");
+    harness.get_by_label("Noch 2 Tage");
     harness.get_by_role_and_label(Role::Button, "Umfrage beenden");
     harness.get_by_role_and_label(Role::Label, "**Wann** <@1> :smile:?");
 }
@@ -363,7 +363,7 @@ fn the_author_ends_a_poll_after_a_question() {
     click_role(&mut harness, Role::Button, "Umfrage beenden");
     wait_for_label(&mut harness, "Danach kann niemand mehr abstimmen.");
     crate::app::testkit::click_last(&mut harness, Role::Button, "Umfrage beenden");
-    wait_for_label(&mut harness, "1 Person hat abgestimmt · Beendet");
+    wait_for_label(&mut harness, "Beendet, 1 Person hat abgestimmt");
     assert!(api.saw(&request));
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Umfrage beenden").is_none());
@@ -376,7 +376,7 @@ fn the_count_shows_who_voted_with_blocked_people_folded() {
     server.0.lock().blocks = true;
     let api = server.start();
     let mut harness = server.open(&api);
-    let count = "2 Stimmen · 100 %, Stimmen für „Pizza“";
+    let count = "2 Stimmen, 100 %, Stimmen für „Pizza“";
     click_role(&mut harness, Role::Button, count);
     wait_for_label(&mut harness, "Blockierte Person");
     harness.get_by_role_and_label(Role::Heading, "Stimmen für „Pizza“");

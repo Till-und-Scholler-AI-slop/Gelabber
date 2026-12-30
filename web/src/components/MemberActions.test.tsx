@@ -6,8 +6,6 @@ import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 const fixture = vi.hoisted(() => ({
   kickPending: false,
   banPending: false,
-  kick: vi.fn(),
-  ban: vi.fn(),
 }));
 vi.mock("../auth/session.ts", () => ({
   useSession: (select: (state: unknown) => unknown) =>
@@ -16,9 +14,9 @@ vi.mock("../auth/session.ts", () => ({
 vi.mock("../servers/queries.ts", () => ({
   useKickMember: () => ({
     isPending: fixture.kickPending,
-    mutate: fixture.kick,
+    mutate: vi.fn(),
   }),
-  useBanMember: () => ({ isPending: fixture.banPending, mutate: fixture.ban }),
+  useBanMember: () => ({ isPending: fixture.banPending, mutate: vi.fn() }),
   useTimeoutMember: () => ({ isPending: false, mutate: vi.fn() }),
   useLiftTimeout: () => ({ isPending: false, mutate: vi.fn() }),
   useResetNickname: () => ({ isPending: false, mutate: vi.fn() }),
@@ -26,36 +24,19 @@ vi.mock("../servers/queries.ts", () => ({
 }));
 
 import { MemberActions } from "./MemberActions.tsx";
+import { fakeMember, fakeRole } from "../servers/fixtures.testing.ts";
 
-const member = (overrides: Partial<Member> = {}): Member => ({
-  user_id: "jonas",
-  name: "Jonas",
-  username: "jonas",
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-01-01T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-  ...overrides,
-});
-const rank = (id: string, position: number): ServerRole => ({
-  id,
-  server_id: "s",
-  name: id,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at: "2026-01-01T00:00:00Z",
-});
+const member = (overrides: Partial<Member> = {}): Member =>
+  fakeMember("jonas", "Jonas", {
+    joined_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  });
+const rank = (id: string, position: number): ServerRole =>
+  fakeRole(id, id, {
+    server_id: "s",
+    position,
+    created_at: "2026-01-01T00:00:00Z",
+  });
 // The caller ("self") holds Moderation, below Admins and above Stammgäste.
 const server: Pick<
   ServerDetail,
@@ -82,8 +63,6 @@ describe("member actions", () => {
   beforeEach(() => {
     fixture.kickPending = false;
     fixture.banPending = false;
-    fixture.kick.mockReset();
-    fixture.ban.mockReset();
   });
 
   it("keeps kick and ban in a closed Moderation section", () => {
@@ -152,14 +131,6 @@ describe("member actions", () => {
     expect(render(server, named({ role: "owner" }))).toBe("");
     expect(render(server, named({ role_ids: ["r-admin"] }))).toBe("");
     expect(render({ ...server, permissions: [] }, named({}))).toBe("");
-  });
-
-  it("shows nothing for the owner, oneself or without moderate_members", () => {
-    const render = (s: typeof server, m: Member) =>
-      renderToStaticMarkup(<MemberActions server={s} member={m} />);
-    expect(render(server, member({ role: "owner" }))).toBe("");
-    expect(render(server, member({ user_id: "self" }))).toBe("");
-    expect(render({ ...server, permissions: [] }, member())).toBe("");
   });
 
   it("needs moderate_members, not manage_server, since v0.10", () => {

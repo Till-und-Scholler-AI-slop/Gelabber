@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use egui::{Id, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, Undo};
+use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
@@ -54,6 +55,8 @@ enum Action {
     CameraWithoutBackground,
     /// Puts back what a change replaced (GEL-195, GEL-225).
     Undo(Undo),
+    /// Shows a new server's first steps again.
+    ShowSteps(Uuid),
     /// Opens a saved file with its program (GEL-267).
     OpenFile(PathBuf),
     /// Shows a saved file in its folder.
@@ -72,6 +75,8 @@ pub enum Acted {
     /// Put back what a change replaced: a notification setting, read
     /// positions.
     Undo(Undo),
+    /// Show a new server's first steps again.
+    ShowSteps(Uuid),
 }
 
 impl Toast {
@@ -140,10 +145,6 @@ fn set_stack_top(ctx: &egui::Context, top: Option<f32>) {
 /// The composer drawn this frame, for what else keeps clear of it (the
 /// floating view, GEL-147).
 pub fn composer(ctx: &egui::Context) -> Option<Rect> {
-    anchor(ctx)
-}
-
-fn anchor(ctx: &egui::Context) -> Option<Rect> {
     let frame = ctx.cumulative_frame_nr();
     ctx.data(|d| d.get_temp::<(Rect, u64)>(Id::unique("gelabber-toast-anchor")))
         .filter(|(_, f)| *f == frame)
@@ -244,6 +245,39 @@ impl Toasts {
                 Action::Undo(undo),
             )],
         );
+    }
+
+    /// `server`'s first steps were hidden, with "Rückgängig".
+    pub fn steps_hidden(&mut self, server: Uuid) {
+        self.push(
+            gelabber_i18n::servers::first_steps_hidden().to_owned(),
+            false,
+            vec![(
+                gelabber_i18n::notifications::undo().to_owned(),
+                Action::ShowSteps(server),
+            )],
+        );
+    }
+
+    /// Whether a toast still offers to undo `undo`.
+    pub fn offers(&self, undo: &Undo) -> bool {
+        let offered = |action: &Action| matches!(action, Action::Undo(held) if held == undo);
+        self.items
+            .iter()
+            .any(|toast| toast.actions.iter().any(|(_, action)| offered(action)))
+    }
+
+    /// "Rückgängig" of a deleted message stands exactly as long as it helps.
+    pub fn while_deletable(&mut self, deletable: impl Fn(uuid::Uuid) -> bool) {
+        self.items.retain_mut(|toast| {
+            let deleted = toast.actions.iter().find_map(|(_, action)| match action {
+                Action::Undo(Undo::Deleted(id)) => Some(*id),
+                _ => None,
+            });
+            let Some(id) = deleted else { return true };
+            toast.left = ERROR;
+            deletable(id)
+        });
     }
 
     /// The text size after Strg+Plus, Strg+Minus or Strg+0 (GEL-259): one
@@ -417,7 +451,7 @@ impl Toasts {
         let width = 380.0_f32.min(screen.width() - 32.0);
         // In the workspace 12px over the composer, 16px in from its right
         // edge; without one, 12px over the bottom.
-        let composer = (!outside_workspace).then(|| anchor(&ctx)).flatten();
+        let composer = (!outside_workspace).then(|| composer(&ctx)).flatten();
         let gap = if outside_workspace { 16.0 } else { 12.0 };
         let floor = floor(&ctx).unwrap_or(screen.bottom());
         let bottom = match composer {
@@ -588,6 +622,9 @@ impl Toasts {
                                     acted = Some(Acted::CameraWithoutBackground);
                                 }
                                 Action::Undo(undo) => acted = Some(Acted::Undo(undo.clone())),
+                                Action::ShowSteps(server) => {
+                                    acted = Some(Acted::ShowSteps(*server))
+                                }
                                 Action::Copy(reference) => {
                                     copy = Some((reference.clone(), toast.text.clone()));
                                 }
@@ -957,10 +994,7 @@ mod tests {
                 NetworkFault::Unreachable,
                 "Der Server ist nicht erreichbar. Prüfe die Verbindung.",
             ),
-            (
-                NetworkFault::TimedOut,
-                "Der Server antwortet nicht. Bitte noch einmal versuchen.",
-            ),
+            (NetworkFault::TimedOut, "Gelabber antwortet nicht."),
             (
                 NetworkFault::Tls,
                 "Die sichere Verbindung zum Server ist fehlgeschlagen.",
@@ -1142,7 +1176,7 @@ mod tests {
         assert_eq!(
             toasts.borrow().texts(),
             [
-                "Nachricht nicht gelöscht. Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815",
+                "Nachricht nicht gelöscht. Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815",
                 gateway.as_str(),
             ]
         );
@@ -1166,7 +1200,7 @@ mod tests {
         t.api_error(&fault(500, "internal"));
         assert_eq!(
             t.texts(),
-            ["Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
+            ["Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
         );
         assert!(
             matches!(&t.items[0].actions[..], [(_, Action::Copy(id))] if id == "9f2c41d07ab3e815")
@@ -1195,7 +1229,7 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(
             toasts.borrow().texts(),
-            ["Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
+            ["Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
         );
     }
 }

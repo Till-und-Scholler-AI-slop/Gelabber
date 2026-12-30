@@ -190,11 +190,6 @@ pub fn mentions_me(m: &Message, me: Option<Uuid>) -> bool {
     m.mention_everyone || me.is_some_and(|me| m.mentions.contains(&me))
 }
 
-/// A picture the overview draws as one (`isImage`).
-fn is_picture(att: &Attachment) -> bool {
-    attachments::is_image(&att.content_type)
-}
-
 // ------------------------------------------------------------------ page
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
@@ -207,14 +202,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     }
     // The way to the whiteboard shows once the server is loaded.
     if bar(ui, &theme, rect, detail.is_some()) {
-        crate::screens::whiteboard::open(app, server);
+        crate::screens::whiteboard::open(ui.ctx(), app, server);
     }
     let Some(detail) = detail else {
         skeleton(ui, rect);
         return;
     };
 
-    let rooms = calls(app, &detail);
+    let mut rooms = calls(app, &detail);
     let streams = streams(app, &detail);
     // Before the read state is in, "Alles gelesen." would not be known.
     let read_loaded = app.client.with_state(|s| {
@@ -228,6 +223,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     let single = unread.len() == 1;
     let (cards, more_channels) = cards(unread);
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
+    let body = super::rules::row(ui, app, server, body);
     let mut child = ui.new_child(UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
     egui::ScrollArea::vertical()
@@ -275,7 +271,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let top = notices(ui, app, &theme, (left, top, left_w));
             let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
-            let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
+            let mut y = greet(
+                ui,
+                app,
+                &theme,
+                (left, top, left_w),
+                all_read && !steps.shown(),
+            );
+            rooms.retain(|room| !steps.shows_room(room.channel));
             if let Some(mode) = detail.directory_join_mode {
                 y = listed(ui, &theme, mode, (left, y + 10.0, left_w));
             }
@@ -286,7 +289,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
             }
-            y = welcome::show(ui, app, &detail, steps.shown(), (left, y, left_w), GAP);
+            y = welcome::show(ui, app, &detail, (left, y, left_w), GAP);
             y = super::rules::link(ui, &detail, (left, y), GAP);
             y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
@@ -347,14 +350,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             s.text_view = view;
         }
     });
-
-    // A server just created asks for its first invite once its page is up.
-    let prompt = state::with(ui.ctx(), |s| {
-        s.invite_prompt.take_if(|(id, _)| *id == server)
-    });
-    if let Some((id, name)) = prompt {
-        super::dialogs::open_invite(ui.ctx(), id, &name);
-    }
 }
 
 /// The bar: the chat icon and "Übersicht", then on the right the search
@@ -423,7 +418,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
     crate::widgets::announce(&response, egui::Role::Button, label);
     painter.rect(
         field,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(
             1.0,
@@ -453,7 +448,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
         kbd.left() - 8.0 - (field.left() + 33.0),
     );
     paint_mid(&painter, &words, field.left() + 33.0, cy);
-    common::focus_visible(ui, &response, field, theme.radius.md);
+    common::focus_visible(ui, &response, field, theme.radius.sm);
     if response.clicked() {
         super::overlays::open_switcher(ui.ctx());
     }
@@ -495,7 +490,7 @@ fn greet(
         .with_state(|s| s.me().map(|m| m.name.clone()))
         .unwrap_or_default();
     let words = greeting(&name, Local::now().hour());
-    let style = text::TITLE.tracking(-0.01);
+    let style = text::PAGE;
     let block = Block::wrapped(ui, &words, style, c.text, width);
     block.paint(ui.painter(), pos2(left, top));
     let r = Rect::from_min_size(pos2(left, top), block.size());
@@ -535,7 +530,7 @@ fn greet(
     bottom
 }
 
-/// "In Entdecken gelistet · Beitritt offen" (`.overview-listed`, GEL-168).
+/// "In Entdecken, Beitritt offen" (`.overview-listed`, GEL-168).
 /// Returns the bottom.
 fn listed(ui: &mut Ui, theme: &Theme, mode: JoinMode, (left, top, width): (f32, f32, f32)) -> f32 {
     let words = crate::screens::discover::listed_notice(mode);
@@ -582,7 +577,7 @@ fn notices(ui: &mut Ui, app: &AppCtx, theme: &Theme, (left, top, width): (f32, f
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -1233,7 +1228,7 @@ fn streams_block(
     let cols = (((width + STREAM_GAP) / (STREAM_W + STREAM_GAP)).floor() as usize).max(1);
     let card_w = STREAM_W.min(width);
     let card_h = STREAM_PIC.y + 16.0;
-    let radius = theme.radius.md;
+    let radius = theme.radius.sm;
     for (i, st) in streams.iter().enumerate() {
         let at = pos2(
             left + (i % cols) as f32 * (STREAM_W + STREAM_GAP),
@@ -1595,7 +1590,7 @@ fn missed(
     };
     let spoilers_shown = spoilers_shown(ui, detail);
     for (i, card) in cards.iter().enumerate() {
-        let messages = fetched.get(i).cloned().flatten();
+        let messages = fetched.get(i).and_then(|m| m.as_deref());
         y = missed_card(
             ui,
             app,
@@ -1603,7 +1598,7 @@ fn missed(
             detail.server.id,
             (left, y, width),
             card,
-            messages.as_deref(),
+            messages,
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
             (&names, &roles, &channels, own, me, spoilers_shown),
@@ -1773,7 +1768,6 @@ fn missed_card(
                 theme,
                 (inner_left, y, inner_right - inner_left),
                 m,
-                dim,
                 people,
             );
             y = bottom;
@@ -2112,7 +2106,6 @@ fn message_row(
     theme: &Theme,
     at: (f32, f32, f32),
     m: &Message,
-    dim: bool,
     people: People<'_>,
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
@@ -2153,7 +2146,6 @@ fn message_row(
         ),
     );
     y += name.height();
-    let color = if dim { c.muted } else { c.text };
     if !m.content.trim().is_empty() {
         y += 3.0;
         let mentions = content::Mentions {
@@ -2172,7 +2164,7 @@ fn message_row(
             own: Some(own),
             spoilers_shown,
         };
-        let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, color);
+        let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, c.text);
         laid.paint(
             ui,
             pos2(col_left, y),
@@ -2215,7 +2207,7 @@ fn message_row(
             fill,
             egui::epaint::RectShape::filled(
                 row,
-                corner(theme.radius.md),
+                corner(theme.radius.sm),
                 mix(c.surface, c.warning, 0.13),
             ),
         );
@@ -2330,11 +2322,11 @@ fn reply_field(
         rect,
         corner(f.radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused {
-        crate::widgets::field_focus_ring(&painter, rect, f.radius, border);
+        crate::widgets::field_focus_ring(&painter, rect, f.radius, theme, false);
     }
     let kbd = kbd(
         ui,
@@ -2561,7 +2553,7 @@ fn shared_column(
     let cols = (((width + TILE_GAP_X) / (TILE.x + TILE_GAP_X)).floor() as usize).max(1);
     // The tile and, 7 under it, the 18-high sender line.
     let item_h = TILE.y + 7.0 + 18.0;
-    let radius = theme.radius.md;
+    let radius = theme.radius.sm;
     let now = Utc::now();
     let spoilers_shown = spoilers_shown(ui, detail);
     for (n, f) in files.iter().enumerate() {
@@ -2575,7 +2567,7 @@ fn shared_column(
         let id = Id::unique(("overview-shared", f.attachment.id));
         let response = common::click(ui, item, id);
         let hot = response.hovered();
-        if is_picture(&f.attachment) {
+        if attachments::is_image(&f.attachment.content_type) {
             crate::widgets::announce(
                 &response,
                 egui::Role::Button,
@@ -2588,7 +2580,9 @@ fn shared_column(
                     }),
             );
             if covered {
-                attachments::paint_spoiler(ui, tile, attachments::RADIUS);
+                let label = gelabber_i18n::chat::attachment_spoiler();
+                let place = (tile, attachments::RADIUS);
+                attachments::paint_spoiler(ui, app.images, &f.attachment, place, label);
             } else {
                 picture(ui, app, theme, &f.attachment, tile, radius);
             }
@@ -2787,7 +2781,7 @@ fn skeleton(ui: &Ui, rect: Rect) {
         let bar = Rect::from_min_size(pos2(left, rect.top() + top), Vec2::new(w, h));
         ui.painter().rect_filled(
             bar,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             theme.c.surface.gamma_multiply(k),
         );
     }

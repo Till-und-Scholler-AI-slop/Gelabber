@@ -17,7 +17,7 @@ use super::pane;
 use super::pins::{self, PinsAction, PinsInput, PinsState};
 use super::row::RowAction;
 use super::topic::{self, Topic};
-use super::{header, search, time};
+use super::{search, time};
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle, UI, line as one_line};
@@ -31,26 +31,10 @@ const TILE_GAP: f32 = 12.0;
 /// What the lists keep free at their sides.
 const INSET: f32 = 8.0;
 const JUMP: f32 = 28.0;
-const NAME: TextStyle = TextStyle::new(12.0, 700.0, 1.5);
-const WHEN: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
-const ADDRESS: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0, 1.5);
-
-/// What is open over the history.
-pub enum Panel {
-    Pins(PinsState),
-    Details(DetailsState),
-}
-
-impl Panel {
-    /// The header's button that opens and closes it.
-    pub fn button(&self, channel: Uuid) -> egui::Id {
-        match self {
-            Self::Pins(_) => header::pins_id(channel),
-            Self::Details(_) => header::details_id(channel),
-        }
-    }
-}
+const NAME: TextStyle = crate::text::META.weight(600.0);
+const WHEN: TextStyle = crate::text::TIME;
+const ADDRESS: TextStyle = crate::text::META;
+const TITLE: TextStyle = crate::text::BODY.weight(600.0);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Tab {
@@ -85,6 +69,20 @@ pub struct DetailsState {
     /// Runs of blocked messages opened with "Anzeigen", by their first.
     unfolded: HashSet<Uuid>,
     pins: PinsState,
+}
+
+impl DetailsState {
+    /// As the header's button opens them: at the pins while one is new.
+    pub fn opened(unseen_pins: bool) -> Self {
+        Self {
+            tab: if unseen_pins {
+                Tab::Pins
+            } else {
+                Tab::default()
+            },
+            ..Self::default()
+        }
+    }
 }
 
 pub enum DetailsAction {
@@ -427,7 +425,7 @@ fn tile(
         return tile.paint(ui, input.images, rect.min, id, &mut None);
     }
     if attachments::covered(ui.ctx(), file, input.spoilers_shown) {
-        attachments::paint_cover(ui, rect, id, &[file.id]);
+        attachments::paint_cover(ui, input.images, file, rect, id, &[file.id]);
         return None;
     }
     let theme = Theme::of(ui.ctx());
@@ -448,7 +446,7 @@ fn tile(
     };
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
@@ -471,7 +469,7 @@ fn tile(
     centered(&name, top + 20.0 + 6.0);
     centered(&note, top + 20.0 + 6.0 + name.height());
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     (response.clicked() && attachments::start_download(ui.ctx(), file.id))
         .then(|| MediaAction::download(file))

@@ -200,12 +200,17 @@ export async function replaceBackground(
     return new BackgroundError(reason);
   };
 
+  const cameraEnded = () =>
+    new DOMException("the camera ended", "NotReadableError");
+
   try {
     if (!source) throw new Error("no camera track");
     if (!backgroundSupported()) throw new Error("unsupported browser");
     // Each attempt is someone's own: a download that failed is tried again.
     segmentation.clearFailure();
     const module = await segmentation.get();
+    // The first download takes a while, and nothing listened meanwhile.
+    if (source.readyState === "ended") throw cameraEnded();
     path = hasStreams() ? streamsPath(source) : await canvasPath(camera);
     const { track, streams, next, show } = path;
     const stream = new MediaStream([track]);
@@ -231,10 +236,10 @@ export async function replaceBackground(
         // sends this stream has to let go of it.
         if (live) track.dispatchEvent(new Event("ended"));
       };
-      const unplugged = () =>
-        end(new DOMException("the camera ended", "NotReadableError"));
+      const unplugged = () => end(cameraEnded());
       const timeout = setTimeout(() => end(problem("failed")), START_MS);
       source.addEventListener("ended", unplugged);
+      if (source.readyState === "ended") return unplugged();
       running.onerror = () => end(problem("failed"));
       running.onmessage = ({ data }: MessageEvent<FromWorker>) => {
         if (worker !== running) return;

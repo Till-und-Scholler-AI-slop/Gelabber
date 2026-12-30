@@ -1,33 +1,35 @@
-//! Server settings, v0.10 roles (#516; web pages/ServerRoles.tsx,
-//! serverRoles.css, servers/roles.ts): the "Rollen" editor (the list and
-//! the chosen role's panel), and the role chips and picker on a member
+//! "Rollen" (#516; web pages/ServerRoles.tsx, servers/roles.ts): the list
+//! and the chosen role's panel, and the role chips and picker on a member
 //! row. Every change saves at once and shows ahead of the server's answer,
 //! as the web's optimistic writes do. A role's Mitglieder tab gives it to
 //! several members, or takes it from one, in one write (GEL-88).
 
 mod list;
+mod look;
 mod members;
 mod panel;
+mod permissions;
 mod picker;
 mod reach;
-mod switches;
+mod rights;
 mod writes;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use egui::{Color32, Painter, Pos2, Rect, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Stroke, Ui, UiBuilder, vec2};
 use gelabber_client::{Member, Permission, RoleColor, RolePatch, ServerDetail, ServerRole};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::rules::{FormErrors, ROLE_NAME_MAX, ROLES_MAX};
-use crate::screens::settings::controls::{self, Status};
-use crate::theme::Theme;
+use crate::screens::settings::controls::Status;
+use crate::theme::{Theme, space};
+use crate::widgets::page_nav;
 use list::side_list;
-pub(crate) use members::removable_row;
-pub(crate) use panel::swatches;
-use panel::{base_panel, custom_panel, owner_panel};
+pub(crate) use look::{swatch_place, swatches};
+pub(super) use permissions::PERMISSIONS;
+pub(crate) use permissions::permission_labels;
 pub(super) use picker::picker;
 pub(crate) use picker::{
     Picked, PickerAt, RoleRow, chip, chip_line, chip_lines, chip_lines_height, chip_width, matches,
@@ -35,10 +37,9 @@ pub(crate) use picker::{
 };
 pub(super) use writes::confirm_answers;
 pub(crate) use writes::poll;
-use writes::undo;
 
 /// A row of the roles list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Choice {
     Owner,
     Role(Uuid),
@@ -280,11 +281,13 @@ impl Change {
 const ADD_MAX: usize = 50;
 
 /// The custom role panel's tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Tab {
     #[default]
-    Settings,
+    Rights,
+    Look,
     Members,
+    Channels,
 }
 
 /// "Mitglieder hinzufügen" while open: its search and the members chosen.
@@ -371,6 +374,12 @@ pub(crate) struct Roles {
     /// The role list's filter, from [`FILTER_FROM`] roles on (GEL-323).
     filter: String,
     tab: Tab,
+    /// A narrow page shows the chosen role, not the list.
+    opened: bool,
+    /// The right the sentence's word led to: its switch comes into view.
+    reveal: Option<Permission>,
+    /// The role being dragged to another place.
+    drag: Option<list::Drag>,
     adding: Option<Adding>,
     /// The switch waiting for its question's answer, and whether its
     /// success offers "Rückgängig".
@@ -479,7 +488,7 @@ fn toggle_permission(current: &[Permission], flag: Permission) -> Vec<Permission
         .collect()
 }
 
-/// One checkbox of a member's picker (`toggleMemberRole`).
+/// One checkbox of a member's picker (the web's `toggleId`).
 fn toggle_role(ids: &[Uuid], id: Uuid) -> Vec<Uuid> {
     if ids.contains(&id) {
         ids.iter().copied().filter(|r| *r != id).collect()
@@ -526,8 +535,9 @@ impl Roles {
     /// end of a preview of it does (GEL-110).
     pub(crate) fn choose(&mut self, role: Option<Uuid>) {
         self.chosen = Some(role.map_or(Choice::Base, Choice::Role));
-        self.tab = Tab::Settings;
+        self.tab = Tab::Rights;
         self.adding = None;
+        self.opened = true;
     }
 
     /// Custom roles as the list shows them: without those being deleted,
@@ -630,10 +640,6 @@ impl Roles {
         self.picker_query.clear();
     }
 
-    fn track(&mut self, _app: &AppCtx, _server: Uuid, write: Write) {
-        self.writes.push(write);
-    }
-
     /// Gives `role` to `add` and takes it from `remove` in one write,
     /// shown at once.
     fn change_holders(
@@ -653,7 +659,7 @@ impl Roles {
                 remove: remove.clone(),
             }),
         );
-        self.track(app, server, Write::Holders(role, seq));
+        self.writes.push(Write::Holders(role, seq));
         app.client.set_role_members(server, role, add, remove, seq);
     }
 
@@ -687,22 +693,24 @@ pub(crate) fn held(r: &Roles, detail: &ServerDetail, member: &Member) -> Vec<(St
 
 // -------------------------------------------------------------- editor
 
-/// `.roles-editor`: the list (232 wide), a 40px gap and the panel; at
-/// 640px or less the list stacks over the panel, 24px apart. `width` is
-/// the section's, wider than the reading measure.
-pub(super) fn editor(
+/// The list's width beside the panel, and the gap between them.
+const LIST_WIDTH: f32 = 232.0;
+const GAP: f32 = space::S6;
+/// Under this width list and panel are two levels.
+const TWO_LEVELS: f32 = 600.0;
+
+/// "Rollen" in `rect`: the list stays beside the chosen role's panel, each
+/// with its own scrolling; in a narrow page the panel takes its place.
+pub(super) fn page(
     ui: &mut Ui,
     app: &mut AppCtx,
     r: &mut Roles,
     detail: &ServerDetail,
-    width: f32,
+    rect: Rect,
 ) {
-    let top = ui.cursor().min;
-    let stacked = width <= 640.0;
-    let list_w = if stacked { width } else { 232.0 };
     let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
     let shown = r.shown(detail);
-    let roles = shown.roles.clone();
+    let roles = &shown.roles;
     // Who sits in the server's voice channels, by the roster.
     let in_voice: HashSet<Uuid> = app.client.with_state(|s| {
         s.voice
@@ -710,68 +718,46 @@ pub(super) fn editor(
             .map(|seats| seats.keys().copied().collect())
             .unwrap_or_default()
     });
+    // The first role is chosen once, not again when the order changes.
     let chosen = r
         .chosen
         .filter(|c| match c {
             Choice::Role(id) => roles.iter().any(|x| x.id == *id),
             _ => true,
         })
-        .unwrap_or_else(|| default_choice(&roles));
+        .unwrap_or_else(|| default_choice(roles));
+    r.chosen = Some(chosen);
 
-    let side = Rect::from_min_size(top, vec2(list_w, f32::INFINITY));
-    let side_used = controls::place(
-        ui,
-        UiBuilder::new()
-            .max_rect(side)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-        |ui| {
-            side_list(ui, app, r, (actor, &shown), &roles, chosen);
-            ui.min_rect()
-        },
+    let narrow = rect.width() < TWO_LEVELS;
+    if !narrow {
+        let side = Rect::from_min_size(rect.min, vec2(LIST_WIDTH, rect.height()));
+        side_list(ui, app, r, (actor, &shown), roles, Some(chosen), side);
+        let left = side.right() + GAP;
+        let line = Theme::of(ui.ctx()).c.border;
+        crate::widgets::rule_v(ui.painter(), line, left - GAP / 2.0, rect.y_range());
+        let panel = rect.with_min_x(left);
+        let who = (actor, &shown);
+        panel::show(ui, app, r, who, &in_voice, (chosen, false), panel);
+        return;
+    }
+    let entrance = page_nav::enter(
+        ui.ctx(),
+        "roles",
+        if r.opened { "rolle" } else { "liste" },
+        Some(u8::from(r.opened)),
     );
-    let panel = if stacked {
-        Rect::from_min_size(
-            pos2(top.x, side_used.bottom() + 24.0),
-            vec2(width, f32::INFINITY),
-        )
+    let place = rect.translate(vec2(entrance.shift, 0.0));
+    let mut level = ui.new_child(UiBuilder::new().max_rect(place));
+    level.multiply_opacity(entrance.shown);
+    if r.opened {
+        let who = (actor, &shown);
+        if panel::show(&mut level, app, r, who, &in_voice, (chosen, true), place) {
+            r.opened = false;
+        }
     } else {
-        Rect::from_min_size(
-            pos2(top.x + list_w + 40.0, top.y),
-            vec2(width - list_w - 40.0, f32::INFINITY),
-        )
-    };
-    let panel_used = controls::place(
-        ui,
-        UiBuilder::new()
-            .max_rect(panel)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-        |ui| {
-            match chosen {
-                Choice::Role(id) => {
-                    if let Some(role) = roles.iter().find(|x| x.id == id) {
-                        custom_panel(ui, app, r, (actor, &shown), &in_voice, role);
-                    }
-                }
-                Choice::Owner => owner_panel(ui),
-                Choice::Base => base_panel(ui, app, r, (actor, &shown), &in_voice),
-            }
-            // The status is always there (empty, no height), after the
-            // panel's 16px gap.
-            ui.add_space(16.0);
-            let width = ui.available_width();
-            if r.status.ui(ui, width)
-                && let Some((_, back)) = r.undo.take()
-            {
-                let now = r.shown(detail);
-                undo(ui, app, r, (actor, &now), &in_voice, back);
-            }
-            ui.min_rect()
-        },
-    );
-    let bottom = side_used.bottom().max(panel_used.bottom());
-    // Only the height: the sections after it keep the reading measure.
-    let measure = ui.available_width().min(width);
-    ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + measure, bottom)));
+        let list = &mut level;
+        side_list(list, app, r, (actor, &shown), roles, None, place);
+    }
 }
 
 #[cfg(test)]

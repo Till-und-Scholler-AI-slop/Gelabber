@@ -54,7 +54,7 @@ async fn audit_rows(pool: &PgPool) -> Vec<(String, Value)> {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_operators_publish_and_remove(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut anonymous = Client::from_state(state.clone());
@@ -87,7 +87,7 @@ async fn only_operators_publish_and_remove(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bad_notice_is_refused_field_by_field(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -127,7 +127,7 @@ async fn a_bad_notice_is_refused_field_by_field(pool: PgPool) {
     assert!(audit_rows(&pool).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_read_the_notice_until_it_is_replaced_or_removed(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -215,7 +215,7 @@ async fn members_read_the_notice_until_it_is_replaced_or_removed(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_ended_notice_is_not_shown_and_a_new_one_replaces_it(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -238,7 +238,7 @@ async fn an_ended_notice_is_not_shown_and_a_new_one_replaces_it(pool: PgPool) {
     assert_eq!(current(&mut tom).await["notice"]["id"], res.body["id"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_socket_hears_that_the_notice_changed(pool: PgPool) {
     let state = with_operator(common::ws_state(pool));
     let addr = common::serve_ws_state(state.clone()).await;

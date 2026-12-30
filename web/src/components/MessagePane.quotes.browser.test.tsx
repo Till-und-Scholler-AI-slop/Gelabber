@@ -1,17 +1,17 @@
 // GEL-316: a reply's quote of someone the reader blocks folds like their
 // messages, on servers only; "Anzeigen" opens that one quote.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { blockKeys } from "../blocks/queries.ts";
 import type { BlockedUser } from "../blocks/types.ts";
 import type { Message } from "../messages/types.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 const cleo: BlockedUser = {
   id: "u3",
@@ -42,19 +42,7 @@ const answer = (id: string, content: string): Message => ({
 const history = [answer("m1", "Stimmt"), answer("m22", "Genau")];
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
@@ -63,11 +51,7 @@ beforeEach(() => {
         pathname === "/api/channels/c1/messages"
           ? { messages: history, has_more: false }
           : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });
@@ -83,20 +67,9 @@ const blocks = () => blockKeys.list("u1", scopeGeneration());
 async function pane(dm = false) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(blocks(), [cleo]);
-  await render(
-    <QueryClientProvider client={client}>
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canReact
-          peer={dm ? { id: "u2", name: "Bea", avatar_url: null } : undefined}
-        />
-      </div>
-    </QueryClientProvider>,
+  await renderMessagePane(
+    { peer: dm ? { id: "u2", name: "Bea", avatar_url: null } : undefined },
+    { client },
   );
   await expect.element(page.getByText("Genau")).toBeVisible();
 }

@@ -12,6 +12,7 @@ import { trustDomain, useTrustedDomains } from "../messages/externalLinks.tsx";
 import { savesConversations, useSavingChoice } from "../saved/preference.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { PrivacyArea } from "./PrivacyArea.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const server = vi.hoisted(() => ({
   api: vi.fn(),
@@ -121,19 +122,7 @@ describe("who may send requests (GEL-320)", () => {
         return stored;
       },
     );
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
   });
   afterEach(() => {
     server.api.mockReset();

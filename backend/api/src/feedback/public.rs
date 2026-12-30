@@ -120,6 +120,7 @@ async fn submit(
     if !available(&state) {
         return Err(ApiError::NotFound);
     }
+    let mailer = state.mail.as_ref().ok_or(ApiError::NotFound)?;
     // A page elsewhere could otherwise make a visitor's browser mail a
     // confirmation to any address. Bots without the header meet the rest.
     if let Some(site) = headers.get(&SEC_FETCH_SITE)
@@ -204,12 +205,10 @@ async fn submit(
     .inspect_err(unsent)?;
     tx.commit().await.inspect_err(unsent)?;
 
-    let base = state
-        .mail
-        .as_ref()
-        .map(|mailer| mailer.public_url().to_owned())
-        .unwrap_or_default();
-    let link = format!("{base}/api/public/feedback/confirm?token={token}");
+    let link = format!(
+        "{}/api/public/feedback/confirm?token={token}",
+        mailer.public_url()
+    );
     auth::send_mail_to(
         &state,
         &email,

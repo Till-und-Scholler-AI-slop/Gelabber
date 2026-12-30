@@ -73,7 +73,7 @@ fn id_of(value: &Value) -> String {
     value["id"].as_str().expect("id").to_owned()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn server_routes_require_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -93,7 +93,7 @@ async fn server_routes_require_a_session(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
 
@@ -165,7 +165,7 @@ async fn owner_id(client: &mut Client) -> Value {
     client.send(Method::GET, "/api/me", None).await.body["id"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn server_name_is_validated(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
 
@@ -191,7 +191,7 @@ async fn server_name_is_validated(pool: PgPool) {
     assert_eq!(res.body["fields"]["name"], "required");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn foreign_servers_are_invisible(pool: PgPool) {
     let (mut owner, mut stranger) = two_users(pool).await;
     let server = create_server(&mut owner, "Private").await;
@@ -267,7 +267,7 @@ async fn foreign_servers_are_invisible(pool: PgPool) {
     assert_eq!(detail.body["channels"][0]["name"], "allgemein");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -351,7 +351,7 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
 
 /// GEL-123: without a session an invite tells the server's name, picture
 /// and size and when the link ends, and nothing else.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_shows_its_server_without_a_session(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -397,7 +397,7 @@ async fn an_invite_shows_its_server_without_a_session(pool: PgPool) {
 /// GEL-123: whoever tries codes hears the same about one that never was,
 /// ran out, was used up or belongs to a blocked server. Only a pause of
 /// joins, which ends, says so, and only for a link that works.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dead_invites_answer_alike_without_a_session(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let id = id_of(&create_server(&mut owner, "Team").await);
@@ -460,7 +460,7 @@ async fn dead_invites_answer_alike_without_a_session(pool: PgPool) {
 
 /// GEL-123: an address gets 30 previews a minute, whatever it asks for, and
 /// the pictures count on their own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn public_previews_are_limited_per_address(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let id = id_of(&create_server(&mut owner, "Team").await);
@@ -494,7 +494,7 @@ async fn public_previews_are_limited_per_address(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invites_expire_and_run_out(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -588,7 +588,7 @@ async fn invites_expire_and_run_out(pool: PgPool) {
     assert_eq!(res.body["fields"]["expires_in_hours"], "invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_can_create_invites_but_only_managers_list_or_revoke_others(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -648,7 +648,7 @@ async fn members_can_create_invites_but_only_managers_list_or_revoke_others(pool
 
 /// GEL-327: without `create_invites` a member makes no new link, and the
 /// links they made before still bring people in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_create_invites_no_new_link_but_old_links_still_work(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -711,7 +711,7 @@ async fn own_invites(client: &mut Client, server_id: &str) -> Value {
     res.body
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn own_invites_list_only_the_callers_valid_links(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -773,7 +773,7 @@ async fn own_invites_list_only_the_callers_valid_links(pool: PgPool) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn own_invites_are_those_of_the_server_asked_for(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -793,7 +793,7 @@ async fn own_invites_are_those_of_the_server_asked_for(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invites_name_their_creator_even_after_they_left(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -842,7 +842,7 @@ async fn invites_name_their_creator_even_after_they_left(pool: PgPool) {
 /// The topic (GEL-186): written with `manage_channels` by a message's rules
 /// when a channel is made or changed, read by every member with the detail,
 /// announced to open clients, and logged without its content.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_topic_reaches_every_member(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -954,7 +954,7 @@ async fn a_channel_topic_reaches_every_member(pool: PgPool) {
 
 /// The accent colour a server suggests (GEL-232): set and taken away with
 /// `manage_server`, read by every member, announced to open clients.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_servers_accent_reaches_every_member(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1009,7 +1009,7 @@ async fn a_servers_accent_reaches_every_member(pool: PgPool) {
 }
 
 /// GEL-158: the user limit and audio quality of a voice channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_channel_takes_a_user_limit_and_an_audio_quality(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1091,7 +1091,7 @@ async fn a_voice_channel_takes_a_user_limit_and_an_audio_quality(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn categories_and_channels_crud_with_manage_channels(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1294,7 +1294,7 @@ async fn categories_and_channels_crud_with_manage_channels(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1411,7 +1411,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
     assert_eq!(res.body["name"], "Team Ada");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_and_deleting(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1460,34 +1460,6 @@ async fn leaving_and_deleting(pool: PgPool) {
     assert_eq!(counts, (0, 0, 0, 0, 0), "cascade left rows behind");
 }
 
-#[sqlx::test]
-async fn servers_are_listed_in_join_order(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool).await;
-    let first = create_server(&mut owner, "First").await;
-    let second = create_server(&mut owner, "Second").await;
-    let theirs = create_server(&mut member, "Theirs").await;
-
-    let invite = create_invite(&mut member, &id_of(&theirs), json!({})).await;
-    owner
-        .send(
-            Method::POST,
-            &format!("/api/invites/{}/join", invite["code"].as_str().unwrap()),
-            None,
-        )
-        .await;
-
-    let list = owner.send(Method::GET, "/api/servers", None).await;
-    let ids: Vec<&Value> = list
-        .body
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| &s["id"])
-        .collect();
-    assert_eq!(ids, [&first["id"], &second["id"], &theirs["id"]]);
-    assert_eq!(list.body[2]["role"], "member");
-}
-
 async fn listed(client: &mut Client) -> Vec<String> {
     let list = client.send(Method::GET, "/api/servers", None).await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
@@ -1512,7 +1484,7 @@ async fn put_order<const N: usize>(client: &mut Client, servers: [&str; N]) {
 
 /// GEL-189: the list follows the account's own order, and nobody else's
 /// does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_orders_its_servers_and_a_new_one_goes_to_the_end(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let team = server_with_member(&mut owner, &mut member).await;
@@ -1544,7 +1516,7 @@ async fn an_account_orders_its_servers_and_a_new_one_goes_to_the_end(pool: PgPoo
 }
 
 /// A device that has not heard of every server yet orders those it shows.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn servers_left_out_of_an_order_follow_in_the_order_they_had(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let mut ids = Vec::new();
@@ -1609,7 +1581,7 @@ async fn folder_rows(pool: &PgPool) -> i64 {
 
 /// GEL-192: a folder's servers stand together where the folder does, each
 /// naming it, in the list and on their own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_layout_groups_servers_into_folders(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let [a, b, c, d] = servers_of(&mut owner).await;
@@ -1656,7 +1628,7 @@ async fn a_layout_groups_servers_into_folders(pool: PgPool) {
 }
 
 /// Folders are the account's own: two accounts may even use one id.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_folder_belongs_to_its_account(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let team = id_of(&server_with_member(&mut owner, &mut member).await);
@@ -1672,7 +1644,7 @@ async fn a_folder_belongs_to_its_account(pool: PgPool) {
 }
 
 /// A folder with fewer than two servers is not kept.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_layout_drops_folders_of_one_server_or_none(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let [a, b] = servers_of(&mut owner).await;
@@ -1688,7 +1660,7 @@ async fn a_layout_drops_folders_of_one_server_or_none(pool: PgPool) {
 
 /// However a membership ends, a folder it leaves with one server goes, and
 /// that server stands in its place.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_folder_left_with_one_server_dissolves(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let mut ids = Vec::new();
@@ -1747,7 +1719,7 @@ async fn a_folder_left_with_one_server_dissolves(pool: PgPool) {
 
 /// Two servers of a folder of three left at the same moment: the folder does
 /// not stay behind with the third, and neither leave fails.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn servers_left_at_once_dissolve_their_folder(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let a = id_of(&server_with_member(&mut owner, &mut member).await);
@@ -1790,7 +1762,7 @@ async fn servers_left_at_once_dissolve_their_folder(pool: PgPool) {
     assert_eq!(rail(&mut member).await, [alone("Own")]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_layout_takes_only_the_accounts_own_servers_once_each(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let first = id_of(&create_server(&mut owner, "First").await);
@@ -1852,7 +1824,7 @@ fn starters(rows: &Value) -> Vec<(&str, Option<&str>)> {
 /// Issue #515, GEL-115: a new server's first channels are stored in its
 /// creator's language, with the key each client names them by in its
 /// reader's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     speak(&mut owner, "en").await;
@@ -1901,7 +1873,7 @@ async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
 /// GEL-115: only a rename makes a starter name the server's own. The stored
 /// name sent along with another change is none; a client that shows the
 /// translated name says when the stored one was chosen.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn renaming_a_starter_channel_or_category_clears_its_key(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1950,7 +1922,7 @@ async fn renaming_a_starter_channel_or_category_clears_its_key(pool: PgPool) {
 
 /// GEL-115: the lists that name a channel outside its server carry the key
 /// too, until it is renamed.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_list_that_names_a_channel_says_its_starter_key(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2025,7 +1997,7 @@ fn transfer_path(id: &str) -> String {
 
 /// #519 §4.1: the owner hands the server to a member, who can then delete
 /// it, and the former owner, now a member, can leave.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_transfers_the_server_to_a_member(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2080,7 +2052,7 @@ async fn the_owner_transfers_the_server_to_a_member(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2167,7 +2139,7 @@ async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
 
 /// Amendment: a blocked server cannot be transferred, but it can still be
 /// deleted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_server_cannot_be_transferred(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2196,7 +2168,7 @@ async fn a_blocked_server_cannot_be_transferred(pool: PgPool) {
 
 /// A member an operator disabled cannot sign in to manage the server, so
 /// it cannot be handed to them; they are answered like a non-member.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_member_cannot_take_over_the_server(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2229,7 +2201,7 @@ async fn a_disabled_member_cannot_take_over_the_server(pool: PgPool) {
 /// A transfer while an operator is disabling the member waits for the
 /// disable and then refuses, rather than hand the server to an account that
 /// ends up disabled.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_transfer_waits_for_a_running_disable(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2272,7 +2244,7 @@ async fn a_transfer_waits_for_a_running_disable(pool: PgPool) {
 }
 
 /// Members subscribed to the server get `{"k": "o", "owner_id": …}`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_transfer_publishes_the_ownership_event(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -2311,7 +2283,7 @@ async fn a_transfer_publishes_the_ownership_event(pool: PgPool) {
 
 /// The former owner holds only the base role and their own roles after a
 /// transfer; without voice rights there, their voice access is cut.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
     use gelabber_api::servers::access;
 
@@ -2354,7 +2326,7 @@ async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
 
 /// GEL-92: the same for a voice room whose "who speaks" list leaves the
 /// former owner out; as owner they spoke everywhere.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_former_owner_who_may_no_longer_speak_in_a_room_is_detected(pool: PgPool) {
     use gelabber_api::servers::access;
 
@@ -2414,7 +2386,7 @@ async fn a_former_owner_who_may_no_longer_speak_in_a_room_is_detected(pool: PgPo
 
 /// A rename reaches a member's socket as one `{"k": "a"}` (GEL-278); with
 /// a change of the member flags it is still one event.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rename_reaches_members_once(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -2482,7 +2454,7 @@ async fn give_role(pool: &PgPool, server_id: &str, user: &str, permissions: i32)
 
 /// GEL-154: moderators read the limits, those who manage the server set
 /// them; the words come back cleaned up, with the members they match.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn safety_is_read_by_moderators_and_set_by_managers(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2568,7 +2540,7 @@ async fn safety_is_read_by_moderators_and_set_by_managers(pool: PgPool) {
 
 /// A change of the spam limits writes a `server.safety` entry with the
 /// fields it changed (GEL-140); a refused or unchanged save writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_safety_change_is_logged(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2617,7 +2589,7 @@ async fn a_safety_change_is_logged(pool: PgPool) {
     assert!(log.iter().all(|e| e["actor"]["id"] == owner.user_id()));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn safety_is_validated(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -2655,7 +2627,7 @@ async fn safety_is_validated(pool: PgPool) {
 
 /// GEL-154: an invite does not bring in a name with a blocked word, and
 /// spends no use on it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_name_cannot_join_by_invite(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -2697,7 +2669,7 @@ async fn a_blocked_name_cannot_join_by_invite(pool: PgPool) {
 
 /// Invites, server edits and the transfer write their entries to the
 /// server's audit log (GEL-140); a refused request writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invite_and_server_routes_write_the_audit_log(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2795,7 +2767,7 @@ async fn invite_and_server_routes_write_the_audit_log(pool: PgPool) {
 /// (GEL-203): "all" to begin with, shown in the list and the detail, set
 /// with `manage_server`, logged, and announced to every member's sockets,
 /// whose unread rows follow it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -2877,7 +2849,7 @@ async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
 /// The welcome text (GEL-156): written with `manage_server` by a message's
 /// rules, read by every member with the detail, announced to open clients,
 /// and logged without its content. Its time moves only with the text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_welcome_text_reaches_every_member(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -2956,6 +2928,7 @@ async fn a_welcome_text_reaches_every_member(pool: PgPool) {
 /// other at "all".
 #[sqlx::test(migrations = false)]
 async fn a_large_server_starts_at_mentions(pool: PgPool) {
+    common::without_schema(&pool).await;
     let mut before = sqlx::migrate!("./migrations");
     before.migrations = std::borrow::Cow::Owned(
         before

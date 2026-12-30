@@ -32,7 +32,10 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
     fixture.asked.push(path);
     if (!path.startsWith("/me/mentions")) return new Promise(() => {});
     const before = new URLSearchParams(path.split("?")[1]).get("before");
-    return Promise.resolve(fixture.pages[before ?? "first"]);
+    // In a later task, as a server does: the page is drawn while it waits.
+    return new Promise((resolve) =>
+      setTimeout(() => resolve(fixture.pages[before ?? "first"])),
+    );
   },
 }));
 vi.mock("../messages/readState.ts", async (importOriginal) => ({
@@ -49,6 +52,13 @@ import { serverKeys } from "../servers/queries.ts";
 import { InboxPanel } from "./InboxPanel.tsx";
 import { closeInbox, showInbox, useInboxView } from "./inboxView.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServer,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const ME = "00000000-0000-4000-8000-0000000000e1";
 const BO = "00000000-0000-4000-8000-0000000000b0";
@@ -57,86 +67,38 @@ const created_at = "2026-12-16T09:30:00Z";
 const uuid = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-const server = (id: string, name: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name,
-  owner_id: ME,
-  created_at,
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-});
+const server = (id: string, name: string): Server =>
+  fakeServer({
+    id,
+    name,
+    owner_id: ME,
+    created_at,
+    role: "member",
+    permissions: [],
+  });
 const wohnzimmer = server("s-wohn", "Wohnzimmer");
 const werkbank = server("s-werk", "Werkbank");
 const detail = (
   of: Server,
   channels: [id: string, name: string, kind: "text" | "voice"][],
-): ServerDetail => ({
-  ...of,
-  categories: [],
-  channels: channels.map(([id, name, kind]) => ({
-    id,
-    server_id: of.id,
-    category_id: null,
-    name,
-    kind,
-    created_at,
-    limited: false,
-    role_ids: [],
-    user_limit: null,
-    audio_quality: "standard",
-    topic: null,
-    content_warning: null,
-  })),
-  members: [
-    [ME, "Lena"],
-    [BO, "Bo"],
-  ].map(([user_id, name]) => ({
-    user_id: user_id!,
-    name: name!,
-    username: name!.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: created_at,
-    deactivated: false,
-    bot: false,
-    role: "member",
-    role_ids: [],
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-  })),
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+): ServerDetail =>
+  fakeServerDetail({
+    ...of,
+    channels: channels.map(([id, name, kind]) =>
+      fakeChannel(id, { server_id: of.id, name, kind, created_at }),
+    ),
+    members: [
+      [ME, "Lena"],
+      [BO, "Bo"],
+    ].map(([user_id, name]) =>
+      fakeMember(user_id!, name!, {
+        joined_at: created_at,
+        status_text: null,
+        accent_color: null,
+        avatar_decoration: null,
+      }),
+    ),
+  });
 const boDm: DirectMessage = {
   id: "d-bo",
   kind: "dm",
@@ -240,19 +202,7 @@ const mentionLinks = () =>
   );
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: ME,
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
-  });
+  signIn(ME, "Lena", { created_at });
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -458,6 +408,31 @@ describe("the inbox's mentions", () => {
     await expect.element(dialog()).not.toBeInTheDocument();
     showInbox({ tab: "mentions" });
     await expect.poll(firstPages).toBe(2);
+  });
+
+  // GEL-803
+  it("stops after a failed next page and reads on when asked to", async () => {
+    const next = fixture.pages["7"];
+    fixture.pages["7"] = { mentions: "nope" };
+    await mount();
+    showInbox({ tab: "mentions" });
+    await expect
+      .element(page.getByText("Die Erwähnungen konnten nicht geladen werden."))
+      .toBeVisible();
+    // Long enough for the end of the list to be observed again.
+    for (let frame = 0; frame < 10; frame += 1)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    const nextPages = () =>
+      fixture.asked.filter((path) => path.includes("before=7")).length;
+    expect(nextPages()).toBe(1);
+    expect(mentionLinks()).toHaveLength(2);
+
+    fixture.pages["7"] = next;
+    await userEvent.click(
+      page.getByRole("button", { name: "Erneut versuchen" }),
+    );
+    await expect.poll(mentionLinks).toHaveLength(4);
+    expect(nextPages()).toBe(2);
   });
 
   it("says so when they could not be loaded", async () => {

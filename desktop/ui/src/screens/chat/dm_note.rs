@@ -76,6 +76,9 @@ pub struct DmNote {
     pub blocks_known: bool,
     /// "👋 Winken" shows.
     pub greet: bool,
+    /// Their message request waits for an answer under the conversation:
+    /// the start names them and says no more.
+    pub asked: bool,
     /// The buttons whose request is on its way: shown, not pressable.
     pub busy: Vec<DmAction>,
 }
@@ -131,6 +134,7 @@ impl DmNote {
             relation,
             blocks_known: s.blocks.is_some(),
             greet,
+            asked: dm.request.is_some_and(|r| r.incoming),
             busy,
         }
     }
@@ -138,6 +142,9 @@ impl DmNote {
     /// The lines under "Anfang der Unterhaltung.", in order: the
     /// anniversary, then the relation; `name` is the other person's.
     pub fn lines(&self, name: &str) -> Vec<String> {
+        if self.asked {
+            return Vec::new();
+        }
         match &self.relation {
             Relation::Friend { since, years } => {
                 let date =
@@ -156,8 +163,12 @@ impl DmNote {
     }
 
     /// The row of buttons: the relation's, then "Profil" and the block
-    /// button. None for a deleted account.
+    /// button. None for a deleted account,
+    /// "Profil" alone while they ask to write.
     pub fn actions(&self) -> Vec<DmAction> {
+        if self.asked {
+            return vec![DmAction::Profile];
+        }
         let own: &[DmAction] = match self.relation {
             Relation::Deleted => return Vec::new(),
             Relation::Incoming => &[DmAction::Accept, DmAction::Decline],
@@ -345,6 +356,7 @@ mod tests {
             relation,
             blocks_known: true,
             greet: false,
+            asked: false,
             busy: Vec::new(),
         }
     }
@@ -402,6 +414,10 @@ mod tests {
         let deleted = note(Relation::Deleted);
         assert!(deleted.lines("Jonas").is_empty());
         assert!(deleted.actions().is_empty());
+        // A message request's bar answers it; the note only shows who asks.
+        let mut asked = note(Relation::Incoming);
+        asked.asked = true;
+        assert_eq!(asked.actions(), [Profile]);
         // Without the blocks, no "Blockieren" (`BlockButton`).
         let mut blind = note(Relation::None);
         blind.blocks_known = false;

@@ -12,35 +12,24 @@ import {
   startPreview,
 } from "./preview.ts";
 import { BASE_ROLE, talksIn } from "./roles.ts";
-import type {
-  Category,
-  Channel,
-  Member,
-  ServerDetail,
-  ServerRole,
-} from "./types.ts";
+import type { Category, Channel, Member, ServerRole } from "./types.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "./fixtures.testing.ts";
 
 afterEach(() => endPreview());
 
 const created_at = "2026-12-01T00:00:00Z";
-const channel = (id: string, rest: Partial<Channel> = {}): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind: "text",
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-  member_ids: [],
-  send_limited: false,
-  send_role_ids: [],
-  ...rest,
-});
+const channel = (id: string, rest: Partial<Channel> = {}): Channel =>
+  fakeChannel(id, {
+    member_ids: [],
+    send_limited: false,
+    send_role_ids: [],
+    ...rest,
+  });
 const category = (id: string, rest: Partial<Category> = {}): Category => ({
   id,
   server_id: "s1",
@@ -56,70 +45,26 @@ const role = (
   id: string,
   position: number,
   permissions: ServerRole["permissions"] = [],
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name: id === "mod" ? "Moderation" : id === "admin" ? "Admins" : "Team",
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions,
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const member = (user_id: string, rest: Partial<Member> = {}): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-  ...rest,
-});
+): ServerRole =>
+  fakeRole(
+    id,
+    id === "mod" ? "Moderation" : id === "admin" ? "Admins" : "Team",
+    { permissions, position },
+  );
+const member = (user_id: string, rest: Partial<Member> = {}): Member =>
+  fakeMember(user_id, user_id, rest);
 
 // Lena owns it. "Alle Mitglieder" sees and writes; Moderation sees #team
 // and writes in #ansagen, Admins are administrators. #lena is opened to
 // Lena alone, "Intern" holds only #team, "Leer" is limited to Moderation
 // and empty, "Offen" is open and empty.
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
-  created_at,
   role: "owner",
   permissions: [],
   member_permissions: ["view_channels", "send_messages", "join_voice"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
   categories: [
     category("intern"),
     category("leer", { limited: true, role_ids: ["mod"] }),
@@ -149,13 +94,7 @@ const server: ServerDetail = {
     role("mod", 1, ["manage_messages", "moderate_members", "speak"]),
     role("team", 2),
   ],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const ids = (list: { id: string }[]) => list.map((item) => item.id);
 

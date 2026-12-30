@@ -3,7 +3,6 @@
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, OptionalFromRequest, Request};
-use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 
 use crate::error::ApiError;
@@ -54,12 +53,5 @@ fn map_rejection(rejection: JsonRejection) -> ApiError {
         JsonRejection::MissingJsonContentType(err) => ApiError::BadRequest(err.body_text()),
         JsonRejection::BytesRejection(err) => ApiError::BadRequest(err.body_text()),
         other => ApiError::BadRequest(other.body_text()),
-    }
-}
-
-/// Convenience so handlers can return `Body(value)` as a JSON response.
-impl<T: serde::Serialize> IntoResponse for Body<T> {
-    fn into_response(self) -> Response {
-        axum::Json(self.0).into_response()
     }
 }

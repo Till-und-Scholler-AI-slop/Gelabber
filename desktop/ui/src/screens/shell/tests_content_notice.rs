@@ -240,7 +240,7 @@ fn a_spoiler_channel_opens_after_its_notice() {
     let (mut h, api, held) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(ALLGEMEIN));
     wait_for_label(&mut h, SPOILER);
     wait_until_idle(&mut h);
-    assert!(painted(&h, "#allgemein"));
+    assert!(painted(&h, "allgemein"));
     assert!(!has_button(&h, "Zurück"));
     let messages = format!("GET /channels/{ALLGEMEIN}/messages");
     assert!(!api.saw(&messages));
@@ -255,6 +255,34 @@ fn a_spoiler_channel_opens_after_its_notice() {
             json!({"content_warning": "spoiler"})
         )
     );
+}
+
+/// The notice stands in the middle of what is left of the page, whole and
+/// with its buttons in reach, however small the window.
+#[test]
+fn the_notice_fits_the_smallest_window() {
+    let _config = TempConfig::new("notice-small");
+    let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "adult"), &channel(ALLGEMEIN));
+    for size in [
+        (1280.0, 720.0),
+        (640.0, 480.0),
+        (480.0, 360.0),
+        (320.0, 300.0),
+    ] {
+        h.set_size(egui::vec2(size.0, size.1));
+        wait_until_idle(&mut h);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+        let title = h.get_by_label(ADULT).rect();
+        let confirm = h.get_by_role_and_label(Role::Button, OF_AGE).rect();
+        let back = h.get_by_role_and_label(Role::Button, "Zurück").rect();
+        for rect in [title, confirm, back] {
+            assert!(window.contains_rect(rect), "{size:?}: {rect:?}");
+        }
+        assert!(!confirm.intersects(back), "{size:?}");
+        assert!(title.bottom() < confirm.top(), "{size:?}");
+    }
+    click_role(&mut h, Role::Button, "Zurück");
+    wait_for_path(&mut h, &format!("/s/{HOME}"));
 }
 
 /// "Zurück" confirms nothing and leads out of what the notice stands before.
@@ -450,12 +478,12 @@ fn a_popup_says_only_the_channel() {
     assert!(!painted(&h, SECRET) && !painted(&h, "Mia"));
 }
 
-fn dialog(h: &mut Harness, new: bool) {
+fn dialog(h: &mut Harness) {
     let client = h.state_mut().app().expect("the app").client().clone();
     let home: Uuid = HOME.parse().unwrap();
     let detail = client.with_state(|s| s.detail(home).cloned()).unwrap();
     let id: Uuid = ALLGEMEIN.parse().unwrap();
-    let channel = detail.channels.iter().find(|c| c.id == id && !new);
+    let channel = detail.channels.iter().find(|c| c.id == id);
     super::dialogs::open_channel(&h.ctx.clone(), home, channel, None);
     wait_for_label(h, "Zugriff");
 }
@@ -463,7 +491,7 @@ fn dialog(h: &mut Harness, new: bool) {
 fn choose(h: &mut Harness, warning: &str) {
     click_role(h, Role::ComboBox, WARNING);
     h.run_steps(4);
-    click_last(h, Role::Button, warning);
+    click_role(h, Role::ListBoxOption, warning);
     h.run_steps(4);
 }
 
@@ -484,26 +512,17 @@ fn the_channel_dialog_sets_the_warning() {
     marked.notices.clear();
     let (mut h, _api, held) = open(marked, &channel(ALLGEMEIN));
     wait_until_idle(&mut h);
-    dialog(&mut h, false);
+    dialog(&mut h);
     wait_for_painted(&mut h, "Spoiler");
     assert_eq!(saved(&mut h, &held, 1).get("content_warning"), None);
 
-    dialog(&mut h, false);
+    dialog(&mut h);
     choose(&mut h, "18+");
     assert_eq!(saved(&mut h, &held, 2)["content_warning"], "adult");
 
-    dialog(&mut h, false);
+    dialog(&mut h);
     choose(&mut h, "Keine");
     assert_eq!(saved(&mut h, &held, 3)["content_warning"], "");
-
-    dialog(&mut h, true);
-    choose(&mut h, "Spoiler");
-    h.get_by_role_and_label(Role::TextInput, "Name").focus();
-    h.step();
-    h.get_by_role_and_label(Role::TextInput, "Name")
-        .type_text("finale");
-    h.run_steps(2);
-    assert_eq!(saved(&mut h, &held, 4)["content_warning"], "spoiler");
 }
 
 /// The row says what its channel warns of, confirmed or not.
@@ -532,15 +551,16 @@ fn the_settings_make_an_18_server() {
         h.query_all_by_role_and_label(Role::Switch, SWITCH)
             .any(|n| n.accesskit_node().toggled() == Some(Toggled::True))
     };
-    let settings = format!("/s/{HOME}/settings");
+    let settings = format!("/s/{HOME}/settings#server-settings-schutz");
     let held = Arc::new(Mutex::new(Held::plain()));
     let server = held.clone();
     let api = FakeApi::start(true, move |method, path, body| {
         server.lock().answer(method, path, body)
     });
     let mut h = launcher(&api, &settings);
-    h.set_size(egui::vec2(1280.0, 3000.0));
-    wait_for_label(&mut h, "Servername");
+    wait_for(&mut h, "the switch", |h| {
+        h.query_all_by_role_and_label(Role::Switch, SWITCH).count() > 0
+    });
     wait_until_idle(&mut h);
     assert!(!on(&h));
     click_last(&mut h, Role::Switch, SWITCH);

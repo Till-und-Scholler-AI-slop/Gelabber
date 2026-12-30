@@ -64,8 +64,8 @@ export function reactorNames(
   userIds: readonly string[],
   nameOf: (id: string) => string | undefined,
   me: string,
-  shown = 3,
 ): string {
+  const shown = 3;
   const names = userIds.flatMap((id) => {
     const name = id === me ? translate(chat, "reactions.you") : nameOf(id);
     return name ? [name] : [];

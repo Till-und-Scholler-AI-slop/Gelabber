@@ -13,12 +13,7 @@ import { randomUuid } from "../lib/uuid.ts";
 import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { Gateway } from "../ws/client.ts";
 import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
-import {
-  newMediaPath,
-  type IceServer,
-  type MediaPath,
-  type OpenMedia,
-} from "./media.ts";
+import { newMediaPath, type MediaPath, type OpenMedia } from "./media.ts";
 import { MediaPeer, MediaRetry } from "./mediaPeer.ts";
 import type { LeftCall } from "./leftCall.ts";
 import type { PageReturn } from "./pageReturn.ts";
@@ -28,7 +23,6 @@ import { VideoLimits } from "./videoLimits.ts";
 import type {
   MediaConnection,
   MediaConnectionOptions,
-  MediaSender,
   ReceivedSource,
 } from "./mediasoupConnection.ts";
 import {
@@ -41,8 +35,6 @@ import { pushToTalkOpen } from "./pushToTalk.ts";
 import { callAudioBitrate, type VoicePolicy } from "./voicePolicy.ts";
 import { showsMuted, useVoice, type VoiceMic } from "./voiceStore.ts";
 import { LiveViewers } from "./watchers.ts";
-
-export type RtpSender = MediaSender;
 
 export type VoiceGateway = Pick<
   Gateway,
@@ -63,15 +55,13 @@ export type VoiceDeps = {
   fetchTicket?: (channelId: string) => Promise<{
     ticket: string;
     media_path: string;
-    ice_servers: IceServer[];
+    ice_servers: RTCIceServer[];
   }>;
   openMedia?: OpenMedia;
   onError?: (error: unknown) => void;
   /** The jitter of the reconnect backoff, in [0, 1): Math.random. */
   random?: () => number;
 };
-
-type MicGainInsert = MicProcessor;
 
 /**
  * Everything the voice modules keep between calls of their functions. A
@@ -147,7 +137,7 @@ export type VoiceSession = {
 
   localStream: MediaStream | null;
   rawMicStream: MediaStream | null;
-  activeMicGain: MicGainInsert | null;
+  activeMicGain: MicProcessor | null;
   micForceBrowser: boolean;
   micEpoch: number;
   /** A microphone prompt that a seat rebuild overtook. Its answer belonged to
@@ -487,15 +477,15 @@ export async function applySendBitrate(): Promise<void> {
   const bitrate = callAudioBitrate();
   for (const sender of voice.seat.connection?.senders() ?? []) {
     if (sender.track?.kind !== "audio") continue;
-    const params = sender.getParameters?.();
-    if (!params?.encodings.length) continue;
+    const params = sender.getParameters();
+    if (!params.encodings.length) continue;
     for (const encoding of params.encodings) {
       const cap = sender.sourceKind === "sa" ? sourceAudioBitrate() : bitrate;
       if (cap === null) delete encoding.maxBitrate;
       else encoding.maxBitrate = cap;
     }
     try {
-      await sender.setParameters?.(params);
+      await sender.setParameters(params);
     } catch {
       // Chromium rejects setParameters before the first description.
     }

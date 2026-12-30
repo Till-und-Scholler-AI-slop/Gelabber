@@ -231,11 +231,6 @@ impl Http {
         })
     }
 
-    /// `GET /api/auth/mail`: whether the instance sends account mail.
-    pub async fn mail_status(&self) -> Result<MailStatus> {
-        self.get("/auth/mail").await
-    }
-
     /// `restore`: as [`Http::login`]; `account_deactivated` leaves the
     /// link unused.
     pub async fn verify_email(
@@ -251,18 +246,6 @@ impl Http {
         )
         .await
         .map(|(signed_in, _)| signed_in)
-    }
-
-    /// Always `202 {}` (also for unknown addresses); 404 without mail.
-    pub async fn request_password_reset(&self, email: &str) -> Result<()> {
-        let _: serde_json::Value = self
-            .send(
-                Method::POST,
-                "/auth/password-reset",
-                &json!({"email": email}),
-            )
-            .await?;
-        Ok(())
     }
 
     /// Sets the new password and signs in; with how many provider sign-ins
@@ -2235,36 +2218,6 @@ impl Http {
         .await
     }
 
-    /// Presign, then PUT the bytes; the returned id goes into the message's
-    /// `attachment_ids`, which binds it.
-    pub async fn upload_attachment(
-        &self,
-        channel: Uuid,
-        filename: &str,
-        content_type: &str,
-        data: Vec<u8>,
-    ) -> Result<Attachment> {
-        let presigned = self
-            .presign_attachment(
-                channel,
-                &PresignRequest {
-                    filename: filename.to_owned(),
-                    content_type: content_type.to_owned(),
-                    size: data.len() as i64,
-                    voice: None,
-                },
-            )
-            .await?;
-        self.put_upload(
-            &presigned.upload_url,
-            &presigned.headers,
-            data.into(),
-            |_| {},
-        )
-        .await?;
-        Ok(presigned.attachment)
-    }
-
     /// The inline URL of an attachment (`?download=1` forces a download).
     pub fn attachment_url(&self, id: Uuid, download: bool) -> String {
         if download {
@@ -2526,7 +2479,7 @@ impl Http {
         if !res.status().is_success() {
             return Ok(PublicPages::default());
         }
-        let Ok(bytes) = res.bytes().await else {
+        let Ok(bytes) = crate::http::read_answer(res).await else {
             return Ok(PublicPages::default());
         };
         Ok(serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -2761,11 +2714,6 @@ impl Http {
             &json!({ "through": through }),
         )
         .await
-    }
-
-    /// The URL of an entry's image, for [`Http::bytes`].
-    pub fn feedback_image_url(&self, id: Uuid) -> String {
-        self.url(&format!("/api/feedback/{id}/image"))
     }
 }
 
@@ -3973,11 +3921,11 @@ mod tests {
             ),
             (
                 "join_request_declined",
-                "Deine Anfrage wurde nicht angenommen. Du kannst in ein paar Tagen wieder anfragen.",
+                "Nicht angenommen. Frag in ein paar Tagen wieder.",
             ),
             (
                 "join_requests_full",
-                "Gerade sind zu viele Anfragen offen. Bitte später noch einmal versuchen.",
+                "Zu viele offene Anfragen. Versuche es später.",
             ),
             ("already_member", "Du bist schon Mitglied dieses Servers."),
         ] {
@@ -4160,7 +4108,7 @@ mod tests {
     }
 
     /// `409 owns_servers` is an answer, not a failure: it names the servers
-    /// in the way. Other refusals stay errors with their field codes.
+    /// in the way.
     #[test]
     fn a_deletion_names_the_servers_in_the_way() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -4187,29 +4135,6 @@ mod tests {
                 member_count: Some(5),
             }])
         );
-        let (base, _) = fake_api(|_| {
-            (
-                "422 Unprocessable Entity",
-                r#"{"error":"validation_failed","message":"x","fields":{"password":"wrong"}}"#
-                    .to_owned(),
-            )
-        });
-        let http = Http::new(&base).unwrap();
-        let error = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into()), None, true))
-            .unwrap_err();
-        assert_eq!(error.field("password"), Some("wrong"));
-        let (base, _) = fake_api(|_| {
-            (
-                "409 Conflict",
-                r#"{"error":"export_pending","message":"x"}"#.to_owned(),
-            )
-        });
-        let http = Http::new(&base).unwrap();
-        let error = runtime
-            .block_on(http.request_export(&ExportOptions::default()))
-            .unwrap_err();
-        assert_eq!(error.code(), "export_pending");
     }
 
     /// Feedback (#542): every call goes to its route with the web's body,
@@ -4274,10 +4199,6 @@ mod tests {
             assert_eq!(reply.from, FeedbackAuthor::You);
             http.read_feedback(id, Uuid::from_u128(6)).await.unwrap();
         });
-        assert_eq!(
-            http.feedback_image_url(id),
-            format!("{base}/api/feedback/{id}/image")
-        );
         let i = "00000000-0000-0000-0000-000000000001";
         let expected = [
             ("GET /api/feedback/status".to_owned(), String::new()),

@@ -39,20 +39,15 @@ pub use event_log::EventLog;
 /// backed-up socket pays for the larger bound.
 pub const OUTBOUND_CAPACITY: usize = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ConnId(u64, Uuid);
+pub struct ConnId(Uuid);
 
 impl ConnId {
     pub fn redis_id(self) -> Uuid {
-        self.1
-    }
-
-    pub fn as_u64(self) -> u64 {
         self.0
     }
 }
 
 pub(super) struct Inner {
-    next_id: AtomicU64,
     started: AtomicBool,
     pub(super) delivery_started: AtomicBool,
     pub(super) delivery_scan: Mutex<super::delivery::ScanCursor>,
@@ -155,8 +150,9 @@ pub(super) struct Socket {
     /// goes and no voice seat is left there, the server leaves `servers`
     /// and `access` too, so its presence, signaling and rosters stop.
     scopes: HashMap<Topic, Uuid>,
-    /// DM ids in `servers` (a DM topic is `s == c`). They keep presence and
-    /// signaling fan-out, but have no voice roster to refresh. Groups too.
+    /// DM ids in `servers` (a DM topic is `s == c`), groups too. They keep
+    /// presence and signaling fan-out; their voice roster is refreshed only
+    /// for a call ([`VoiceRoster::refresh_rosters`]).
     pub(super) dms: HashSet<Uuid>,
     /// The groups among `dms` (GEL-311), each with when the account last
     /// joined it: it reads nothing written before
@@ -262,7 +258,6 @@ pub struct Gateway {
     pub events: EventLog,
     pub voice: VoiceRoster,
     presence_ttl: Duration,
-    typing_ttl: Duration,
 }
 
 impl ConnTable {
@@ -270,7 +265,6 @@ impl ConnTable {
         Self {
             redis,
             inner: Arc::new(Inner {
-                next_id: AtomicU64::new(1),
                 started: AtomicBool::new(false),
                 delivery_started: AtomicBool::new(false),
                 delivery_scan: Mutex::new(super::delivery::ScanCursor::default()),
@@ -293,10 +287,7 @@ impl ConnTable {
 
     pub async fn attach(&self, user_id: Uuid, tx: mpsc::Sender<ServerFrame>) -> ConnId {
         self.ensure_subscriber();
-        let id = ConnId(
-            self.inner.next_id.fetch_add(1, Ordering::Relaxed),
-            Uuid::new_v4(),
-        );
+        let id = ConnId(Uuid::new_v4());
         self.inner.sockets.write().await.insert(
             id,
             Socket {
@@ -512,12 +503,7 @@ impl VoiceRoster {
 }
 
 impl Gateway {
-    pub fn new(
-        redis: redis::Client,
-        replay: usize,
-        presence_ttl: Duration,
-        typing_ttl: Duration,
-    ) -> Self {
+    pub fn new(redis: redis::Client, replay: usize, presence_ttl: Duration) -> Self {
         let connections = ConnTable::new(redis);
         Self {
             connections: connections.clone(),
@@ -527,7 +513,6 @@ impl Gateway {
             },
             voice: VoiceRoster { connections },
             presence_ttl,
-            typing_ttl,
         }
     }
 
@@ -545,10 +530,6 @@ impl Gateway {
 
     pub fn presence_ttl(&self) -> Duration {
         self.presence_ttl
-    }
-
-    pub fn typing_ttl(&self) -> Duration {
-        self.typing_ttl
     }
 
     pub async fn detach(&self, id: ConnId) -> Option<(Uuid, HashSet<Uuid>, HashSet<(Uuid, Uuid)>)> {
@@ -1147,6 +1128,29 @@ impl Gateway {
         Ok(())
     }
 
+    /// Everyone with a voice seat in `server_id`: the seats of every API
+    /// process, and those this one's sockets hold.
+    pub async fn seated(&self, server_id: Uuid) -> Result<HashSet<Uuid>, ApiError> {
+        let seats = self.voice_snapshot(server_id).await?;
+        let mut users: HashSet<Uuid> = seats.into_iter().map(|seat| seat.u).collect();
+        users.extend(
+            self.connections
+                .inner
+                .sockets
+                .read()
+                .await
+                .values()
+                .filter(|socket| {
+                    socket
+                        .rooms
+                        .values()
+                        .any(|seat| seat.server_id == server_id)
+                })
+                .map(|socket| socket.user_id),
+        );
+        Ok(users)
+    }
+
     /// Cut voice for `user_ids` after a permission reduction: one rotation
     /// pipeline and one socket table scan for all of them.
     pub async fn revoke_voice_access(
@@ -1262,10 +1266,6 @@ impl Gateway {
         }
     }
 
-    pub fn ensure_subscriber(&self) {
-        self.connections.ensure_subscriber()
-    }
-
     /// Tests: what a Pub/Sub reconnect does to this process's sockets.
     pub async fn resync(&self) {
         self.connections.resync_sockets().await
@@ -1345,16 +1345,7 @@ impl Gateway {
         self.connections.unsubscribe(id, topic).await
     }
 
-    pub(super) async fn with_conn<T, F, Fut>(&self, op: F) -> Result<T, redis::RedisError>
-    where
-        F: FnMut(redis::aio::MultiplexedConnection) -> Fut,
-        Fut: std::future::Future<Output = Result<T, redis::RedisError>>,
-    {
-        self.with_redis(op).await
-    }
-
-    /// The cached command connection for callers outside the gateway (the
-    /// media session lease worker). It reconnects and retries `op` once on
+    /// The cached command connection. It reconnects and retries `op` once on
     /// an I/O error, so `op` must be safe to repeat.
     pub async fn with_redis<T, F, Fut>(&self, op: F) -> Result<T, redis::RedisError>
     where
@@ -1370,20 +1361,16 @@ impl Gateway {
         self.events.publish(draft).await
     }
 
+    pub async fn publish_all(&self, drafts: Vec<EventDraft>) -> Vec<(Uuid, ApiError)> {
+        self.events.publish_all(drafts).await
+    }
+
     pub async fn current_seq(&self, topic: Topic) -> Result<u64, ApiError> {
         self.events.current_seq(topic).await
     }
 
     pub async fn load_log(&self, topic: Topic) -> Result<Vec<Event>, ApiError> {
         self.events.load_log(topic).await
-    }
-
-    pub async fn catch_up(
-        &self,
-        topic: Topic,
-        client_n: Option<u64>,
-    ) -> Result<(u64, CatchUp<Event>), ApiError> {
-        self.events.catch_up(topic, client_n).await
     }
 
     pub async fn in_voice(&self, id: ConnId, server_id: Uuid, channel_id: Uuid) -> bool {
@@ -1728,6 +1715,32 @@ impl Gateway {
             .map_err(redis_err)
     }
 
+    /// [`Self::publish_user`] for many accounts of one change, in their order
+    /// and many per round trip. Returns the accounts whose frame failed.
+    pub async fn publish_users(
+        &self,
+        frames: impl IntoIterator<Item = (Uuid, &super::protocol::UserFrame)>,
+    ) -> Vec<(Uuid, ApiError)> {
+        self.connections.ensure_subscriber();
+        let mut failed = Vec::new();
+        let mut commands = Vec::new();
+        for (user, frame) in frames {
+            match serde_json::to_string(frame) {
+                Ok(raw) => {
+                    let mut command = redis::cmd("PUBLISH");
+                    command.arg(format!("{USER_PREFIX}{user}")).arg(raw);
+                    commands.push((user, command));
+                }
+                Err(err) => failed.push((
+                    user,
+                    ApiError::Internal(format!("serialize user frame: {err}")),
+                )),
+            }
+        }
+        failed.extend(self.connections.run_all(None, commands).await);
+        failed
+    }
+
     /// Sends `frame` to every socket on every API process. Call it after
     /// the change is committed. Best effort: a lost frame is logged, and a
     /// client also refetches after it reconnects.
@@ -1791,7 +1804,6 @@ mod resilience_tests {
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
             512,
             Duration::from_secs(10),
-            Duration::from_secs(2),
         )
     }
     fn event(s: Uuid, c: Uuid, n: u64) -> Event {

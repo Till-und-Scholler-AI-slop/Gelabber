@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
+import { errorMessage } from "../auth/rules.ts";
 import type { OidcPending } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import type { PublicPages } from "../public/pages.ts";
@@ -136,6 +137,7 @@ describe("the name step of a first sign-in", () => {
     expect(html).toContain("<h1>Name wählen</h1>");
     expect(html).not.toContain("Anmeldung abgelaufen");
     expect(html).not.toContain("<form");
+    expect(html).toContain(errorMessage("network"));
   });
 
   it("speaks English too", () => {

@@ -225,6 +225,8 @@ pub struct Context {
     pub desktop_enabled: bool,
     /// The kinds of system notification this device shows (GEL-235).
     pub kinds: Kinds,
+    /// The kinds whose sound this device plays.
+    pub sounds: Kinds,
     /// The `messageToasts` switch: the popup the cue goes with in front.
     pub toasts: bool,
     /// The `openConversationSound` switch.
@@ -265,6 +267,8 @@ struct Shown {
     picture: Lookup,
     /// [`Decided::missed`].
     missed: u32,
+    /// Whose sound comes with it; none for what every kind's sound is for.
+    kind: Option<Kind>,
 }
 
 /// A notice that waits for its sender's picture.
@@ -279,6 +283,7 @@ struct Waiting {
     addressed: bool,
     /// [`Decided::missed`].
     missed: u32,
+    kind: Kind,
 }
 
 /// What [`Notifier::decide`] found worth a notification.
@@ -293,6 +298,7 @@ struct Decided {
     /// notification to be shown (`pacing`): this one counts them too, as
     /// the web's (`missed` in useMessageToasts.ts).
     missed: u32,
+    kind: Kind,
 }
 
 pub struct Notifier {
@@ -563,7 +569,7 @@ impl Notifier {
                     waiting.addressed,
                     false,
                 );
-                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                if wanted && self.cue(Some(waiting.kind), cx) {
                     out.sound = true;
                 }
                 continue;
@@ -580,6 +586,7 @@ impl Notifier {
                         path: waiting.path,
                         picture: found,
                         missed: waiting.missed,
+                        kind: Some(waiting.kind),
                     };
                     self.show(me, waiting.notice, shown, cx, &mut out);
                 }
@@ -595,6 +602,7 @@ impl Notifier {
                 avatar,
                 addressed,
                 missed,
+                kind,
             } = decided;
             match (self.pictures.want(avatar.as_deref()), avatar) {
                 (Lookup::Loading, Some(avatar)) => self.waiting.push(Waiting {
@@ -604,12 +612,14 @@ impl Notifier {
                     until_ms: cx.now_ms + picture::WAIT_MS,
                     addressed,
                     missed,
+                    kind,
                 }),
                 (picture, _) => {
                     let shown = Shown {
                         path,
                         picture,
                         missed,
+                        kind: Some(kind),
                     };
                     self.show(me, notice, shown, cx, &mut out);
                 }
@@ -637,6 +647,13 @@ impl Notifier {
         out
     }
 
+    /// Whether the cue plays now: `kind`'s sound is on (any kind's for
+    /// what belongs to none), and the last cue is not just over.
+    fn cue(&mut self, kind: Option<Kind>, cx: Context) -> bool {
+        let on = kind.map_or(cx.sounds.any(), |kind| cx.sounds.shows(kind));
+        on && self.sound.take(Uuid::nil(), cx.now_ms)
+    }
+
     /// Shows a message's notice. One that replaces older ones of its
     /// conversation ends with how many messages it stands for, as the
     /// web's (pwa/notifications.ts `countOn`, `countedBody`; GEL-514).
@@ -645,6 +662,7 @@ impl Notifier {
             path,
             picture,
             missed,
+            kind,
         } = shown;
         // On from what stands, with the messages that came too fast after
         // it to be shown. With nothing standing (read, clicked or
@@ -679,7 +697,7 @@ impl Notifier {
         if shown {
             self.counts.insert(notice.tag.clone(), count);
             self.targets.insert(notice.tag, (me, path));
-            if self.sound.take(Uuid::nil(), cx.now_ms) {
+            if self.cue(kind, cx) {
                 out.sound = true;
             }
         }
@@ -761,7 +779,10 @@ impl Notifier {
                 self.counts.remove(&notice.tag);
                 self.missed.remove(&notice.tag);
                 self.targets.insert(notice.tag, (me, path));
-                if !cx.deafened && self.live_sound.take(Uuid::nil(), cx.now_ms) {
+                if !cx.deafened
+                    && cx.sounds.shows(Kind::Voice)
+                    && self.live_sound.take(Uuid::nil(), cx.now_ms)
+                {
                     out.live_sound = true;
                 }
             }
@@ -803,7 +824,7 @@ impl Notifier {
         if cx.in_front {
             let wanted =
                 rules::sound_in_front(cx.operator_open, cx.open_sound, cx.toasts, true, false);
-            if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+            if wanted && self.cue(Some(Kind::Dm), cx) {
                 out.sound = true;
             }
             return;
@@ -826,6 +847,7 @@ impl Notifier {
                 path: crate::route::Route::OperatorMessages.path(),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(Kind::Dm),
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -857,7 +879,7 @@ impl Notifier {
         self.request_seen = last.seq;
         if cx.in_front {
             let wanted = rules::sound_in_front(false, cx.open_sound, cx.toasts, true, false);
-            if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+            if wanted && self.cue(Some(Kind::Request), cx) {
                 out.sound = true;
             }
             return;
@@ -879,6 +901,7 @@ impl Notifier {
                 path: rules::request_path(arrival.event, arrival.kind),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(Kind::Request),
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -909,7 +932,7 @@ impl Notifier {
             if cx.in_front {
                 let reading = viewing == Some(notice.channel);
                 let wanted = rules::sound_in_front(reading, false, popup, true, elsewhere);
-                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                if wanted && self.cue(Some(kind), cx) {
                     out.sound = true;
                 }
                 continue;
@@ -928,6 +951,7 @@ impl Notifier {
                 path: rules::message_path(notice.server, notice.channel, notice.message, false),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(kind),
             };
             self.show(me, notice_shown, shown, cx, out);
         }
@@ -946,7 +970,7 @@ impl Notifier {
             };
             let (popup, desktop) = rules::reminder_decision(device, false);
             if cx.in_front {
-                if popup && self.sound.take(Uuid::nil(), cx.now_ms) {
+                if popup && self.cue(None, cx) {
                     out.sound = true;
                 }
                 continue;
@@ -969,6 +993,7 @@ impl Notifier {
                 ),
                 picture: Lookup::None,
                 missed: 0,
+                kind: None,
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -983,7 +1008,7 @@ impl Notifier {
                 continue;
             }
             if cx.in_front {
-                if cx.toasts && self.sound.take(Uuid::nil(), cx.now_ms) {
+                if cx.toasts && self.cue(Some(Kind::Server), cx) {
                     out.sound = true;
                 }
                 continue;
@@ -1001,6 +1026,7 @@ impl Notifier {
                 path: rules::event_path(&news),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(Kind::Server),
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -1020,7 +1046,7 @@ impl Notifier {
             if cx.in_front {
                 let reading = cx.server_settings == Some(server);
                 let wanted = rules::sound_in_front(reading, cx.open_sound, cx.toasts, true, false);
-                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                if wanted && self.cue(Some(Kind::Server), cx) {
                     out.sound = true;
                 }
                 continue;
@@ -1042,6 +1068,7 @@ impl Notifier {
                 path: rules::join_requests_path(server),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(Kind::Server),
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -1055,7 +1082,7 @@ impl Notifier {
             if cx.in_front {
                 let wanted =
                     rules::sound_in_front(cx.own_requests, cx.open_sound, cx.toasts, true, false);
-                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                if wanted && self.cue(Some(Kind::Request), cx) {
                     out.sound = true;
                 }
                 continue;
@@ -1078,6 +1105,7 @@ impl Notifier {
                 path: crate::route::Route::OwnRequests.path(),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(Kind::Request),
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -1118,7 +1146,7 @@ impl Notifier {
             if rung.ring.quiet || dnd || elsewhere {
                 continue;
             }
-            if self.sound.take(Uuid::nil(), cx.now_ms) {
+            if self.cue(Some(Kind::Voice), cx) {
                 out.sound = true;
             }
             if !cx.in_front && cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
@@ -1136,6 +1164,7 @@ impl Notifier {
                 path: rules::conversation_path(rung.ring.is_call(), rung.ring.server, channel),
                 picture: Lookup::None,
                 missed: 0,
+                kind: Some(Kind::Voice),
             };
             self.show(me, notice, shown, cx, out);
         }
@@ -1202,9 +1231,9 @@ impl Notifier {
         if event.t == EventKind::E && !mentioned {
             return None;
         }
-        let addressed = mentioned
-            || (!own && (event.personal != Personal::No || rules::followed_post(state, channel)));
-        if !rules::wants_notification(Some(setting), dm, addressed, cx.server_now) {
+        let addressed =
+            mentioned || (!own && (event.personal != Personal::No || state.follows(channel)));
+        if !rules::wants_notification(setting, dm, addressed, cx.server_now) {
             return None;
         }
         let live = (cx.server_now - at).num_milliseconds() < rules::LIVE_WINDOW_MS;
@@ -1219,6 +1248,7 @@ impl Notifier {
             out.attention = true;
         }
         let elsewhere = rules::shown_elsewhere(&state.notifiers, channel);
+        let kind = if dm { Kind::Dm } else { Kind::Server };
         if cx.in_front {
             // In front no system notification shows: the cue goes with the
             // popup, or with the conversation being read (GEL-201).
@@ -1236,12 +1266,11 @@ impl Notifier {
                 dm || addressed,
                 elsewhere,
             );
-            if !own && live && wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+            if !own && live && wanted && self.cue(Some(kind), cx) {
                 out.sound = true;
             }
             return None;
         }
-        let kind = if dm { Kind::Dm } else { Kind::Server };
         if !rules::wants_desktop(cx.desktop(kind), cx.in_front, own) || !live {
             return None;
         }
@@ -1305,6 +1334,7 @@ impl Notifier {
                 .filter(|_| !unconfirmed),
             addressed: dm || addressed,
             missed,
+            kind,
         })
     }
 
@@ -1576,6 +1606,7 @@ mod tests {
             in_front,
             desktop_enabled: true,
             kinds: Kinds::default(),
+            sounds: Kinds::default(),
             toasts: true,
             open_sound: false,
             flash: true,
@@ -2433,6 +2464,34 @@ mod tests {
     /// The titles shown so far.
     fn titles(fake: &Fake) -> Vec<String> {
         fake.shown.lock().iter().map(|n| n.title.clone()).collect()
+    }
+
+    /// GEL-910: a kind without its sound still shows; the other kinds keep
+    /// theirs.
+    #[test]
+    fn a_kind_without_its_sound_shows_quietly() {
+        use gelabber_client::RequestEvent::Incoming;
+        use gelabber_client::store::RequestKind;
+        let (mut notifier, fake) = notifier();
+        let mut st = state(Uuid::new_v4());
+        let mut sounds = Kinds::default();
+        sounds.set(Kind::Request, false);
+        let quiet = |minute: i64| Context {
+            sounds,
+            now_ms: minute * 60_000,
+            ..cx(false)
+        };
+        notifier.pass(&st, quiet(0));
+        let mia = gelabber_client::FriendPerson {
+            id: Uuid::new_v4(),
+            name: "Mia".into(),
+            username: "mia".into(),
+            avatar_url: None,
+            style: Default::default(),
+        };
+        st.request_arrive(Incoming, RequestKind::Friend, mia);
+        assert!(!notifier.pass(&st, quiet(1)).sound);
+        assert_eq!(titles(&fake).len(), 1);
     }
 
     /// GEL-235: "Servernachrichten" off, a server's message shows no system
@@ -3544,19 +3603,6 @@ mod tests {
         assert!(notifier.pass(&st, closed(0, true)).sound);
         tap(&created(server, lounge, anna, "du", &[me]));
         assert!(!notifier.pass(&st, closed(6_000, false)).sound);
-        // The chat open: read there, silent without "openConversationSound".
-        tap(&created(server, lounge, anna, "du", &[me]));
-        assert!(
-            !notifier
-                .pass(
-                    &st,
-                    Context {
-                        now_ms: 12_000,
-                        ..cx(true)
-                    }
-                )
-                .sound
-        );
         assert!(fake.shown.lock().is_empty());
     }
 

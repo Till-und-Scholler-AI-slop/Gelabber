@@ -86,7 +86,7 @@ pub fn router() -> Router<AppState> {
 
 /// Lower-case only and without 0/o, 1/l/i: links get read aloud, typed and
 /// retyped from screenshots, so no character may be confusable with another.
-/// 30 symbols × 12 places ≈ 5·10¹⁷ codes. Same alphabet as media tickets.
+/// 31 symbols × 12 places ≈ 8·10¹⁷ codes. Same alphabet as media tickets.
 pub const CODE_LEN: usize = 12;
 
 pub fn generate_code() -> String {
@@ -257,6 +257,9 @@ async fn usable_invites(
     .bind(creator)
     .fetch_all(db)
     .await?;
+    if invites.is_empty() {
+        return Ok(invites);
+    }
     // The rule of `admits`, for every creator at once.
     let admitting = access::holders(db, server_id, Permission::ModerateMembers).await?;
     for view in &mut invites {

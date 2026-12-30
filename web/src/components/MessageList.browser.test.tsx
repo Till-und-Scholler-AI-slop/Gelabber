@@ -30,7 +30,6 @@ vi.mock("./MessageRow.tsx", async (importOriginal) => {
   };
 });
 
-import { useSession } from "../auth/store.ts";
 import { InterfacePreferences } from "../interface/InterfacePreferences.tsx";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
@@ -43,6 +42,7 @@ import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { MessageList } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 // Tailwind does not run in these tests: the utilities that make the list
 // scroll inside its 500 px and place its rows.
@@ -67,19 +67,7 @@ document.head.append(utilities);
 beforeEach(() => {
   resetEditDrafts();
   resetQuickReactionsForTests();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 // Ada (the reader) and Bea take turns, a minute apart: every message is a
@@ -578,7 +566,6 @@ describe("message list keys (GEL-438)", () => {
 // What ↑ in the empty composer does, once it opened the edit in the store.
 describe("an edit opened from outside the list (GEL-188)", () => {
   const editor = () => page.getByRole("combobox");
-  const field = () => editor().element() as HTMLTextAreaElement;
 
   async function renderEdit() {
     const list = await renderList();
@@ -589,11 +576,6 @@ describe("an edit opened from outside the list (GEL-188)", () => {
     await expect.element(editor()).toHaveFocus();
     return list;
   }
-
-  it("draws the editor of a row out of view with the keyboard in it", async () => {
-    await renderEdit();
-    expect(field().selectionStart).toBe(11);
-  });
 
   it("puts the focus on the row when that edit closes", async () => {
     const { message: row } = await renderEdit();

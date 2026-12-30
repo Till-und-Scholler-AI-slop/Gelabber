@@ -1,7 +1,8 @@
 //! Custom server roles (v0.10, #516). "Alle Mitglieder" is the base role,
 //! `servers.member_permissions`, and no row here; the owner is fixed and holds
-//! everything. Every route needs `manage_server` in the role's server, and a
-//! server or role the caller is not part of is a `404`.
+//! everything. Every route except the caller's own (`/members/me/…`) needs
+//! `manage_server` in the role's server, and a server or
+//! role the caller is not part of is a `404`.
 //!
 //! The roles form a hierarchy (GEL-317, [`membership::Rank`]): the lower a
 //! role's `position`, the higher it ranks. A caller other than the owner
@@ -443,7 +444,7 @@ async fn update_role(
     let access_changed =
         flags_changed || self_assignable.is_some_and(|now| now != current.self_assignable);
     let before = if access_changed {
-        Some(access::snapshot(&mut tx, server_id).await?)
+        Some(access::snapshot(&state, &mut tx, server_id).await?)
     } else {
         None
     };
@@ -480,8 +481,7 @@ async fn update_role(
     .await?;
     if let Some(before) = &before {
         membership::require_still_manages(&mut tx, server_id, user.id).await?;
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(&state, server_id, before, &after).await?;
+        access::after_change(&state, &mut tx, server_id, before).await?;
     }
     let changes = Changes::default()
         .field("name", &current.name, &role.name)
@@ -622,14 +622,13 @@ async fn delete_role(
     member.require(Permission::ManageServer)?;
     member.require_outranks_role(role.position)?;
 
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     sqlx::query("DELETE FROM server_roles WHERE id = $1")
         .bind(role_id)
         .execute(&mut *tx)
         .await?;
     membership::require_still_manages(&mut tx, server_id, user.id).await?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
@@ -699,7 +698,7 @@ async fn set_member_roles(
     }
     require_may_give(&actor, &added)?;
 
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     sqlx::query("DELETE FROM server_member_roles WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
         .bind(target_id)
@@ -715,8 +714,7 @@ async fn set_member_roles(
     .execute(&mut *tx)
     .await?;
     membership::require_still_manages(&mut tx, server_id, user.id).await?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     for role in roles.iter().filter(changed) {
         let action = if role_ids.contains(&role.id) {
             Action::RoleAssign
@@ -808,14 +806,13 @@ async fn hold_role(
         .execute(&mut *tx)
         .await?;
     } else {
-        let before = access::snapshot(&mut tx, server_id).await?;
+        let before = access::snapshot(state, &mut tx, server_id).await?;
         sqlx::query("DELETE FROM server_member_roles WHERE role_id = $1 AND user_id = $2")
             .bind(role_id)
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(state, server_id, &before, &after).await?;
+        access::after_change(state, &mut tx, server_id, &before).await?;
     }
     let role_ids = membership::load(&mut *tx, server_id, user_id)
         .await?
@@ -916,7 +913,7 @@ async fn change_role_members(
         require_may_give(&actor, &[&role])?;
     }
 
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     sqlx::query(
         "INSERT INTO server_member_roles (server_id, user_id, role_id) \
          SELECT $1, unnest($2::uuid[]), $3",
@@ -932,8 +929,7 @@ async fn change_role_members(
         .execute(&mut *tx)
         .await?;
     membership::require_still_manages(&mut tx, server_id, user.id).await?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     let changed = added
         .iter()
         .map(|id| (Action::RoleAssign, id))

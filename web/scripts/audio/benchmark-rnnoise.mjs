@@ -9,7 +9,13 @@ const bytes = fs.readFileSync(
 );
 assert.equal(
   createHash("sha256").update(bytes).digest("hex"),
-  "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c",
+  "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd",
+);
+// Every web user downloads this file for the first call. Built without
+// DISABLE_DEBUG_FLOAT it carries the large layers a second time, 5.6 MB.
+assert.ok(
+  bytes.length < 1_600_000,
+  `rnnoise.wasm has ${bytes.length} bytes: does build-rnnoise.sh still set DISABLE_DEBUG_FLOAT?`,
 );
 const model = new WebAssembly.Module(bytes),
   api = new WebAssembly.Instance(model).exports;

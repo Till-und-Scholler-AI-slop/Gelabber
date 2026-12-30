@@ -3,26 +3,27 @@
 //! "Kanal bearbeiten" those of its channel. An address shows once, in the
 //! dialog of the call that made it.
 
-use egui::{Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
     ApiError, AuthorKind, Channel, ChannelKind, NewWebhook, ServerDetail, Webhook, WebhookPatch,
 };
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
+use super::Load;
 use super::account_form::{Form, PictureChange, Pictured, Secret};
-use super::{Load, list_top, medium_date, row_frame};
+use super::dates::medium_date;
+use super::rows::{self, list_top, row_frame};
 use crate::app::AppCtx;
 use crate::bot_label::BotLabel;
-use crate::icons::Icon;
 use crate::platform::update::REPOSITORY;
 use crate::rules::{Failure, failure_message};
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
-use crate::text::{self, Block};
+use crate::text;
 use crate::theme::{Theme, control, space};
-use crate::widgets::{Avatar, Button, IconButton, InlineStatus, Link, Modal};
+use crate::widgets::{Avatar, Button, InlineStatus, Link, Modal, StatusTone};
 
 /// How many a channel and all channels of a server may have.
 const PER_CHANNEL: usize = 10;
@@ -217,22 +218,8 @@ impl Webhooks {
         detail.channels.iter().filter(shown).collect()
     }
 
-    /// "Integrationen" at the end of "Kanal bearbeiten": what it changes
-    /// applies at once, so a line keeps it apart from what "Speichern" saves.
-    pub(crate) fn channel_section(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
-        let c = Theme::of(ui.ctx()).c;
-        let top = ui.cursor().min;
-        let line = top.x..=top.x + ui.available_width();
-        crate::widgets::rule_h(ui.painter(), c.border, line, top.y);
-        ui.add_space(space::S5);
-        text::label(ui, texts::section_integrations(), text::UI, c.text);
-        ui.add_space(space::S1);
-        said(ui, "webhooks-about", texts::webhooks_channel_hint());
-        ui.add_space(space::S3);
-        self.section(ui, app, detail);
-    }
-
-    pub(super) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
+    /// The list with its head: a page's part, or a tab of the channel dialog.
+    pub(crate) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
         let Some(list) = &self.list else {
             if !self.failed {
                 controls::hint(ui, texts::webhooks_loading());
@@ -250,7 +237,9 @@ impl Webhooks {
         let max = self.channel.map_or(PER_SERVER, |_| PER_CHANNEL);
         let full = list.len() >= max;
         let nowhere = self.channels(detail).is_empty();
-        controls::row(ui, 12.0, 36.0, |ui| {
+        // The tab of a channel's names them already.
+        let title = self.channel.map_or(texts::webhooks_title(), |_| "");
+        rows::list_head(ui, title, |ui| {
             let create = Button::new(texts::webhooks_create())
                 .small()
                 .disabled(full || nowhere);
@@ -259,35 +248,23 @@ impl Webhooks {
                 let first = self.channels(detail).first().map(|c| c.id);
                 self.dialog = Some(Dialog::new(None, first));
             }
-            let said = texts::bots_count(list.len(), max);
-            let muted = Theme::of(ui.ctx()).c.muted;
-            let block = Block::single(ui, &said, controls::HINT, muted);
-            let (rect, read) = ui.allocate_exact_size(block.size(), Sense::hover());
-            block.paint(ui.painter(), rect.min);
-            crate::widgets::announce(&read, egui::Role::Label, &said);
             let docs = Link::new(texts::webhooks_docs())
                 .style(controls::HINT)
                 .external();
             if ui.add(docs).clicked() {
                 let url = format!("{REPOSITORY}/blob/main/docs/native/webhook-api.md");
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                crate::platform::open_link(ui.ctx(), &url);
             }
         });
-        if full {
-            ui.add_space(space::S2);
-            said(ui, "webhooks-full", texts::webhooks_full());
-        }
-        if let Some((m, t)) = self.status.current(ui) {
-            ui.add_space(space::S2);
+        let refused = self.status.current(ui);
+        if full || refused.is_some() {
+            let (m, t) =
+                refused.unwrap_or_else(|| (texts::webhooks_full().into(), StatusTone::Neutral));
             ui.add(InlineStatus::new(Some(&m), t));
+            ui.add_space(space::S3);
         }
-        ui.add_space(14.0);
         if list.is_empty() {
-            let none = match self.channel {
-                Some(_) => texts::webhooks_empty_channel(),
-                None => texts::webhooks_empty(),
-            };
-            said(ui, "webhooks-empty", none);
+            controls::hint(ui, texts::webhooks_empty());
             return;
         }
         list_top(ui);
@@ -304,12 +281,11 @@ impl Webhooks {
         Avatar::new(Some(webhook.id), &webhook.name)
             .image(webhook.avatar_url.as_deref(), app.images)
             .paint(ui, picture);
-        let width = 3.0 * control::SM + 2.0 * 8.0;
         let place = Rect::from_min_size(
-            pos2(rect.right() - width, middle - control::SM / 2.0),
-            vec2(width, control::SM),
+            pos2(rect.right() - control::SM, middle - control::SM / 2.0),
+            Vec2::splat(control::SM),
         );
-        self.buttons(ui, webhook, place);
+        self.menu(ui, webhook, place);
 
         let left = picture.right() + 12.0;
         let room = (place.left() - 12.0 - left).max(0.0);
@@ -318,15 +294,15 @@ impl Webhooks {
             .iter()
             .find(|c| self.channel.is_none() && c.id == webhook.channel_id)
             .map(|c| format!("#{}", c.name()));
-        let about = [
-            channel,
-            Some(texts::webhooks_address_end(&webhook.token_end)),
-            Some(texts::bots_created(
-                webhook.created_by.as_ref().map(|by| by.name.as_str()),
-                &medium_date(webhook.created_at),
-            )),
-        ];
-        let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let created = texts::bots_created(
+            webhook.created_by.as_ref().map(|by| by.name.as_str()),
+            &medium_date(webhook.created_at),
+        );
+        let more = format!(
+            "{created}, {}",
+            texts::webhooks_address_end(&webhook.token_end)
+        );
+        let about = channel.unwrap_or(created);
         let label = BotLabel::of(ui, AuthorKind::Webhook);
         let label_w = crate::bot_label::width(label.as_ref());
         let name = line(
@@ -348,63 +324,58 @@ impl Webhooks {
             ui.make_persistent_id(("server-webhook", webhook.id)),
             Sense::hover(),
         );
-        let said = format!("{} {about}", webhook.name);
+        let said = format!("{}, {about}", webhook.name);
         crate::widgets::announce(&read, egui::Role::Label, &said);
-        if hint.width() >= room - 1.0 {
-            read.on_hover_text(&about);
-        }
+        read.on_hover_text(more);
     }
 
-    fn buttons(&mut self, ui: &mut Ui, webhook: &Webhook, place: Rect) {
-        let busy = self.token.is_some() || self.deleting.is_some();
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
-        controls::place(ui, UiBuilder::new().max_rect(place).layout(layout), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let button = |ui: &mut Ui, icon, label: &str| {
-                let button = IconButton::new(icon, label)
-                    .size(control::SM)
-                    .disabled(busy);
-                ui.add(button).clicked()
-            };
-            if button(ui, Icon::Pencil, &texts::bots_edit_label(&webhook.name)) {
+    /// "…" of a row: "Bearbeiten", "Neue Adresse" and "Löschen".
+    fn menu(&mut self, ui: &mut Ui, webhook: &Webhook, place: Rect) {
+        let items = [
+            (common::edit(), Pick::Edit),
+            (texts::webhooks_token_confirm(), Pick::Token),
+            (common::delete(), Pick::Delete),
+        ];
+        let label = texts::more_actions_for(&webhook.name);
+        let picked = rows::more_menu(ui, ("webhook", webhook.id), place, &label, &items);
+        // One call at a time: its answer names the webhook the question was
+        // about.
+        if self.token.is_some() || self.deleting.is_some() {
+            return;
+        }
+        let (key, title, message, confirm) = match picked {
+            None => return,
+            Some(Pick::Edit) => {
                 self.status.clear();
                 self.dialog = Some(Dialog::new(Some(webhook), None));
+                return;
             }
-            let mut ask = |ui: &Ui, key, title: &str, message, confirm| {
-                self.asking = Some(webhook.id);
-                controls::ask(
-                    ui.ctx(),
-                    Confirm::danger(key, format!("{title}?"), Some(message), confirm),
-                );
-            };
-            let label = texts::webhooks_token_label(&webhook.name);
-            if button(ui, Icon::Key, &label) {
-                let confirm = texts::webhooks_token_confirm();
-                let message = texts::webhooks_token_message();
-                ask(ui, NEW_TOKEN, &label, message, confirm);
-            }
-            let label = texts::bots_delete_label(&webhook.name);
-            if button(ui, Icon::Trash, &label) {
-                let message = texts::webhooks_delete_message();
-                ask(ui, DELETE, &label, message, common::delete());
-            }
-        });
+            Some(Pick::Token) => (
+                NEW_TOKEN,
+                texts::webhooks_token_label(&webhook.name),
+                texts::webhooks_token_message(),
+                texts::webhooks_token_confirm(),
+            ),
+            Some(Pick::Delete) => (
+                DELETE,
+                texts::bots_delete_label(&webhook.name),
+                texts::webhooks_delete_message(),
+                common::delete(),
+            ),
+        };
+        self.asking = Some(webhook.id);
+        controls::ask(
+            ui.ctx(),
+            Confirm::danger(key, format!("{title}?"), Some(message), confirm),
+        );
     }
 }
 
-/// A hint that screen readers read out.
-fn said(ui: &mut Ui, id: &'static str, text: &str) {
-    let muted = Theme::of(ui.ctx()).c.muted;
-    let width = ui.available_width();
-    controls::read_paragraph(
-        ui,
-        id,
-        egui::Role::Label,
-        text,
-        controls::HINT,
-        muted,
-        width,
-    );
+#[derive(Clone, Copy)]
+enum Pick {
+    Edit,
+    Token,
+    Delete,
 }
 
 /// What a frame of the dialog leads to.
@@ -523,13 +494,13 @@ impl Dialog {
                             .or(self.form.picture_row(ui, app, &of, saving));
                         ui.add_space(space::S3);
                         self.mentions_row(ui, app, webhook);
-                        ui.add_space(space::S5);
+                        ui.add_space(space::S4);
                     }
                     let entered = self.form.name_field(ui, "server-webhook-name");
-                    ui.add_space(space::S5);
+                    ui.add_space(space::S4);
                     if webhook.is_none() && channels.len() > 1 {
                         self.channel_field(ui, channels);
-                        ui.add_space(space::S5);
+                        ui.add_space(space::S4);
                     }
                     let waiting = pending.then_some(waiting);
                     let (submitted, cancelled) = self.form.actions(ui, submit, waiting);
@@ -574,8 +545,7 @@ impl Dialog {
         let turned = controls::switch_row(
             ui,
             "server-webhook-mentions",
-            texts::webhooks_mentions(),
-            Some(texts::webhooks_mentions_hint()),
+            controls::Named::new(texts::webhooks_mentions()).hint(texts::webhooks_mentions_hint()),
             &mut on,
             self.mentions.is_some(),
         );
@@ -650,7 +620,6 @@ mod tests {
     use crate::setup::Launcher;
 
     const CI: &str = "00000000-0000-4000-8000-0000000000e9";
-    const ABOUT: &str = "Adresse endet auf Ab12 · Erstellt von Lena am 01.12.2026";
 
     fn webhook(id: &str, channel: &str, name: &str) -> Value {
         json!({
@@ -704,7 +673,7 @@ mod tests {
     }
 
     fn settings() -> String {
-        format!("/s/{HOME}/settings")
+        super::super::testing::at("bots")
     }
 
     /// The address's field, while its dialog shows.
@@ -717,11 +686,27 @@ mod tests {
         address(h).is_some_and(|a| a.ends_with(&format!("/api/webhooks/{CI}/geheim")))
     }
 
-    /// Scrolls to the button first: Integrationen is far down the page.
-    fn click_far(harness: &mut Harness<'_, Launcher>, label: &str) {
-        harness.get_by_label(label).scroll_to_me();
-        harness.run_steps(4);
-        click(harness, label);
+    /// Picks `item` in the menu "…" of `name`.
+    fn act(harness: &mut Harness<'_, Launcher>, name: &str, item: &str) {
+        click(harness, &format!("Weitere Aktionen für {name}"));
+        click_last(harness, Role::Button, item);
+    }
+
+    #[test]
+    fn the_documentation_opens_in_the_browser() {
+        let _config = TempConfig::new("server-webhooks-docs");
+        let opened = crate::platform::open_testing::Recording::start();
+        let api = api(&Sent::default(), Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Noch keine Webhooks.");
+        click(&mut harness, super::texts::webhooks_docs());
+        assert_eq!(
+            opened.opened(),
+            [format!(
+                "{}/blob/main/docs/native/webhook-api.md",
+                super::REPOSITORY
+            )]
+        );
     }
 
     /// The whole address shows until "Fertig", then only its end.
@@ -731,8 +716,8 @@ mod tests {
         let sent: Sent = Arc::default();
         let api = api(&sent, Vec::new());
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
-        click_far(&mut harness, "Webhook erstellen");
+        wait_for_label(&mut harness, "Noch keine Webhooks.");
+        click(&mut harness, "Webhook erstellen");
         wait_for(&mut harness, "the name's field", |h| {
             h.query_all_by_label("Name")
                 .any(|n| n.accesskit_node().is_focused())
@@ -751,7 +736,7 @@ mod tests {
         wait_for(&mut harness, "the dialog to close", |h| {
             address(h).is_none()
         });
-        wait_for_label(&mut harness, &format!("CI #allgemein · {ABOUT}"));
+        wait_for_label(&mut harness, "CI, #allgemein");
     }
 
     /// Closed meanwhile, the address would be lost: it never shows again.
@@ -761,8 +746,8 @@ mod tests {
         let sent: Sent = Arc::default();
         let api = api(&sent, Vec::new());
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
-        click_far(&mut harness, "Webhook erstellen");
+        wait_for_label(&mut harness, "Noch keine Webhooks.");
+        click(&mut harness, "Webhook erstellen");
         wait_for(&mut harness, "the name's field", |h| {
             h.query_all_by_label("Name")
                 .any(|n| n.accesskit_node().is_focused())
@@ -788,8 +773,8 @@ mod tests {
         let api = api(&sent, vec![webhook(CI, ALLGEMEIN, "CI")]);
         let one = format!("PATCH /channels/{ALLGEMEIN}/webhooks/{CI}");
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, &format!("CI #allgemein · {ABOUT}"));
-        click_far(&mut harness, "CI bearbeiten");
+        wait_for_label(&mut harness, "CI, #allgemein");
+        act(&mut harness, "CI", "Bearbeiten");
         wait_for_label(&mut harness, "Webhook bearbeiten");
         click_last(&mut harness, Role::Switch, "Erwähnungen erlauben");
         wait_for_text(
@@ -805,7 +790,7 @@ mod tests {
         harness.event(egui::Event::Text(" Nord".into()));
         harness.run_steps(2);
         harness.key_press(egui::Key::Enter);
-        wait_for_label(&mut harness, &format!("CI Nord #allgemein · {ABOUT}"));
+        wait_for_label(&mut harness, "CI Nord, #allgemein");
         assert_eq!(sent_to(&sent, &one), Some(json!({"name": "CI Nord"})));
     }
 
@@ -822,8 +807,8 @@ mod tests {
             h.query_by_role_and_label(Role::Button, "Entfernen")
                 .is_some()
         };
-        wait_for_label(&mut harness, &format!("CI #allgemein · {ABOUT}"));
-        click_far(&mut harness, "CI bearbeiten");
+        wait_for_label(&mut harness, "CI, #allgemein");
+        act(&mut harness, "CI", "Bearbeiten");
         wait_for(&mut harness, "the picture", removable);
         // The stand-in answers once it can note the request.
         let held = sent.lock();
@@ -834,7 +819,7 @@ mod tests {
             h.query_by_label("Webhook bearbeiten").is_none()
         });
         drop(held);
-        click_far(&mut harness, "CI bearbeiten");
+        act(&mut harness, "CI", "Bearbeiten");
         wait_for_label(&mut harness, "Webhook bearbeiten");
         wait_for(&mut harness, "no picture", |h| !removable(h));
     }
@@ -847,9 +832,9 @@ mod tests {
         let api = api(&sent, vec![webhook(CI, ALLGEMEIN, "CI")]);
         let one = format!("/channels/{ALLGEMEIN}/webhooks/{CI}");
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, &format!("CI #allgemein · {ABOUT}"));
+        wait_for_label(&mut harness, "CI, #allgemein");
 
-        click_far(&mut harness, "Neue Adresse für CI");
+        act(&mut harness, "CI", "Neue Adresse");
         wait_for_label(&mut harness, "Neue Adresse für CI?");
         assert!(sent.lock().is_empty());
         click_last(&mut harness, Role::Button, "Neue Adresse");
@@ -861,12 +846,39 @@ mod tests {
             address(h).is_none()
         });
 
-        click_far(&mut harness, "CI löschen");
+        act(&mut harness, "CI", "Löschen");
         wait_for_label(&mut harness, "CI löschen?");
         assert!(sent_to(&sent, &format!("DELETE {one}")).is_none());
         click_last(&mut harness, Role::Button, "Löschen");
-        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
+        wait_for_label(&mut harness, "Noch keine Webhooks.");
         assert!(sent_to(&sent, &format!("DELETE {one}")).is_some());
+    }
+
+    /// GEL-844: the server may be full although this channel has none; the
+    /// dialog says so.
+    #[test]
+    fn a_full_server_says_why_it_takes_no_webhook() {
+        let _config = TempConfig::new("server-webhooks-refused");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", _) if path == format!("/servers/{HOME}/webhooks") => {
+                Some(Reply::json(json!([])))
+            }
+            ("POST", _) if path == format!("/channels/{ALLGEMEIN}/webhooks") => {
+                Some(Reply::error(409, "webhooks_full"))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Noch keine Webhooks.");
+        click(&mut harness, "Webhook erstellen");
+        wait_for(&mut harness, "the name's field", |h| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        });
+        harness.event(egui::Event::Text("CI".into()));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        wait_for_text(&mut harness, "Höchstens 10 je Kanal und 50 je Server.");
     }
 
     /// "Kanal bearbeiten" lists its own channel's, and a new one posts there.
@@ -888,10 +900,11 @@ mod tests {
             .get_by_role_and_label(Role::Link, "allgemein")
             .click_secondary();
         click_last(&mut harness, Role::MenuItem, "Kanal bearbeiten");
-        wait_for_label(&mut harness, &format!("CI {ABOUT}"));
+        click_last(&mut harness, Role::Tab, "Webhooks");
+        wait_for_label(&mut harness, "CI, Erstellt von Lena am 01.12.2026");
         assert!(harness.query_by_label_contains("Spielstand").is_none());
 
-        click_far(&mut harness, "Webhook erstellen");
+        click(&mut harness, "Webhook erstellen");
         wait_for(&mut harness, "the webhook's dialog", |h| {
             h.query_all_by_role_and_label(Role::TextInput, "Name")
                 .any(|n| n.accesskit_node().is_focused())

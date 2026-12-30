@@ -3,7 +3,6 @@ import {
   captureMicrophone,
   createProcessor,
   filterMismatch,
-  gateConfig,
   noteAudioProcessing,
   onNoiseFilterRetry,
   resetNoiseModelForTests,
@@ -20,6 +19,8 @@ import { DEFAULT_MEDIA_SETTINGS } from "./settings.ts";
 function stream() {
   const track = {
     stop: vi.fn(),
+    addEventListener: () => {},
+    removeEventListener: () => {},
     getSettings: () => ({
       sampleRate: 48000,
       channelCount: 1,
@@ -35,6 +36,76 @@ function stream() {
     } as unknown as MediaStream,
     track,
   };
+}
+/** Browser audio that runs; tests extend it with what they are about. */
+class FakeContext {
+  state = "running";
+  resume = async () => {};
+  close = async () => {
+    this.state = "closed";
+  };
+  createMediaStreamSource() {
+    return { connect() {}, disconnect() {} };
+  }
+  createGain() {
+    return { gain: { value: 1 }, connect() {}, disconnect() {} };
+  }
+  createMediaStreamDestination() {
+    return { stream: stream().raw };
+  }
+}
+const STANDARD_HASH =
+  "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd";
+/** Audio whose worklet nodes say `hello` once made, except the `silent` ones.
+ * `failing`: they break in the same step as they say it. */
+function workletGraph({
+  sampleRate = 48_000,
+  hello = { ready: true } as { ready: boolean; clock?: string },
+  silent = [] as string[],
+  failing = false,
+} = {}) {
+  const nodes: Worklet[] = [];
+  class Context extends FakeContext {
+    sampleRate = sampleRate;
+    audioWorklet = { addModule: async () => {} };
+  }
+  class Worklet {
+    onprocessorerror: (() => void) | null = null;
+    sent: unknown[] = [];
+    port = {
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      postMessage: (data: unknown) => this.sent.push(data),
+      close() {},
+    };
+    constructor(
+      _context: unknown,
+      public name: string,
+      public options: { processorOptions: Record<string, unknown> },
+    ) {
+      nodes.push(this);
+      if (!silent.includes(name))
+        queueMicrotask(() => {
+          this.port.onmessage?.({ data: hello });
+          if (failing) this.onprocessorerror?.();
+        });
+    }
+    connect() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("AudioContext", Context);
+  vi.stubGlobal("AudioWorkletNode", Worklet);
+  return nodes;
+}
+/** `hashOf`: the SHA-256 the browser finds for a file of that length. */
+function stubDigest(hashOf: (length: number) => string) {
+  vi.stubGlobal("crypto", {
+    subtle: {
+      digest: async (_algorithm: string, bytes: ArrayBuffer) =>
+        Uint8Array.from(hashOf(bytes.byteLength).match(/../g)!, (part) =>
+          parseInt(part, 16),
+        ).buffer,
+    },
+  });
 }
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -131,27 +202,17 @@ describe("microphone processor ownership", () => {
     vi.stubGlobal("AudioWorkletNode", class {});
     vi.stubGlobal(
       "AudioContext",
-      class {
-        state = "running";
+      class extends FakeContext {
         sampleRate = 48_000;
         closed = false;
         audioWorklet = { addModule: async () => {} };
         constructor() {
+          super();
           contexts.push(this);
         }
-        resume = async () => {};
         close = async () => {
           this.closed = true;
         };
-        createMediaStreamSource() {
-          return { connect() {}, disconnect() {} };
-        }
-        createGain() {
-          return { gain: { value: 1 }, connect() {}, disconnect() {} };
-        }
-        createMediaStreamDestination() {
-          return { stream: stream().raw };
-        }
       },
     );
     vi.stubGlobal(
@@ -205,8 +266,7 @@ it("resumes a hidden graph on visibility and disposes listeners without false fa
   vi.stubGlobal("window", windowTarget);
   vi.stubGlobal("document", documentTarget);
   const contexts: TestContext[] = [];
-  class TestContext {
-    state = "running";
+  class TestContext extends FakeContext {
     onstatechange: (() => void) | null = null;
     resume = vi.fn(async () => {
       this.state = "running";
@@ -216,16 +276,8 @@ it("resumes a hidden graph on visibility and disposes listeners without false fa
       this.onstatechange?.();
     });
     constructor() {
+      super();
       contexts.push(this);
-    }
-    createMediaStreamSource() {
-      return { connect() {}, disconnect() {} };
-    }
-    createGain() {
-      return { gain: { value: 1 }, connect() {}, disconnect() {} };
-    }
-    createMediaStreamDestination() {
-      return { stream: stream().raw };
     }
   }
   vi.stubGlobal("AudioContext", TestContext);
@@ -256,25 +308,15 @@ it("resumes a hidden graph on visibility and disposes listeners without false fa
 });
 it("reports unrecoverable context failure once without a resume loop", async () => {
   const contexts: TestContext[] = [];
-  class TestContext {
-    state = "running";
+  class TestContext extends FakeContext {
     onstatechange: (() => void) | null = null;
     reject = false;
     resume = vi.fn(async () => {
       if (this.reject) throw new Error("closed device");
     });
-    close = async () => {};
     constructor() {
+      super();
       contexts.push(this);
-    }
-    createMediaStreamSource() {
-      return { connect() {}, disconnect() {} };
-    }
-    createGain() {
-      return { gain: { value: 1 }, connect() {}, disconnect() {} };
-    }
-    createMediaStreamDestination() {
-      return { stream: stream().raw };
     }
   }
   vi.stubGlobal("AudioContext", TestContext);
@@ -300,27 +342,15 @@ it("reports unrecoverable context failure once without a resume loop", async () 
 it("bounds a resume promise that never settles and cancels its timer on dispose", async () => {
   vi.useFakeTimers();
   const contexts: TestContext[] = [];
-  class TestContext {
-    state = "running";
+  class TestContext extends FakeContext {
     onstatechange: (() => void) | null = null;
     blocked = false;
     resume = vi.fn(() =>
       this.blocked ? new Promise<void>(() => {}) : Promise.resolve(),
     );
-    close = async () => {
-      this.state = "closed";
-    };
     constructor() {
+      super();
       contexts.push(this);
-    }
-    createMediaStreamSource() {
-      return { connect() {}, disconnect() {} };
-    }
-    createGain() {
-      return { gain: { value: 1 }, connect() {}, disconnect() {} };
-    }
-    createMediaStreamDestination() {
-      return { stream: stream().raw };
     }
   }
   vi.stubGlobal("AudioContext", TestContext);
@@ -348,53 +378,8 @@ it("bounds a resume promise that never settles and cancels its timer on dispose"
 });
 
 it("does not lose processorerror synchronously after the worklet ready acknowledgement", async () => {
-  class Context {
-    state = "running";
-    sampleRate = 48_000;
-    audioWorklet = { addModule: async () => {} };
-    resume = async () => {};
-    close = async () => {
-      this.state = "closed";
-    };
-    createMediaStreamSource() {
-      return { connect() {}, disconnect() {} };
-    }
-    createGain() {
-      return { gain: { value: 1 }, connect() {}, disconnect() {} };
-    }
-    createMediaStreamDestination() {
-      return { stream: stream().raw };
-    }
-  }
-  class Worklet {
-    onprocessorerror: (() => void) | null = null;
-    port = {
-      onmessage: null as ((event: { data: { ready: boolean } }) => void) | null,
-      postMessage() {},
-      close() {},
-    };
-    constructor() {
-      queueMicrotask(() => {
-        this.port.onmessage?.({ data: { ready: true } });
-        this.onprocessorerror?.();
-      });
-    }
-    connect() {}
-    disconnect() {}
-  }
-  vi.stubGlobal("AudioContext", Context);
-  vi.stubGlobal("AudioWorkletNode", Worklet);
-  vi.stubGlobal("crypto", {
-    subtle: {
-      digest: async () =>
-        Uint8Array.from(
-          "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c".match(
-            /../g,
-          )!,
-          (part) => parseInt(part, 16),
-        ).buffer,
-    },
-  });
+  workletGraph({ failing: true });
+  stubDigest(() => STANDARD_HASH);
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -425,51 +410,8 @@ it("does not lose processorerror synchronously after the worklet ready acknowled
 describe("noise model download", () => {
   const MODEL = [0, 97, 115, 109, 1, 0, 0, 0];
   function enhancedGraph() {
-    class Context {
-      state = "running";
-      sampleRate = 48_000;
-      audioWorklet = { addModule: async () => {} };
-      resume = async () => {};
-      close = async () => {
-        this.state = "closed";
-      };
-      createMediaStreamSource() {
-        return { connect() {}, disconnect() {} };
-      }
-      createGain() {
-        return { gain: { value: 1 }, connect() {}, disconnect() {} };
-      }
-      createMediaStreamDestination() {
-        return { stream: stream().raw };
-      }
-    }
-    class Worklet {
-      onprocessorerror: (() => void) | null = null;
-      port = {
-        onmessage: null as
-          ((event: { data: { ready: boolean } }) => void) | null,
-        postMessage() {},
-        close() {},
-      };
-      constructor() {
-        queueMicrotask(() => this.port.onmessage?.({ data: { ready: true } }));
-      }
-      connect() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("AudioContext", Context);
-    vi.stubGlobal("AudioWorkletNode", Worklet);
-    vi.stubGlobal("crypto", {
-      subtle: {
-        digest: async () =>
-          Uint8Array.from(
-            "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c".match(
-              /../g,
-            )!,
-            (part) => parseInt(part, 16),
-          ).buffer,
-      },
-    });
+    workletGraph();
+    stubDigest(() => STANDARD_HASH);
   }
   /** A body that sends one byte every `everyMs`, and stops when aborted. */
   function trickle(everyMs: number, bytes: number[], stallAfter = Infinity) {
@@ -615,54 +557,7 @@ describe("filter mismatch (GEL-233)", () => {
 });
 
 describe("input sensitivity gate", () => {
-  function gateGraph() {
-    const nodes: Array<{
-      name: string;
-      options: { processorOptions: Record<string, unknown> };
-      sent: unknown[];
-      port: { onmessage: ((event: { data: unknown }) => void) | null };
-    }> = [];
-    class Context {
-      state = "running";
-      sampleRate = 44_100;
-      audioWorklet = { addModule: vi.fn(async () => {}) };
-      resume = async () => {};
-      close = async () => {
-        this.state = "closed";
-      };
-      createMediaStreamSource() {
-        return { connect() {}, disconnect() {} };
-      }
-      createGain() {
-        return { gain: { value: 1 }, connect() {}, disconnect() {} };
-      }
-      createMediaStreamDestination() {
-        return { stream: stream().raw };
-      }
-    }
-    class Worklet {
-      onprocessorerror: (() => void) | null = null;
-      sent: unknown[] = [];
-      port = {
-        onmessage: null as ((event: { data: unknown }) => void) | null,
-        postMessage: (data: unknown) => this.sent.push(data),
-        close() {},
-      };
-      constructor(
-        _context: unknown,
-        public name: string,
-        public options: { processorOptions: Record<string, unknown> },
-      ) {
-        nodes.push(this);
-        queueMicrotask(() => this.port.onmessage?.({ data: { ready: true } }));
-      }
-      connect() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("AudioContext", Context);
-    vi.stubGlobal("AudioWorkletNode", Worklet);
-    return nodes;
-  }
+  const gateGraph = () => workletGraph({ sampleRate: 44_100 });
 
   it("runs a gate of its own with browser filters, also at 100 % gain", async () => {
     const nodes = gateGraph();
@@ -750,21 +645,6 @@ describe("input sensitivity gate", () => {
     original.dispose();
     fallback.dispose();
   });
-
-  it("is off for original sound and push-to-talk", () => {
-    expect(gateConfig(DEFAULT_MEDIA_SETTINGS).mode).toBe("auto");
-    expect(
-      gateConfig({ ...DEFAULT_MEDIA_SETTINGS, processingMode: "original" })
-        .mode,
-    ).toBe("off");
-    expect(
-      gateConfig({ ...DEFAULT_MEDIA_SETTINGS, voiceInput: "ptt" }).mode,
-    ).toBe("off");
-    expect(gateConfig({ ...DEFAULT_MEDIA_SETTINGS, gateAuto: false })).toEqual({
-      mode: "manual",
-      thresholdDb: -50,
-    });
-  });
 });
 
 describe("Enhanced voice: Strong (GEL-28)", () => {
@@ -773,69 +653,14 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
   const DFN = [0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 120];
   const MODEL = [9, 9, 9];
   const HASHES: Record<number, string> = {
-    8: "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c",
+    8: STANDARD_HASH,
     12: DFN_WASM_HASH,
     3: DFN_MODEL_HASH,
   };
-  type Node = {
-    name: string;
-    options: { processorOptions: Record<string, unknown> };
-    sent: unknown[];
-    port: { onmessage: ((event: { data: unknown }) => void) | null };
-  };
   /** `silent`: processors that never say hello. */
   function strongGraph(clock = "performance", silent: string[] = []) {
-    const nodes: Node[] = [];
-    class Context {
-      state = "running";
-      sampleRate = 48_000;
-      audioWorklet = { addModule: vi.fn(async () => {}) };
-      resume = async () => {};
-      close = async () => {
-        this.state = "closed";
-      };
-      createMediaStreamSource() {
-        return { connect() {}, disconnect() {} };
-      }
-      createGain() {
-        return { gain: { value: 1 }, connect() {}, disconnect() {} };
-      }
-      createMediaStreamDestination() {
-        return { stream: stream().raw };
-      }
-    }
-    class Worklet {
-      onprocessorerror: (() => void) | null = null;
-      sent: unknown[] = [];
-      port = {
-        onmessage: null as ((event: { data: unknown }) => void) | null,
-        postMessage: (data: unknown) => this.sent.push(data),
-        close() {},
-      };
-      constructor(
-        _context: unknown,
-        public name: string,
-        public options: { processorOptions: Record<string, unknown> },
-      ) {
-        nodes.push(this);
-        if (!silent.includes(name))
-          queueMicrotask(() =>
-            this.port.onmessage?.({ data: { ready: true, clock } }),
-          );
-      }
-      connect() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("AudioContext", Context);
-    vi.stubGlobal("AudioWorkletNode", Worklet);
-    vi.stubGlobal("crypto", {
-      subtle: {
-        digest: async (_algorithm: string, bytes: ArrayBuffer) =>
-          Uint8Array.from(HASHES[bytes.byteLength]!.match(/../g)!, (part) =>
-            parseInt(part, 16),
-          ).buffer,
-      },
-    });
+    const nodes = workletGraph({ hello: { ready: true, clock }, silent });
+    stubDigest((length) => HASHES[length]!);
     const fetchAsset = vi.fn(
       async (url: string) =>
         new Response(
@@ -882,7 +707,6 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
       gate: { mode: "auto", thresholdDb: -50 },
       gain: 1,
     });
-    expect(processor.enhanced).toBe(true);
     expect(processor.info).toMatchObject({
       requested: "strong",
       actual: "strong",

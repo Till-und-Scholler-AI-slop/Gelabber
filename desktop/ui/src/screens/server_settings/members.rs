@@ -6,29 +6,30 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::store::collation_key;
 use gelabber_client::{
-    ApiError, JoinedVia, Member, MemberJoin, Permission, PresenceStatus, Role, ServerDetail,
-    ServerRole,
+    ApiError, JoinedVia, Member, MemberJoin, NotificationLevel, OpState, Permission,
+    PresenceStatus, Role, ServerDetail, ServerRole,
 };
-use gelabber_i18n::{common, members, server_settings as texts};
+use gelabber_i18n::{members, notifications as levels, server_settings as texts};
 use uuid::Uuid;
 
 use super::bulk::{Bulk, Rights};
-use super::{Load, State, list_top, roles, row_frame, transfer};
+use super::pages::Page;
+use super::rows::{list_top, more_menu, row_frame};
+use super::{Load, State, roles, transfer};
 use crate::app::AppCtx;
 use crate::bot_label::{self, BotLabel};
-use crate::icons::Icon;
-use crate::screens::settings::controls::{self, Confirm};
+use crate::screens::settings::controls;
 use crate::screens::settings::me;
 use crate::screens::shell::member_messages;
-use crate::screens::shell::overlays::confirm::Moderation;
+use crate::screens::shell::overlays::notify;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
-use crate::theme::Theme;
+use crate::theme::{Theme, control, space};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Avatar, Badge, BadgeTone, IconButton, Popover, Presence, TextField};
+use crate::widgets::{Avatar, Badge, BadgeTone, Button, Modal, Popover, Presence, TextField};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Sort {
@@ -70,9 +71,31 @@ pub(super) struct Members {
     seen: HashSet<Uuid>,
     /// The members selected and what is done with them (GEL-121).
     pub(super) bulk: Bulk,
+    /// The narrow list's filters while they are open.
+    filtering: bool,
+    /// "Standard für neue Mitglieder" while it is open.
+    level: Option<LevelDialog>,
+}
+
+/// The level picked, until the server answered.
+#[derive(Default)]
+struct LevelDialog {
+    pick: Option<NotificationLevel>,
 }
 
 impl Query {
+    /// How many of the choices leave someone out or change the order.
+    fn chosen(&self) -> usize {
+        [
+            self.sort != Sort::default(),
+            self.role != RoleFilter::default(),
+            self.invite.is_some(),
+        ]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+    }
+
     /// Back to everyone where a choice no longer exists: a role deleted
     /// meanwhile, or a code no current member joined with. The select
     /// would show its first entry while the list still filtered by it.
@@ -223,19 +246,96 @@ fn labelled_select(
     )
 }
 
-/// The search field, then Sortierung, Rolle and, for moderators who see
-/// invite codes, Einladung side by side.
-fn controls_bar(ui: &mut Ui, query: &mut Query, detail: &ServerDetail, codes: &[String]) {
-    let search = texts::members_search();
-    TextField::new(
-        ("server-members-search", detail.server.id),
-        &mut query.search,
-    )
-    .name(search)
-    .placeholder(search)
-    .show(ui);
-    ui.add_space(12.0);
+/// What the "…" beside the search does for the whole list.
+#[derive(Clone, Copy)]
+enum Task {
+    Level,
+    Prune,
+}
 
+/// Under this width the filters are behind a button.
+const FILTERS_WIDTH: f32 = 520.0;
+
+/// The search field with the list's "…" beside it, then the filters.
+fn controls_bar(
+    ui: &mut Ui,
+    m: &mut Members,
+    detail: &ServerDetail,
+    codes: &[String],
+) -> Option<Task> {
+    const FIELD: f32 = 37.0;
+    let narrow = ui.available_width() < FILTERS_WIDTH;
+    let mut tasks = Vec::new();
+    if detail.server.can(Permission::ManageServer) {
+        tasks.push((texts::members_default_level(), Task::Level));
+    }
+    if detail.server.can(Permission::ModerateMembers) {
+        tasks.push((texts::prune_open(), Task::Prune));
+    }
+    let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), FIELD));
+    let mut right = row.right();
+    let mut task = None;
+    if !tasks.is_empty() {
+        let size = control::SM;
+        let at = Rect::from_min_size(
+            pos2(right - size, row.center().y - size / 2.0),
+            egui::Vec2::splat(size),
+        );
+        let id = ("members", detail.server.id);
+        task = more_menu(ui, id, at, texts::members_more(), &tasks);
+        right = at.left() - space::S2;
+    }
+    if narrow {
+        let chosen = m.query.chosen();
+        let label = texts::members_filter(chosen);
+        let button = Button::new(&label).small();
+        let width = button.natural_width(ui);
+        let at = Rect::from_min_size(
+            pos2(right - width, row.center().y - control::SM / 2.0),
+            vec2(width, control::SM),
+        );
+        let clicked = controls::place(ui, UiBuilder::new().max_rect(at), |ui| {
+            ui.add(button).clicked()
+        });
+        if clicked {
+            m.filtering = !m.filtering;
+        }
+        if m.filtering {
+            let query = &mut m.query;
+            let shown = Popover::new("server-members-filters", at)
+                .align_end()
+                .min_width(240.0)
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(ui.available_width().max(224.0));
+                    filters(ui, query, detail, codes, true);
+                });
+            m.filtering = shown.is_some();
+        }
+        right = at.left() - space::S2;
+    }
+    let search = texts::members_search();
+    let field = Rect::from_min_max(row.min, pos2(right, f32::INFINITY));
+    controls::place(ui, UiBuilder::new().max_rect(field), |ui| {
+        TextField::new(
+            ("server-members-search", detail.server.id),
+            &mut m.query.search,
+        )
+        .name(search)
+        .placeholder(search)
+        .show(ui);
+    });
+    ui.advance_cursor_after_rect(row);
+    ui.add_space(space::S3);
+    if !narrow {
+        filters(ui, &mut m.query, detail, codes, false);
+        ui.add_space(space::S4);
+    }
+    task
+}
+
+/// Sortierung, Rolle and, for moderators who see invite codes, Einladung:
+/// side by side, or one under the other when `stacked`.
+fn filters(ui: &mut Ui, query: &mut Query, detail: &ServerDetail, codes: &[String], stacked: bool) {
     let sorts = [
         (Sort::Oldest, "oldest", texts::members_sort_oldest()),
         (Sort::Newest, "newest", texts::members_sort_newest()),
@@ -274,13 +374,20 @@ fn controls_bar(ui: &mut Ui, query: &mut Query, detail: &ServerDetail, codes: &[
             .collect();
     let mut invite = query.invite.clone().unwrap_or_default();
 
-    let columns = if codes.is_empty() { 2.0 } else { 3.0 };
-    let gap = 12.0;
+    let count = if codes.is_empty() { 2.0 } else { 3.0 };
+    let gap = space::S3;
+    let columns = if stacked { 1.0 } else { count };
     let width = (ui.available_width() - gap * (columns - 1.0)) / columns;
     let height = text::META.line_px() + 4.0 + 37.0;
     let top = ui.cursor().min;
-    let column =
-        |i: f32| Rect::from_min_size(pos2(top.x + i * (width + gap), top.y), vec2(width, height));
+    let column = |i: f32| {
+        let offset = if stacked {
+            vec2(0.0, i * (height + gap))
+        } else {
+            vec2(i * (width + gap), 0.0)
+        };
+        Rect::from_min_size(top + offset, vec2(width, height))
+    };
     if labelled_select(
         ui,
         column(0.0),
@@ -320,8 +427,9 @@ fn controls_bar(ui: &mut Ui, query: &mut Query, detail: &ServerDetail, codes: &[
     {
         query.invite = (!invite.is_empty()).then_some(invite);
     }
-    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(ui.available_width(), height)));
-    ui.add_space(16.0);
+    let rows = if stacked { count } else { 1.0 };
+    let used = rows * height + (rows - 1.0) * gap;
+    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(ui.available_width(), used)));
 }
 
 fn presence(p: PresenceStatus) -> Presence {
@@ -352,41 +460,34 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
         .map(|j| invite_codes(&detail.members, j))
         .unwrap_or_default();
     s.members.query.settle(&detail.roles, &codes);
-    controls_bar(ui, &mut s.members.query, detail, &codes);
-    if detail.server.can(Permission::ModerateMembers) {
-        let open = ui
-            .add(
-                crate::widgets::Button::new(texts::prune_open())
-                    .variant(crate::widgets::ButtonVariant::DangerOutline)
-                    .small(),
-            )
-            .clicked();
-        if open {
-            s.prune = Some(super::prune::Dialog::default());
-        }
-        ui.add_space(16.0);
+    match controls_bar(ui, &mut s.members, detail, &codes) {
+        Some(Task::Level) => s.members.level = Some(LevelDialog::default()),
+        Some(Task::Prune) => s.prune = Some(super::prune::Dialog::default()),
+        None => {}
     }
     s.members.bulk.bar(ui, app, detail, rights);
-    let shown: Vec<Member> = visible(
+    let shown = visible(
         &detail.members,
         joined.as_ref().unwrap_or(&HashMap::new()),
         &s.members.query,
-    )
-    .into_iter()
-    .cloned()
-    .collect();
+    );
     if shown.is_empty() {
-        super::hint(ui, texts::members_none_match());
+        controls::hint(ui, texts::members_none_match());
         return;
     }
     list_top(ui);
-    for m in &shown {
+    for m in shown {
         row(ui, app, s, detail, m, joined.as_ref(), rights);
     }
 }
 
-/// "Beigetreten am 03.05.2026", focusable for its exact time, then how the
-/// member joined when `joined` is loaded; painted at `at` and no wider
+/// How wide [`Badge`] draws `label`.
+fn badge_width(ui: &Ui, label: &str) -> f32 {
+    Block::single(ui, label, text::TIME.weight(500.0), Color32::WHITE).width() + 12.0
+}
+
+/// "Beigetreten am 03.05.2026", focusable for its exact time and, when
+/// `joined` is loaded, how the member joined; painted at `at` and no wider
 /// than `width`.
 fn join_line(
     ui: &mut Ui,
@@ -403,37 +504,44 @@ fn join_line(
     let rect = Rect::from_min_size(at, db.size());
     let id = Id::unique(("gelabber-member-joined", m.user_id));
     let response = ui.interact(rect, id, Sense::focusable_noninteractive());
-    let exact = crate::screens::chat::time::format_full(m.joined_at);
+    let mut more = crate::screens::chat::time::format_full(m.joined_at);
+    if let Some(joined) = joined {
+        more = format!("{more}\n{}", source(joined.get(&m.user_id)));
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &date));
     ui.ctx()
-        .accesskit_node_builder(id, |node| node.set_description(exact.clone()));
+        .accesskit_node_builder(id, |node| node.set_description(more.clone()));
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), rect.expand(2.0), 4.0, &theme);
     }
-    Tooltip::new(&exact).on_hover_or_focus(&response, Side::Above);
-    let Some(joined) = joined else {
-        return;
+    Tooltip::new(&more).on_hover_or_focus(&response, Side::Above);
+}
+
+/// The room a name keeps before the roles beside it.
+const NAME_ROOM: f32 = 132.0;
+
+/// The chips of `held` that fit into `width`, and how many are left out
+/// behind a "+2".
+fn fitting(ui: &Ui, held: &[(String, gelabber_client::RoleColor)], width: f32) -> (usize, f32) {
+    let widths: Vec<f32> = held
+        .iter()
+        .map(|(name, color)| roles::chip_width(ui, name, *color))
+        .collect();
+    let used = |n: usize| {
+        let chips: f32 = widths[..n].iter().map(|w| w + space::S2).sum();
+        let rest = held.len() - n;
+        let more = if rest > 0 {
+            roles::chip_width(ui, &format!("+{rest}"), gelabber_client::RoleColor::NoColor)
+        } else {
+            -space::S2
+        };
+        chips + more
     };
-    let how = source(joined.get(&m.user_id));
-    let left = width - db.width();
-    if left <= 0.0 {
-        return;
-    }
-    let sb = crate::screens::shell::common::line(
-        ui,
-        &format!(" · {how}"),
-        controls::HINT,
-        c.muted,
-        left,
-    );
-    let at = pos2(rect.right(), at.y);
-    sb.paint(ui.painter(), at);
-    let read = ui.interact(
-        Rect::from_min_size(at, sb.size()),
-        Id::unique(("gelabber-member-source", m.user_id)),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&read, egui::Role::Label, &how);
+    (0..=held.len())
+        .rev()
+        .map(|n| (n, used(n)))
+        .find(|(_, used)| *used <= width)
+        .unwrap_or((0, used(0)))
 }
 
 fn row(
@@ -505,7 +613,7 @@ fn row(
     // A blocked word in the name (GEL-154), right of the name.
     if s.safety.flagged().contains(&m.user_id) {
         let label = texts::safety_flagged();
-        let badge_w = Block::single(ui, &label.to_uppercase(), text::CAPS, c.text).width() + 12.0;
+        let badge_w = badge_width(ui, label);
         let badge = Rect::from_min_size(pos2(right - badge_w, mid - 10.0), vec2(badge_w, 20.0));
         let shown = controls::place(ui, UiBuilder::new().max_rect(badge), |ui| {
             ui.add(Badge::new(label).tone(BadgeTone::Warning))
@@ -515,10 +623,10 @@ fn row(
     }
     if owner {
         let label = texts::members_owner();
-        let badge_w = Block::single(ui, &label.to_uppercase(), text::CAPS, c.text).width() + 12.0;
+        let badge_w = badge_width(ui, label);
         let badge = Rect::from_min_size(pos2(right - badge_w, mid - 10.0), vec2(badge_w, 20.0));
         controls::place(ui, UiBuilder::new().max_rect(badge), |ui| {
-            ui.add(Badge::new(label).tone(BadgeTone::Accent))
+            ui.add(Badge::new(label))
         });
         right = badge.left() - 12.0;
     } else {
@@ -533,22 +641,31 @@ fn row(
                 (roles::PickerAt::Members, m),
                 pr,
             ) {
-                s.scroll_to = Some("rollen");
+                s.go = Some(Page::Roles);
             }
             right = pr.left() - 12.0;
         }
         let held = roles::held(&s.roles, detail, m);
         if !held.is_empty() {
-            let widths: Vec<f32> = held
-                .iter()
-                .map(|(name, color)| roles::chip_width(ui, name, *color))
-                .collect();
-            let total = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
+            let room = right - av.right() - space::S3 - NAME_ROOM;
+            let (n, total) = fitting(ui, &held, room);
             let mut x = right - total;
-            for ((name, color), w) in held.iter().zip(&widths) {
-                let chip = Rect::from_min_size(pos2(x, mid - 12.0), vec2(*w, 24.0));
+            for (name, color) in &held[..n] {
+                let w = roles::chip_width(ui, name, *color);
+                let chip = Rect::from_min_size(pos2(x, mid - 12.0), vec2(w, 24.0));
                 roles::chip(ui, chip, name, *color);
-                x += w + 8.0;
+                x += w + space::S2;
+            }
+            if n < held.len() {
+                let label = format!("+{}", held.len() - n);
+                let chip = Rect::from_min_max(pos2(x, mid - 12.0), pos2(right, mid + 12.0));
+                roles::chip(ui, chip, &label, gelabber_client::RoleColor::NoColor);
+                let id = Id::unique(("gelabber-member-more-roles", m.user_id));
+                let response = ui.interact(chip, id, Sense::focusable_noninteractive());
+                let names: Vec<&str> = held[n..].iter().map(|(name, _)| name.as_str()).collect();
+                let names = names.join(", ");
+                crate::widgets::announce(&response, egui::Role::Label, &names);
+                Tooltip::new(&names).on_hover_or_focus(&response, Side::Above);
             }
             right -= total + 12.0;
         }
@@ -578,7 +695,14 @@ fn row(
         return;
     }
     let server = detail.server.id;
-    match menu(ui, s, m, rect, &picks) {
+    let labels: Vec<Cow<'static, str>> = picks.iter().map(|pick| pick.label(&m.name)).collect();
+    let items: Vec<(&str, Pick)> = labels.iter().map(AsRef::as_ref).zip(picks).collect();
+    let at = Rect::from_min_size(
+        pos2(rect.right() - control::SM, mid - control::SM / 2.0),
+        egui::Vec2::splat(control::SM),
+    );
+    let label = texts::moderation_menu_label(&m.name);
+    match more_menu(ui, ("member", m.user_id), at, &label, &items) {
         Some(Pick::Messages) => {
             if let Some(channel) = search_in {
                 member_messages::open(ui.ctx(), app, server, channel, m);
@@ -586,37 +710,15 @@ fn row(
         }
         Some(Pick::Lift) => app.client.lift_timeout(server, m.user_id),
         Some(Pick::ResetNickname) => app.client.reset_server_nickname(server, m.user_id),
-        Some(Pick::Transfer) => s.transfer = Some(transfer::Dialog::to(m.user_id)),
+        Some(Pick::Transfer) => {
+            s.handover.transfer = Some(transfer::Dialog::to(m.user_id));
+        }
         Some(Pick::Timeout) => crate::screens::shell::overlays::ask(
             ui.ctx(),
             crate::screens::shell::overlays::Question::timeout(server, m.user_id, &m.name),
         ),
-        Some(Pick::Kick) => {
-            s.target = Some(m.user_id);
-            controls::ask(
-                ui.ctx(),
-                Confirm::moderation(
-                    &format!("kick:{}", m.user_id),
-                    texts::moderation_kick_title(&m.name),
-                    Some(texts::moderation_kick_message()),
-                    common::remove(),
-                    Moderation::kick(),
-                ),
-            );
-        }
-        Some(Pick::Ban) => {
-            s.target = Some(m.user_id);
-            controls::ask(
-                ui.ctx(),
-                Confirm::moderation(
-                    &format!("ban:{}", m.user_id),
-                    texts::moderation_ban_title(&m.name),
-                    Some(texts::moderation_ban_message()),
-                    texts::moderation_ban(),
-                    Moderation::ban(),
-                ),
-            );
-        }
+        Some(Pick::Kick) => s.moderation.ask_kick(ui.ctx(), m),
+        Some(Pick::Ban) => s.moderation.ask_ban(ui.ctx(), m),
         None => {}
     }
 }
@@ -651,49 +753,51 @@ impl Pick {
     }
 }
 
-/// The "…" at the row's end and its menu of `picks`; the one chosen, which
-/// closes it.
-fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect, picks: &[Pick]) -> Option<Pick> {
-    let br = Rect::from_min_size(
-        pos2(rect.right() - 32.0, rect.top() + 11.5),
-        vec2(32.0, 32.0),
-    );
-    let resp = ui.add(
-        IconButton::new(Icon::More, &texts::moderation_menu_label(&m.name))
-            .size(32.0)
-            .icon_size(18.0)
-            .pressed(false)
-            .at(br),
-    );
-    if resp.clicked() {
-        s.menu = if s.menu == Some(m.user_id) {
-            None
-        } else {
-            Some(m.user_id)
-        };
+impl Members {
+    /// The dialogs over the list.
+    pub(super) fn dialogs(&mut self, ctx: &egui::Context, app: &mut AppCtx, detail: &ServerDetail) {
+        self.bulk.dialog(ctx, app, detail);
+        if let Some(dialog) = &mut self.level
+            && !dialog.show(ctx, app, detail)
+        {
+            self.level = None;
+        }
     }
-    if s.menu != Some(m.user_id) {
-        return None;
-    }
-    let shown = Popover::new(("member-menu", m.user_id), br)
-        .align_end()
-        // `.member-menu`: min-width 200 inside the 8px padding.
-        .min_width(218.0)
-        .show(ui.ctx(), |ui| {
-            use crate::screens::shell::overlays::profile::member_menu_item;
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let mut picked = None;
-            for &pick in picks {
-                if member_menu_item(ui, &pick.label(&m.name), pick == Pick::Ban).clicked() {
-                    picked = Some(pick);
+}
+
+impl LevelDialog {
+    /// What members without a choice of their own are told of (GEL-203),
+    /// saved as it is picked; false once it closes.
+    fn show(&mut self, ctx: &egui::Context, app: &mut AppCtx, detail: &ServerDetail) -> bool {
+        let server = &detail.server;
+        let op = format!("default_notify_level:{}", server.id);
+        let saving = app
+            .client
+            .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+        if !saving {
+            self.pick = None;
+        }
+        let shown = self.pick.unwrap_or(server.default_notify_level);
+        let title = texts::members_default_level();
+        let output = Modal::new(("members-default-level", server.id), title).show(
+            ctx,
+            |ui| {
+                controls::hint(ui, texts::general_notify_hint());
+                ui.add_space(space::S3);
+                for (level, label) in [
+                    (NotificationLevel::All, levels::level_all()),
+                    (NotificationLevel::Mentions, levels::level_mentions()),
+                ] {
+                    if notify::radio_row(ui, label, shown == level, saving) {
+                        self.pick = Some(level);
+                        app.client.set_default_notify_level(server.id, level);
+                    }
                 }
-            }
-            picked
-        });
-    if shown.is_none_or(|picked| picked.is_some()) {
-        s.menu = None;
+            },
+            None,
+        );
+        !output.close_requested
     }
-    shown.flatten()
 }
 
 #[cfg(test)]

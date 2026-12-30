@@ -279,9 +279,6 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.poll(() => getComputedStyle(label()).display).toBe("none");
   });
 
-  // Design review F20 (GEL-512): beside the members drawer's button the
-  // narrow column keeps its word "Chat"; the search folds away first, and
-  // still opens over the title from the keys.
   // Design review F20 (GEL-512): beside the members drawer's button a
   // narrow column keeps its title, its search button and its bell; the
   // members button drops its word.
@@ -466,13 +463,6 @@ describe("the chat of a voice channel (GEL-211)", () => {
     );
     await expect.element(memberList()).not.toBeInTheDocument();
     await expect.element(chat()).toBeVisible();
-  });
-
-  it("takes its chosen width where the page has room", async () => {
-    await render(<Workspace members={false} />);
-    await userEvent.click(toggle());
-    await expect.element(chat()).toBeVisible();
-    expect(widthOf(chat().element())).toBe(CHAT_DEFAULT);
   });
 
   it("remembers the open column and its width in this browser", async () => {

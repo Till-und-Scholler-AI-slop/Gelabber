@@ -34,31 +34,7 @@ import { PopoutHost } from "./PopoutHost.tsx";
 import { toggleSourceWatch } from "./session.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
-
-const stops: (() => void)[] = [];
-
-/** A stream with a moving picture. */
-function pictureStream(): MediaStream {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 36;
-  const context = canvas.getContext("2d")!;
-  let frame = 0;
-  let next = 0;
-  const draw = () => {
-    frame += 1;
-    context.fillStyle = frame % 2 ? "#246" : "#642";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    next = requestAnimationFrame(draw);
-  };
-  draw();
-  const stream = canvas.captureStream();
-  stops.push(() => {
-    cancelAnimationFrame(next);
-    stream.getTracks().forEach((track) => track.stop());
-  });
-  return stream;
-}
+import { pictureStream, stopPictures } from "./pictureStream.testing.ts";
 
 /** The stage of a call with Jonas's watched Live, Mira's camera and the own
  * one, under the hosts the app shell keeps on every page. */
@@ -77,7 +53,7 @@ function App({ stage = true }: { stage?: boolean }) {
             screen
             sourceWatch={{
               watching,
-              toggle: () => toggleSourceWatch("jonas", "s"),
+              toggle: () => toggleSourceWatch("jonas"),
               owner: "jonas",
             }}
           />
@@ -148,7 +124,7 @@ afterEach(() => {
   clearToasts();
   useVoice.setState({ ...IDLE_VOICE });
   useSession.setState({ status: "unknown", user: null });
-  for (const stop of stops.splice(0)) stop();
+  stopPictures();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

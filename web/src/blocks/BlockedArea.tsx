@@ -5,7 +5,6 @@ import { ActionRow } from "../components/ActionRow.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
-import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { useT } from "../i18n/catalog.ts";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { formatDate } from "../i18n/format.ts";
@@ -50,12 +49,11 @@ export function BlockedArea() {
 function BlockedRow({ person }: { person: BlockedUser }) {
   const t = useT(blocksCatalog);
   const unblock = useUnblock();
-  const { status } = useInlineStatus();
   return (
     <ActionRow
       title={person.name}
       hint={t("area.since", { date: formatDate(person.created_at) })}
-      status={status}
+      status={null}
       action={(describedBy) => (
         <Button
           size="sm"

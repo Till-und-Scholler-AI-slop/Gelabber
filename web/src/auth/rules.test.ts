@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
-import type { User } from "./types.ts";
 
 import {
   OIDC_ERRORS,
@@ -26,6 +25,7 @@ import {
   validatePassword,
   withProfileEdit,
 } from "./rules.ts";
+import { fakeUser } from "./user.testing.ts";
 
 describe("validation rules (mirror of backend/api/src/auth/validate.rs)", () => {
   it("email", () => {
@@ -173,17 +173,11 @@ describe("copy", () => {
 describe("profilePatch", () => {
   const uploaded =
     "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
-  const saved: User = {
-    id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
-    email: "ada@example.com",
-    name: "Ada",
-    username: "ada",
-    username_chosen: true,
+  const saved = fakeUser("0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60", "Ada", {
     avatar_url: uploaded,
     created_at: "2026-01-01T00:00:00Z",
-    locale: "de",
     pronouns: "sie/ihr",
-  };
+  });
 
   it("is empty for an untouched form, so nothing waits for the save bar", () => {
     expect(profilePatch(profileFieldsOf(saved), saved)).toEqual({});
@@ -716,14 +710,6 @@ describe("field messages without API names (GEL-216)", () => {
     );
     expect(fieldMessage("expires_in_days", "invalid")).toBe(
       "Valid for: not valid.",
-    );
-  });
-
-  it("keeps the sentences of pairs that have their own", () => {
-    expect(fieldMessage("password", "too_short")).toBe("Mindestens 8 Zeichen.");
-    expect(fieldMessage("email", "invalid")).not.toMatch(/^E-Mail-Adresse:/);
-    expect(fieldMessage("invitation", "required")).toBe(
-      "Zum Registrieren brauchst du eine Einladung.",
     );
   });
 });

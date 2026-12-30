@@ -119,12 +119,14 @@ fn shot(results: &mut SnapshotResults, definition: &Definition, kind: Kind, focu
     let mut h = Harness::builder()
         .with_accessibility_check(false)
         .renderer(crate::app::testkit::gpu_renderer())
+        // High enough for the whole field: a page that scrolls lays its soft
+        // edge over the lower border.
         .with_size(egui::vec2(
             276.0,
             if matches!(kind, Kind::Textarea) {
-                84.0
+                100.0
             } else {
-                53.0
+                64.0
             },
         ))
         .with_context_setup(move |ctx| {

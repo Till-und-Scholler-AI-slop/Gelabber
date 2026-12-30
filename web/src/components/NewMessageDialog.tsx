@@ -3,6 +3,7 @@
 // (#563). One person picked opens the conversation, new or existing; two
 // to nine friends make a group (GEL-311).
 
+import { errorText } from "../auth/errorText.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -23,7 +24,6 @@ import {
 } from "../dms/people.ts";
 import { useDirectoryStatus } from "../discover/queries.ts";
 import { findCachedDm, useDms, useOpenDm } from "../dms/queries.ts";
-import { groupErrorText } from "../dms/groupErrors.ts";
 import { useCreateGroup } from "../dms/groupQueries.ts";
 import { GROUP_PICK_MAX, pickable, togglePick } from "../dms/pick.ts";
 import { GROUP_NAME_MAX, REQUEST_MESSAGE_LIMIT } from "../dms/types.ts";
@@ -151,7 +151,7 @@ function NewMessageBody({
         },
         onError: (failure) => {
           if (current !== request.current) return;
-          setError(`${t("newMessage.groupFailed")} ${groupErrorText(failure)}`);
+          setError(`${t("newMessage.groupFailed")} ${errorText(failure)}`);
         },
       },
     );

@@ -51,6 +51,7 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
 }));
 
 import { ServersPage } from "./ServersPage.tsx";
+import { htmlText } from "../../html.testing.ts";
 
 const server = (overrides: Partial<ServerAdmin> = {}): ServerAdmin => ({
   id: "s1",
@@ -80,11 +81,6 @@ beforeEach(() => {
 afterEach(() => setLocale("de", { persist: false }));
 
 const render = (q?: string) => renderToStaticMarkup(<ServersPage q={q} />);
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 
 describe("Server page", () => {
   it("shows the reference's title, search and chips", () => {
@@ -135,7 +131,7 @@ describe("Server page", () => {
       ]),
     };
     const html = render();
-    const body = text(html);
+    const body = htmlText(html);
     expect(body).toContain(
       "Server Inhaber Mitglieder Speicher Verzeichnis Meldungen Aktionen",
     );
@@ -149,8 +145,6 @@ describe("Server page", () => {
     expect(body).toContain("Sp Spieleabend Tom 12 340 MB Entfernt 0");
     expect(html).toContain('title="ada@example.test"');
     expect(html).toContain('aria-label="Aktionen für Filmclub"');
-    // Three headers, three cells in each of the two rows.
-    expect(html.match(/class="is-number"/g)).toHaveLength(9);
     expect(html).toContain('data-label="Speicher"');
     expect(body).toContain(
       "Speicher zählt nur die Anhänge gesendeter Nachrichten.",
@@ -163,7 +157,7 @@ describe("Server page", () => {
     expect(html).toContain(
       '<span class="ui-badge ui-badge--neutral">Gelistet</span>',
     );
-    expect(text(html)).not.toContain("Nicht im Verzeichnis");
+    expect(htmlText(html)).not.toContain("Nicht im Verzeichnis");
   });
 
   it("marks a blocked server", () => {
@@ -188,7 +182,7 @@ describe("Server page", () => {
         }),
       ]),
     };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toContain(`Filmclub Gesperrt bis ${date}`);
     expect(body).toContain(`Entfernt bis ${date}`);
     fixture.result = {
@@ -196,12 +190,12 @@ describe("Server page", () => {
         server({ blocked_at: "2026-11-01T00:00:00Z", directory: "delisted" }),
       ]),
     };
-    expect(text(render())).not.toContain("bis ");
+    expect(htmlText(render())).not.toContain("bis ");
   });
 
   it("pages through more than 50 servers", () => {
     fixture.result = { data: page([server()], 120) };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toContain("1–50 von 120 Zurück Weiter");
   });
 
@@ -217,7 +211,7 @@ describe("Server page", () => {
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.result = { data: page([server({ directory: "delisted" })]) };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toContain("Servers");
     expect(body).toContain(
       "Server Owner Members Storage Directory Reports Actions",

@@ -64,7 +64,7 @@ export type FeedbackEntry = {
   created_at: string;
   last_activity_at: string;
   image: FeedbackImage | null;
-  context: EntryContext;
+  context: FeedbackContext;
   unread: boolean;
   messages: FeedbackMessage[];
 };

@@ -26,11 +26,6 @@ def load():
 changes = load()
 
 
-def changed_areas(*paths):
-    """The CI areas ci.yml runs for a pull request changing these paths."""
-    return changes.areas(paths)
-
-
 class Areas(unittest.TestCase):
     def test_each_folder_starts_its_area(self):
         for path, area in (('backend/api/src/main.rs', 'backend'), ('web/src/main.tsx', 'web'),
@@ -41,9 +36,6 @@ class Areas(unittest.TestCase):
 
     def test_a_web_change_leaves_the_backend_alone(self):
         self.assertEqual(changes.areas(['web/src/main.tsx', 'web/package.json']), {'web'})
-
-    def test_a_backend_change_leaves_web_and_desktop_alone(self):
-        self.assertEqual(changes.areas(['backend/api/src/main.rs']), {'backend'})
 
     def test_the_toolchain_concerns_both_rust_workspaces(self):
         self.assertTrue({'backend', 'desktop'} <= changes.areas(['rust-toolchain.toml']))
@@ -372,6 +364,23 @@ class Images(unittest.TestCase):
         self.assertEqual(changes.images(['.github/workflows/ci.yml']), {'api', 'media', 'web'})
         self.assertEqual(changes.images(['backend/api/README.md', 'deploy/backup.sh']), {'api'})
 
+    def test_a_pull_request_builds_no_image_for_sources_alone(self):
+        """GEL-773: other jobs compile them, and the push after the merge
+        builds the image."""
+        for paths, pull_request, push in (
+                (['backend/api/src/main.rs', 'web/src/main.tsx'], set(), {'api', 'web'}),
+                (['backend/api/migrations/0001_init.sql'], set(), {'api'}),
+                (['backend/shared/src/lib.rs'], {'media'}, {'api', 'media'}),
+                (['backend/media/src/main.rs'], {'media'}, {'media'}),
+                (['backend/api/src/main.rs', 'backend/api/Dockerfile'], {'api'}, {'api'}),
+                (['backend/api/Cargo.toml'], {'api', 'media'}, {'api', 'media'}),
+                (['backend/shared/data/emoji-18.0.json'], {'api', 'media'}, {'api', 'media'}),
+                (['web/src/main.tsx', 'web/package-lock.json'], {'web'}, {'web'}),
+                (['web/docker-entrypoint.d/50-gelabber-public-pages.sh'], {'web'}, {'web'})):
+            with self.subTest(paths=paths):
+                self.assertEqual(changes.images(paths, pull_request=True), pull_request)
+                self.assertEqual(changes.images(paths), push)
+
     def test_a_backend_change_outside_the_images_builds_none(self):
         self.assertEqual(changes.images(['backend/build/run-native-ci.sh']), set())
 
@@ -387,6 +396,7 @@ class Images(unittest.TestCase):
 
     def test_what_the_builds_read_beside_the_tests_builds(self):
         for path, image in (('web/scripts/public-pages/prerender.mjs', 'web'),
+                            ('web/scripts/compress-assets.mjs', 'web'),
                             ('web/src/voice/MicrophoneTest.tsx', 'web'), ('web/src/voice/testTiming.ts', 'web'),
                             ('web/vitest.config.ts', 'web'), ('web/package.json', 'web'),
                             ('backend/media/src/sfu/tests.rs', 'media'), ('backend/media/Cargo.toml', 'media')):
@@ -396,10 +406,10 @@ class Images(unittest.TestCase):
 
     def test_web_build_runs_the_prerender_and_type_checks_only_src(self):
         """What NOT_BUILT leaves out of the web image: `npm run build` runs
-        tsc over web/tsconfig.json's include, Vite and one script."""
+        tsc over web/tsconfig.json's include, Vite and two scripts."""
         scripts = json.loads((ROOT / 'web/package.json').read_text())['scripts']
         build = re.sub(r'npm run (\S+)', lambda run: scripts[run.group(1)], scripts['build'])
-        self.assertEqual(re.findall(r'node (scripts/\S+)', build), ['scripts/public-pages/prerender.mjs'])
+        self.assertEqual(re.findall(r'node (scripts/\S+)', build), ['scripts/public-pages/prerender.mjs', 'scripts/compress-assets.mjs'])
         include = json.loads((ROOT / 'web/tsconfig.json').read_text())['include']
         self.assertFalse([path for path in include if path.startswith('scripts')])
 
@@ -453,6 +463,16 @@ class Workflow(unittest.TestCase):
         ran, commands = run_areas({}, ['web/src/main.tsx'])
         self.assertEqual(ran, {'web'})
         self.assertIn('-c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD', commands)
+        # An earlier run passed the same merge (GEL-772).
+        self.assertEqual(run_areas({'REUSED_RUN': '42'}, ['web/src/main.tsx'])[0], set())
+
+    def test_only_a_push_builds_the_images_of_changed_sources(self):
+        before = 'a' * 40
+        for env, images in (({}, []), ({'EVENT': 'push', 'BEFORE': before}, ['web'])):
+            with self.subTest(env=env):
+                out, _ = areas_outputs(env, ['web/src/main.tsx'])
+                self.assertEqual(out['web'], 'true')
+                self.assertEqual([image['name'] for image in json.loads(out['images'])], images)
 
     def test_a_push_runs_the_areas_since_its_starting_point(self):
         # GEL-360: a merge into a version branch no longer runs every area;
@@ -605,7 +625,7 @@ class Workflow(unittest.TestCase):
             git('commit', '-q', '-m', 'change')
             paths = subprocess.run(command, shell=True, cwd=tmp, env=env, check=True,
                                    capture_output=True, text=True).stdout.splitlines()
-        self.assertEqual(changed_areas(*paths), {'backend', 'web'})
+        self.assertEqual(changes.areas(paths), {'backend', 'web'})
 
 
 if __name__ == '__main__':

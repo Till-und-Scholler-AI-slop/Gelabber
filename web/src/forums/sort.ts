@@ -1,27 +1,18 @@
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import type { PostSort } from "./types.ts";
 
 const KEY = "gelabber.forum.sort";
 
-function load(): PostSort {
-  try {
-    return localStorage.getItem(KEY) === "newest" ? "newest" : "activity";
-  } catch {
-    return "activity";
-  }
-}
-
 /** How this device sorts the posts of every forum. */
-export const usePostSort = create<PostSort>(() => load());
+export const usePostSort = create<PostSort>(() =>
+  readStored(KEY) === "newest" ? "newest" : "activity",
+);
 
 export function rememberPostSort(sort: PostSort): void {
   usePostSort.setState(sort, true);
-  try {
-    localStorage.setItem(KEY, sort);
-  } catch {
-    /* Storage can be blocked; the choice still holds for this tab. */
-  }
+  writeStored(KEY, sort);
 }
 
 const NO_TAGS: readonly string[] = [];

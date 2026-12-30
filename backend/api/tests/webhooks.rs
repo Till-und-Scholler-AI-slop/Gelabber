@@ -171,7 +171,7 @@ async fn messages(reader: &mut Client, channel: &str) -> Vec<Value> {
     messages
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_webhook_is_managed_by_who_manages_the_server(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -257,7 +257,7 @@ async fn a_webhook_is_managed_by_who_manages_the_server(pool: PgPool) {
 }
 
 /// Only this route needs neither a session nor a CSRF token.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -314,7 +314,7 @@ async fn a_post_becomes_a_message_with_the_webhook_label(pool: PgPool) {
     assert_eq!(detail["members"].as_array().unwrap().len(), 1, "{detail}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_post_that_cannot_be_a_message_says_why(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -354,7 +354,7 @@ async fn a_post_that_cannot_be_a_message_says_why(pool: PgPool) {
     service.say(&"x".repeat(2000)).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_address_or_a_deletion_ends_the_old_one_at_once(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -385,7 +385,7 @@ async fn a_new_address_or_a_deletion_ends_the_old_one_at_once(pool: PgPool) {
 
 /// `@everyone`, `@here` and roles reach people only once the webhook may
 /// mention them. A single person is always reached.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_webhook_mentions_a_crowd_only_when_allowed(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -417,7 +417,7 @@ async fn a_webhook_mentions_a_crowd_only_when_allowed(pool: PgPool) {
 
 /// Bob manages the server but may not mention everyone: no webhook does it
 /// for him.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_mentions_a_crowd_through_a_webhook(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -459,7 +459,7 @@ async fn nobody_mentions_a_crowd_through_a_webhook(pool: PgPool) {
     expect(&mut bob, StatusCode::FORBIDDEN, Method::POST, &all, body).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn posts_are_limited_per_webhook_and_per_address(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -487,7 +487,7 @@ async fn posts_are_limited_per_webhook_and_per_address(pool: PgPool) {
     assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS, "{}", over.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_has_ten_webhooks_and_a_server_fifty(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -520,7 +520,7 @@ async fn a_channel_has_ten_webhooks_and_a_server_fifty(pool: PgPool) {
 
 /// The access line and the webhook's own line name the webhook, never its
 /// token or what it posted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_log_holds_neither_token_nor_content(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;

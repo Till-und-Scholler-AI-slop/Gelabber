@@ -513,10 +513,7 @@ const apiOptions = {
 };
 test("exact startFaultApi.close releases remaining proxies/log and stops the own locker after lock pipe failure", async () => {
   const { source, calls, children } = await apiSource();
-  const runtime = await source.startFaultApi({
-    envPath: "/tmp/fixture.env",
-    manifestPath: "/tmp/fixture-manifest.json",
-  });
+  const runtime = await source.startFaultApi(apiOptions);
   await runtime.lockOwnedServer(
     "11111111-1111-4111-8111-111111111111",
     "22222222-2222-4222-8222-222222222222",
@@ -635,23 +632,16 @@ test("exact runner rejects invalid adapter combinations before acquiring API or 
   }
 });
 test("exact adapter runner records equal baseline hashes and makes changed baseline or report failure nonzero after all cleanup", async () => {
-  const extraEnv = {
-    GELABBER_E2E_BROWSER: "firefox",
-    GELABBER_E2E_NETWORK: "relay",
-    GELABBER_E2E_FIREFOX_LOOPBACK_ICE: "true",
-    GELABBER_E2E_SFU_LOOPBACK_ICE: "true",
-    GELABBER_E2E_MEDIA_FAULT_ENV: "/tmp/media-fault-loopback-control.env",
-    GELABBER_E2E_MEDIA_MANIFEST: "/tmp/media-manifest.json",
-  };
   for (const hashChange of [false, true]) {
-    const result = await runnerProbe({ extraEnv, hashChange });
+    const result = await runnerProbe({ extraEnv: ownAdapterEnv, hashChange });
     assert.equal(result.exitCode, hashChange ? 1 : 0);
     assert.equal(result.records.at(-1).body.baselineUnchanged, !hashChange);
     assert.ok(result.calls.includes("runtime.close"));
     assert.ok(!JSON.stringify(result).includes(secret));
   }
   assert.equal(
-    (await runnerProbe({ extraEnv, reportFailure: true })).exitCode,
+    (await runnerProbe({ extraEnv: ownAdapterEnv, reportFailure: true }))
+      .exitCode,
     1,
   );
 });

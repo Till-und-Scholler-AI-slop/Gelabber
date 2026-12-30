@@ -1,27 +1,30 @@
-//! Server settings "Sicherheit" (GEL-154): the mention limit per message,
-//! the words a member's name may not contain, and how long new members
-//! and young accounts wait before they write (GEL-157), for
+//! "Schutz": pausing every way in, how long new members and young accounts
+//! wait before they write (GEL-157), the mention limit per message, the
+//! words a member's name may not contain (GEL-154) and the 18+ mark, for
 //! `manage_server`.
 //! The same answer names the members whose name holds a blocked word,
 //! which Mitglieder marks for `manage_server` and `moderate_members`.
 
 use egui::Ui;
-use gelabber_client::{ApiError, ServerSafety, ServerSafetyBody};
-use gelabber_i18n::{common, server_settings as texts};
+use gelabber_client::{
+    ApiError, JoinsPause, OpState, Permission, Role, Server, ServerDetail, ServerSafety,
+    ServerSafetyBody,
+};
+use gelabber_i18n::{server_settings as texts, servers};
 use uuid::Uuid;
 
 use super::Load;
+use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message};
-use crate::screens::auth::form_error;
-use crate::screens::settings::controls::{self, Status};
+use crate::screens::chat::time::format_when;
+use crate::screens::settings::controls;
+use crate::screens::shell::overlays;
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, space};
 use crate::widgets::TextField;
 use crate::widgets::field::layout_unit;
 
-/// `.settings-form`: max-width 560.
-const FORM_WIDTH: f32 = 560.0;
 /// The form's fields in focus order, for a refused save.
 const FIELDS: [&str; 4] = [
     "mention_limit",
@@ -115,16 +118,36 @@ fn body(form: &Form) -> Result<ServerSafetyBody, Vec<(&'static str, &'static str
     }
 }
 
-/// The section's state, afresh on every visit.
+/// The state, afresh on every visit. The two waits apply as they are
+/// picked, the limit and the words with the page's bar.
 #[derive(Default)]
 pub(super) struct Safety {
     safety: Option<Result<ServerSafety, ApiError>>,
     load: Load<ServerSafety>,
-    /// The draft; `None` follows what the server holds.
-    form: Option<Form>,
+    /// The texts typed; `None` follows what the server holds.
+    typed: Option<Typed>,
     errors: FormErrors,
-    save: Load<ServerSafety>,
-    status: Status,
+    /// The texts on their way.
+    save: Option<(Typed, Pending<Result<ServerSafety, ApiError>>)>,
+    /// A wait on its way, and both as they show meanwhile.
+    choosing: Option<(Waits, Pending<Result<ServerSafety, ApiError>>)>,
+}
+
+type Waits = (Option<u16>, Option<u16>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Typed {
+    mentions: String,
+    words: String,
+}
+
+impl Typed {
+    fn of(form: &Form) -> Self {
+        Self {
+            mentions: form.mentions.clone(),
+            words: form.words.clone(),
+        }
+    }
 }
 
 impl Safety {
@@ -136,13 +159,88 @@ impl Safety {
         }
     }
 
-    /// Whether the form holds something unsaved.
+    fn saved(&self) -> Option<Form> {
+        match &self.safety {
+            Some(Ok(safety)) => Some(Form::of(safety)),
+            _ => None,
+        }
+    }
+
     pub(super) fn unsaved(&self) -> bool {
-        self.form.is_some()
+        match (&self.typed, self.saved()) {
+            (Some(typed), Some(saved)) => *typed != Typed::of(&saved),
+            _ => false,
+        }
+    }
+
+    pub(super) fn saving(&self) -> bool {
+        self.save.is_some()
+    }
+
+    pub(super) fn refusal(&self) -> Option<&str> {
+        self.errors.form.as_deref()
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.typed = None;
+        self.errors = FormErrors::default();
+    }
+
+    pub(super) fn save(&mut self, app: &AppCtx, server: Uuid) {
+        let (Some(typed), Some(saved)) = (self.typed.clone(), self.saved()) else {
+            return;
+        };
+        let (wait, age) = match &self.choosing {
+            Some((waits, _)) => *waits,
+            None => (saved.wait, saved.age),
+        };
+        let form = Form {
+            mentions: typed.mentions.clone(),
+            words: typed.words.clone(),
+            wait,
+            age,
+        };
+        match body(&form) {
+            Ok(body) => {
+                self.errors = FormErrors::default();
+                self.save = Some((typed, put(app, server, body)));
+            }
+            Err(refused) => {
+                self.errors.set_fields(
+                    refused
+                        .into_iter()
+                        .map(|(field, code)| (field, field_message(field, code)))
+                        .collect(),
+                );
+            }
+        }
+    }
+
+    /// Sends the waits picked, with the texts as they are saved.
+    fn choose(&mut self, app: &AppCtx, server: Uuid, saved: &Form, waits: Waits) {
+        let form = Form {
+            wait: waits.0,
+            age: waits.1,
+            ..saved.clone()
+        };
+        if let Ok(body) = body(&form) {
+            self.choosing = Some((waits, put(app, server, body)));
+        }
     }
 }
 
-fn reload(app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
+fn put(
+    app: &AppCtx,
+    server: Uuid,
+    body: ServerSafetyBody,
+) -> Pending<Result<ServerSafety, ApiError>> {
+    let http = app.client.http().clone();
+    Pending::spawn(app.client, async move {
+        http.put_server_safety(server, &body).await
+    })
+}
+
+fn reload(app: &AppCtx, s: &mut Safety, server: Uuid) {
     let http = app.client.http().clone();
     s.load = Some(Pending::spawn(app.client, async move {
         http.server_safety(server).await
@@ -151,13 +249,7 @@ fn reload(app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
 
 /// Reads the limits once the page opens, for whom may (`reads`:
 /// `manage_server` or `moderate_members`), and takes the answers.
-pub(super) fn poll_loads(
-    ui: &Ui,
-    app: &crate::app::AppCtx,
-    s: &mut Safety,
-    server: Uuid,
-    reads: bool,
-) {
+pub(super) fn poll_loads(ui: &Ui, app: &mut AppCtx, s: &mut Safety, server: Uuid, reads: bool) {
     if !reads {
         return;
     }
@@ -167,61 +259,164 @@ pub(super) fn poll_loads(
     if let Some(result) = poll(&mut s.load) {
         s.safety = Some(result);
     }
-    if let Some(result) = poll(&mut s.save) {
+    if let Some((_, pending)) = &mut s.save
+        && let Some(result) = pending.take()
+    {
+        let sent = s.save.take().map(|(typed, _)| typed);
         match result {
             Ok(safety) => {
                 s.safety = Some(Ok(safety));
-                s.form = None;
-                s.status.success(ui, common::saved());
+                // What was typed since stays, unsaved.
+                if s.typed == sent {
+                    s.typed = None;
+                }
             }
-            Err(e) => s.errors.from_failure(&Failure::from_api(&e), &FIELDS),
+            Err(e) => {
+                s.errors.from_failure(&Failure::from_api(&e), &FIELDS);
+            }
         }
     }
-    if s.load.is_some() || s.save.is_some() {
+    if let Some((_, pending)) = &mut s.choosing
+        && let Some(result) = pending.take()
+    {
+        s.choosing = None;
+        match result {
+            Ok(safety) => s.safety = Some(Ok(safety)),
+            Err(e) => app
+                .toasts
+                .failure(servers::error_server_not_saved(), None, &e),
+        }
+    }
+    if s.load.is_some() || s.save.is_some() || s.choosing.is_some() {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
 }
 
-/// The section's body under its heading.
-pub(super) fn section(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
-    let width = ui.available_width().min(FORM_WIDTH);
-    controls::column(ui, width, |ui| form(ui, app, s, server));
+/// The page; true once Enter in the limit's field asks to save.
+pub(super) fn section(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    s: &mut Safety,
+    detail: &ServerDetail,
+) -> bool {
+    pause(ui, app, detail);
+    ui.add_space(space::S6);
+    let submitted = form(ui, app, s, detail.server.id);
+    ui.add_space(space::S6);
+    adult(ui, app, &detail.server);
+    submitted
 }
 
-fn form(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
-    let saved = match &s.safety {
-        Some(Ok(safety)) => Form::of(safety),
-        Some(Err(_)) => {
+/// "Beitritte pausieren": how long, or "Fortsetzen" while a pause runs. The
+/// banner of the running pause says until when.
+fn pause(ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
+    let server = detail.server.id;
+    if !(detail.server.role == Role::Owner || detail.server.can(Permission::ModerateMembers)) {
+        return;
+    }
+    let now = app.client.http().server_now();
+    let running = app.client.with_state(|state| {
+        let pause = state.raw_server(server)?.joins_pause;
+        JoinsPause::running(pause, now)
+    });
+    let button = if running.is_some() {
+        controls::RowButton::new(servers::joins_resume())
+    } else {
+        controls::RowButton::new(texts::safety_pause())
+    };
+    let hint = running
+        .and_then(|pause| pause.until)
+        .map(|end| texts::safety_pause_until(&format_when(end, chrono::Utc::now())))
+        .unwrap_or_default();
+    if controls::action_row(ui, texts::safety_pause_title(), &hint, None, Some(button)) {
+        if running.is_some() {
+            app.client.resume_joins(server);
+        } else {
+            overlays::ask(ui.ctx(), overlays::Question::pause_joins(server));
+        }
+    }
+}
+
+/// "18+-Server" (GEL-264), saved as it is switched; shown switched while
+/// that is on its way.
+fn adult(ui: &mut Ui, app: &AppCtx, server: &Server) {
+    let op = format!("adult:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    let mut on = server.adult != saving;
+    let hint = Some(texts::adult_hint());
+    let label = texts::adult_label();
+    if controls::switch_row(
+        ui,
+        "server-adult",
+        controls::Named::new(label).hint(hint),
+        &mut on,
+        saving,
+    ) {
+        app.client.set_adult(server.id, on);
+    }
+}
+
+fn form(ui: &mut Ui, app: &AppCtx, s: &mut Safety, server: Uuid) -> bool {
+    let Some(saved) = s.saved() else {
+        if matches!(s.safety, Some(Err(_))) {
             let pending = s.load.is_some();
-            if crate::widgets::load_error(ui, texts::safety_load_failed(), pending) && !pending {
+            if crate::widgets::load_error(ui, texts::safety_load_failed(), pending) {
                 reload(app, s, server);
             }
-            return;
-        }
-        None => {
+        } else {
             controls::hint(ui, texts::safety_loading());
-            return;
         }
+        return false;
     };
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
+    let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
-    let mut form = s.form.clone().unwrap_or_else(|| saved.clone());
-    let saving = s.save.is_some();
-    let mut edited = false;
 
-    let field = TextField::new(("server-settings", "mention-limit"), &mut form.mentions)
+    // Raid protection (GEL-157): the two waits, "Aus" first.
+    let mut waits = match &s.choosing {
+        Some((waits, _)) => *waits,
+        None => (saved.wait, saved.age),
+    };
+    let before = waits;
+    ui.add_enabled_ui(s.choosing.is_none(), |ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let choices = ServerSafety::WAIT_MINUTES.map(|m| (m, wait_name(m).unwrap_or_default()));
+        choice(
+            ui,
+            "wait_minutes",
+            (texts::safety_wait_label(), texts::safety_wait_hint()),
+            &choices,
+            &mut waits.0,
+        );
+        ui.add_space(space::S6);
+        let choices = ServerSafety::ACCOUNT_AGE_DAYS.map(|d| (d, age_name(d).unwrap_or_default()));
+        choice(
+            ui,
+            "min_account_age_days",
+            (texts::safety_age_label(), texts::safety_age_hint()),
+            &choices,
+            &mut waits.1,
+        );
+    });
+    if waits != before {
+        s.choose(app, server, &saved, waits);
+    }
+    ui.add_space(space::S6);
+
+    let mut typed = s.typed.clone().unwrap_or_else(|| Typed::of(&saved));
+    let field = TextField::new(("server-settings", "mention-limit"), &mut typed.mentions)
         .label(texts::safety_mention_label())
         .hint(Some(texts::safety_mention_hint()))
         .error(s.errors.field("mention_limit"))
         .char_limit(3)
         .show(ui);
+    super::lead_to(&mut s.errors, &["mention_limit"], &field.response);
     if field.response.changed() {
-        edited = true;
         s.errors.clear_field("mention_limit");
     }
-    ui.add_space(space::S5);
+    ui.add_space(space::S6);
 
     // The words: label, the field, then its hint or its error.
     controls::paint(
@@ -231,88 +426,28 @@ fn form(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
         text::UI,
         c.text,
     );
-    ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
-    let words_error = s.errors.field("blocked_name_words").map(str::to_owned);
-    let words_field = controls::textarea(
+    ui.add_space(layout_unit(text::UI.line_px()) + space::S2);
+    let error = s.errors.field("blocked_name_words").map(str::to_owned);
+    let words = controls::textarea(
         ui,
         ("server-settings", "blocked-name-words"),
         texts::safety_words_label(),
-        &mut form.words,
+        &mut typed.words,
         120.0,
-        words_error.is_some(),
+        error.is_some(),
     );
-    if words_field.changed() {
-        edited = true;
+    super::lead_to(&mut s.errors, &["blocked_name_words"], &words);
+    if words.changed() {
         s.errors.clear_field("blocked_name_words");
     }
-    let note = words_error.as_deref().unwrap_or(texts::safety_words_hint());
+    let note = error.as_deref().unwrap_or(texts::safety_words_hint());
     ui.ctx()
-        .accesskit_node_builder(words_field.id, |node| node.set_description(note));
-    ui.add_space(space::S1_5);
-    controls::paragraph(
-        ui,
-        note,
-        text::META,
-        if words_error.is_some() {
-            c.danger
-        } else {
-            c.muted
-        },
-        width,
-    );
-    ui.add_space(space::S5);
-
-    // Raid protection (GEL-157): the two waits, "Aus" first.
-    let waits = ServerSafety::WAIT_MINUTES.map(|m| (m, wait_name(m).unwrap_or_default()));
-    edited |= choice(
-        ui,
-        "wait_minutes",
-        (texts::safety_wait_label(), texts::safety_wait_hint()),
-        &waits,
-        &mut form.wait,
-    );
-    ui.add_space(space::S5);
-    let ages = ServerSafety::ACCOUNT_AGE_DAYS.map(|d| (d, age_name(d).unwrap_or_default()));
-    edited |= choice(
-        ui,
-        "min_account_age_days",
-        (texts::safety_age_label(), texts::safety_age_hint()),
-        &ages,
-        &mut form.age,
-    );
-    ui.add_space(space::S5);
-
-    form_error(ui, &s.errors);
-    let dirty = form != saved;
-    let pressed = super::form_actions::show(ui, dirty, saving, &mut s.status);
-    if edited {
-        s.status.clear();
-    }
-    if pressed.reset {
-        s.errors = FormErrors::default();
-        s.form = None;
-        return;
-    }
-    if (field.submitted || pressed.save) && dirty && !saving {
-        match body(&form) {
-            Ok(body) => {
-                s.status.clear();
-                let http = app.client.http().clone();
-                s.save = Some(Pending::spawn(app.client, async move {
-                    http.put_server_safety(server, &body).await
-                }));
-            }
-            Err(refused) => s.errors.set_fields(
-                refused
-                    .into_iter()
-                    .map(|(field, code)| (field, field_message(field, code)))
-                    .collect(),
-            ),
-        }
-    }
-    // The fields keep the focus they have.
-    s.errors.focus = None;
-    s.form = (form != saved).then_some(form);
+        .accesskit_node_builder(words.id, |node| node.set_description(note));
+    ui.add_space(space::S2);
+    let color = if error.is_some() { c.danger } else { c.muted };
+    controls::paragraph(ui, note, text::META, color, width);
+    s.typed = (typed != Typed::of(&saved)).then_some(typed);
+    field.submitted
 }
 
 /// A labelled select of `choices` after "Aus", with its hint under it;
@@ -357,7 +492,7 @@ pub(super) fn labelled_select(
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
-    ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
+    ui.add_space(layout_unit(text::UI.line_px()) + space::S2);
     // The select's own response is not handed out; its id is the next
     // automatic one.
     let select_id = ui.next_auto_id();
@@ -369,7 +504,7 @@ pub(super) fn labelled_select(
         }
     });
     if let Some(hint) = hint {
-        ui.add_space(space::S1_5);
+        ui.add_space(space::S2);
         controls::paragraph(ui, hint, text::META, c.muted, width);
     }
     changed
@@ -500,7 +635,7 @@ mod tests {
     fn the_refusals_have_their_sentences() {
         assert_eq!(
             field_message("mention_limit", "invalid"),
-            "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer."
+            "5 bis 100 oder leer."
         );
         assert_eq!(
             field_message("blocked_name_words", "too_many"),

@@ -20,9 +20,9 @@ const PAD: Vec2 = vec2(15.0, 13.0);
 const AVATAR: f32 = 32.0;
 const GAP: f32 = 12.0;
 /// In the lines of the 16px text around it.
-const TITLE: TextStyle = TextStyle::new(15.0, 600.0, 24.5 / 15.0);
-const TEXT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-const FACT: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+const TITLE: TextStyle = text::BODY.weight(600.0);
+const TEXT: TextStyle = text::BODY;
+const FACT: TextStyle = text::UI.weight(400.0);
 const MARK: f32 = 14.0;
 /// Between the lines of a card.
 const LINE_GAP: f32 = 4.0;

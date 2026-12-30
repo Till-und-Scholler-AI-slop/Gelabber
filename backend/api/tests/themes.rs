@@ -12,7 +12,7 @@ fn doc() -> Value {
 fn custom() -> Value {
     json!({"version":1,"id":"custom-11111111-1111-4111-8111-111111111111","name":"Mein Theme","mode":"dark","style":"soft","colors":{"background":"#17191a","panel":"#1d2021","surface":"#272b2d","rail":"#131617","text":"#eef0ee","muted":"#a4abb1","accent":"#f3b752","border":"#2c3032"}})
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn themes_are_private_revision_checked_and_cascade(pool: PgPool) {
     let mut a = Client::new(pool.clone());
     a.bootstrap().await;
@@ -67,7 +67,7 @@ async fn themes_are_private_revision_checked_and_cascade(pool: PgPool) {
         .unwrap();
     assert_eq!(count, 0);
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn rejects_invalid_themes_without_writing(pool: PgPool) {
     let mut a = Client::new(pool);
     a.bootstrap().await;
@@ -106,7 +106,7 @@ async fn rejects_invalid_themes_without_writing(pool: PgPool) {
     assert_eq!(a.send(Method::GET, V2, None).await.body["revision"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_devices_cannot_overwrite_each_other(pool: PgPool) {
     let mut a = Client::new(pool.clone());
     a.bootstrap().await;
@@ -161,7 +161,7 @@ async fn account(pool: PgPool, email: &str) -> Client {
     client
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn system_takes_one_theme_of_each_mode(pool: PgPool) {
     let mut a = account(pool, "themes-pair@example.com").await;
     let fresh = a.send(Method::GET, V2, None).await.body;
@@ -192,7 +192,7 @@ async fn system_takes_one_theme_of_each_mode(pool: PgPool) {
 
 /// "Use server accent colours" (GEL-232) is on until it is switched off, for
 /// a client too that leaves it out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn server_accents_are_on_until_switched_off(pool: PgPool) {
     let mut a = account(pool, "themes-accents@example.com").await;
     let mut doc = full(0, "nord", "light", "dark", json!([]));
@@ -208,7 +208,7 @@ async fn server_accents_are_on_until_switched_off(pool: PgPool) {
     assert_eq!(read["useServerAccents"], false);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sidebar_colours_come_as_a_pair_and_in_version_2(pool: PgPool) {
     let mut a = account(pool, "themes-sidebars@example.com").await;
     let mut half = with_sidebars(1, "dark");
@@ -233,7 +233,7 @@ async fn sidebar_colours_come_as_a_pair_and_in_version_2(pool: PgPool) {
 }
 
 /// Gradients (GEL-229): two colours at one of five angles, in version 2 only.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn gradients_have_a_colour_and_a_fixed_angle(pool: PgPool) {
     let mut a = account(pool, "themes-gradients@example.com").await;
     let with = |gradients: Value| {
@@ -272,7 +272,7 @@ async fn gradients_have_a_colour_and_a_fixed_angle(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_document_stored_before_version_2_still_loads(pool: PgPool) {
     let mut a = account(pool.clone(), "themes-old@example.com").await;
     let id = custom()["id"].clone();
@@ -292,7 +292,7 @@ async fn a_document_stored_before_version_2_still_loads(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_high_contrast_themes_can_be_picked(pool: PgPool) {
     let mut a = account(pool, "themes-contrast@example.com").await;
     let (light, dark) = ("high-contrast-light", "high-contrast-dark");
@@ -304,7 +304,7 @@ async fn the_high_contrast_themes_can_be_picked(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_own_devices_hear_of_a_theme_change(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

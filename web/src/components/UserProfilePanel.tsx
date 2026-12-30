@@ -11,12 +11,11 @@ import { ReportButton } from "../reports/ReportButton.tsx";
 import { personCall } from "../voice/activeCalls.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
-import { GhostButton } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
 import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
 import { useUserCard } from "./userCard.ts";
-import { Button } from "./ui/Button.tsx";
+import { Button, GhostButton } from "./ui/Button.tsx";
 
 /**
  * The body of a DM peer's profile: card, voice place and actions. The

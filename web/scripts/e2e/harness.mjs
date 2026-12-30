@@ -951,10 +951,8 @@ export async function startHarness() {
     blocked,
     finish,
     report,
-    base,
     relay,
     browser,
-    actors,
   };
 }
 export async function snapshot(actor) {

@@ -77,7 +77,7 @@ async fn messages_sent(op: &mut Client, email: &str) -> Value {
     res.body["accounts"][0]["messages_sent"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_operators_write_and_read_what_was_sent(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -104,7 +104,7 @@ async fn only_operators_write_and_read_what_was_sent(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_is_checked_before_it_is_stored(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -142,7 +142,7 @@ async fn a_message_is_checked_before_it_is_stored(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_recipient_reads_the_message_until_it_is_read(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -240,7 +240,7 @@ async fn only_the_recipient_reads_the_message_until_it_is_read(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_recipients_sockets_hear_of_new_and_read_messages(pool: PgPool) {
     let state = with_operator(common::ws_state(pool));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -282,7 +282,7 @@ async fn the_recipients_sockets_hear_of_new_and_read_messages(pool: PgPool) {
     assert_eq!(leaked, None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_measure_posts_its_notice_when_asked_to(pool: PgPool) {
     let state = with_operator(common::ws_state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -374,7 +374,7 @@ async fn a_measure_posts_its_notice_when_asked_to(pool: PgPool) {
     assert_eq!(res.body["fields"], json!({ "message": "invalid" }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_can_take_the_operators_name(pool: PgPool) {
     let state = common::state(pool);
     let mut client = Client::from_state(state.clone());

@@ -30,17 +30,17 @@ async function contentInRest(actor, id, text) {
     { status: response.status },
   );
 }
-export async function ensureAccount(actor, base) {
-  const current = await api(actor, "/auth/session");
+export async function ensureAccount(actor, base, request = api) {
+  const current = await request(actor, "/auth/session");
   if (current.body.user?.id === actor.id) return;
-  if (current.body.user) await api(actor, "/auth/logout", "POST");
+  if (current.body.user) await request(actor, "/auth/logout", "POST");
   await navigate(actor, "/login", base);
   await actor.page.getByLabel("E-Mail-Adresse").fill(actor.email);
   await actor.page.getByLabel("Passwort", { exact: true }).fill(actor.password);
   await click(actor, "Anmelden");
   await actor.page.waitForURL((u) => !u.pathname.includes("login"));
   check(
-    (await api(actor, "/auth/session")).body.user?.id === actor.id,
+    (await request(actor, "/auth/session")).body.user?.id === actor.id,
     "fixture-account-restoration-failed",
   );
 }

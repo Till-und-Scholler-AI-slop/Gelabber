@@ -51,17 +51,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 
 import { ProfileForm } from "./ProfileForm.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const ADA: User = {
-  id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
+const ADA = fakeUser("0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60", "Ada", {
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+});
 
 function Harness() {
   const [user, setUser] = useState(session.user!);

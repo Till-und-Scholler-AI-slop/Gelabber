@@ -77,6 +77,7 @@ import {
 } from "./shortcutSheetOpen.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 // The sidebar while it loads and once it has loaded, each with a panel of
 // its own (SidebarPlaceholder, ChannelSidebar).
@@ -109,19 +110,7 @@ const signOut = () => page.getByRole("menuitem", { name: "Abmelden" });
 const profile = () => page.getByRole("button", { name: /^Lena/ });
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
   // It is kept in the storage, which test files share.
   useLastSettingsArea.setState({ byUser: {} });
 });

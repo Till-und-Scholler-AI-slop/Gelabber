@@ -31,12 +31,12 @@ vi.mock("../voice/callPlace.ts", () => ({
   useCallPlace: () => callServer.data,
 }));
 
-import { useSession } from "../auth/store.ts";
 import { useSilentMic } from "../voice/silentMic.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import "../index.css";
 import "./ui/ui.css";
+import { signIn } from "../auth/session.testing.ts";
 
 /** The workspace's sidebar column with the user panel at its foot, and
  * the call bar beside it, as AppShell and WorkspaceLayout lay them out. */
@@ -77,19 +77,7 @@ beforeEach(async () => {
   await page.viewport(1280, 800);
   // At once: the bar's rise would move it while it is measured.
   document.documentElement.dataset.reducedMotion = "true";
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
   useVoice.setState({
     ...IDLE_VOICE,
     status: "joined",

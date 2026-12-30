@@ -14,17 +14,15 @@ export function FormField({
   hint,
   error,
   children,
-  className,
 }: {
   id: string;
   label: ReactNode;
   hint?: ReactNode;
   error?: string | null | undefined;
   children: ReactNode;
-  className?: string;
 }) {
   return (
-    <div className={["ui-form-field", className].filter(Boolean).join(" ")}>
+    <div className="ui-form-field">
       <label htmlFor={id} className="ui-label">
         {label}
       </label>

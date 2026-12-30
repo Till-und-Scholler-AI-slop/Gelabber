@@ -2,6 +2,7 @@ import { logout, logoutAll, switchAccount } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { readStored, writeStored } from "../lib/storage.ts";
 import { hasDrafts } from "../messages/drafts.ts";
 import { hasUnsent } from "../messages/pending.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
@@ -12,22 +13,6 @@ import { Checkbox } from "./ui/Checkbox.tsx";
 /** "Auf diesem Gerät nicht mehr fragen" was chosen (GEL-277). It skips only
  * the question before a sign-out that loses nothing. */
 const SKIP_KEY = "gelabber.signOutUnasked";
-
-function skipsQuestion(): boolean {
-  try {
-    return localStorage.getItem(SKIP_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function skipQuestion() {
-  try {
-    localStorage.setItem(SKIP_KEY, "true");
-  } catch {
-    /* Without storage it asks again next time. */
-  }
-}
 
 /** What signing out now would end or lose, one sentence each. */
 function losses(): string[] {
@@ -46,7 +31,7 @@ function losses(): string[] {
  * abmelden?" the same way. */
 async function mayLogOut(all = false): Promise<boolean> {
   const lost = losses();
-  if (lost.length === 0 && skipsQuestion()) return true;
+  if (lost.length === 0 && readStored(SKIP_KEY) === "true") return true;
   let skip = false;
   const confirmed = await confirmAction({
     title: translate(shell, all ? "accounts.signOutAllTitle" : "logout.title"),
@@ -67,7 +52,7 @@ async function mayLogOut(all = false): Promise<boolean> {
           ),
         }),
   });
-  if (confirmed && skip) skipQuestion();
+  if (confirmed && skip) writeStored(SKIP_KEY, "true");
   return confirmed;
 }
 

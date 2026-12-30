@@ -6,10 +6,10 @@ use gelabber_client::{ApiError, OpState, Permission, RolePatch, ServerDetail};
 use gelabber_i18n::{common, roles as role_texts, server_settings as texts, servers};
 use uuid::Uuid;
 
-use super::super::PERMISSIONS;
 use super::super::hierarchy::{
     SightLoss, own_manage_off, sight_loss, switch_lock, target_flags, voice_losses,
 };
+use super::permissions::PERMISSIONS;
 use super::{
     Ahead, Choice, Flip, Look, Roles, SETTLE_SECS, SWITCH_QUESTION, Toggle, Undo, Write,
     toggle_permission,
@@ -124,7 +124,7 @@ fn write_flip(app: &mut AppCtx, r: &mut Roles, shown: &ServerDetail, flip: Flip,
         };
         r.undo = Some((write.clone(), Undo::Flip(back)));
     }
-    r.track(app, server, write);
+    r.writes.push(write);
     match flip.target {
         Choice::Role(id) => app.client.update_role(
             server,
@@ -157,7 +157,7 @@ pub(super) fn write_look(
     if let Some(before) = before {
         r.undo = Some((write.clone(), Undo::Look(role, before)));
     }
-    r.track(app, server, write);
+    r.writes.push(write);
     app.client.update_role(server, role, patch, seq);
 }
 
@@ -178,7 +178,7 @@ pub(super) fn write_toggle(
     if let Some(before) = before {
         r.undo = Some((write.clone(), Undo::Toggle(role, toggle, before)));
     }
-    r.track(app, server, write);
+    r.writes.push(write);
     app.client.update_role(server, role, toggle.patch(on), seq);
 }
 
@@ -216,7 +216,7 @@ pub(crate) fn confirm_answers(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: 
     for role in &detail.roles {
         if let Some(true) = controls::answer(ui.ctx(), &format!("delete-role:{}", role.id)) {
             r.deleted.insert(role.id);
-            r.track(app, server, Write::Delete(role.id));
+            r.writes.push(Write::Delete(role.id));
             app.client.delete_role(server, role.id);
         }
     }
@@ -414,6 +414,8 @@ fn settle(
             if let Some(id) = id {
                 r.chosen = Some(Choice::Role(id));
                 r.focus_name = Some(id);
+                r.tab = super::Tab::Look;
+                r.opened = true;
             }
         }
         (Write::Create(_), Err(e)) => {
@@ -1456,10 +1458,7 @@ pub(super) mod tests {
             p.question(),
             Some((
                 title.clone(),
-                Some(
-                    "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder."
-                        .to_owned()
-                )
+                Some("Mitglieder ohne andere Rolle sehen dann keinen Kanal.".to_owned())
             ))
         );
         p.reply(false);
@@ -1519,10 +1518,7 @@ pub(super) mod tests {
             p.question(),
             Some((
                 "„Server verwalten“ an deiner eigenen Rolle abschalten?".to_owned(),
-                Some(
-                    "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
-                        .to_owned()
-                )
+                Some("Du verlierst das Recht, wenn keine andere Rolle es hat.".to_owned())
             ))
         );
         p.reply(false);

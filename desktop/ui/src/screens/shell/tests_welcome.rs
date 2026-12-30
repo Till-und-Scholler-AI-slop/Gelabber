@@ -18,8 +18,9 @@ use crate::screens::auth::tests::{painted, wait_for_painted};
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
-const ADD: &str = "Willkommenstext hinzufügen";
 const LABEL: &str = "Willkommenstext";
+const SETTINGS: &str = "/settings#server-settings-regeln";
+const UNSAVED: &str = "Nicht gespeichert";
 
 /// The server's `welcome` as the API holds it, and what was sent to it.
 #[derive(Default)]
@@ -150,27 +151,12 @@ fn a_channel_in_the_text_opens() {
     wait_for_path(&mut h, &format!("/s/{HOME}/c/{SPIELE}"));
 }
 
-/// Without a text, whoever may write one is asked for it, nobody else.
-#[test]
-fn a_missing_text_asks_only_those_who_may_write_it() {
-    let _config = TempConfig::new("welcome-missing");
-    let (mut h, _api, _) = opened(false, "", Value::Null);
-    wait_until_idle(&mut h);
-    assert!(h.query_by_label(ADD).is_none());
-    drop(h);
-
-    let (mut h, _api, _) = opened(true, "", Value::Null);
-    click_role(&mut h, Role::Button, ADD);
-    wait_for_path(&mut h, &format!("/s/{HOME}/settings"));
-}
-
 /// Written with a name for a channel, saved as its token, shown as typed;
 /// saved empty, it is gone.
 #[test]
 fn the_text_is_written_in_the_settings() {
     let _config = TempConfig::new("welcome-settings");
-    let (mut h, _api, held) = opened(true, "/settings", Value::Null);
-    wait_for_label(&mut h, "Servername");
+    let (mut h, _api, held) = opened(true, SETTINGS, Value::Null);
     wait_until_idle(&mut h);
     field(&h).focus();
     h.run_steps(2);
@@ -189,7 +175,7 @@ fn the_text_is_written_in_the_settings() {
     wait_for(&mut h, "the save", |_| held.lock().sent.len() == 1);
     let wire = format!("**Hallo**, schau in <#{SPIELE}> vorbei\nBis dann");
     assert_eq!(held.lock().sent, [wire]);
-    gone(&mut h, "Zurücksetzen");
+    gone(&mut h, UNSAVED);
     let shown = field(&h).accesskit_node().value();
     assert_eq!(
         shown.as_deref(),
@@ -200,7 +186,7 @@ fn the_text_is_written_in_the_settings() {
     h.run_steps(2);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.key_press(egui::Key::Backspace);
-    wait_for_label(&mut h, "Zurücksetzen");
+    wait_for_label(&mut h, UNSAVED);
     click_save(&mut h);
     wait_for(&mut h, "the save", |_| held.lock().sent.len() == 2);
     assert_eq!(held.lock().sent[1], "");
@@ -210,8 +196,7 @@ fn the_text_is_written_in_the_settings() {
 #[test]
 fn a_text_over_the_limit_is_not_saved() {
     let _config = TempConfig::new("welcome-limit");
-    let (mut h, _api, held) = opened(true, "/settings", says("Hallo", 22));
-    wait_for_label(&mut h, "Servername");
+    let (mut h, _api, held) = opened(true, SETTINGS, says("Hallo", 22));
     wait_until_idle(&mut h);
     field(&h).focus();
     h.run_steps(2);
@@ -223,7 +208,7 @@ fn a_text_over_the_limit_is_not_saved() {
     let node = field(&h);
     let about = node.accesskit_node().description().unwrap_or_default();
     assert!(about.contains("zu lang"), "{about}");
-    click_role(&mut h, Role::Button, "Zurücksetzen");
-    gone(&mut h, "Zurücksetzen");
+    click_role(&mut h, Role::Button, "Verwerfen");
+    gone(&mut h, UNSAVED);
     assert_eq!(field(&h).accesskit_node().value().as_deref(), Some("Hallo"));
 }

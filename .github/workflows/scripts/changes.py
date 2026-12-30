@@ -5,7 +5,8 @@ only the jobs of the areas it prints. `--all` (release pull requests, manual
 runs, pushes without a known starting point) starts every area; the paths on
 its stdin, if any, only decide whether MinIO builds from source. `--passed`
 names areas, separated by commas, whose jobs passed this tree already
-(tested_tree.py) and do not start; it leaves the images alone. The prefixes
+(tested_tree.py) and do not start; it leaves the images alone. `--pull-request`
+leaves out the images of which only sources changed. The prefixes
 are the one list of what belongs to an area, so the deployment tests ask this
 script too.
 """
@@ -91,9 +92,18 @@ WEB_UNIT_TESTS = re.compile(r'web/src/.+\.test\.[^/]+')
 # integration tests (cargo only wants a declared test target to exist, which
 # the Rust jobs check too), the web client's unit tests (the image's `npm run
 # build` type-checks them, as web-lint-build does) and the web scripts
-# other than the public pages' prerender, which `npm run build` runs.
+# other than the public pages' prerender and the compressed copies, which
+# `npm run build` runs.
 NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
-             re.compile(r'web/scripts/(?!public-pages/).+'))
+             re.compile(r'web/scripts/(?!public-pages/|compress-assets\.mjs$).+'))
+# Sources of the api and web images: a pull request that changes nothing else
+# of an image does not build it, because the Rust test build and
+# web-lint-build compile the same files. Only the image build of the push
+# after the merge (image-cache in ci.yml) finds a file the Dockerfile fails to
+# copy, or a dependency feature that only another crate or the tests turn on
+# (GEL-773). The media image always builds: ci.yml also starts it.
+SOURCES = {'api': re.compile(r'backend/(?:api|shared)/src/.+|backend/api/migrations/.+'),
+           'web': re.compile(r'web/src/.+')}
 # The app images a pull request builds (without pushing). Each builds when
 # one of its inputs changes: its Dockerfile, what that copies from the
 # context (test_changes.py reads the COPY lines), the context's
@@ -130,11 +140,15 @@ def areas(paths):
             if any(touches(path, prefixes) for path in paths)}
 
 
-def images(paths):
-    """The names of the images whose inputs the changed paths touch."""
+def images(paths, pull_request=False):
+    """The names of the images whose inputs the changed paths touch; for a
+    pull request without those of which only SOURCES changed."""
     paths = [path for path in paths if path and not any(rule.fullmatch(path) for rule in NOT_BUILT)]
-    return {image['name'] for image in IMAGES
-            if any(touches(path, image['inputs']) for path in paths)}
+
+    def builds(image, path):
+        sources = SOURCES.get(image['name']) if pull_request else None
+        return touches(path, image['inputs']) and not (sources and sources.fullmatch(path))
+    return {image['name'] for image in IMAGES if any(builds(image, path) for path in paths)}
 
 
 def outputs(touched, built, minio_build=frozenset()):
@@ -155,7 +169,7 @@ def main(argv):
     if every:
         touched, built = set(AREAS), {image['name'] for image in IMAGES}
     else:
-        touched, built = areas(paths), images(paths)
+        touched, built = areas(paths), images(paths, '--pull-request' in argv)
     if '--passed' in argv:
         touched -= set(argv[argv.index('--passed') + 1].split(','))
     # Unchanged sources: the minio job checks the published images, and

@@ -3,10 +3,11 @@
 //! muted, or a call in the text colour after the speaker or the LIVE tag,
 //! or the quietest in `subtle`. First hover waits 200ms (tooltipTiming.ts).
 
-use egui::{Align2, Id, Order, Pos2, Rect, Response, Stroke, StrokeKind, Vec2, pos2};
+use egui::{Align2, Id, Order, Pos2, Rect, Response, StrokeKind, Vec2, pos2};
 
+use super::motion::{self, Entrance};
 use crate::icons::{self, Icon};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 
 const DELAY: f64 = 0.2;
@@ -35,8 +36,6 @@ enum Line<'a> {
     Quiet(&'a str),
 }
 
-/// `.server-tile-tip-live`: the LIVE tag's 10px caps, 5px either side.
-const LIVE_TAG: TextStyle = TextStyle::new(10.0, 700.0, 1.4).tracking(0.04);
 /// The lead's room before a call's text: its width and the 6px gap.
 const SPEAKER_W: f32 = 13.0;
 const GAP: f32 = 6.0;
@@ -86,12 +85,6 @@ impl<'a> Tooltip<'a> {
     /// One more muted line under the title, if there is one.
     pub fn detail(mut self, detail: Option<&'a str>) -> Self {
         self.details.extend(detail.map(Line::Meta));
-        self
-    }
-
-    /// More muted lines under the title, each on its own.
-    pub fn details(mut self, lines: impl IntoIterator<Item = &'a str>) -> Self {
-        self.details.extend(lines.into_iter().map(Line::Meta));
         self
     }
 
@@ -161,7 +154,10 @@ impl<'a> Tooltip<'a> {
         .fixed_pos(pos)
         .pivot(align)
         .interactable(false)
+        .fade_in(false)
         .show(ctx, |ui| {
+            let shown = motion::shown(ctx, ui.layer_id(), Entrance::Fade);
+            ui.multiply_opacity(shown.content);
             let max = 260.0 - 20.0 - 2.0;
             let title = Block::wrapped(ui, self.title, text::UI.weight(600.0), c.text, max);
             // Each line: its lead (the LIVE tag's text or the speaker's
@@ -176,7 +172,7 @@ impl<'a> Tooltip<'a> {
                     }
                     Line::Call(lead, d) => {
                         let tag = (lead == Lead::Live)
-                            .then(|| Block::single(ui, "LIVE", LIVE_TAG, c.on_live));
+                            .then(|| Block::single(ui, "LIVE", text::CAPS, c.on_live));
                         let lead_w = tag.as_ref().map_or(SPEAKER_W, |t| t.width() + 10.0);
                         let block = Block::wrapped(ui, d, text::META, c.text, max - lead_w - GAP);
                         (Some(lead), tag, block)
@@ -208,7 +204,7 @@ impl<'a> Tooltip<'a> {
                 rect,
                 corner(theme.radius.sm),
                 c.elevated,
-                Stroke::new(1.0, c.border),
+                crate::widgets::line(ui.ctx(), c.border),
                 StrokeKind::Inside,
             );
             let left = rect.left() + 11.0;

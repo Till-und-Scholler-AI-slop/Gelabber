@@ -28,34 +28,16 @@ import {
   type FlowStats,
 } from "./diagnostics.ts";
 import { VoiceDiagnostics } from "./VoiceDiagnostics.tsx";
+import { fakeFlow } from "./diagnostics.testing.ts";
 
-function flow(partial: Partial<FlowStats>): FlowStats {
-  return {
-    direction: "recv",
-    kind: "audio",
-    source: "voice",
-    codec: "opus",
+const flow = (measured: Partial<FlowStats>) =>
+  fakeFlow({
     measuredBitrateBps: 40_000,
-    configuredMaxBitrateBps: null,
-    configuredMaxFps: null,
-    senderPriority: null,
-    senderNetworkPriority: null,
     packetLoss: 0,
     packetsLost: 0,
     jitterMs: 2,
-    rttMs: null,
-    concealedSamples: null,
-    totalSamplesReceived: null,
-    concealedRatio: null,
-    width: null,
-    height: null,
-    fps: null,
-    qualityLimitationReason: null,
-    encoder: null,
-    encoderHardware: null,
-    ...partial,
-  };
-}
+    ...measured,
+  });
 
 function measure(rttMs: number, flows: FlowStats[]): void {
   const voice: ConnectionSnapshot = {
@@ -104,9 +86,6 @@ describe("voice diagnostics", () => {
     // Everyone's voice is one row, with the worst loss marked.
     expect(html).toContain("Sprache<small> ×2</small>");
     expect(html).toMatch(/data-tone="weak">6,0 %/);
-    // No row and no heading for media that is not there.
-    expect(html).not.toContain("Keine RTP-Statistik für diesen Bereich");
-    expect(html).not.toContain("Eigene Videoquellen");
     // The raw figures wait behind a closed disclosure.
     expect(html).toMatch(/<details class="media-disclosure"><summary>/);
     expect(html).toContain("Diagnose herunterladen");

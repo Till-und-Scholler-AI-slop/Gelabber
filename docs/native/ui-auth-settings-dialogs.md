@@ -3,6 +3,27 @@
 Area: `ui-auth-settings-dialogs`. Source of truth: `web/src` on branch `claude/native-foundation`.
 All paths below are relative to `web/src/`. `file:N` = line N, `file:N-M` = range.
 
+The desktop app goes its own way in these places since v0.34 (GEL-917); the
+sections below describe the web client there:
+
+- §3.3: the account in two steps, first e-mail and password, then name and
+  username (`screens/auth/register.rs`).
+- §3.7: signed in, an invite link opens "Server beitreten" over the current
+  page, with the server under the field (`screens/shell/join.rs`); only
+  without a session it has a page.
+- §4.1: "Wie heißt dein Server?" with a suggested name; "Erstellen und
+  betreten" leads into the new server's room (`screens/shell/home.rs`).
+- §4.2: the first steps are the room with the own seat, the way in and the
+  invite link (`screens/shell/first_steps.rs`); no invite dialog opens by
+  itself.
+- `/d/friends` is "Leute": requests, who is in a call, online and offline in
+  one list, "Freund hinzufügen" as a dialog (`screens/shell/friends.rs`,
+  `add_friend.rs`).
+- §5.1 to §5.3: rows with labels alone, a name and one word for the layout
+  with "Freunde" chosen first; the picture is set in the server settings.
+- §3: links and the invite banner in the text's own colours, sizes from
+  `text.rs`; the card glides to another height (`screens/auth/layout.rs`).
+
 Reading rules for implementers
 
 - **px are CSS px at Textgröße "Normal" (zoom 1, the default).** The whole page is `zoom: var(--lr-ui-scale)` (`index.css`): eight steps 0.75, 0.9, Normal 1, 1.125, 1.25, 1.5, 1.75 and 2 (`interface/preferences.ts`). The size drawn is the largest step up to the chosen one that leaves the window at least 320 px wide at that zoom; steps up to 1.25 are never limited (GEL-259). In egui: set the zoom factor to the drawn step; never scale individual widgets. Widths in points are at the drawn size: a window 1280 px wide at 2 is 640 points wide.
@@ -124,7 +145,7 @@ Layout: inline-flex, centred, `gap 8px`, `border 1px solid transparent`, radius 
 | `danger` | bg danger-bg, text `#fff`, weight 600 | brightness(1.1) |
 | `danger-outline` | border danger, transparent, text danger | bg danger-bg 14% |
 
-Disabled (and **not** pending): border `--lr-border`, bg surface, text subtle, cursor not-allowed — overrides every variant (`ui.css:90-96`). Pending: label swapped to `pendingLabel`, disabled, but **keeps its variant look** (`aria-busy`). Press: scale .97 for 100ms. `GhostButton` = ghost (or danger-outline with `tone="danger"`) (`Button.tsx:91-103`). `SubmitButton` = primary submit; while a rate-limit cooldown runs it is disabled (disabled look) and its label is "Erneut versuchen in {n} s". Default variant of `Button`/`buttonClass` is **secondary** (`Button.tsx:40`).
+Disabled (and **not** pending): border `--lr-border`, bg surface, text subtle, cursor not-allowed — overrides every variant (`ui.css:90-96`). Pending: label swapped to `pendingLabel`, disabled, but **keeps its variant look** (`aria-busy`). Press: scale .97 for 100ms. `GhostButton` = ghost (`Button.tsx:91-93`). `SubmitButton` = primary submit; while a rate-limit cooldown runs it is disabled (disabled look) and its label is "Erneut versuchen in {n} s". Default variant of `Button`/`buttonClass` is **secondary** (`Button.tsx:40`).
 
 Height note: a md button with one 13px line = 17.55 + 2 border → 36 (min-height wins); lg = 44.
 
@@ -781,7 +802,7 @@ Permission note (`.settings-row-note`, §6.1) boxed under the desktop-notify swi
 
 ### 6.9 Dialog "Feedback geben" (v0.10, #542; `feedback/FeedbackDialog.tsx`, `feedback/dialogStore.ts`, `feedback/feedback.css`; native `screens/feedback/dialog.rs`)
 
-Opened from the user menu (shell spec) or §6.8's button; one dialog for the app, Modal 512 wide, title "Feedback geben". Column gap 16: the lead "Sag den Betreibern dieser Instanz, was dir auffällt." (muted); while a reply is unread the line with the accent dot "Es gibt eine neue Antwort auf dein Feedback. Ansehen" (the link closes the dialog for §6.8); "Worum geht es?" with the chips Idee · Problem · Lob (Idee first); "Deine Nachricht", a textarea of 6 rows (4000 characters, placeholder by kind), the counter "Noch {n} Zeichen" from 3,600 on; the image: thumbnail at most 160 high with "Bild entfernen", sm secondary "Bild anhängen" (paperclip) and the hint; `<details>` "Wird mitgeschickt", open, with App, System, Version, Sprache and Seite (the page path in the monospace stack at 12px) and "Sonst nichts: keine Protokolle, keine weiteren Daten."; FormError; ghost "Abbrechen" and primary "Senden" ("Wird gesendet…" while pending).
+Opened from the user menu (shell spec) or §6.8's button; one dialog for the app, Modal 512 wide, title "Feedback geben". Column gap 16: the lead "Sag den Betreibern dieser Instanz, was dir auffällt." (muted); while a reply is unread the line with the accent dot "Es gibt eine neue Antwort auf dein Feedback. Ansehen" (the link closes the dialog for §6.8); "Worum geht es?" with the chips Idee · Problem · Lob (Idee first); "Deine Nachricht", a textarea of 6 rows (4000 characters, placeholder by kind), the counter "Noch {n} Zeichen" from 3,600 on; the image: thumbnail at most 160 high with "Bild entfernen", sm secondary "Bild anhängen" (paperclip) and the hint; `<details>` "Wird mitgeschickt", open, with App, System, Version, Sprache and Seite (the page path in the monospace stack at 12px) and "Sonst nichts."; FormError; ghost "Abbrechen" and primary "Senden" ("Wird gesendet…" while pending).
 
 - **The hint differs on purpose.** The web's ends "… Du kannst ein Bild auch einfügen." / "You can also paste one." The app takes no image from the clipboard but a file dropped on the window, so its hint reads "PNG, JPEG oder WebP, höchstens 5 MB. Du kannst ein Bild auch hierher ziehen." / "PNG, JPEG or WebP, at most 5 MB. You can also drop one here." (the owner's wording). A drop while the dialog is open is the dialog's alone: the chat's composer and the settings pages under it take nothing while any dialog is open.
 - **Refusals.** A wrong type ("Nur PNG, JPEG oder WebP."), over 5 MB ("Das Bild ist größer als 5 MB."), a `413` or `image: invalid` from the server ("Das Bild ließ sich nicht verwenden. Versuch ein anderes.") show under "Bild anhängen" and are said by the polite status line, as are "Bild angehängt." and "Bild ersetzt.". A refused context field (`page`, `os`, …) has no control: its message is the form's line.

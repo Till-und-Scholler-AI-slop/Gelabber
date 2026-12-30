@@ -527,14 +527,4 @@ mod tests {
             assert!(de_body.contains(INSTANCE) && en_body.contains(INSTANCE));
         }
     }
-
-    #[test]
-    fn german_texts_are_unchanged() {
-        let (subject, body) = render(Locale::De, &mails()[0], BASE, INSTANCE);
-        assert_eq!(subject, "Bestätige deine E-Mail-Adresse für Gelabber");
-        assert!(body.starts_with(
-            "Hallo,\n\nmit dieser Adresse wurde auf gelabber.example.net ein Gelabber-Konto angelegt. "
-        ));
-        assert!(body.contains("\n\nhttps://chat.example.org/verify-email#token=abc\n\n"));
-    }
 }

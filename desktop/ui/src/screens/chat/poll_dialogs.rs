@@ -14,7 +14,7 @@ use crate::rules::{self, Failure};
 use crate::screens::settings::controls;
 use crate::screens::shell::overlays;
 use crate::task::{self, Pending};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, space};
 use crate::widgets::avatar::AvatarSize;
 use crate::widgets::field::field_id;
@@ -277,11 +277,10 @@ impl CreatePoll {
         }
 
         // Its 64 px hold the gaps around it.
-        controls::switch_row_open(
+        controls::switch_row(
             ui,
             "poll-multiple",
             texts::allow_multiple(),
-            None,
             &mut self.multiple,
             false,
         );
@@ -457,20 +456,20 @@ fn person(ui: &mut Ui, client: &Client, images: &Images, channel: Uuid, voter: &
     name.paint(ui.painter(), at);
 }
 
-/// "2 blockierte Personen · Anzeigen"; true when they are to be shown.
+/// "2 blockierte Personen  Anzeigen"; true when they are to be shown.
 fn fold(ui: &mut Ui, count: u64) -> bool {
     let c = Theme::of(ui.ctx()).c;
-    let style = TextStyle::new(13.0, 400.0, 1.5);
-    let said = format!("{} · ", texts::folded(count));
+    let style = text::UI.weight(400.0);
+    let said = format!("{}  ", texts::folded(count));
     let note = Block::single(ui, &said, style, c.muted);
     let label = gelabber_i18n::blocks::folded_show();
-    let show = Block::single(ui, label, style, c.accent_text);
+    let show = Block::single(ui, label, style, c.text);
     let size = vec2(ui.available_width(), note.height() + 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    crate::widgets::announce(&response, egui::Role::Label, said.trim_end_matches(" · "));
+    crate::widgets::announce(&response, egui::Role::Label, said.trim_end());
     let at = rect.min + vec2(0.0, 5.0);
     note.paint(ui.painter(), at);
     let link = Rect::from_min_size(at + vec2(note.width(), 0.0), show.size());
-    let link_style = Link::new(label).style(style).color(c.accent_text);
+    let link_style = Link::new(label).style(style).color(c.text);
     ui.put(link, link_style).clicked()
 }

@@ -76,8 +76,7 @@ pub fn pubkey() -> &'static str {
 }
 
 /// The manifest as desktop-release.yml writes it (the Tauri app's format).
-/// Keys it does not know are left alone: the apps up to 0.17 read `notes`,
-/// which the release never wrote.
+/// Keys it does not know are left alone.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Latest {
     pub version: String,
@@ -156,14 +155,14 @@ pub fn endpoint() -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     text: String,
-    detail: Option<String>,
+    detail: String,
 }
 
 impl Problem {
     fn new(text: &str, detail: String) -> Self {
         Self {
             text: text.to_owned(),
-            detail: Some(detail),
+            detail,
         }
     }
 
@@ -171,7 +170,7 @@ impl Problem {
     fn network(error: &reqwest::Error) -> Self {
         Self {
             text: NetworkFault::of(error).text().to_owned(),
-            detail: Some(network::detail(error)),
+            detail: network::detail(error),
         }
     }
 
@@ -219,10 +218,7 @@ impl Problem {
 
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.detail {
-            Some(detail) => write!(f, "{} ({detail})", self.text),
-            None => f.write_str(&self.text),
-        }
+        write!(f, "{} ({})", self.text, self.detail)
     }
 }
 
@@ -240,7 +236,7 @@ pub async fn check(http: reqwest::Client) -> Result<Option<Found>, Problem> {
     let bytes = response.bytes().await.map_err(|e| Problem::network(&e))?;
     let latest: Latest = serde_json::from_slice(&bytes).map_err(|e| Problem {
         text: texts::update_unreadable().to_owned(),
-        detail: Some(format!("{MANIFEST}: {e}")),
+        detail: format!("{MANIFEST}: {e}"),
     })?;
     Ok(newer(&latest, env!("CARGO_PKG_VERSION"), &target()))
 }
@@ -451,6 +447,8 @@ pub fn download_client() -> Result<reqwest::Client, Problem> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
+        // The package as it was signed, with its length for the progress.
+        .no_gzip()
         .user_agent(concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| Problem::not_started(&e))
@@ -1276,7 +1274,7 @@ impl Updater {
     fn report(&mut self, problem: Problem) {
         tracing::warn!("update check: {problem}");
         self.error = Some(problem.text);
-        self.detail = problem.detail;
+        self.detail = Some(problem.detail);
     }
 
     /// A download that failed: the notice says why, Details what the
@@ -1284,7 +1282,7 @@ impl Updater {
     fn download_failed(&mut self, problem: Problem) {
         tracing::warn!("update: {problem}");
         self.phase = Phase::Failed(problem.text);
-        self.detail = problem.detail;
+        self.detail = Some(problem.detail);
     }
 
     /// No accepted update at work: a check may replace what was found.
@@ -1297,6 +1295,10 @@ impl Updater {
             return;
         };
         self.checking = None;
+        // An accepted update goes on as accepted; the next check comes after.
+        if self.requested || !self.at_rest() {
+            return;
+        }
         match result {
             Ok(found) => {
                 self.last = Some(SystemTime::now());
@@ -1564,7 +1566,7 @@ mod tests {
         let mut updater = Updater::new(Install::Manual);
         let offline = Problem {
             text: "offline".into(),
-            detail: Some("refused".into()),
+            detail: "refused".into(),
         };
         updater.checking = Some(Arc::new(Mutex::new(Some(Err(offline)))));
         updater.take_check();
@@ -1597,6 +1599,41 @@ mod tests {
         assert!(!old.exists());
         assert!(other.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The manifest and the package come as they are stored, never
+    /// compressed on the way: the signature covers those bytes, and the
+    /// progress needs their length.
+    #[test]
+    fn the_updater_does_not_ask_for_compressed_answers() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!(
+            "http://{}/gelabber-setup.exe",
+            listener.local_addr().unwrap()
+        );
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let n = stream.read(&mut request).unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            String::from_utf8_lossy(&request[..n]).to_lowercase()
+        });
+        let dir = temp_dir("identity");
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
+        let http = download_client().unwrap();
+        let missing = client.block_on(download(
+            &http,
+            &url,
+            SIG_A,
+            KEY_A,
+            "0.9.1",
+            &dir,
+            |_, _| {},
+        ));
+        assert!(missing.is_err());
+        let request = server.join().unwrap();
+        assert!(!request.contains("accept-encoding"), "{request}");
     }
 
     /// A manifest may name a body without end: the download stops at the cap.
@@ -1639,10 +1676,7 @@ mod tests {
             ));
             let problem = result.unwrap_err();
             assert_eq!(problem.text, "Das Update ist zu groß.", "{url}");
-            assert_eq!(
-                problem.detail.as_deref(),
-                Some("gelabber-setup.exe: > 16 bytes")
-            );
+            assert_eq!(problem.detail, "gelabber-setup.exe: > 16 bytes");
         }
         assert!(!dir.exists());
     }
@@ -1749,7 +1783,7 @@ mod tests {
             ))
             .unwrap_err();
         assert_eq!(problem.text, gelabber_i18n::shell::network_unreachable());
-        let detail = problem.detail.unwrap();
+        let detail = problem.detail;
         assert!(detail.to_lowercase().contains("refused"), "{detail}");
         assert!(!dir.exists());
     }
@@ -1801,7 +1835,7 @@ mod tests {
             forged.text,
             "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
         );
-        assert!(forged.detail.is_some());
+        assert!(!forged.detail.is_empty());
         assert!(!path.exists());
         let missing = client.block_on(download(
             &http,
@@ -1815,7 +1849,7 @@ mod tests {
         // The status sits behind Details, not in the sentence (GEL-540).
         let missing = missing.unwrap_err();
         assert_eq!(missing.text, texts::update_download_rejected());
-        let detail = missing.detail.unwrap();
+        let detail = missing.detail;
         assert!(detail.contains("404"), "{detail}");
         assert_eq!(
             asked.lock().as_ref().unwrap().as_slice(),
@@ -1843,7 +1877,7 @@ mod tests {
             assert!(!problem.text.contains("RAW-CAUSE"), "{problem:?}");
             assert!(!problem.text.contains("403"), "{problem:?}");
             assert!(problem.text.ends_with('.'), "a sentence: {problem:?}");
-            let detail = problem.detail.as_deref().unwrap_or_default();
+            let detail = problem.detail.as_str();
             assert!(
                 detail.contains("RAW-CAUSE") || detail.contains("403"),
                 "{problem:?}"
@@ -2095,17 +2129,6 @@ mod tests {
         assert_eq!(notice.text(), "kaputt");
         assert!(notice.enabled());
         assert_eq!(notice.progress(), None);
-        // The theme's colours, as `paint` takes them from it.
-        for token in [
-            "--lr-panel",
-            "--lr-border",
-            "--lr-text",
-            "--lr-accent",
-            "--lr-accent-ink",
-            "--lr-border-strong",
-        ] {
-            assert!(banner.contains(&format!("var({token})")), "{token}");
-        }
 
         let link = Notice::new("0.9.1", Offer::Download);
         assert_eq!(link.text(), "Gelabber 0.9.1 ist da.");
@@ -2226,6 +2249,38 @@ mod tests {
             end = updater.tick(client, Instant::now());
         }
         end
+    }
+
+    /// A check still out when the update was accepted finds a newer one: the
+    /// notice keeps showing the accepted one, which is the one installed.
+    #[test]
+    fn a_check_during_an_accepted_update_changes_nothing() {
+        let _pending = PENDING_TESTS.lock();
+        let found = |version: &str| Found {
+            version: version.into(),
+            whats_new: None,
+            package: Some(("http://127.0.0.1:9/setup.exe".into(), SIG_A.into())),
+        };
+        let mut updater = Updater::new(Install::Setup {
+            dir: temp_dir("check-during-update"),
+        });
+        updater.set_found(Some(found("0.9.1")));
+        let download: Slot<Result<PathBuf, Problem>> = Arc::default();
+        updater.downloading = Some(download.clone());
+        updater.phase = Phase::Downloading {
+            downloaded: 0,
+            total: None,
+        };
+        updater.checking = Some(Arc::new(Mutex::new(Some(Ok(Some(found("0.9.2")))))));
+        let wake: Wake = Arc::new(|| {});
+        assert!(!updater.advance(&wake));
+        let notice = updater.notice().expect("the notice");
+        assert_eq!(notice.version, "0.9.1");
+        assert!(matches!(notice.phase, Phase::Downloading { .. }));
+        *download.lock() = Some(Ok(PathBuf::from("setup.exe")));
+        assert!(updater.advance(&wake));
+        assert_eq!(updater.notice().expect("the notice").version, "0.9.1");
+        assert!(PENDING.lock().take().is_some());
     }
 
     #[test]

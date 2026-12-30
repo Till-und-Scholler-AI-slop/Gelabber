@@ -23,13 +23,15 @@ pub fn pulse(ui: &Ui) -> f32 {
     if motion::reduced(ui.ctx()) {
         return 1.0;
     }
-    ui.ctx().request_repaint();
+    super::motion::keep_moving(ui.ctx());
     let t = ui.input(|i| i.time) as f32;
     0.75 + 0.25 * (t * std::f32::consts::PI).cos()
 }
 
-/// Paints the skeleton into `rect` (padding 24, gap 24).
-pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
+/// How much of the placeholders in `rect` shows, 0 to 1: nothing for the
+/// first 150 ms after `key` began to load, then they fade in. Ask every
+/// frame while it loads.
+pub fn appear(ui: &Ui, rect: Rect, key: Id) -> f32 {
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
     let frame = ctx.cumulative_frame_nr();
@@ -47,19 +49,28 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
         gelabber_i18n::common::loading(),
     );
     let shown = now - since - DELAY;
-    let reduced = motion::reduced(ctx);
-    if !reduced {
-        ctx.request_repaint();
-    }
     if shown <= 0.0 {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(-shown));
-        return;
+        return 0.0;
     }
-    let alpha = if reduced {
+    let alpha = if motion::reduced(ctx) {
         1.0
     } else {
-        ((shown as f32) / motion::STANDARD).clamp(0.0, 1.0)
+        ((shown as f32) / motion::PANEL).clamp(0.0, 1.0)
     };
+    if alpha < 1.0 {
+        ctx.request_repaint();
+    }
+    alpha
+}
+
+/// Paints the skeleton into `rect` (padding 24, gap 24).
+pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
+    let alpha = appear(ui, rect, key);
+    if alpha <= 0.0 {
+        return;
+    }
+    let ctx = ui.ctx();
     let theme = Theme::of(ctx);
     let fill = theme.c.surface.gamma_multiply(alpha);
     let inner = rect.shrink(space::S6);
@@ -102,7 +113,7 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
                     card,
                     corner(theme.radius.lg),
                     theme.c.panel.gamma_multiply(alpha),
-                    egui::Stroke::new(1.0, theme.c.border.gamma_multiply(alpha)),
+                    super::line(ctx, theme.c.border.gamma_multiply(alpha)),
                     egui::StrokeKind::Inside,
                 );
                 let c = card.shrink(space::S5 + 1.0);

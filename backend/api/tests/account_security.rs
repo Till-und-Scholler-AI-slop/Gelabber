@@ -61,7 +61,7 @@ async fn signed_up(state: AppState) -> Client {
     client
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn plain_http_sign_in_is_refused_off_loopback(pool: PgPool) {
     let mut client = signed_up(state_with(pool, &[])).await;
     client.send(Method::POST, "/api/auth/logout", None).await;
@@ -77,14 +77,14 @@ async fn plain_http_sign_in_is_refused_off_loopback(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn plain_http_sign_in_can_be_allowed_for_a_trusted_network(pool: PgPool) {
     let mut client = signed_up(state_with(pool, &[("API_ALLOW_PLAIN_HTTP", "true")])).await;
     let res = login_from(&mut client, "192.168.1.20").await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn behind_tls_any_host_signs_in_and_gets_hsts(pool: PgPool) {
     let mut client = signed_up(state_with(pool, &[("API_COOKIE_SECURE", "true")])).await;
     let res = login_from(&mut client, "chat.example.com").await;
@@ -97,7 +97,7 @@ async fn behind_tls_any_host_signs_in_and_gets_hsts(pool: PgPool) {
     assert!(session.headers.contains_key(STRICT_TRANSPORT_SECURITY));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn plain_http_sends_no_hsts(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[]));
     let res = client.bootstrap().await;
@@ -129,7 +129,7 @@ async fn login_at(
 
 /// A stranger's wrong guesses use up the stranger's address, not the
 /// account: the owner still signs in from anywhere else (GEL-44).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_strangers_failed_logins_do_not_lock_out_the_owner(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_LOGIN_FAILURES_PER_ACCOUNT", "3")]);
     let mut owner = signed_up(state.clone()).await;
@@ -178,7 +178,7 @@ async fn a_strangers_failed_logins_do_not_lock_out_the_owner(pool: PgPool) {
 /// Spreading guesses over many addresses stops at the account's ceiling.
 /// That holds the owner back at a new address too, but not at one the
 /// account signed in from before, which keeps only its own count.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn failed_logins_from_many_addresses_stop_at_the_account_ceiling(pool: PgPool) {
     let state = state_with(
         pool,
@@ -298,7 +298,7 @@ fn spread(i: usize) -> String {
 
 /// Guesses that arrive together must not all pass the check before the
 /// first failure is counted, from one address ...
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_login_guesses_stop_at_the_address_limit(pool: PgPool) {
     let mut client = signed_up(state_with(
         pool,
@@ -328,7 +328,7 @@ async fn concurrent_login_guesses_stop_at_the_address_limit(pool: PgPool) {
 }
 
 /// ... or from many.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_login_guesses_stop_at_the_account_ceiling(pool: PgPool) {
     let mut client = signed_up(state_with(
         pool,
@@ -359,7 +359,7 @@ async fn concurrent_login_guesses_stop_at_the_account_ceiling(pool: PgPool) {
 
 /// Signed-in guesses count for the account's sessions wherever they come
 /// from.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_password_change_guesses_stop_at_the_signed_in_limit(pool: PgPool) {
     let client = signed_up(state_with(
         pool,
@@ -390,7 +390,7 @@ async fn concurrent_password_change_guesses_stop_at_the_signed_in_limit(pool: Pg
 /// Guesses through a session count for all of the account's sessions, apart
 /// from sign-in: whoever holds a stolen cookie gets no fresh allowance from
 /// another session, and the owner still signs in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_sessions_guesses_do_not_lock_the_account_for_sign_in(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_LOGIN_FAILURES_PER_ACCOUNT", "2")]);
     let mut session = signed_up(state.clone()).await;
@@ -423,7 +423,7 @@ async fn a_sessions_guesses_do_not_lock_the_account_for_sign_in(pool: PgPool) {
 
 /// One IPv6 connection is one guesser for the login counts, however many
 /// /64s it holds; the owner on another network still signs in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ipv6_guesses_count_per_56(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_LOGIN_FAILURES_PER_ACCOUNT", "3")]);
     let mut owner = signed_up(state.clone()).await;
@@ -457,7 +457,7 @@ async fn ipv6_guesses_count_per_56(pool: PgPool) {
 
 /// A right password leaves the failure count where it was, so a correct
 /// login never uses up the account's allowance.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn correct_logins_do_not_count_as_failures(pool: PgPool) {
     let mut client = signed_up(state_with(
         pool,
@@ -474,7 +474,7 @@ async fn correct_logins_do_not_count_as_failures(pool: PgPool) {
     assert_eq!(right.status, StatusCode::OK, "{}", right.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn made_up_session_cookies_share_the_address_window(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_API_PER_MIN", "3")]);
     let mut signed_in = signed_up(state.clone()).await;
@@ -511,7 +511,7 @@ async fn made_up_session_cookies_share_the_address_window(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn password_change_ends_every_other_session(pool: PgPool) {
     let state = state_with(pool, &[]);
     let mut first = signed_up(state.clone()).await;
@@ -577,7 +577,7 @@ async fn password_change_ends_every_other_session(pool: PgPool) {
     assert_eq!(new.status, StatusCode::OK, "{}", new.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn password_change_needs_a_session(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[]));
     client.bootstrap().await;
@@ -605,7 +605,7 @@ async fn session_email(client: &mut Client) -> serde_json::Value {
     client.bootstrap().await.body["user"]["email"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_mail_a_new_address_takes_over_at_once(pool: PgPool) {
     let mut ada = signed_up(state_with(pool.clone(), &[])).await;
     let mut laptop = Client::from_state(state_with(pool.clone(), &[]));
@@ -654,7 +654,7 @@ async fn without_mail_a_new_address_takes_over_at_once(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_mail_a_taken_address_is_named(pool: PgPool) {
     let mut ada = signed_up(state_with(pool.clone(), &[])).await;
     let mut bea = Client::from_state(state_with(pool, &[]));
@@ -670,7 +670,7 @@ async fn without_mail_a_taken_address_is_named(pool: PgPool) {
     assert_eq!(session_email(&mut ada).await, "ada@example.com");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn changing_the_address_takes_a_code_while_two_factor_is_on(pool: PgPool) {
     let mut state = state_with(pool.clone(), &[]);
     common::authenticator::available(&mut state);

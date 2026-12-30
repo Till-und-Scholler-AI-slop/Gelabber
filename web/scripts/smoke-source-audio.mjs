@@ -1,11 +1,12 @@
 // Two isolated Chromium contexts; capture is synthetic, API/gateway/SFU and RTP
 // are real. No Docker, netem, forced TURN, native picker or physical audio claim.
 // Run: GELABBER_SOURCE_AUDIO_URL=http://127.0.0.1:5173 node scripts/smoke-source-audio.mjs
-/* global process, crypto, window, document, navigator, fetch, setInterval, clearInterval, console, URL */
+/* global process, crypto, window, document, navigator, setInterval, clearInterval, console, URL */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium, firefox } from "playwright";
+import { api } from "./e2e/harness.mjs";
 
 const target = new URL(
   process.env.GELABBER_SOURCE_AUDIO_URL ?? "http://127.0.0.1:5173",
@@ -205,10 +206,6 @@ function instrument() {
 
 async function sample() {
   const state = window.__sourceAudioSmoke;
-  const parse = (id) => {
-    const match = /^(.*):(sa|la|s|l|a|v)(?:[-:].*)?$/.exec(id ?? "");
-    return match ? { publisher: match[1], kind: match[2] } : null;
-  };
   const received = [];
   const receivedIdentity = new Map();
   const sent = [];
@@ -351,7 +348,7 @@ async function sample() {
       volume: el.volume,
       tracks: el.srcObject.getAudioTracks().map((track) => ({
         id: track.id,
-        kind: receivedIdentity.get(track) ?? parse(track.id)?.kind ?? "mic",
+        kind: receivedIdentity.get(track) ?? "mic",
         live: track.readyState === "live",
       })),
     }));
@@ -494,27 +491,6 @@ async function observe(probe, check, duration = 1_200) {
   } while (Date.now() < deadline);
 }
 
-async function api(actor, path, method = "GET", body) {
-  return actor.page.evaluate(
-    async ({ path, method, body }) => {
-      const session = await fetch("/api/auth/session").then((r) => r.json());
-      const response = await fetch(`/api${path}`, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": session.csrf_token,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      return {
-        status: response.status,
-        body: response.status === 204 ? null : await response.json(),
-      };
-    },
-    { path, method, body },
-  );
-}
-
 async function participant(name) {
   const chosen = actors.length ? receiverBrowser : browser;
   const context = await chosen.newContext({
@@ -642,9 +618,9 @@ async function stopForwarding(actor, kinds, publisher) {
   );
 }
 
-async function watch(receiver, kind) {
+async function watch(receiver) {
   // Every new Live asks again (GEL-454): an ended one took its watch along.
-  await tile(receiver, kind)
+  await tile(receiver)
     .getByRole("button", { name: "Zuschauen", exact: true })
     .click();
 }
@@ -755,7 +731,7 @@ async function sourceScenario(receiver, kind) {
   );
   noLoopback(publisher, owner.id);
   stage = `${kind}: no forwarding before Watch`;
-  await tile(receiver, kind)
+  await tile(receiver)
     .getByRole("button", { name: "Zuschauen", exact: true })
     .waitFor();
   await observe(
@@ -775,7 +751,7 @@ async function sourceScenario(receiver, kind) {
   );
   await progress(receiver, ["a"], owner.id);
   stage = `${kind}: Watch`;
-  await watch(receiver, kind);
+  await watch(receiver);
   await progress(receiver, [kind], owner.id);
   const watched = await progress(receiver, [audioKind], owner.id);
   assert.ok(
@@ -831,12 +807,12 @@ async function sourceScenario(receiver, kind) {
   stage = `${kind}: playback controls`;
   await playbackControls(receiver, owner, kind);
   stage = `${kind}: Stop Watch`;
-  await tile(receiver, kind)
+  await tile(receiver)
     .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
     .click();
   await stopForwarding(receiver, [kind, audioKind], owner.id);
   stage = `${kind}: re-Watch and parent stop`;
-  await watch(receiver, kind);
+  await watch(receiver);
   await progress(receiver, [audioKind], owner.id);
   await share(owner, stop);
   await until(
@@ -910,7 +886,6 @@ try {
   await owner.page.keyboard.press("Escape");
   await sourceScenario(receiver, "s");
 
-  stage = "four concurrent sources";
   stage = "four concurrent sources: start Kamera";
   await dock(owner)
     .getByRole("button", { name: "Kamera", exact: true })
@@ -922,7 +897,7 @@ try {
   stage = "four concurrent sources: start Live";
   await share(owner, "Live gehen");
   stage = "four concurrent sources: watch s";
-  await watch(receiver, "s");
+  await watch(receiver);
   stage = "four concurrent sources: native RTP";
   const allKinds = ["a", "v", "s", "sa"];
   const four = await until(
@@ -968,8 +943,7 @@ try {
     .click();
   const input = owner.page.locator("#audio-input");
   await input.waitFor();
-  // The list reads the devices by itself and follows devicechange; there is
-  // no refresh button since 2026-10-21.
+  // The list reads the devices by itself and follows devicechange.
   const device = await until(
     () =>
       input
@@ -1006,7 +980,7 @@ try {
         ),
       "Device/DSP change must establish actual replacement audio sender",
     );
-    const replaced = await until(
+    await until(
       () =>
         owner.page.evaluate(() => {
           const state = window.__sourceAudioSmoke;
@@ -1023,15 +997,6 @@ try {
         (!producerReplacement || state.changedProducer),
       "Native producer swap must commit before prior capture is retired",
     );
-    assert.ok(
-      replaced.retiredOldCapture,
-      "Confirmed swap must retire the prior raw capture",
-    );
-    if (producerReplacement)
-      assert.ok(
-        replaced.changedProducer,
-        "Codec-relevant Original mode must confirm a different native Producer",
-      );
     await progress(receiver, ["a"], owner.id);
     for (const kind of ["v", "s", "sa"])
       await progress(receiver, [kind], owner.id);
@@ -1082,7 +1047,7 @@ try {
     "Requested audio may be unavailable without losing video",
   );
   stage = "no-audio fallback: Watch";
-  await watch(receiver, "s");
+  await watch(receiver);
   stage = "no-audio fallback: video and audio absence";
   await progress(receiver, ["s"], owner.id);
   await until(

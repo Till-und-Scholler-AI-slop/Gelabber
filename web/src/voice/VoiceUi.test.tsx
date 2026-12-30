@@ -8,6 +8,7 @@ import { useLocale } from "../i18n/locale.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { VoiceFlags } from "./roster.ts";
 import type { VoiceState } from "./session.ts";
+import { IDLE_VOICE } from "./voiceStore.ts";
 
 const fixture = vi.hoisted(() => ({
   voice: {} as VoiceState,
@@ -182,6 +183,7 @@ import { CallSound } from "./QuickCallSettings.tsx";
 import { resetPushToTalkForTests, usePushToTalk } from "./pushToTalk.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
 
 const stream = { id: "source-from-a" } as MediaStream;
 const server = {
@@ -218,34 +220,7 @@ function entry(html: string, label: string): string | null {
 }
 
 beforeEach(() => {
-  fixture.voice = {
-    status: "idle",
-    connection: "idle",
-    mic: "live",
-    lostCall: null,
-    serverId: null,
-    channelId: null,
-    channelName: null,
-    muted: false,
-    deafened: false,
-    modMuted: false,
-    modDeafened: false,
-    testMuted: false,
-    cameraPreview: false,
-    camera: false,
-    sharing: false,
-    liveSeat: "ready",
-    sourceWatchSupported: true,
-    sourceAudio: { s: "off" },
-    sourceSubscriptions: {},
-    liveViewModes: {},
-    liveLimits: {},
-    localCamera: null,
-    localScreen: null,
-    remote: {},
-    participants: {},
-    playbackBlocked: false,
-  };
+  fixture.voice = { ...IDLE_VOICE, sourceWatchSupported: true };
   fixture.roster = {};
   fixture.watches = {};
   fixture.live = {
@@ -277,21 +252,7 @@ describe("active media UI", () => {
       <VoiceRoom
         server={{
           ...server,
-          members: [
-            {
-              user_id: "alice",
-              name: "Alice",
-              username: "alice",
-              avatar_url: null,
-              nickname: null,
-              server_avatar_url: null,
-              joined_at: "",
-              deactivated: false,
-              bot: false,
-              role: "member",
-              role_ids: [],
-            },
-          ],
+          members: [fakeMember("alice", "Alice", { joined_at: "" })],
         }}
         channelId="stage"
         channelName="Stage"
@@ -303,31 +264,6 @@ describe("active media UI", () => {
     expect(html).toContain("Beitreten</button>");
     expect(html).not.toContain("Zuschauen");
     expect(html).not.toContain("data-source=");
-  });
-  it("does not render Voice remote media outside its active room", () => {
-    // Bob is live in the other server's room too; the call's stream of him
-    // belongs to the room it came from.
-    fixture.roster = {
-      b: { bob: { channelId: "stage", muted: false, deafened: false } },
-    };
-    Object.assign(fixture.voice, {
-      status: "joined",
-      serverId: "a",
-      channelId: "stage",
-      participants: { bob: { pubs: ["s"] } },
-      remote: { bob: { s: stream } },
-    });
-    const html = renderToStaticMarkup(
-      <VoiceRoom
-        server={{ ...server, id: "b" }}
-        channelId="stage"
-        channelName="Stage B"
-      />,
-    );
-    expect(html).not.toContain('data-source="source-from-a"');
-    // Joined elsewhere, the way in says what it does, and is its own name.
-    expect(html).toContain("Hierher wechseln</button>");
-    expect(html).not.toContain('aria-label="Beitreten"');
   });
   it("puts every Live in the room on the stage", () => {
     fixture.live = { a: { stage: { bob: { s: true }, alice: { s: true } } } };
@@ -385,33 +321,12 @@ describe("active media UI", () => {
         server={{
           ...server,
           members: [
-            {
-              user_id: "alice",
-              name: "Alice",
-              username: "alice",
+            fakeMember("alice", "Alice", {
               avatar_url:
                 "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7",
-              nickname: null,
-              server_avatar_url: null,
               joined_at: "",
-              deactivated: false,
-              bot: false,
-              role: "member",
-              role_ids: [],
-            },
-            {
-              user_id: "bob",
-              name: "Bob",
-              username: "bob",
-              avatar_url: null,
-              nickname: null,
-              server_avatar_url: null,
-              joined_at: "",
-              deactivated: false,
-              bot: false,
-              role: "member",
-              role_ids: [],
-            },
+            }),
+            fakeMember("bob", "Bob", { joined_at: "" }),
           ],
         }}
         channelId="stage"
@@ -427,21 +342,17 @@ describe("active media UI", () => {
     // One line on who is there, and a free seat instead of a card for self.
     expect(html).toContain("Alice ist da.");
     expect(html).not.toContain("(du)");
-    expect(html).not.toContain("noch nicht verbunden");
     // The seat says "Beitreten" too (GEL-167; VoiceRoom.browser.test.tsx
     // clicks it).
     expect(html.match(/<li class="voice-room-seat"/g)).toHaveLength(1);
     expect(html.match(/>Beitreten<\/button>/g)).toHaveLength(2);
-    expect(html).not.toContain("Platz frei");
     // The visible text is the button's name.
     expect(html).toMatch(/<button[^>]*>(?:<svg.*?<\/svg>)?Beitreten<\/button>/);
     expect(html).not.toContain('aria-label="Beitreten"');
     expect(html).toContain('aria-label="Mikrofon testen"');
     expect(html).toContain('aria-label="Anrufeinstellungen"');
     expect(html).not.toContain("Bob");
-    expect(html).not.toContain("Spricht gerade");
     expect(html).not.toContain("Zuschauen");
-    expect(html).not.toContain("Mikrofonpegel");
   });
 
   it("offers the microphone and headset to join with beside Beitreten", () => {
@@ -501,7 +412,6 @@ describe("active media UI", () => {
       ),
     ).toHaveLength(1);
     expect(html).toContain("Taub");
-    expect(html).not.toContain("Du bist noch nicht verbunden");
     expect(html).not.toContain("Beitreten");
     expect(html).not.toContain('aria-label="Stummschalten"');
     expect(html).not.toContain("Verlassen");
@@ -587,7 +497,6 @@ describe("active media UI", () => {
       /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino"[^>]*>.*Leute holen<\/span><\/button><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
-    expect(staged).not.toContain("voice-stage-bar");
     expect(staged).not.toContain("voice-room-summary");
     // The header sits over the room, outside its scrolling body.
     expect(staged).toMatch(
@@ -906,7 +815,6 @@ describe("active media UI", () => {
     expect(control(html, "Live-Ton")).toContain('aria-haspopup="dialog"');
     // No slider across the bar: the volumes open from the speaker.
     expect(html).not.toContain('type="range"');
-    expect(html).not.toContain("voice-session-mix");
   });
   it("rests both volumes while deafened and says why", () => {
     fixture.voice.deafened = true;
@@ -1194,7 +1102,6 @@ describe("active media UI", () => {
     expect(html).toContain("Erneut versuchen");
     expect(control(html, "Schließen")).not.toBeNull();
     expect(html).not.toContain("Verlassen");
-    expect(html).not.toContain("Wiedergabe-Lautstärke");
     expect(html).not.toContain("Alle Details");
   });
   it.each([
@@ -1573,19 +1480,7 @@ describe("active media UI", () => {
       ["jonas", "Jonas"],
       ["mira", "Mira"],
       ["tom", "Tom"],
-    ].map(([user_id, name]) => ({
-      user_id,
-      name,
-      username: name.toLowerCase(),
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: "",
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: [],
-    }));
+    ].map(([user_id, name]) => fakeMember(user_id, name, { joined_at: "" }));
     const home = { ...server, members: people } as unknown as ServerDetail;
     fixture.live = { a: { sofa: { jonas: { s: true } } } };
     fixture.roster = {

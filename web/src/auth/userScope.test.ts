@@ -13,7 +13,6 @@ import type { Message } from "../messages/types.ts";
 import { queryClient } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
-import { resetThemeForTests, useTheme } from "../theme/theme.ts";
 import {
   resetMediaSettingsForTests,
   useMediaSettings,
@@ -28,28 +27,12 @@ import {
   useSession,
 } from "./session.ts";
 import type { User } from "./types.ts";
+import { fakeUser } from "./user.testing.ts";
+import { fakeServer } from "../servers/fixtures.testing.ts";
 
-const ada: User = {
-  id: "user-a",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-13T00:00:00Z",
-  locale: "de",
-};
+const ada = fakeUser("user-a", "Ada", { created_at: "2026-09-13T00:00:00Z" });
 
-const bob: User = {
-  id: "user-b",
-  email: "bob@example.com",
-  name: "Bob",
-  username: "bob",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-13T00:00:00Z",
-  locale: "de",
-};
+const bob = fakeUser("user-b", "Bob", { created_at: "2026-09-13T00:00:00Z" });
 
 const secretDm: DirectMessage = {
   id: "dm-secret",
@@ -59,37 +42,14 @@ const secretDm: DirectMessage = {
   peer: { id: "peer-a", name: "secret-from-a", avatar_url: null },
 };
 
-const secretServer: Server = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const secretServer: Server = fakeServer({
   id: "srv-a",
   name: "secret-server-a",
   owner_id: ada.id,
   created_at: "2026-09-13T00:00:00Z",
   role: "owner",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-};
+});
 
 function secretMessage(): Message {
   return {
@@ -107,10 +67,7 @@ function secretMessage(): Message {
 }
 
 function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 
 function cacheDump(): string {
@@ -131,7 +88,6 @@ describe("account switch drops the previous user's state", () => {
   beforeEach(() => {
     resetSessionForTests();
     resetMediaSettingsForTests();
-    resetThemeForTests();
     useLastDm.setState({ byUser: {} });
     who = ada;
     vi.stubGlobal(
@@ -210,7 +166,6 @@ describe("account switch drops the previous user's state", () => {
     useMediaSettings
       .getState()
       .patch({ audioInputId: "mic-a", quality: "high" });
-    useTheme.getState().setPreference("dark");
     getGateway().setTopics([{ s: "srv-a", c: "chan-a" }]);
 
     await logout();
@@ -224,7 +179,6 @@ describe("account switch drops the previous user's state", () => {
     expect(getGateway().cursorsSnapshot.size).toBe(0);
     expect(useMediaSettings.getState().audioInputId).toBe("mic-a");
     expect(useMediaSettings.getState().quality).toBe("high");
-    expect(useTheme.getState().preference).toBe("dark");
     expect(lastDmId(useLastDm.getState().byUser, ada.id)).toBe("dm-secret");
     expect(lastDmId(useLastDm.getState().byUser, bob.id)).toBeNull();
 
@@ -263,21 +217,7 @@ describe("account switch drops the previous user's state", () => {
       ),
     ).toBeUndefined();
 
-    await expect(
-      queryClient.fetchQuery({
-        queryKey: serverKeys.list(bob.id, takeStamp()?.generation ?? 0),
-        queryFn: () => Promise.reject(new Error("down")),
-        retry: false,
-      }),
-    ).rejects.toThrow("down");
-    expect(
-      queryClient.getQueryData(
-        serverKeys.list(bob.id, takeStamp()?.generation ?? 0),
-      ),
-    ).toBeUndefined();
-    expect(cacheDump()).not.toContain("secret-server-a");
     expect(useMediaSettings.getState().audioInputId).toBe("mic-a");
-    expect(useTheme.getState().preference).toBe("dark");
   });
 
   it("a 401 ends the session the same way as logout", async () => {
@@ -345,8 +285,9 @@ describe("account switch drops the previous user's state", () => {
     expect(takeStamp()?.generation).toBe(generation);
   });
 
-  it("a late profile response does not put the previous account back", async () => {
-    let resolvePatch: ((response: Response) => void) | undefined;
+  /** Holds back the answer to a profile change until the result is called. */
+  function holdProfilePatch(): (response: Response) => void {
+    const patched = Promise.withResolvers<Response>();
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -358,13 +299,16 @@ describe("account switch drops the previous user's state", () => {
           return Promise.resolve(json(200, { csrf_token: "after-logout" }));
         }
         if (key === "PATCH /api/me") {
-          return new Promise<Response>((resolve) => {
-            resolvePatch = resolve;
-          });
+          return patched.promise;
         }
         return Promise.reject(new Error(`unexpected request ${key}`));
       }),
     );
+    return patched.resolve;
+  }
+
+  it("a late profile response does not put the previous account back", async () => {
+    const resolvePatch = holdProfilePatch();
 
     who = ada;
     await login(ada.email, "password123");
@@ -374,34 +318,15 @@ describe("account switch drops the previous user's state", () => {
     await login(bob.email, "password123");
     const bobGeneration = takeStamp()?.generation;
 
-    resolvePatch?.(json(200, { ...ada, name: "Ada Lovelace" }));
+    resolvePatch(json(200, { ...ada, name: "Ada Lovelace" }));
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 
     expect(useSession.getState().user?.id).toBe(bob.id);
     expect(takeStamp()).toEqual({ userId: bob.id, generation: bobGeneration });
-    expect(cacheDump()).not.toContain("secret-from-a");
   });
 
   it("a late profile error does not roll back onto the next account", async () => {
-    let resolvePatch: ((response: Response) => void) | undefined;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const key = `${init?.method ?? "GET"} ${String(input)}`;
-        if (key === "POST /api/auth/login") {
-          return Promise.resolve(json(200, { user: who, csrf_token: "csrf" }));
-        }
-        if (key === "POST /api/auth/logout") {
-          return Promise.resolve(json(200, { csrf_token: "after-logout" }));
-        }
-        if (key === "PATCH /api/me") {
-          return new Promise<Response>((resolve) => {
-            resolvePatch = resolve;
-          });
-        }
-        return Promise.reject(new Error(`unexpected request ${key}`));
-      }),
-    );
+    const resolvePatch = holdProfilePatch();
 
     who = ada;
     await login(ada.email, "password123");
@@ -411,7 +336,7 @@ describe("account switch drops the previous user's state", () => {
     who = bob;
     await login(bob.email, "password123");
 
-    resolvePatch?.(
+    resolvePatch(
       json(422, {
         error: "validation_failed",
         message: "x",

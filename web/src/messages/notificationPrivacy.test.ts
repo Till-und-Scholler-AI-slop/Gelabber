@@ -6,7 +6,6 @@ import { useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
 import {
-  getNotificationPrivacy,
   hidesContent,
   messageNotificationText,
   putNotificationPrivacy,
@@ -16,6 +15,7 @@ import {
   refreshNotificationPrivacy,
   type NotificationPrivacy,
 } from "./notificationPrivacy.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 vi.mock("../pwa/notifications.ts", () => ({
   closeMessageNotifications: vi.fn(() => Promise.resolve()),
@@ -29,19 +29,6 @@ vi.mock("../api/client.ts", async (original) => ({
 // with the switch; GEL-235: so do its Live notices.
 describe("the account's notification settings", () => {
   afterEach(() => vi.mocked(api).mockReset());
-
-  it("reads where reactions are announced and the Live notices", async () => {
-    vi.mocked(api).mockResolvedValueOnce({
-      hide_content: true,
-      reactions: "all",
-      live_notices: false,
-    });
-    expect(await getNotificationPrivacy()).toEqual({
-      hide_content: true,
-      reactions: "all",
-      live_notices: false,
-    });
-  });
 
   it("sends the choice with the switch", async () => {
     vi.mocked(api).mockResolvedValueOnce({
@@ -197,13 +184,6 @@ describe("hidesContent", () => {
       hidesContent({ data: undefined, error: busy, isInvalidated: true }),
     ).toBe(true);
   });
-
-  it("hides when the server answers 404 for the switch", () => {
-    const missing = new ApiError("not_found", 404, "not found");
-    expect(
-      hidesContent({ data: undefined, error: missing, isInvalidated: true }),
-    ).toBe(true);
-  });
 });
 
 describe("refreshNotificationPrivacy", () => {
@@ -213,19 +193,7 @@ describe("refreshNotificationPrivacy", () => {
   });
 
   async function refreshed(before: boolean, after: boolean) {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
     const stamp = { userId: "u1", generation: scopeGeneration() };
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {

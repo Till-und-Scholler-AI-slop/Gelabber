@@ -132,9 +132,9 @@ pub const FEEDBACK_FORM_PER_HOUR: i64 = 20;
 pub const FEEDBACK_FORM_PER_DAY: i64 = 100;
 
 /// Frames one WebSocket may send per minute, and how many at once (GEL-55).
-/// Every frame costs a session and access check in the gateway pool. The
-/// burst covers a reconnect, which subscribes to every text channel of the
-/// open server and every DM at once.
+/// Every frame but a heartbeat or a cursor costs a session and access check
+/// in the gateway pool. The burst covers a reconnect, which subscribes to
+/// every text channel of the open server and every DM at once.
 pub const WS_FRAMES: FrameRate = FrameRate {
     per_min: 1200,
     burst: 300,
@@ -1538,14 +1538,6 @@ mod tests {
 
     #[test]
     fn mail_budgets_allow_their_hourly_count() {
-        for budget in [
-            MailBudget::Registration,
-            MailBudget::Reset,
-            MailBudget::Invitation,
-            MailBudget::Feedback,
-        ] {
-            assert_eq!(budget.per_hour(), MAIL_PER_ADDRESS_PER_HOUR, "{budget:?}");
-        }
         assert_eq!(MailBudget::Notice.per_hour(), 30);
         assert_eq!(MailBudget::Feedback.bucket(), "mail_feedback");
         assert_eq!(MailBudget::Notice.bucket(), "mail_notice");

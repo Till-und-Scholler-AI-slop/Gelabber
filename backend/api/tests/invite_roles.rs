@@ -65,7 +65,7 @@ async fn listed(client: &mut Client, server: Uuid, path: &str) -> Vec<(String, V
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joining_through_the_link_gives_its_roles_once(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let (sid, regulars) = (r.sid, r.regulars.clone());
@@ -83,7 +83,7 @@ async fn joining_through_the_link_gives_its_roles_once(pool: PgPool) {
     assert_eq!(joined(&mut r, &mut dora, &code).await, json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_takes_only_roles_its_creator_may_give(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -114,7 +114,7 @@ async fn a_link_takes_only_roles_its_creator_may_give(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_role_leaves_the_link(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -137,7 +137,7 @@ async fn a_deleted_role_leaves_the_link(pool: PgPool) {
 
 /// Bob's link names a role he may give and one that changed since: only the
 /// first still comes with it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_that_outgrew_the_creator_is_skipped(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -170,7 +170,7 @@ async fn a_role_that_outgrew_the_creator_is_skipped(pool: PgPool) {
     assert_eq!(joined(&mut r, &mut emil, &code).await, json!([r.regulars]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_that_became_administrator_is_skipped_on_the_owners_link(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let (sid, regulars) = (r.sid, r.regulars.clone());
@@ -185,7 +185,7 @@ async fn a_role_that_became_administrator_is_skipped_on_the_owners_link(pool: Pg
     assert_eq!(joined(&mut r, &mut dora, &code).await, json!([r.admin]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_of_someone_demoted_or_gone_still_lets_people_in(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -206,7 +206,7 @@ async fn a_link_of_someone_demoted_or_gone_still_lets_people_in(pool: PgPool) {
 }
 
 /// The dialog offers one of these again, with the roles it gives.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn own_links_say_which_roles_they_give(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -218,7 +218,7 @@ async fn own_links_say_which_roles_they_give(pool: PgPool) {
     assert_eq!(all, [(with, json!([r.regulars])), (without, json!([]))]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_audit_log_names_the_roles_and_the_invite_page_does_not(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -249,7 +249,7 @@ async fn the_audit_log_names_the_roles_and_the_invite_page_does_not(pool: PgPool
 }
 
 /// GEL-157: whoever holds a custom role does not wait, also one from a link.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_from_the_link_ends_the_waiting_period(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;

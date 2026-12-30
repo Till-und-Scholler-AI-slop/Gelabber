@@ -12,24 +12,11 @@ import {
   observe,
   until,
 } from "./harness.mjs";
+import { ensureAccount } from "./core.mjs";
 import { progress } from "./media.mjs";
 import { attemptAll } from "./teardown.mjs";
 const api = (actor, path, method, body) =>
   harnessApi(actor, path, method, body, 10_000);
-async function restoreOwnerAccount(actor, base) {
-  const current = await api(actor, "/auth/session");
-  if (current.body.user?.id === actor.id) return;
-  if (current.body.user) await api(actor, "/auth/logout", "POST");
-  await navigate(actor, "/login", base);
-  await actor.page.getByLabel("E-Mail-Adresse").fill(actor.email);
-  await actor.page.getByLabel("Passwort", { exact: true }).fill(actor.password);
-  await click(actor, "Anmelden");
-  await actor.page.waitForURL((u) => !u.pathname.includes("login"));
-  check(
-    (await api(actor, "/auth/session")).body.user?.id === actor.id,
-    "fixture-account-restoration-failed",
-  );
-}
 
 // A second native socket intentionally ignores UI auth cleanup. Store only
 // counts/known protocol outcomes; private event bodies never leave the browser.
@@ -597,7 +584,6 @@ export async function heldMedia(actor) {
         videoRtpEntries = 0;
       const availableKeys = [];
       for (const [peerIndex, pc] of state.heldPeers.entries()) {
-        window.__e2e.samplePhase = "native-getStats";
         let timer;
         let stats;
         try {
@@ -618,7 +604,6 @@ export async function heldMedia(actor) {
         } finally {
           clearTimeout(timer);
         }
-        window.__e2e.samplePhase = "native-stats-resolved";
         for (const [key, r] of stats.entries())
           // mediasoup's probation stream (SSRC 1234) is no publication, and its
           // report appears only with its first packet.
@@ -756,7 +741,7 @@ async function closeIndependentSession(page, context) {
     });
 }
 export async function accessScenarios(h, f) {
-  h.setIsolation(() => restoreOwnerAccount(f.owner, f.base));
+  h.setIsolation(() => ensureAccount(f.owner, f.base, api));
   const chat = f.textPath.split("/").at(-1),
     voice = f.voicePath.split("/").at(-1);
   for (const mode of ["leave", "kick", "ban", "logout"]) {

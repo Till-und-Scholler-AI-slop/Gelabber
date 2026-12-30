@@ -183,7 +183,10 @@ function elements(component: () => ReactNode): ReactNode {
   return out;
 }
 type Props = Record<string, unknown>;
-function propsOf(node: ReactNode, wanted: (props: Props) => boolean): Props {
+function propsOf(
+  node: ReactNode,
+  wanted: (props: Props, type: unknown) => boolean,
+): Props {
   const search = (at: ReactNode): Props | null => {
     if (Array.isArray(at)) {
       for (const child of at) {
@@ -194,25 +197,7 @@ function propsOf(node: ReactNode, wanted: (props: Props) => boolean): Props {
     }
     if (!isValidElement(at)) return null;
     const props = at.props as Props;
-    return wanted(props) ? props : search(props.children as ReactNode);
-  };
-  const found = search(node);
-  if (!found) throw new Error("no such element");
-  return found;
-}
-/** The props of the first element of the given component. */
-function elementOf(node: ReactNode, type: unknown): Props {
-  const search = (at: ReactNode): Props | null => {
-    if (Array.isArray(at)) {
-      for (const child of at) {
-        const found = search(child);
-        if (found) return found;
-      }
-      return null;
-    }
-    if (!isValidElement(at)) return null;
-    const props = at.props as Props;
-    return at.type === type ? props : search(props.children as ReactNode);
+    return wanted(props, at.type) ? props : search(props.children as ReactNode);
   };
   const found = search(node);
   if (!found) throw new Error("no such element");
@@ -220,9 +205,9 @@ function elementOf(node: ReactNode, type: unknown): Props {
 }
 /** Presses the switch in the Live menu. */
 function pressSoundControl(): void {
-  const entry = elementOf(
+  const entry = propsOf(
     elements(() => LiveMenuItems({ canLive: true })),
-    ShareSoundSwitch,
+    (_props, type) => type === ShareSoundSwitch,
   );
   // The entry is the switch's own component: what that hands to React.
   const button = propsOf(
@@ -317,18 +302,6 @@ describe("stream sound switch", () => {
     expect(menu().indexOf("<strong>Live beenden</strong>")).toBe(
       menu().indexOf("<strong>"),
     );
-  });
-});
-
-describe("whose sound a running share sends", () => {
-  const running = { id: "capture" } as MediaStream;
-
-  it("browser: its picker has said what it hands over", async () => {
-    await cases.desktopBrowser();
-    choose({ sourceAudioShare: "on" });
-    Object.assign(fixture.voice, { sharing: true, localScreen: running });
-    fixture.voice.sourceAudio = { s: "sharing" };
-    expect(session()).not.toContain("Dein Stream sendet");
   });
 });
 

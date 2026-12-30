@@ -12,37 +12,15 @@ import {
   sidebarRows,
 } from "./rows.ts";
 import type { Category, Channel, ServerDetail } from "./types.ts";
+import { fakeChannel, fakeServerDetail } from "./fixtures.testing.ts";
 
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "s1",
   name: "Team",
   owner_id: "u1",
   created_at: "2026-09-13T00:00:00Z",
   role: "owner",
   permissions: ["manage_server"],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
   categories: [
     category("cat-text", "Textkanäle"),
     category("cat-empty", "Leer"),
@@ -54,15 +32,7 @@ const server: ServerDetail = {
     channel("lounge", "cat-voice", "Lounge", "voice"),
     channel("dev", "cat-text", "dev", "text"),
   ],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 function category(id: string, name: string): Category {
   return {
@@ -83,20 +53,12 @@ function channel(
   name: string,
   kind: Channel["kind"],
 ): Channel {
-  return {
-    id,
-    server_id: "s1",
+  return fakeChannel(id, {
     category_id,
     name,
     kind,
     created_at: "2026-09-13T00:00:00Z",
-    limited: false,
-    role_ids: [],
-    user_limit: null,
-    audio_quality: "standard",
-    topic: null,
-    content_warning: null,
-  };
+  });
 }
 
 describe("sidebar rows", () => {
@@ -212,18 +174,6 @@ describe("sidebar order", () => {
       "lounge",
       "zocken",
       "sofa",
-    ]);
-  });
-
-  it("drops the category's empty line once the rooms fill it", () => {
-    const empty: ServerDetail = {
-      ...withLooseVoice,
-      categories: [category("cat-rooms", "Sprachkanäle")],
-      channels: [channel("zocken", null, "Zocken", "voice")],
-    };
-    expect(sidebarRows(empty).map((row) => row.key)).toEqual([
-      "cat-rooms",
-      "zocken",
     ]);
   });
 

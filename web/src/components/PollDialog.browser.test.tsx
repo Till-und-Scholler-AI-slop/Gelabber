@@ -18,12 +18,12 @@ vi.mock("../gifs/queries.ts", () => ({
 
 import { createRef } from "react";
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { loadDraft } from "../messages/drafts.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import { Composer } from "./Composer.tsx";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 let channel = "";
 let next = 0;
@@ -70,19 +70,7 @@ beforeEach(() => {
   server.create.mockReset();
   picker.mockReset();
   picker.mockImplementation(() => {});
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 describe("the paperclip", () => {

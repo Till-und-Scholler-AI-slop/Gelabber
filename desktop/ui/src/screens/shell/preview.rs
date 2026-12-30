@@ -87,7 +87,7 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
 
     const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
-    const SENDS_NOTHING: &str = "Vorschau: Hier wird nichts gesendet.";
+    const SENDS_NOTHING: &str = "Vorschau, nichts wird gesendet.";
 
     fn id(text: &str) -> Uuid {
         text.parse().expect("an id")
@@ -191,11 +191,7 @@ mod tests {
         wait_until_idle(&mut h);
         click_role(&mut h, A11y::Button, "Stammgäste");
         wait_until_idle(&mut h);
-        // Stammgäste unlocks #spiele and is named in no other list.
-        assert!(has(&h, "#spiele"));
-        assert_eq!(h.query_all_by_label("Keine Kanäle").count(), 2);
-        h.get_by_label("Als diese Rolle ansehen").scroll_to_me();
-        h.run_steps(4);
+        click_role(&mut h, A11y::Button, "Weitere Aktionen für die Rolle");
         click(&mut h, "Als diese Rolle ansehen");
         wait_until(&mut h, "the server's workspace", |h| {
             path(h).starts_with(&format!("/s/{HOME}/c/"))

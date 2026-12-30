@@ -157,7 +157,6 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
             Row {
                 label: name.clone(),
                 detail: None,
-                note: None,
                 trailing: None,
                 icon: RowIcon::Avatar {
                     id: Some(*id),

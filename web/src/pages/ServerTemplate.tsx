@@ -10,9 +10,9 @@ import { confirmAction } from "../components/confirm.ts";
 import { FormError } from "../components/FormError.tsx";
 import { LayoutPreview } from "../components/LayoutPreview.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { notifyError } from "../components/toasts.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -20,7 +20,7 @@ import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { templateUrl } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { limitedNames } from "../servers/layout.ts";
@@ -94,10 +94,7 @@ export function TemplatePanel({ serverId }: { serverId: string }) {
           </div>
           <p className="settings-hint">
             {t("template.updated", {
-              date: formatDate(template.updated_at, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              }),
+              date: formatDateTime(template.updated_at),
             })}
           </p>
         </>

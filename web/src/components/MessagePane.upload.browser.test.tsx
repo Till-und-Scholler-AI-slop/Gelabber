@@ -1,9 +1,7 @@
 // "Abbrechen" on an uploading message (GEL-307): the real message pane, its
 // composer and the send queue, against a server whose storage never answers.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -15,20 +13,12 @@ import {
   resetPendingMessages,
   usePendingMessages,
 } from "../messages/pending.ts";
-import type { ReadState } from "../messages/readState.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { fakeUser } from "../auth/user.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
-const user = {
-  id: "u1",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00.000Z",
-  locale: "de" as const,
-};
+const user = fakeUser("u1", "Ada");
 const question = {
   id: "m1",
   channel_id: "c1",
@@ -42,22 +32,7 @@ const question = {
   mention_everyone: false,
   revision: 1,
 };
-/** The answer to "mark as read", 600 ms after the pane opened. Any other one
- * puts a notice over the chat, which moves the message away from the pointer
- * and hides its buttons (GEL-681). */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m1",
-  read_at: "2026-11-27T08:00:00Z",
-  read_order: 1,
-  membership_at: "2025-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+const read = fakeRead({ membership_at: "2025-11-01T00:00:00Z" });
 let presigned: unknown[];
 let posts: number;
 
@@ -89,11 +64,7 @@ beforeEach(() => {
           headers: {},
         };
       }
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
   // The upload goes out and stays on its way.
@@ -120,25 +91,7 @@ const attach = (...files: File[]) =>
 const text = (name: string) => new File(["Text"], name, { type: "text/plain" });
 
 async function openPane() {
-  await render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canSendFiles
-          canReact
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  await renderMessagePane({ canSendFiles: true });
   await expect.element(page.getByText("Wer kommt mit?")).toBeVisible();
 }
 

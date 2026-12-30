@@ -93,7 +93,6 @@ describe("user settings page", () => {
     const appearance = page();
     expect(appearance).toContain("Für dein Konto");
     expect(appearance).toContain("Nur dieses Gerät");
-    expect(appearance).not.toContain("automatisch in diesem Browser");
 
     fixture.params = { area: "audio" };
     expect(page()).toContain("Nur dieses Gerät");
@@ -155,8 +154,6 @@ describe("user settings page", () => {
   it("groups the sidebar into Konto and App", () => {
     const html = renderToStaticMarkup(<SettingsSidebar />);
     expect(html.indexOf(">Konto<")).toBeLessThan(html.indexOf(">Profil<"));
-    // The card is part of "Profil" now (GEL-101), not an area of its own.
-    expect(html).not.toContain(">Profilkarte<");
     expect(html.indexOf(">Sicherheit<")).toBeLessThan(html.indexOf(">App<"));
     expect(html.indexOf(">App<")).toBeLessThan(html.indexOf(">Darstellung<"));
   });

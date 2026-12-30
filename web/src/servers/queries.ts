@@ -42,7 +42,7 @@ import { isPendingId, pendingId } from "./pendingId.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
 import { refreshReadState } from "../messages/readState.ts";
 import type { ContentNotice } from "./contentWarning.ts";
-import { effectivePermissions } from "./roles.ts";
+import { effectivePermissions, rolesInOrder } from "./roles.ts";
 import { storedName } from "./rules.ts";
 import type {
   AuditFilter,
@@ -409,71 +409,22 @@ function refreshAudit(
 // ---------------------------------------------------------------------------
 // Cache helpers
 
-function toListItem(detail: ServerDetail): Server {
-  const {
-    id,
-    name,
-    owner_id,
-    icon_url,
-    banner_url,
-    description,
-    created_at,
-    role,
-    permissions,
-    member_permissions,
-    blocked,
-    timeout_until,
-    waiting_until,
-    joins_pause,
-    default_notify_level,
-    afk_channel_id,
-    afk_timeout_s,
-    system_channel_id,
-    role_choice,
-    join_approval,
-    join_request_prompt,
-    join_message_required,
-    needs_rules,
-    rail_folder,
-    stats_since,
-    adult,
-    adult_notice,
-    accent,
-    whiteboard,
-    webhooks,
-  } = detail;
-  return {
-    id,
-    name,
-    owner_id,
-    icon_url,
-    banner_url,
-    description,
-    created_at,
-    role,
-    permissions,
-    member_permissions,
-    blocked,
-    timeout_until,
-    waiting_until,
-    joins_pause,
-    default_notify_level,
-    afk_channel_id,
-    afk_timeout_s,
-    system_channel_id,
-    role_choice,
-    join_approval,
-    join_request_prompt,
-    join_message_required,
-    needs_rules,
-    rail_folder,
-    stats_since,
-    adult,
-    adult_notice,
-    accent,
-    whiteboard,
-    webhooks,
-  };
+/** The server's row in the list: all but what only its detail has. */
+function toListItem({
+  categories,
+  channels,
+  members,
+  roles,
+  emoji,
+  welcome,
+  directory_join_mode,
+  rules,
+  saved,
+  channel_notices,
+  forums,
+  ...item
+}: ServerDetail): Server {
+  return item;
 }
 
 function patchList(
@@ -567,17 +518,45 @@ function snapshot(
   };
 }
 
-/** Writes the whole snapshot back, wiping anything newer: only for the burst
- * writes that check no later write of theirs is in flight. Other writes undo
- * only their own change (`putBack`, `unpatchChannel`). */
+/** For `onMutate`: shows a change of the server at once. What stood there
+ * before (`snap`) and what the change shows (`shown`) go along for its undo;
+ * nothing happens signed out. */
+function showNow(
+  client: QueryClient,
+  serverId: string,
+  update: (detail: ServerDetail, userId: string) => ServerDetail,
+  patch: typeof patchDetail = patchDetail,
+) {
+  const stamp = takeStamp();
+  if (!stamp) return;
+  const { userId, generation } = stamp;
+  const snap = snapshot(client, userId, generation, serverId);
+  patch(client, userId, generation, serverId, (detail) =>
+    update(detail, userId),
+  );
+  const shown = snapshot(client, userId, generation, serverId);
+  return { ...stamp, snap, shown };
+}
+
+/** Undoes a failed burst write: writes the whole snapshot back, but only
+ * while the cache still holds what the write itself showed. Anything newer
+ * (another write, a live event) would be wiped: false then, and the caller
+ * reads the server again. Other writes undo only their own change
+ * (`putBack`, `unpatchChannel`). */
 function restore(
   client: QueryClient,
-  userId: string,
-  generation: number,
+  ctx: {
+    userId: string;
+    generation: number;
+    snap: Snapshot;
+    shown: Snapshot;
+  },
   serverId: string,
-  snap: Snapshot | undefined,
-): void {
-  if (!snap) return;
+): boolean {
+  const { userId, generation, snap, shown } = ctx;
+  const current = snapshot(client, userId, generation, serverId);
+  if (current.list !== shown.list || current.detail !== shown.detail)
+    return false;
   if (snap.list)
     client.setQueryData(serverKeys.list(userId, generation), snap.list);
   if (snap.detail) {
@@ -586,6 +565,7 @@ function restore(
       snap.detail,
     );
   }
+  return true;
 }
 
 /** Swaps a `tmp:` row for the real one (or drops it on failure). */
@@ -697,6 +677,23 @@ function putBack<T>(
  * left, a channel deleted elsewhere): there is nothing to put back. */
 const targetGone = (error: unknown) =>
   error instanceof ApiError && error.code === "not_found";
+
+/** Undoes a failed removal from a cached list: only its own row goes back. */
+function undoRemoval<T>(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  before: readonly T[] | undefined,
+  id: string,
+  key: (row: T) => string,
+  error: unknown,
+): void {
+  const was = before?.find((row) => key(row) === id);
+  if (!before || !was || targetGone(error)) return;
+  client.setQueryData<T[]>(
+    queryKey,
+    (rows) => rows && putBack(rows, before, was, key),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Servers
@@ -952,13 +949,12 @@ export function useUpdateServer(serverId: string) {
           serverKeys.listingSettings(stamp.userId, stamp.generation, serverId),
           (listing) => listing && { ...listing, listed: false },
         );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _patch, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (lastInFlight() && !resync.current)
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
-      else resync.current = true;
+      if (!restore(client, ctx, serverId)) resync.current = true;
       notifyError(error, translate(servers, "error.serverNotSaved"));
     },
     onSuccess: (server, _patch, ctx) => {
@@ -1373,30 +1369,20 @@ export function updateCategoryOptions(client: QueryClient, serverId: string) {
       return saved;
     },
     onMutate: ({ id, patch, channelIds = [] }) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
       const ours = new Set(channelIds);
-      patchDetail(
-        client,
-        stamp.userId,
-        stamp.generation,
-        serverId,
-        (detail) => {
-          const was = detail.categories.find((c) => c.id === id);
-          const next = was ? patchCategory(was, patch) : null;
-          return {
-            ...detail,
-            categories: detail.categories.map((c) =>
-              c.id === id && next ? next : c,
-            ),
-            channels: detail.channels.map((ch) =>
-              ours.has(ch.id) && next ? alignChannel(ch, next) : ch,
-            ),
-          };
-        },
-      );
-      return { ...stamp, snap };
+      return showNow(client, serverId, (detail) => {
+        const was = detail.categories.find((c) => c.id === id);
+        const next = was ? patchCategory(was, patch) : null;
+        return {
+          ...detail,
+          categories: detail.categories.map((c) =>
+            c.id === id && next ? next : c,
+          ),
+          channels: detail.channels.map((ch) =>
+            ours.has(ch.id) && next ? alignChannel(ch, next) : ch,
+          ),
+        };
+      });
     },
     onError: (error, { id, patch, channelIds = [] }, ctx) => {
       if (!stampHolds(ctx)) return;
@@ -1451,19 +1437,7 @@ const withoutCategory =
 export function deleteCategoryOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: (id: string) => remote.deleteCategory(id),
-    onMutate: (id) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchDetail(
-        client,
-        stamp.userId,
-        stamp.generation,
-        serverId,
-        withoutCategory(id),
-      );
-      return { ...stamp, snap };
-    },
+    onMutate: (id) => showNow(client, serverId, withoutCategory(id)),
     onSuccess: (_data, id, ctx) => {
       if (!stampHolds(ctx)) return;
       settleDeleted(client, ctx, serverId, withoutCategory(id));
@@ -1693,31 +1667,20 @@ export function updateChannelOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: ({ id, patch }: { id: string; patch: UpdateChannelInput }) =>
       remote.updateChannel(id, patch),
-    onMutate: ({ id, patch }) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchDetail(
-        client,
-        stamp.userId,
-        stamp.generation,
-        serverId,
-        (detail) => {
-          const was = detail.channels.find((ch) => ch.id === id);
-          const next = {
-            ...detail,
-            channels: detail.channels.map((ch) =>
-              ch.id === id ? patchChannel(ch, patch) : ch,
-            ),
-          };
-          return patch.category_id === undefined ||
-            patch.category_id === was?.category_id
-            ? next
-            : withChannelLast(next, id);
-        },
-      );
-      return { ...stamp, snap };
-    },
+    onMutate: ({ id, patch }) =>
+      showNow(client, serverId, (detail) => {
+        const was = detail.channels.find((ch) => ch.id === id);
+        const next = {
+          ...detail,
+          channels: detail.channels.map((ch) =>
+            ch.id === id ? patchChannel(ch, patch) : ch,
+          ),
+        };
+        return patch.category_id === undefined ||
+          patch.category_id === was?.category_id
+          ? next
+          : withChannelLast(next, id);
+      }),
     onError: (error, { id, patch }, ctx) => {
       if (!stampHolds(ctx)) return;
       const before = ctx.snap.detail?.channels;
@@ -1848,19 +1811,7 @@ const withoutChannel =
 export function deleteChannelOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: (id: string) => remote.deleteChannel(id),
-    onMutate: (id) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchDetail(
-        client,
-        stamp.userId,
-        stamp.generation,
-        serverId,
-        withoutChannel(id),
-      );
-      return { ...stamp, snap };
-    },
+    onMutate: (id) => showNow(client, serverId, withoutChannel(id)),
     onSuccess: (_data, id, ctx) => {
       if (!stampHolds(ctx)) return;
       settleDeleted(client, ctx, serverId, withoutChannel(id));
@@ -1903,9 +1854,8 @@ export function useCreateInvite(serverId: string) {
   });
 }
 
-export function useRevokeInvite(serverId: string) {
-  const client = useQueryClient();
-  return useMutation({
+export function revokeInviteOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
     mutationFn: (code: string) => remote.revokeInvite(code),
     onMutate: (code) => {
       const stamp = takeStamp();
@@ -1919,17 +1869,24 @@ export function useRevokeInvite(serverId: string) {
       );
       return { ...stamp, previous };
     },
-    onError: (error, _code, ctx) => {
+    onError: (error, code, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (ctx.previous) {
-        client.setQueryData(
-          serverKeys.invites(ctx.userId, ctx.generation, serverId),
-          ctx.previous,
-        );
-      }
+      undoRemoval(
+        client,
+        serverKeys.invites(ctx.userId, ctx.generation, serverId),
+        ctx.previous,
+        code,
+        (invite) => invite.code,
+        error,
+      );
       notifyError(error, translate(servers, "error.inviteNotRevoked"));
     },
   });
+}
+
+export function useRevokeInvite(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(revokeInviteOptions(client, serverId));
 }
 
 /** Revokes every usable invite link of the server, read afresh (GEL-121),
@@ -2389,9 +2346,8 @@ export function usePruneMembers(serverId: string) {
   });
 }
 
-export function useUnbanMember(serverId: string) {
-  const client = useQueryClient();
-  return useMutation({
+export function unbanMemberOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
     mutationFn: (memberId: string) => remote.unbanMember(serverId, memberId),
     onMutate: (memberId) => {
       const stamp = takeStamp();
@@ -2405,20 +2361,27 @@ export function useUnbanMember(serverId: string) {
       );
       return { ...stamp, previous };
     },
-    onError: (error, _memberId, ctx) => {
+    onError: (error, memberId, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (ctx.previous) {
-        client.setQueryData(
-          serverKeys.bans(ctx.userId, ctx.generation, serverId),
-          ctx.previous,
-        );
-      }
+      undoRemoval(
+        client,
+        serverKeys.bans(ctx.userId, ctx.generation, serverId),
+        ctx.previous,
+        memberId,
+        (ban) => ban.user_id,
+        error,
+      );
       notifyError(error, translate(servers, "error.memberNotUnbanned"));
     },
     onSuccess: (_data, _memberId, ctx) => {
       if (stampHolds(ctx)) refreshAudit(client, ctx, serverId);
     },
   });
+}
+
+export function useUnbanMember(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(unbanMemberOptions(client, serverId));
 }
 
 /** What an invite link leads to (its page, a card in chat): the server,
@@ -2533,15 +2496,10 @@ function patchRoles(
   }
 }
 
-function byPosition(a: ServerRole, b: ServerRole): number {
-  return a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-}
-
 /** Role ids in the order of the server's roles, as the API returns them. */
 function inRoleOrder(detail: ServerDetail, ids: readonly string[]): string[] {
   const wanted = new Set(ids);
-  return [...detail.roles]
-    .sort(byPosition)
+  return rolesInOrder(detail)
     .map((role) => role.id)
     .filter((id) => wanted.has(id));
 }
@@ -2563,11 +2521,9 @@ function roleBurst(client: QueryClient, userId: string, serverId: string) {
   return {
     mutationKey,
     last,
-    /** On error: true when the snapshot may be restored. */
-    failed(): boolean {
-      if (last() && !resyncRoles.has(id)) return true;
+    /** On an error that could not be undone: the burst ends with a read. */
+    resync(): void {
       resyncRoles.add(id);
-      return false;
     },
     /** On settle: true when the burst ended after a failure. */
     settled(): boolean {
@@ -2636,7 +2592,8 @@ const deferredAccess = new Set<string>();
  * The access-changed event (`{"k":"a"}`) reads the server and the list
  * again. Our own writes announce it too, so during a burst the refetch
  * could land between two PATCHes and the next click would build on it;
- * it waits until the burst has settled.
+ * it waits until the burst has settled. An open channel that is gone sends
+ * `ChannelPage` to the server's first channel.
  */
 export function refetchOnAccessChange(
   client: QueryClient,
@@ -2823,14 +2780,9 @@ export function updateRoleOptions(
     mutationKey: burst.mutationKey,
     mutationFn: ({ id, patch }: { id: string; patch: UpdateRoleInput }) =>
       remote.updateRole(id, patch),
-    onMutate: ({ id, patch }) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchRoles(
+    onMutate: ({ id, patch }) =>
+      showNow(
         client,
-        stamp.userId,
-        stamp.generation,
         serverId,
         (detail) => ({
           ...detail,
@@ -2865,13 +2817,11 @@ export function updateRoleOptions(
               : role,
           ),
         }),
-      );
-      return { ...stamp, snap };
-    },
+        patchRoles,
+      ),
     onError: (error, _vars, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       notifyError(error, translate(servers, "error.roleNotSaved"));
     },
     onSuccess: (role, _vars, ctx) => {
@@ -2924,23 +2874,10 @@ export function deleteRoleOptions(
   return mutationOptions({
     mutationKey: burst.mutationKey,
     mutationFn: (id: string) => remote.deleteRole(id),
-    onMutate: (id) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchRoles(
-        client,
-        stamp.userId,
-        stamp.generation,
-        serverId,
-        withoutRole(id),
-      );
-      return { ...stamp, snap };
-    },
+    onMutate: (id) => showNow(client, serverId, withoutRole(id), patchRoles),
     onError: (error, _id, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       notifyError(error, translate(servers, "error.roleNotDeleted"));
     },
     onSuccess: (_data, id, ctx) => {
@@ -2971,14 +2908,9 @@ export function setMemberRolesOptions(
       userId: string;
       roleIds: string[];
     }) => remote.setMemberRoles(serverId, memberId, roleIds),
-    onMutate: ({ userId: memberId, roleIds }) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchRoles(
+    onMutate: ({ userId: memberId, roleIds }) =>
+      showNow(
         client,
-        stamp.userId,
-        stamp.generation,
         serverId,
         (detail) => ({
           ...detail,
@@ -2988,13 +2920,11 @@ export function setMemberRolesOptions(
               : member,
           ),
         }),
-      );
-      return { ...stamp, snap };
-    },
+        patchRoles,
+      ),
     onError: (error, _vars, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       if (staleRoles(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.memberRolesNotSaved"));
@@ -3058,27 +2988,20 @@ export function setRoleMembersOptions(
   return mutationOptions({
     mutationKey: burst.mutationKey,
     mutationFn: (change: RoleMembersChange) => remote.setRoleMembers(change),
-    onMutate: ({ roleId, add, remove }) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchRoles(
+    onMutate: ({ roleId, add, remove }) =>
+      showNow(
         client,
-        stamp.userId,
-        stamp.generation,
         serverId,
         withHolders(roleId, (member) =>
           member.role_ids.includes(roleId)
             ? !remove.includes(member.user_id)
             : add.includes(member.user_id),
         ),
-      );
-      return { ...stamp, snap };
-    },
+        patchRoles,
+      ),
     onError: (error, _change, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       if (staleHolders(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.memberRolesNotSaved"));
@@ -3116,27 +3039,19 @@ export function chooseRoleOptions(
     mutationKey: burst.mutationKey,
     mutationFn: ({ roleId, chosen }: { roleId: string; chosen: boolean }) =>
       remote.chooseRole(serverId, roleId, chosen),
-    onMutate: ({ roleId, chosen }) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchRoles(
+    onMutate: ({ roleId, chosen }) =>
+      showNow(
         client,
-        stamp.userId,
-        stamp.generation,
         serverId,
-        withHolders(roleId, (member) =>
-          member.user_id === stamp.userId
-            ? chosen
-            : member.role_ids.includes(roleId),
-        ),
-      );
-      return { ...stamp, snap };
-    },
+        (detail, me) =>
+          withHolders(roleId, (member) =>
+            member.user_id === me ? chosen : member.role_ids.includes(roleId),
+          )(detail),
+        patchRoles,
+      ),
     onError: (error, _choice, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       // The role is gone or not for members to choose any more.
       if (
         error instanceof ApiError &&
@@ -3333,23 +3248,11 @@ export function reorderRolesOptions(
   return mutationOptions({
     mutationKey: burst.mutationKey,
     mutationFn: (roleIds: string[]) => remote.reorderRoles(serverId, roleIds),
-    onMutate: (roleIds) => {
-      const stamp = takeStamp();
-      if (!stamp) return;
-      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
-      patchRoles(
-        client,
-        stamp.userId,
-        stamp.generation,
-        serverId,
-        inOrder(roleIds),
-      );
-      return { ...stamp, snap };
-    },
+    onMutate: (roleIds) =>
+      showNow(client, serverId, inOrder(roleIds), patchRoles),
     onError: (error, _ids, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       // A role was added or deleted elsewhere: the order was not complete.
       if (staleRoles(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);

@@ -12,6 +12,11 @@ use std::time::Duration;
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 
+/// The migrations of the unit tests' databases, once for all of them
+/// (`common::MIGRATOR` in `tests/` says why).
+#[cfg(test)]
+pub(crate) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
 /// Pause between two looks at an index that another session builds.
 const BUILD_POLL: Duration = Duration::from_secs(1);
 

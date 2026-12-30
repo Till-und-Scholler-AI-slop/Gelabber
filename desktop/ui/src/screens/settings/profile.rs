@@ -1,7 +1,5 @@
-//! The picture rules of "Profil" (web auth/rules.ts): which avatar is an
-//! upload, which link is valid. The page itself is card.rs, as the web's
-//! pages/ProfileForm.tsx. "Sicherheit" moved to security.rs, as the web's
-//! to SecurityArea.tsx.
+//! The picture rules of "Profil": which avatar is an upload, which link is
+//! valid. The page itself is card_editor.
 
 /// `isUploadedAvatar`: an image the API stores itself. An animated
 /// upload's address has the same shape (GEL-330).
@@ -66,18 +64,6 @@ pub(crate) fn validate_avatar_url(raw: &str) -> Option<&'static str> {
     (!ok).then_some("invalid")
 }
 
-/// `avatarFieldAfterRemoval`: the link field once an immediate removal
-/// succeeded. The removed picture goes (an upload or the saved link); a
-/// different link typed while the removal ran stays, as an unsaved change.
-pub(crate) fn avatar_field_after_removal(current: &str, removed: &str) -> String {
-    let value = current.trim();
-    if is_uploaded_avatar(value) || value == removed.trim() {
-        String::new()
-    } else {
-        current.to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,21 +116,6 @@ mod tests {
         ] {
             assert_eq!(animated_avatar_url(&other), None, "{other}");
         }
-    }
-
-    /// One rule for removing the picture (GEL-101): the field empties for
-    /// an upload and a link alike; a different link typed meanwhile stays.
-    #[test]
-    fn removal_empties_the_field_for_upload_and_link() {
-        let upload = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
-        let link = "https://cdn.example/a.png";
-        assert_eq!(avatar_field_after_removal(upload, upload), "");
-        assert_eq!(avatar_field_after_removal(link, link), "");
-        assert_eq!(
-            avatar_field_after_removal(" https://cdn.example/a.png ", link),
-            ""
-        );
-        assert_eq!(avatar_field_after_removal(link, upload), link);
     }
 
     /// A multibyte character across byte 8 once panicked the slice.

@@ -100,11 +100,10 @@ export function rasterRects(
   count: number,
   width: number,
   height: number,
-  gap = STAGE_GAP,
 ): Rect[] {
-  const fit = fitGrid(count, width, height, gap);
+  const fit = fitGrid(count, width, height, STAGE_GAP);
   if (!fit) return [];
-  const span = (n: number, size: number) => n * size + (n - 1) * gap;
+  const span = (n: number, size: number) => n * size + (n - 1) * STAGE_GAP;
   const top = Math.round((height - span(fit.rows, fit.height)) / 2);
   return Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / fit.columns);
@@ -112,8 +111,8 @@ export function rasterRects(
     const inRow = Math.min(fit.columns, count - row * fit.columns);
     const left = Math.round((width - span(inRow, fit.width)) / 2);
     return {
-      x: left + column * (fit.width + gap),
-      y: top + row * (fit.height + gap),
+      x: left + column * (fit.width + STAGE_GAP),
+      y: top + row * (fit.height + STAGE_GAP),
       width: fit.width,
       height: fit.height,
     };
@@ -295,9 +294,8 @@ export function focusRects(
   stripCount: number,
   width: number,
   height: number,
-  gap = STAGE_GAP,
 ): { focus: Rect; strip: Rect[] } | null {
-  const strip = stripCount > 0 ? STRIP_HEIGHT + gap : 0;
+  const strip = stripCount > 0 ? STRIP_HEIGHT + STAGE_GAP : 0;
   const fit = fitGrid(1, width, height - strip, 0, {
     min: 16 / 9,
     max: 16 / 9,
@@ -378,9 +376,9 @@ export function kinoRects(
 
 /** A dialog has the keys; the workspace's drawers are dialogs too, but
  * open beside the page, not over it. */
-export function modalOpen(): boolean {
+export function modalOpen(doc?: Document): boolean {
   try {
-    return document.querySelector("dialog:modal") !== null;
+    return (doc ?? document).querySelector("dialog:modal") !== null;
   } catch {
     return false;
   }

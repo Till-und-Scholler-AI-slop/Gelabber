@@ -81,7 +81,7 @@ export function BioField({
           className={length > BIO_MAX ? "ui-field-error" : "ui-hint"}
         >
           {t("card.bio.count", {
-            // Strings: counts stay unformatted, as before.
+            // Strings: counts stay unformatted.
             length: String(length),
             max: String(BIO_MAX),
           })}

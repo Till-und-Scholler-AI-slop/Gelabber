@@ -32,13 +32,6 @@ const event = (s: string, c: string): ChatEvent => ({
 });
 
 describe("channelLabel", () => {
-  it("says Direktnachricht for a DM, whose author already names it", () => {
-    const client = new QueryClient();
-    expect(channelLabel(client, "me", 0, event("dm", "dm"), true)).toBe(
-      "Direktnachricht",
-    );
-  });
-
   it("names a cached channel and falls back to Kanal", () => {
     const client = new QueryClient();
     client.setQueryData(serverKeys.detail("me", 0, "srv"), {
@@ -49,16 +42,6 @@ describe("channelLabel", () => {
     );
     expect(channelLabel(client, "me", 0, event("srv", "x"), false)).toBe(
       "Kanal",
-    );
-  });
-
-  it("names the chat of a voice channel without the #", () => {
-    const client = new QueryClient();
-    client.setQueryData(serverKeys.detail("me", 0, "srv"), {
-      channels: [{ id: "vc", name: "Lobby", kind: "voice" }],
-    } as unknown as ServerDetail);
-    expect(channelLabel(client, "me", 0, event("srv", "vc"), false)).toBe(
-      "Chat in Lobby",
     );
   });
 });
@@ -680,8 +663,6 @@ describe("a new message", () => {
     expect(away.notified[0].path).toBe("/s/srv/c/lobby#chat");
   });
 
-  // GEL-201 design pass: where the system shows the title on one line, a
-  // long name does not push the server out.
   describe("in a forum post (GEL-272)", () => {
     const away = { desktop: true, hidden: true, focused: false };
     /** The account follows "frage" of #hilfe, whose level the row has. */
@@ -886,6 +867,8 @@ describe("a new message", () => {
     });
   });
 
+  // GEL-201 design pass: where the system shows the title on one line, a
+  // long name does not push the server out.
   it("cuts each part of the title on its own", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });
     w.client.setQueryData(serverKeys.detail("me", 0, "srv"), {

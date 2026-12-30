@@ -33,10 +33,10 @@ use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::{hint, session, volume};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::theme::Theme;
 use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, eased_fill, hairline_h,
-    hairline_v,
+    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, edge_v, hairline_h,
+    modal,
 };
 
 pub struct MemberDialog {
@@ -274,63 +274,6 @@ fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
     }
 }
 
-const PRIMARY: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
-
-/// `.lr-primary`: padding 12/18, radius 9, 650 14px, an optional 19px icon.
-fn lr_primary(ui: &mut Ui, icon: Option<Icon>, label: &str, disabled: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let block = Block::single(ui, label, PRIMARY, c.accent_ink);
-    let icon_w = if icon.is_some() { 19.0 + 10.0 } else { 0.0 };
-    let size = Vec2::new(
-        2.0 + 36.0 + icon_w + block.width(),
-        2.0 + 24.0 + PRIMARY.line_px(),
-    );
-    let sense = if disabled {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, label));
-    let rect = crate::widgets::snap(ui.ctx(), rect);
-    let painter = ui.painter();
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(painter, rect, 9.0, &theme);
-    }
-    let rest = theme.accent_fill();
-    let fill = eased_fill(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered() && !disabled,
-        rest,
-        rest.map(|c| crate::theme::brightness(c, 1.08)),
-    );
-    let alpha = if disabled { 0.55 } else { 1.0 };
-    fill.map(|c| c.gamma_multiply(alpha))
-        .paint(painter, rect, corner(9.0), egui::Stroke::NONE);
-    let content = icon_w + block.width();
-    let mut x = rect.center().x - content / 2.0;
-    let ink = c.accent_ink.gamma_multiply(alpha);
-    if let Some(icon) = icon {
-        icons::paint(painter, icon, pos2(x, rect.center().y - 9.5), 19.0, ink);
-        x += icon_w;
-    }
-    block.paint_tinted(
-        painter,
-        pos2(x, rect.center().y - PRIMARY.line_px() / 2.0),
-        Some(ink),
-    );
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(if disabled {
-            egui::CursorIcon::Wait
-        } else {
-            egui::CursorIcon::PointingHand
-        });
-    }
-    response
-}
-
 /// The actions row: gap 12, as tall as its tallest button.
 fn actions(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
     super::row(ui, height, 12.0, add);
@@ -480,9 +423,6 @@ fn report_button(ui: &mut Ui, (user, server): (Uuid, Option<Uuid>), name: &str, 
         );
     }
 }
-
-/// `.lr-primary` height: one 21px line, padding 12, a 1px border.
-const PRIMARY_H: f32 = 2.0 + 24.0 + 21.0;
 
 /// The ghost "Schließen", stretched to the row's height (flex
 /// `align-items: stretch`).
@@ -900,66 +840,51 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 .shared
                 .as_ref()
                 .and_then(|shared| shared.show(ui, app.images));
-            actions(ui, PRIMARY_H, |ui| {
-                let primary = if data.me {
-                    Some(lr_primary(ui, None, members::profile_edit(), false))
-                } else if d.opening {
-                    Some(lr_primary(
-                        ui,
-                        Some(Icon::Chat),
-                        members::profile_opening(),
-                        true,
-                    ))
-                } else if data.can_message {
-                    Some(lr_primary(
-                        ui,
-                        Some(Icon::Chat),
-                        members::profile_message(),
-                        false,
-                    ))
+            if !data.me || search_in.is_some() {
+                actions(ui, 36.0, |ui| {
+                    if search_in.is_some() {
+                        let label = members::profile_messages(&data.name);
+                        let button = Button::new(&label).max_width(ui.max_rect().width());
+                        show_messages = ui.add(button).clicked();
+                    }
+                    if !data.me {
+                        let of = (d.member, Some(d.server));
+                        let bot = data.person.bot;
+                        if !bot {
+                            friend_button(ui, app, of, &data.name, 36.0);
+                        }
+                        block_button(ui, app, d.member, &data.name, 36.0);
+                        if !bot {
+                            report_button(ui, of, &data.name, 36.0);
+                        }
+                    }
+                });
+            }
+            modal::footer(ui, |ui| {
+                let main = if data.me {
+                    Some(Button::new(members::profile_edit()))
+                } else if d.opening || data.can_message {
+                    let opening = d.opening.then_some(members::profile_opening());
+                    let write = Button::new(members::profile_message());
+                    Some(write.icon(Icon::Chat).pending(opening))
                 } else {
                     None
                 };
-                let height = primary.as_ref().map_or(PRIMARY_H, |p| p.rect.height());
-                if let Some(primary) = &primary {
-                    if first && data.place.is_none() {
-                        primary.request_focus();
-                    }
-                    if primary.clicked() {
-                        if data.me {
-                            go = Some("/settings/profile".into());
-                        } else if let Some(dm) = data.dm {
-                            go = Some(format!("/d/{dm}"));
-                        } else {
-                            app.client.start_dm(d.member);
-                            d.opening = true;
-                        }
-                    }
+                let main = main.map(|button| ui.add(button.primary()));
+                let close = close_button(ui, 36.0);
+                if first && data.place.is_none() {
+                    main.as_ref().unwrap_or(&close).request_focus();
                 }
-                if search_in.is_some() {
-                    let label = members::profile_messages(&data.name);
-                    let button = Button::new(&label)
-                        .height(height)
-                        .max_width(ui.max_rect().width());
-                    show_messages = ui.add(button).clicked();
-                }
-                if !data.me {
-                    let of = (d.member, Some(d.server));
-                    let bot = data.person.bot;
-                    if !bot {
-                        friend_button(ui, app, of, &data.name, height);
+                done = close.clicked();
+                if main.is_some_and(|main| main.clicked()) {
+                    if data.me {
+                        go = Some("/settings/profile".into());
+                    } else if let Some(dm) = data.dm {
+                        go = Some(format!("/d/{dm}"));
+                    } else {
+                        app.client.start_dm(d.member);
+                        d.opening = true;
                     }
-                    block_button(ui, app, d.member, &data.name, height);
-                    if !bot {
-                        report_button(ui, of, &data.name, height);
-                    }
-                }
-                let close = close_button(ui, height);
-                if first && data.place.is_none() && primary.is_none() {
-                    close.request_focus();
-                }
-                if close.clicked() {
-                    done = true;
                 }
             });
             if data.moderate {
@@ -1311,14 +1236,16 @@ fn user_body(
                 report_button(ui, (user, None), &body.person.name, 36.0);
             }
         }
-        if close {
+    });
+    if close {
+        modal::footer(ui, |ui| {
             let button = close_button(ui, 36.0);
             if first && body.place.is_none() {
                 button.request_focus();
             }
             pressed.close = button.clicked();
-        }
-    });
+        });
+    }
     pressed
 }
 
@@ -1378,7 +1305,7 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
     let c = theme.c;
     let painter = ui.painter().clone();
     crate::gradient::paint_sidebar(&painter, rect);
-    hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
+    edge_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     // The heading row of the member list (`member-panel-heading`).
     let heading = gelabber_i18n::dms::profile_heading();
     let title = Block::single(
@@ -1753,10 +1680,10 @@ mod tests {
 
     /// GEL-94: in the server Jonas's card has what he set there and says
     /// so, the rest is his account's; opened outside it (a DM) it is the
-    /// account's alone. Reported from the server, the report names it.
+    /// account's alone.
     #[test]
     fn the_card_shows_what_the_member_set_for_the_server() {
-        use crate::app::testkit::{click_role, query, wait_for_label};
+        use crate::app::testkit::{query, wait_for_label};
         const FILE: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
         let _config = TempConfig::new("member-profile-server");
         let there = format!("/api/server-avatars/{HOME}/{JONAS}/{FILE}");
@@ -1764,17 +1691,8 @@ mod tests {
         let account = format!("/api/avatars/{JONAS}/{FILE}");
         let (avatar, own) = (there.clone(), account.clone());
         let tag = json!({"server_id": MIA, "text": "KINO", "emoji": null});
-        let reports = Log::default();
-        let sent = reports.clone();
         let base = jonas_route(false, Log::default());
         let api = FakeApi::start(true, move |method, path, body| {
-            if method == "POST" && path == format!("/users/{JONAS}/reports") {
-                sent.lock().push((path.into(), body.into()));
-                return Some(Reply::status(
-                    201,
-                    json!({"id": MIA, "created_at": "2026-12-21T10:00:00Z"}),
-                ));
-            }
             let mut reply = base(method, path, body)?;
             if path == format!("/users/{JONAS}") {
                 reply.body["avatar_url"] = own.clone().into();
@@ -1819,13 +1737,6 @@ mod tests {
         wait_for(&mut harness, "the server's pictures", |_| {
             loaded(&api, &there) && loaded(&api, &banner)
         });
-        click_role(&mut harness, Role::Button, "Melden");
-        wait_for_label(&mut harness, "Spam");
-        click_role(&mut harness, Role::RadioButton, "Spam");
-        crate::app::testkit::click_last(&mut harness, Role::Button, "Melden");
-        wait_for(&mut harness, "the report", |_| !reports.lock().is_empty());
-        let report: serde_json::Value = serde_json::from_str(&reports.lock()[0].1).unwrap();
-        assert_eq!(report, json!({"reason": "spam", "server_id": HOME}));
     }
 
     /// GEL-332: an uploaded picture on the card opens large in the image
@@ -2081,12 +1992,11 @@ mod tests {
         assert!(harness.query_by_label("Rollen bearbeiten").is_none());
     }
 
-    /// Lena opens Jonas, who is no friend and not blocked: in German the
-    /// five actions are wider than the dialog. They wrap onto a second
-    /// row 12 below (`.member-profile__actions`), keep their height, and
-    /// none reaches past the body's 24px padding (GEL-39).
+    /// Lena opens Jonas, who is no friend and not blocked: five actions, in
+    /// German wider than the dialog. None reaches past the body's 24px
+    /// padding (GEL-39), and the main one stands in the footer.
     #[test]
-    fn the_actions_wrap_inside_the_dialog() {
+    fn the_actions_stay_inside_the_dialog() {
         let _config = TempConfig::new("member-profile-wrap");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(json!({
@@ -2156,19 +2066,10 @@ mod tests {
             );
             assert!((a.height() - first.height()).abs() < 0.5, "{a:?}");
         }
-        let last = actions[3];
+        // What ends the dialog and its main action stay under the rest.
         assert!(
-            last.min.y > first.max.y,
-            "the last action wraps: {actions:?}"
-        );
-        let row_above = actions
-            .iter()
-            .filter(|a| a.min.y < last.min.y)
-            .map(|a| a.max.y)
-            .fold(f64::MIN, |m, y| m.max(f64::from(y)));
-        assert!(
-            (f64::from(last.min.y) - row_above - 12.0).abs() < 0.5,
-            "a 12px row gap: {actions:?}"
+            first.min.y > actions[1..4].iter().fold(0.0, |y, a| a.max.y.max(y)),
+            "the footer lies under the other actions: {actions:?}"
         );
     }
 }

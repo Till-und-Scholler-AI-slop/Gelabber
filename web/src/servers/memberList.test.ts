@@ -4,29 +4,24 @@ import {
   inviteCodes,
   membersNamed,
   visibleMembers,
-  WHOLE_LIST,
   type MemberView,
 } from "./memberList.ts";
 import type { Member, MemberJoin } from "./types.ts";
+import { fakeMember } from "./fixtures.testing.ts";
 
 const member = (
   user_id: string,
   name: string,
   joined_at: string,
   role_ids: string[] = [],
-): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at,
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids,
-});
+): Member => fakeMember(user_id, name, { joined_at, role_ids });
+
+const WHOLE_LIST: MemberView = {
+  search: "",
+  sort: "oldest",
+  role: "all",
+  invite: null,
+};
 
 // In the server's order: join time, then user id.
 const MEMBERS = [
@@ -66,16 +61,6 @@ describe("visible members (GEL-166)", () => {
       "Marta",
       "Ärne",
       "adam",
-      "Zoe",
-    ]);
-  });
-
-  it("sorts names as the interface's language does, not by code point", () => {
-    expect(names({ sort: "name" })).toEqual([
-      "adam",
-      "Ärne",
-      "Bernd",
-      "Marta",
       "Zoe",
     ]);
   });

@@ -86,7 +86,6 @@ export function PresenceModeMenu({ onDone }: { onDone: () => void }) {
                     type="button"
                     role="menuitem"
                     className="shell-menu-item"
-                    data-duration={duration}
                     onClick={() => choose(mode, duration)}
                   >
                     {label}

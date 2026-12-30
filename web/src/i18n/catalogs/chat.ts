@@ -416,7 +416,6 @@ export const chat = defineCatalog(
     "lightbox.next": "Nächstes Bild",
     "lightbox.count": "{n} / {total}",
     "lightbox.openOriginal": "Original öffnen",
-    "lightbox.zoom": "Zoomen",
     "lightbox.jump": "Zur Nachricht springen",
     "image.copy": "Bild kopieren",
     "image.copied": "Bild kopiert.",
@@ -451,7 +450,6 @@ export const chat = defineCatalog(
     "poll.line": "Umfrage: {question}",
     "poll.chooseOne": "Wähle eine Antwort",
     "poll.chooseSeveral": "Mehrere Antworten möglich",
-    "poll.votes": { one: "{count} Stimme", other: "{count} Stimmen" },
     "poll.votesShare": {
       one: "{count} Stimme · {share}",
       other: "{count} Stimmen · {share}",
@@ -652,11 +650,11 @@ export const chat = defineCatalog(
     "gif.moreFailed": "Weitere GIFs konnten nicht geladen werden.",
     "gif.none": "Keine GIFs gefunden.",
     "gif.found": {
-      one: "{count} GIFs zu „{query}“",
+      one: "{count} GIF zu „{query}“",
       other: "{count} GIFs zu „{query}“",
     },
     "gif.trending": {
-      one: "{count} angesagte GIFs",
+      one: "{count} angesagtes GIF",
       other: "{count} angesagte GIFs",
     },
 
@@ -1131,7 +1129,6 @@ export const chat = defineCatalog(
     "lightbox.next": "Next picture",
     "lightbox.count": "{n} / {total}",
     "lightbox.openOriginal": "Open original",
-    "lightbox.zoom": "Zoom",
     "lightbox.jump": "Jump to message",
     "image.copy": "Copy image",
     "image.copied": "Image copied.",
@@ -1163,7 +1160,6 @@ export const chat = defineCatalog(
     "poll.line": "Poll: {question}",
     "poll.chooseOne": "Choose one answer",
     "poll.chooseSeveral": "You can choose several answers",
-    "poll.votes": { one: "{count} vote", other: "{count} votes" },
     "poll.votesShare": {
       one: "{count} vote · {share}",
       other: "{count} votes · {share}",

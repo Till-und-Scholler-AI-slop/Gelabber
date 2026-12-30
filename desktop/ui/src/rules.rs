@@ -219,6 +219,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("username", "taken") => return auth::field_error_username_taken().into(),
         ("username", "unknown") => return auth::field_error_username_unknown().into(),
         ("age_confirmed", "required") => return auth::field_error_age_unconfirmed().into(),
+        ("email", "required") => return auth::field_error_email_required().into(),
+        ("password", "required") => return auth::field_error_password_required().into(),
         ("email", "unchanged") => return auth::field_error_email_unchanged().into(),
         // The code of a device waiting for approval (GEL-266).
         ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
@@ -309,86 +311,12 @@ pub fn field_message(field: &str, code: &str) -> String {
     }
 }
 
-/// `errorMessage(code)`: the form-level line for an API error code.
+/// `errorMessage(code)`: the form-level line for an API error code, the
+/// client's copy with the code only a form gets.
 pub fn error_message(code: &str) -> &'static str {
     match code {
-        "invalid_credentials" => auth::error_invalid_credentials(),
-        "theme_conflict" => auth::error_theme_conflict(),
-        "email_taken" => auth::error_email_taken(),
-        "email_unverified" => auth::error_email_unverified(),
-        "token_invalid" => auth::error_token_invalid(),
-        "unauthenticated" => auth::error_unauthenticated(),
-        "csrf_invalid" => auth::error_csrf_invalid(),
-        "insecure_transport" => auth::error_insecure_transport(),
-        "forbidden" => auth::error_forbidden(),
-        "not_found" => auth::error_not_found(),
-        "invite_invalid" => auth::error_invite_invalid(),
-        "template_invalid" => auth::error_template_invalid(),
-        "banned" => auth::error_banned(),
-        "rate_limited" => auth::error_rate_limited(),
-        "quota_exceeded" => auth::error_quota_exceeded(),
-        "upstream_unavailable" => auth::error_upstream_unavailable(),
-        "upstream_quota" => auth::error_upstream_quota(),
-        "validation_failed" => auth::error_validation_failed(),
-        "timeout" => auth::error_timeout(),
-        "network" => auth::error_network(),
-        "oidc_unavailable" => auth::error_oidc_unavailable(),
-        "oidc_email_unverified" => auth::error_oidc_email_unverified(),
-        "oidc_account_unverified" => auth::error_oidc_account_unverified(),
-        "identity_taken" => auth::error_identity_taken(),
-        "password_required" => auth::error_password_required(),
-        "reauth_required" => auth::error_reauth_required(),
-        "two_factor_on" => auth::error_two_factor_on(),
-        "passkey_rejected" => auth::error_passkey_rejected(),
-        "last_sign_in_method" => auth::error_last_sign_in_method(),
-        "passkey_limit" => auth::error_passkey_limit(),
-        "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
-        "session_changed" => auth::error_session_changed(),
-        "invitation_required" => auth::error_invitation_required(),
-        "invitation_invalid" => auth::error_invitation_invalid(),
-        "account_disabled" => auth::error_account_disabled(),
-        "account_deactivated" => auth::error_account_deactivated(),
-        "user_deactivated" => auth::error_user_deactivated(),
-        "peer_deleted" => auth::error_peer_deleted(),
-        "server_blocked" => auth::error_server_blocked(),
-        "waiting_period" => auth::error_waiting_period(),
-        "rules_not_accepted" => servers::rules_own(),
-        "joins_paused" => auth::error_joins_paused(),
-        "dms_paused" => auth::error_dms_paused(),
-        "join_request_required" => auth::error_join_request_required(),
-        "join_request_declined" => auth::error_join_request_declined(),
-        "join_requests_full" => auth::error_join_requests_full(),
-        "already_member" => auth::error_already_member(),
-        "name_blocked" => auth::error_name_blocked(),
-        "timed_out" => auth::error_timed_out(),
-        "too_many_mentions" => auth::error_too_many_mentions_plain(),
-        "dm_not_allowed" => auth::error_dm_not_allowed(),
-        "message_request_pending" => auth::error_message_request_pending(),
-        "message_request_limit" => auth::error_message_request_limit(),
-        "already_friends" => auth::error_already_friends(),
-        "friend_request_declined" => auth::error_friend_request_declined(),
         "username_change_limit" => auth::error_username_change_limit(),
-        "friend_requests_full" => auth::error_friend_requests_full(),
-        "blocked" => auth::error_blocked(),
-        "dm_closed" => auth::error_dm_closed(),
-        "blocks_full" => auth::error_blocks_full(),
-        "gif_favourites_full" => auth::error_gif_favourites_full(),
-        "scheduled_full" => chat::error_scheduled_full(),
-        "pins_full" => chat::error_pins_full(),
-        "forum_pins_full" => forums::error_pins_full(),
-        "post_closed" => forums::error_post_closed(),
-        "forum_tags_full" => forums::error_tags_full(),
-        "bookmarks_full" => chat::error_bookmarks_full(),
-        "events_full" => servers::error_events_full(),
-        "whiteboard_full" => gelabber_i18n::whiteboard::full(),
-        "owns_servers" => auth::error_owns_servers(),
-        "export_pending" => auth::error_export_pending(),
-        "update_required" => auth::error_update_required(),
-        "role_hierarchy" => auth::error_role_hierarchy(),
-        "permission_not_held" => auth::error_permission_not_held(),
-        "own_manage_server" => auth::error_own_manage_server(),
-        "administrator_owner_only" => auth::error_administrator_owner_only(),
-        _ => auth::error_internal(),
+        _ => gelabber_client::error_message(code),
     }
 }
 
@@ -722,7 +650,7 @@ pub fn oidc_error(value: Option<&str>) -> Option<&'static str> {
 }
 
 /// `oidcErrorMessage`: the copy of an `oidc_error`, in the interface's
-/// language. The operator's codes take the client's copy.
+/// language.
 pub fn oidc_error_message(code: &str) -> &'static str {
     match code {
         "cancelled" => auth::oidc_error_cancelled(),
@@ -730,9 +658,6 @@ pub fn oidc_error_message(code: &str) -> &'static str {
         "failed" => auth::oidc_error_failed(),
         "email_unverified" => error_message("oidc_email_unverified"),
         "account_unverified" => error_message("oidc_account_unverified"),
-        "invitation_required" | "invitation_invalid" | "account_disabled" => {
-            gelabber_client::error_message(code)
-        }
         _ => error_message(code),
     }
 }
@@ -826,7 +751,7 @@ impl FormErrors {
     /// `setFields`: client-side check results, in form order.
     pub fn set_fields(&mut self, fields: Vec<(&str, String)>) {
         self.focus = fields.first().map(|(f, _)| (*f).to_owned());
-        self.form = (fields.len() > 1).then(|| auth::error_validation_failed().to_owned());
+        self.form = None;
         self.reference = None;
         self.fields = fields.into_iter().map(|(f, m)| (f.to_owned(), m)).collect();
     }
@@ -875,10 +800,10 @@ impl FormErrors {
         self.disabled = failure.disabled.clone().filter(|_| fields.is_empty());
         self.form = if fields.is_empty() {
             Some(failure_message(failure, chrono::Utc::now()))
-        } else if fields.len() > 1 {
-            Some(auth::error_validation_failed().to_owned())
         } else {
-            None
+            // What the form has no field for is said for the whole of it.
+            let homeless = fields.iter().find(|(f, _)| !order.contains(&f.as_str()));
+            homeless.map(|(_, message)| message.clone())
         };
         self.focus = order
             .iter()
@@ -894,10 +819,6 @@ impl FormErrors {
             self.reference = None;
             self.disabled = None;
         }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.form.is_none() && self.fields.is_empty()
     }
 }
 
@@ -926,10 +847,7 @@ mod tests {
         let now = chrono::Utc::now();
         let slow = Failure::from_api(&ApiError::timeout("search"));
         assert_eq!(slow.code, "timeout");
-        assert_eq!(
-            failure_message(&slow, now),
-            "Der Server antwortet nicht. Bitte noch einmal versuchen."
-        );
+        assert_eq!(failure_message(&slow, now), "Gelabber antwortet nicht.");
         let lost = Failure::from_api(&ApiError::network(
             gelabber_client::NetworkFault::Interrupted,
             "reset",
@@ -951,7 +869,7 @@ mod tests {
         );
         assert_eq!(
             field_message("password", "required"),
-            "Passwort: Angabe fehlt."
+            "Gib dein Passwort ein."
         );
         assert_eq!(
             field_message("password", "too_short"),
@@ -976,11 +894,9 @@ mod tests {
         let mut errors = FormErrors::default();
         errors.set_fields(vec![("email", "x".into())]);
         assert_eq!(errors.form, None);
+        // Each field says what is wrong with it; no line repeats that.
         errors.set_fields(vec![("email", "x".into()), ("password", "y".into())]);
-        assert_eq!(
-            errors.form.as_deref(),
-            Some("Bitte die markierten Felder prüfen.")
-        );
+        assert_eq!(errors.form, None);
         errors.clear_field("email");
         assert_eq!(errors.form, None);
         let mut errors = FormErrors::default();
@@ -1035,7 +951,7 @@ mod tests {
         assert_eq!(plain.cooldown(), 0);
         assert_eq!(
             plain.form.as_deref(),
-            Some("Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.")
+            Some("Zu viele Anfragen. Warte kurz.")
         );
     }
 
@@ -1091,13 +1007,13 @@ mod tests {
         );
         assert_eq!(
             field_message("role_ids", "invalid"),
-            "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."
+            "Eine Rolle wurde gelöscht. Prüfe die Auswahl."
         );
         {
             let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
             assert_eq!(
                 field_message("role_ids", "invalid"),
-                "A role was deleted in the meantime. Check the selection and save again."
+                "A role was deleted. Check the selection."
             );
         }
         assert_eq!(
@@ -1205,8 +1121,8 @@ mod tests {
         let cases = [
             (
                 "role_hierarchy",
-                "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
-                "You can only do this for roles and members ranked below your highest role.",
+                "Geht nur unter deiner höchsten Rolle.",
+                "Only works below your highest role.",
             ),
             (
                 "permission_not_held",
@@ -1263,9 +1179,7 @@ mod tests {
         assert!(day.ends_with("November 2026"), "{day}");
         assert_eq!(
             failure_message(&declined, now),
-            format!(
-                "Deine Anfrage wurde nicht angenommen. Du kannst ab dem {day} wieder anfragen."
-            )
+            format!("Nicht angenommen. Wieder möglich ab {day}.")
         );
         // Without the wait it is the plain line.
         let plain = Failure {
@@ -1290,9 +1204,6 @@ mod tests {
         );
     }
 
-    /// Fields no form shows say what failed, never the API's name for the
-    /// field; a label goes first, so a plural one reads as well (GEL-216,
-    /// auth/rules.test.ts).
     /// GEL-265: minutes within the hour, else the time of day, never
     /// earlier than the cooldown ends.
     #[test]
@@ -1339,6 +1250,9 @@ mod tests {
         );
     }
 
+    /// Fields no form shows say what failed, never the API's name for the
+    /// field; a label goes first, so a plural one reads as well (GEL-216,
+    /// auth/rules.test.ts).
     #[test]
     fn field_messages_without_api_names() {
         let internal = [
@@ -1347,7 +1261,7 @@ mod tests {
         let mut said = Vec::new();
         for field in ["before", "after", "limit", "offset", "filter"] {
             let text = field_message(field, "invalid");
-            assert_eq!(text, "Diese Liste konnte nicht geladen werden.", "{field}");
+            assert_eq!(text, "Liste nicht geladen.", "{field}");
             said.push(text);
         }
         said.push(field_message("user_id", "required"));
@@ -1409,18 +1323,12 @@ mod tests {
         );
         assert_eq!(
             field_message("attachment_ids.1", "too_long"),
-            "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel)."
+            "Bild zu groß, höchstens 64 Megapixel."
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         let english = [
-            (
-                field_message("before", "invalid"),
-                "This list could not be loaded.",
-            ),
-            (
-                field_message("limit", "invalid"),
-                "This list could not be loaded.",
-            ),
+            (field_message("before", "invalid"), "List not loaded."),
+            (field_message("limit", "invalid"), "List not loaded."),
             (
                 field_message("user_id", "required"),
                 "This person could not be found.",
@@ -1509,7 +1417,7 @@ mod tests {
         assert_eq!(
             sent,
             SendFailure {
-                text: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.".into(),
+                text: "Höchstens 20 Erwähnungen pro Nachricht.".into(),
                 retry: false,
             }
         );
@@ -1517,14 +1425,11 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
             failure_message(&Failure::from_api(&refused), now),
-            "This server allows at most 20 mentions per message."
+            "At most 20 mentions per message."
         );
         // A refusal without its limit still says why.
         let plain = Failure::from_api(&api(422, "too_many_mentions", serde_json::json!({})));
-        assert_eq!(
-            failure_message(&plain, now),
-            "This message has more mentions than this server allows."
-        );
+        assert_eq!(failure_message(&plain, now), "Too many mentions.");
         let blocked = Failure::from_api(&api(403, "name_blocked", serde_json::json!({})));
         assert_eq!(
             failure_message(&blocked, now),
@@ -1548,10 +1453,7 @@ mod tests {
                 "joins_paused",
                 "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
             ),
-            (
-                "dms_paused",
-                "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
-            ),
+            ("dms_paused", "Neue Direktnachrichten sind gerade pausiert."),
             (
                 "waiting_period",
                 "Du kannst auf diesem Server bald schreiben.",
@@ -1582,7 +1484,7 @@ mod tests {
         );
         assert_eq!(
             send("dms_paused").text,
-            "New direct messages are paused right now in a server you share."
+            "New direct messages are paused right now."
         );
     }
 
@@ -1606,7 +1508,7 @@ mod tests {
         assert_eq!(shown_reference(&fault), Some("9f2c41d07ab3e815"));
         assert_eq!(
             failure_message(&fault, now),
-            "Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"
+            "Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"
         );
         {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
@@ -1647,7 +1549,7 @@ mod tests {
         assert_eq!(errors.reference.as_deref(), Some("9f2c41d07ab3e815"));
         assert_eq!(
             errors.form.as_deref(),
-            Some("Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815")
+            Some("Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815")
         );
         let mut fields = fault.clone();
         fields.fields.insert("name".into(), "too_long".into());
@@ -1681,7 +1583,7 @@ mod tests {
                 &api(422, "validation_failed", json!({ "gif": "unavailable" })),
                 true
             ),
-            ("GIFs are switched off on this instance.".into(), false)
+            ("Your operator has switched GIFs off.".into(), false)
         );
         let mut busy = api(429, "rate_limited", json!({}));
         assert_eq!(
@@ -1705,11 +1607,7 @@ mod tests {
         );
         assert_eq!(
             case(&api(404, "not_found", json!({})), false),
-            (
-                "This channel or conversation no longer exists, or you no longer have access to it."
-                    .into(),
-                false
-            )
+            ("This conversation no longer exists.".into(), false)
         );
         assert_eq!(
             case(
@@ -1791,7 +1689,7 @@ mod tests {
         for (fields, text) in [
             (
                 json!({ "content": "request_link" }),
-                "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
+                "Noch keine Links, bis die Anfrage angenommen ist.",
             ),
             (
                 json!({ "content": "request_mention" }),
@@ -1799,11 +1697,11 @@ mod tests {
             ),
             (
                 json!({ "gif": "request_text_only" }),
-                "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+                "In einer Nachrichtenanfrage geht nur Text.",
             ),
             (
                 json!({ "attachment_ids": "request_text_only" }),
-                "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+                "In einer Nachrichtenanfrage geht nur Text.",
             ),
         ] {
             assert_eq!(
@@ -1814,10 +1712,7 @@ mod tests {
         }
         assert_eq!(
             case(409, "message_request_limit", json!({})),
-            (
-                "Mehr Nachrichten gehen erst, wenn die Anfrage angenommen ist.".to_owned(),
-                false
-            )
+            ("Warte, bis die Anfrage angenommen ist.".to_owned(), false)
         );
     }
 
@@ -1845,7 +1740,7 @@ mod tests {
         );
         assert_eq!(
             send_failure(Bind, &api(404, "not_found", json!({})), false, Utc::now()).text,
-            "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
+            "Diese Unterhaltung gibt es nicht mehr."
         );
         assert_eq!(
             send_failure(
@@ -1934,7 +1829,7 @@ mod tests {
         let midnight = clock("2026-12-11T00:00:00Z".parse().unwrap());
         assert_eq!(
             quota.text,
-            format!("Tageslimit für Uploads erreicht. Es wird um {midnight} zurückgesetzt.")
+            format!("Tageslimit erreicht. Neu ab {midnight}.")
         );
         assert!(!quota.retry, "the same upload fails until midnight UTC");
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
@@ -1947,7 +1842,7 @@ mod tests {
         );
         assert_eq!(
             send_failure(Presign, &limited("quota_exceeded", None, None), false, at).text,
-            format!("Daily upload limit reached. It resets at {midnight}.")
+            format!("Daily limit reached. New from {midnight}.")
         );
     }
 
@@ -1993,13 +1888,13 @@ mod tests {
         };
         assert_eq!(
             upload_quota_line(&quota),
-            format!("Heute hochgeladen: 320 MB von 1 GB, wird um {time} zurückgesetzt")
+            format!("Heute 320 MB von 1 GB, neu ab {time}")
         );
         {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
             assert_eq!(
                 upload_quota_line(&quota),
-                format!("Uploaded today: 320 MB of 1 GB, resets at {time}")
+                format!("Today 320 MB of 1 GB, resets at {time}")
             );
         }
         quota.limit = None;

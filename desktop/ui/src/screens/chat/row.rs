@@ -31,7 +31,7 @@ use crate::initials::{initials, person_tone};
 use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
-use crate::text::{Block, TextStyle};
+use crate::text::{self, Block, META, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{AvatarFrame, Button, ButtonVariant, framed};
@@ -50,15 +50,15 @@ pub fn column_x(pad_x: f32) -> f32 {
     pad_x + AVATAR + 12.0
 }
 
-const NAME: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
-const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
-const GUTTER: TextStyle = TextStyle::new(10.5, 400.0, 18.0 / 10.5);
-const REPLY: TextStyle = TextStyle::new(12.5, 400.0, 1.6);
-const STATUS: TextStyle = TextStyle::new(12.0, 400.0, 1.4);
-const FAILURE: TextStyle = TextStyle::new(13.0, 400.0, 1.35);
-const EDIT: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
+const NAME: TextStyle = text::BODY.weight(600.0);
+const TIME: TextStyle = text::TIME.line_height(1.5);
+const GUTTER: TextStyle = text::TIME.line_height(18.0 / 11.0);
+const REPLY: TextStyle = text::META.line_height(20.0 / 12.0);
+const STATUS: TextStyle = text::META;
+const FAILURE: TextStyle = text::UI.weight(400.0);
+const EDIT: TextStyle = text::BODY;
 /// `.lr-field-error` under the editor.
-const EDIT_ERROR: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const EDIT_ERROR: TextStyle = text::META.line_height(1.5);
 
 /// The state of my own row that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq)]
@@ -172,9 +172,6 @@ pub struct RowCx<'a> {
     /// Add reactions (GEL-329); taking one's own away needs no flag.
     pub can_react: bool,
     pub can_delete: bool,
-    /// A right click on a reaction chip opens the moderator's menu of its
-    /// reactions (GEL-149).
-    pub moderate_reactions: bool,
     /// End the poll: its author, or who manages messages (GEL-90).
     pub can_end_poll: bool,
     pub me: Uuid,
@@ -220,6 +217,9 @@ pub struct RowCx<'a> {
     pub quick: &'a [String],
     /// Shift is held: my own message's bar offers "Löschen".
     pub shift: bool,
+    /// The list is narrow: the bar has only "Reagieren", "Antworten" and
+    /// "Weitere Aktionen".
+    pub narrow: bool,
     /// "Nachrichtenanzeige" and "Textgröße der Nachrichten" (GEL-240).
     pub display: MessageDisplay,
     pub text_scale: f32,
@@ -305,9 +305,8 @@ pub enum RowAction {
     /// The server tag after the author's name (GEL-98): its server's
     /// listing.
     ServerTag(Uuid),
-    /// A moderator's menu of one emoji's reactions, under its chip
-    /// (GEL-149).
-    Reactions(Uuid, String, Rect),
+    /// Who reacted with this emoji.
+    Reactions(Uuid, String),
     JumpTo(Uuid),
     /// "Anzeigen" on the folded reply quote of this message (GEL-316).
     ShowReply(Uuid),
@@ -410,7 +409,7 @@ impl ForwardLine {
         let c = Theme::of(ui.ctx()).c;
         let mut place = texts::forward_label().to_owned();
         if let Some(origin) = &forward.origin {
-            place.push_str(" · "); // i18n-ok
+            place.push_str(", ");
             match origin.server_id {
                 Some(_) => match &origin.forum_name {
                     Some(forum) if hidden => place.push_str(forum),
@@ -425,7 +424,7 @@ impl ForwardLine {
                 None => place.push_str(texts::forward_dm()),
             }
         }
-        let when = format!(" · {}", time::format_when(forward.created_at, now)); // i18n-ok
+        let when = format!(", {}", time::format_when(forward.created_at, now));
         let when = Block::single(ui, &when, REPLY, c.muted);
         let open = forward.origin.as_ref().map(|origin| {
             let label = Block::single(ui, texts::forward_open(), REPLY, c.text);
@@ -600,7 +599,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     target: r.id,
                 }
             } else if cx.reply_folded {
-                let note = format!("{} · ", gelabber_i18n::blocks::reply_folded());
+                let note = format!("{}  ", gelabber_i18n::blocks::reply_folded());
                 ReplyLine {
                     jumps: false,
                     folded: true,
@@ -716,7 +715,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             0.0
         };
         // The `@…` suggestions above the field, with the same gap.
-        let list = list_space(cx.edit_suggestions.len());
+        let list = list_space(ui.ctx(), cx.edit_suggestions.len());
         let h = list + editor + chips + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
@@ -803,6 +802,51 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     out
 }
 
+/// The height of a placeholder of `lines` lines: that of a message.
+pub fn placeholder_height(lines: usize, compact: bool) -> f32 {
+    let text = 2.0 + lines as f32 * content::BODY.line_px();
+    if compact {
+        1.0 + text + 1.0
+    } else {
+        6.0 + (NAME.line_px() + text).max(2.0 + AVATAR) + 4.0
+    }
+}
+
+/// A row while its message loads: picture, name and lines, each a share of
+/// the column wide.
+pub fn paint_placeholder(
+    ui: &Ui,
+    rect: Rect,
+    pad_x: f32,
+    compact: bool,
+    name: f32,
+    lines: &[f32],
+    share: f32,
+) {
+    let theme = Theme::of(ui.ctx());
+    let fill = theme.c.surface.gamma_multiply(share);
+    let line = content::BODY.line_px();
+    let x = rect.left() + column_x(pad_x);
+    let column = (rect.right() - pad_x - x).max(40.0);
+    let bar = |x: f32, mid: f32, width: f32| {
+        let at = Rect::from_min_size(pos2(x, mid - 5.0), vec2(width, 10.0));
+        ui.painter().rect_filled(at, corner(theme.radius.xs), fill);
+    };
+    let mut y = rect.top() + if compact { 1.0 } else { 6.0 };
+    if compact {
+        bar(x - 12.0 - 28.0, y + 1.0 + line / 2.0, 28.0);
+    } else {
+        let avatar = pos2(rect.left() + pad_x, y + 2.0) + Vec2::splat(AVATAR / 2.0);
+        ui.painter().circle_filled(avatar, AVATAR / 2.0, fill);
+        bar(x, y + NAME.line_px() / 2.0, name);
+        y += NAME.line_px();
+    }
+    for width in lines {
+        bar(x, y + 1.0 + line / 2.0, (column * width).min(720.0));
+        y += line;
+    }
+}
+
 /// The time of day, for the avatar's column.
 fn clock(ui: &Ui, msg: &Message, c: crate::theme::Colors) -> Block {
     Block::single(ui, &time::format_clock(msg.created_at), GUTTER, c.muted)
@@ -839,7 +883,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
     if cx.files_above {
         let c = Theme::of(ui.ctx()).c;
         let count = gelabber_i18n::forums::card_files(msg.attachments.len() as u64);
-        let line = Block::single(ui, &count, crate::text::UI, c.muted);
+        let line = Block::single(ui, &count, text::UI, c.muted);
         let top = stack.add(0.0, line.height(), 0.0);
         out.files_above = Some((top, line));
     } else if let Some(media) = attachments::layout(
@@ -923,7 +967,7 @@ pub fn paint_avatar(
             rect.width() / 2.0,
             theme.tile(person_tone(id, name)),
         );
-        let style = TextStyle::new(font, 600.0, 1.5);
+        let style = text::glyph(font);
         let block = Block::single(ui, &initials(name), style, theme.c.text);
         block.paint(
             painter,
@@ -1102,7 +1146,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     let mut out = Vec::new();
     if offers.react {
         // Three quick reactions lead the bar (GEL-177).
-        for emoji in cx.quick {
+        for emoji in cx.quick.iter().filter(|_| !cx.narrow) {
             let given = cx
                 .reactions
                 .iter()
@@ -1131,7 +1175,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
             tooltip: texts::row_reply_hint().to_owned(),
         });
     }
-    if offers.edit {
+    if offers.edit && !cx.narrow {
         out.push(BarButton {
             item: BarItem::Edit,
             label: texts::row_edit_label().to_owned(),
@@ -1144,7 +1188,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         out.push(BarButton {
             item: BarItem::Delete,
             label: common::delete().to_owned(),
-            tooltip: texts::menu_delete_hint().to_owned(),
+            tooltip: common::delete().to_owned(),
         });
     }
     out.push(BarButton::named(
@@ -1154,11 +1198,16 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     out
 }
 
+/// What the parts of a message's row are named after.
+pub fn row_id(message: Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-row", message))
+}
+
 /// The ids of the bar's buttons, drawn or not: the focus may be on one
 /// while the row is not hovered. Not "Löschen": it takes no keyboard focus,
 /// so pressing Shift never changes the focus order.
 pub fn bar_ids(cx: &RowCx) -> Vec<egui::Id> {
-    let id = egui::Id::unique(("gelabber-row", cx.msg.id));
+    let id = row_id(cx.msg.id);
     bar_buttons(cx)
         .iter()
         .filter(|b| b.item != BarItem::Delete)
@@ -1197,22 +1246,44 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
     (texts::row_article(&who, &when), text)
 }
 
+/// The mark of a saved message, `kept` of it filled from the bottom up.
+fn bookmark(painter: &egui::Painter, mark: Rect, color: Color32, kept: f32) {
+    let ink = color.gamma_multiply(kept);
+    icons::paint(painter, Icon::Bookmark, mark.min, mark.width(), ink);
+    let at = |x: f32, y: f32| mark.min + mark.size() * vec2(x, y) / 24.0;
+    let from = mark.bottom() - mark.height() * kept;
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(mark.with_min_y(from)));
+    // Two halves: the notch below makes it no convex shape as one.
+    for (outer, inner) in [(6.0, 12.0), (18.0, 12.0)] {
+        let half = vec![
+            at(outer, 4.0),
+            at(inner, 4.0),
+            at(inner, 17.0),
+            at(outer, 21.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(half, ink, Stroke::NONE));
+    }
+}
+
+/// How high the bar is.
+const BAR: f32 = 28.0;
+
 /// The bar's rect for a row at `rect`.
 pub fn bar_rect(cx: &RowCx, rect: Rect) -> Option<Rect> {
     let n = bar_buttons(cx).len();
     if n == 0 {
         return None;
     }
-    let w = 2.0 + 2.0 + n as f32 * 30.0 + (n as f32 - 1.0) * 2.0 + 2.0;
-    let top = rect.top()
-        - if cx.compact() || (cx.continued && cx.edit.is_none()) {
-            16.0
-        } else {
-            14.0
-        };
+    let w = n as f32 * 32.0 + 4.0;
+    // In its own row; around the line of a row lower than itself.
+    let top = if rect.height() < BAR + 4.0 {
+        rect.center().y - BAR / 2.0
+    } else {
+        rect.top() + 2.0
+    };
     Some(Rect::from_min_size(
         pos2(rect.right() - 16.0 - w, top),
-        vec2(w, 34.0),
+        vec2(w, BAR),
     ))
 }
 
@@ -1222,8 +1293,8 @@ pub fn more_rect(cx: &RowCx, rect: Rect) -> Option<Rect> {
     let bar = bar_rect(cx, rect)?;
     let n = bar_buttons(cx).len() as f32;
     Some(Rect::from_min_size(
-        pos2(bar.left() + 3.0 + (n - 1.0) * 32.0, bar.top() + 3.0),
-        vec2(30.0, 28.0),
+        pos2(bar.left() + 3.0 + (n - 1.0) * 32.0, bar.top() + 2.0),
+        vec2(30.0, BAR - 4.0),
     ))
 }
 
@@ -1282,7 +1353,7 @@ impl EditUi {
         self.list.suggestions(ctx, draft, self.last_caret, source)
     }
 
-    /// The suggestions `list` of the field `edit_id`, at `rect`.
+    /// The suggestions `list` of the field `edit_id`, at `rect` on `ground`.
     #[allow(clippy::too_many_arguments)]
     pub fn show_list(
         &mut self,
@@ -1290,6 +1361,7 @@ impl EditUi {
         images: &Images,
         edit_id: egui::Id,
         rect: Rect,
+        ground: Color32,
         list: &Suggestions,
         draft: &mut String,
         me: Uuid,
@@ -1299,6 +1371,7 @@ impl EditUi {
             ui,
             images,
             rect,
+            ground,
             edit_id,
             list,
             had_focus,
@@ -1345,8 +1418,13 @@ impl EditUi {
 }
 
 /// The room the editor's suggestions take above the field, with its gap.
-pub fn list_space(n: usize) -> f32 {
-    suggest::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
+pub fn list_space(ctx: &egui::Context, n: usize) -> f32 {
+    list_height(ctx, n) + if n > 0 { 6.0 } else { 0.0 }
+}
+
+/// Their height in this window.
+pub fn list_height(ctx: &egui::Context, n: usize) -> f32 {
+    suggest::list_height(n, ctx.content_rect().height())
 }
 
 pub struct Painted {
@@ -1374,7 +1452,7 @@ pub fn paint(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let msg = cx.msg;
-    let id = egui::Id::unique(("gelabber-row", msg.id));
+    let id = row_id(msg.id);
     // `.lr-message-row:focus-within` looks hovered: the editor has the keyboard.
     let hovered = hovered || (edit.is_some() && ui.memory(|m| m.has_focus(editor_id(msg.id))));
     let mut actions = Vec::new();
@@ -1468,11 +1546,9 @@ pub fn paint(
                 let said = gelabber_i18n::blocks::reply_folded();
                 crate::widgets::announce(&read, egui::Role::Label, said);
                 let label = gelabber_i18n::blocks::folded_show();
-                let link = Block::single(ui, label, REPLY, c.accent_text);
+                let link = Block::single(ui, label, REPLY, c.text);
                 let at = Rect::from_min_size(note.right_top(), link.size());
-                let show = crate::widgets::Link::new(label)
-                    .style(REPLY)
-                    .color(c.accent_text);
+                let show = crate::widgets::Link::new(label).style(REPLY).color(c.text);
                 if ui.put(at, show).clicked() {
                     actions.push(RowAction::ShowReply(msg.id));
                 }
@@ -1559,7 +1635,8 @@ pub fn paint(
         let response = ui.interact(grect, id.with("gutter"), Sense::hover());
         Tooltip::new(&time::format_full(msg.created_at)).on_hover(&response, Side::Above);
     }
-    if cx.saved {
+    let kept = crate::widgets::motion::toggled(ui.ctx(), id.with("saved-mark"), cx.saved);
+    if kept > 0.0 {
         // In the row's margin, where it moves nothing.
         let head = layout.head.is_some() && !cx.compact();
         let down = if head { 9.0 } else { 7.0 };
@@ -1571,7 +1648,7 @@ pub fn paint(
             5.0
         };
         let mark = Rect::from_min_size(rect.min + vec2(left, down), Vec2::splat(12.0));
-        icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
+        bookmark(ui.painter(), mark, c.muted, kept);
         let label = texts::bookmarks_title();
         let response = ui.interact(mark, id.with("saved"), Sense::hover());
         crate::widgets::announce(&response, egui::Role::Image, label);
@@ -1647,9 +1724,7 @@ pub fn paint(
         && let (Some(gif), Some(url)) = (&msg.gif, &cx.gif_url)
     {
         let r = Rect::from_min_size(pos2(x, top + y), *size);
-        if let Some(a) = attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id) {
-            actions.push(RowAction::Media(a));
-        }
+        attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id);
         if let Some(star) = cx.star
             && star.show(ui, r, gif, id.with("gif"))
         {
@@ -1701,14 +1776,14 @@ pub fn paint(
                 (true, true) => reactions::Toggle::Any,
                 (true, false) => reactions::Toggle::Mine,
             },
-            cx.actions && cx.moderate_reactions,
+            cx.actions,
             &name_of,
         ) {
             Some(ChipAction::Toggle(emoji, add)) => {
                 actions.push(RowAction::React(msg.id, emoji, add));
             }
-            Some(ChipAction::Menu(emoji, at)) => {
-                actions.push(RowAction::Reactions(msg.id, emoji, at));
+            Some(ChipAction::Who(emoji)) => {
+                actions.push(RowAction::Reactions(msg.id, emoji));
             }
             None => {}
         }
@@ -1788,7 +1863,6 @@ pub fn paint(
         let files = layout.edit_files.as_ref();
         paint_editor(ui, cx, rect, edit, files, drawn.names, &mut actions);
     }
-    // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
         && let Some(bar) = bar_rect(cx, rect)
     {
@@ -1886,17 +1960,18 @@ fn paint_bar(
         spread: 0,
         color: Color32::from_black_alpha(41),
     };
-    painter.add(shadow.as_shape(bar, corner(7.0)));
+    let rounding = corner(theme.radius.sm);
+    painter.add(shadow.as_shape(bar, rounding));
     painter.rect(
         bar,
-        corner(7.0),
+        rounding,
         c.panel,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let mut x = bar.left() + 3.0;
     for button in bar_buttons(cx) {
-        let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(30.0, 28.0));
+        let r = Rect::from_min_size(pos2(x, bar.top() + 2.0), vec2(30.0, BAR - 4.0));
         let more = button.item == BarItem::More;
         let delete = button.item == BarItem::Delete;
         // "Löschen" takes no keyboard focus (`tabIndex={-1}`).
@@ -1910,17 +1985,19 @@ fn paint_bar(
         let lit = response.hovered() || (menu_open && more);
         let given = matches!(button.item, BarItem::React { given: true, .. });
         if given {
-            ui.painter().rect_filled(r, corner(5.0), c.selected);
+            ui.painter()
+                .rect_filled(r, corner(theme.radius.xs), c.selected);
         } else if lit {
-            ui.painter().rect_filled(r, corner(5.0), c.hover);
+            ui.painter()
+                .rect_filled(r, corner(theme.radius.xs), c.hover);
         }
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring_edge(ui.painter(), r, 5.0, &theme);
+            crate::widgets::focus_ring_edge(ui.painter(), r, theme.radius.xs, &theme);
         }
         let fg = if lit { c.text } else { c.muted };
         match &button.item {
             BarItem::React { emoji, .. } => {
-                let glyph = Block::single(ui, emoji, TextStyle::new(16.0, 400.0, 1.0), c.text);
+                let glyph = Block::single(ui, emoji, text::glyph(16.0), c.text);
                 glyph.paint(
                     ui.painter(),
                     r.center() - vec2(glyph.width(), glyph.height()) / 2.0,
@@ -1986,10 +2063,11 @@ pub fn edit_field(
     // The list's keys before the editor's own.
     if !list.is_empty() {
         let list_rect = Rect::from_min_size(
-            pos2(rect.left(), rect.top() - list_space(list.len())),
-            vec2(rect.width(), suggest::list_height(list.len())),
+            pos2(rect.left(), rect.top() - list_space(ui.ctx(), list.len())),
+            vec2(rect.width(), list_height(ui.ctx(), list.len())),
         );
-        state.show_list(ui, images, edit_id, list_rect, list, draft, me);
+        let ground = theme.c.elevated;
+        state.show_list(ui, images, edit_id, list_rect, ground, list, draft, me);
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.
@@ -2079,7 +2157,6 @@ pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
 
 /// The editor with its field at `rect`, its suggestions above it, and the
 /// message's files and its actions below.
-#[allow(clippy::too_many_arguments)]
 fn paint_editor(
     ui: &mut Ui,
     cx: &RowCx,
@@ -2111,7 +2188,7 @@ fn paint_editor(
         Some(EditKey::Cancel) => actions.push(RowAction::CancelEdit),
         None => {}
     }
-    // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
+    // The two keys, the emoji, "Abbrechen" and "Speichern": the
     // actions line starts 6 below the field or the files; its text sits 4
     // below that.
     let mut line = rect.bottom() + 6.0;
@@ -2133,14 +2210,7 @@ fn paint_editor(
         line += EDIT_ERROR.line_px() + 6.0;
     }
     let y = line + 4.0;
-    let hint = Block::single(
-        ui,
-        texts::row_edit_hint(),
-        TextStyle::new(12.0, 400.0, 1.5),
-        c.muted,
-    );
-    hint.paint(ui.painter(), pos2(rect.left(), y));
-    let label = TextStyle::new(12.0, 600.0, 1.5);
+    let label = META.weight(600.0);
     let save = Block::single(ui, common::save(), label, c.accent_ink);
     let cancel = Block::single(ui, common::cancel(), label, c.text);
     let save_rect = Rect::from_min_size(
@@ -2156,11 +2226,17 @@ fn paint_editor(
         pos2(cancel_rect.left() - 6.0 - 36.0, line),
         vec2(36.0, 26.0),
     );
+    // Only where it fits beside the buttons.
+    let hint = Block::single(ui, texts::row_edit_hint(), META, c.muted);
+    if rect.left() + hint.width() + 12.0 <= emoji_rect.left() {
+        hint.paint(ui.painter(), pos2(rect.left(), y));
+    }
     let r_emoji = ui.interact(emoji_rect, edit_id.with("emoji"), Sense::click());
     let emoji = texts::composer_insert_emoji();
     r_emoji.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, emoji));
     if r_emoji.hovered() {
-        ui.painter().rect_filled(emoji_rect, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(emoji_rect, corner(theme.radius.xs), c.hover);
     }
     icons::paint_centered(
         ui.painter(),
@@ -2176,13 +2252,19 @@ fn paint_editor(
     let r_cancel = ui.interact(cancel_rect, edit_id.with("cancel"), Sense::click());
     r_cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::cancel()));
     if r_cancel.hovered() {
-        ui.painter().rect_filled(cancel_rect, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(cancel_rect, corner(theme.radius.xs), c.hover);
     }
     cancel.paint(ui.painter(), pos2(cancel_rect.left() + 10.0, y));
     // `disabled` while the draft cannot be saved.
     let alpha = if error.is_some() { 0.5 } else { 1.0 };
     let fill = theme.accent_fill().map(|c| c.gamma_multiply(alpha));
-    fill.paint(ui.painter(), save_rect, corner(5.0), Stroke::NONE);
+    fill.paint(
+        ui.painter(),
+        save_rect,
+        corner(theme.radius.xs),
+        Stroke::NONE,
+    );
     save.paint_tinted(
         ui.painter(),
         pos2(save_rect.left() + 10.0, y),
@@ -2244,7 +2326,6 @@ mod tests {
             can_edit: true,
             can_react: true,
             can_delete: true,
-            moderate_reactions: false,
             poll: None,
             can_end_poll: false,
             me,
@@ -2270,6 +2351,7 @@ mod tests {
             actions: true,
             quick: &quick,
             shift: false,
+            narrow: false,
             pad_x: PAD_X,
             display: MessageDisplay::Cozy,
             text_scale: 1.0,
@@ -2401,7 +2483,6 @@ mod tests {
                 can_edit: true,
                 can_react: true,
                 can_delete: true,
-                moderate_reactions: false,
                 poll: None,
                 can_end_poll: false,
                 me: self.me,
@@ -2427,6 +2508,7 @@ mod tests {
                 actions: true,
                 quick: &self.quick,
                 shift: false,
+                narrow: false,
                 pad_x: PAD_X,
                 display: MessageDisplay::Cozy,
                 text_scale: 1.0,
@@ -2484,7 +2566,18 @@ mod tests {
         );
         assert_eq!(bar_buttons(&cx)[0].label, "Mit 👍 reagieren");
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
-        assert_eq!(bar_rect(&cx, rect).expect("bar").width(), 7.0 * 32.0 + 4.0);
+        let bar = bar_rect(&cx, rect).expect("bar");
+        assert_eq!(bar.width(), 7.0 * 32.0 + 4.0);
+        // In its own row, so that it covers no other message.
+        assert!(rect.contains_rect(bar), "{bar:?}");
+        let narrow = RowCx {
+            narrow: true,
+            ..f.cx()
+        };
+        assert_eq!(
+            items(&narrow),
+            [BarItem::Picker, BarItem::Reply, BarItem::More]
+        );
 
         let given = RowCx {
             reactions: vec![Shown {
@@ -2543,6 +2636,7 @@ mod tests {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
         let held = RowCx {
             shift: true,
+            narrow: false,
             ..f.cx()
         };
         let all = items(&held);
@@ -2559,10 +2653,10 @@ mod tests {
         let theirs = RowCx {
             mine: false,
             can_delete: true,
-            moderate_reactions: false,
             poll: None,
             can_end_poll: false,
             shift: true,
+            narrow: false,
             ..f.cx()
         };
         assert!(!items(&theirs).contains(&BarItem::Delete));
@@ -2579,6 +2673,7 @@ mod tests {
         let f = Fixture::new();
         let held = RowCx {
             shift: true,
+            narrow: false,
             ..f.cx()
         };
         let buttons = bar_buttons(&held);
@@ -2593,7 +2688,7 @@ mod tests {
             .find(|b| b.item == BarItem::Delete)
             .expect("delete");
         assert_eq!(delete.label, "Löschen");
-        assert_eq!(delete.tooltip, "Löschen (Umschalt: ohne Nachfrage)");
+        assert_eq!(delete.tooltip, "Löschen");
         let reply = buttons
             .iter()
             .find(|b| b.item == BarItem::Reply)
@@ -2682,7 +2777,6 @@ mod tests {
                     can_edit: true,
                     can_react: true,
                     can_delete: true,
-                    moderate_reactions: false,
                     poll: None,
                     can_end_poll: false,
                     me,
@@ -2708,6 +2802,7 @@ mod tests {
                     actions: true,
                     quick: &[],
                     shift: false,
+                    narrow: false,
                     pad_x: PAD_X,
                     display: MessageDisplay::Cozy,
                     text_scale: 1.0,
@@ -2803,7 +2898,6 @@ mod tests {
                         can_edit: true,
                         can_react: true,
                         can_delete: true,
-                        moderate_reactions: false,
                         poll: None,
                         can_end_poll: false,
                         me: ME,
@@ -2831,6 +2925,7 @@ mod tests {
                         edit_suggestions: &suggestions,
                         quick: &[],
                         shift: false,
+                        narrow: false,
                         pad_x: PAD_X,
                         display: MessageDisplay::Cozy,
                         text_scale: 1.0,
@@ -3167,7 +3262,6 @@ mod tests {
                     can_edit: true,
                     can_react: true,
                     can_delete: true,
-                    moderate_reactions: false,
                     poll: None,
                     can_end_poll: false,
                     me,
@@ -3188,6 +3282,7 @@ mod tests {
                     edit_suggestions: &suggest::NONE,
                     quick: &[],
                     shift: false,
+                    narrow: false,
                     pad_x: PAD_X,
                     display: MessageDisplay::Cozy,
                     text_scale: 1.0,
@@ -3234,16 +3329,8 @@ mod tests {
             measure: None,
         });
         let failure = failure_line(&p);
+        assert_eq!(failure.text, "Dieses GIF ist nicht mehr verfügbar.");
         assert!(!failure.retry, "the same GIF is refused again");
-        let state = SendState::Failed {
-            error: failure.text,
-            retry: failure.retry,
-        };
-        assert_eq!(state.status(), "Nicht gesendet");
-        assert_eq!(
-            state.failure().as_deref(),
-            Some("Dieses GIF ist nicht mehr verfügbar.")
-        );
     }
 
     /// The upload limit's time counts from when the refusal came back, so
@@ -3305,18 +3392,11 @@ mod tests {
             measure: None,
         });
         let failure = failure_line(&p);
-        assert!(!failure.retry, "the same file is refused again");
-        let state = SendState::Failed {
-            error: failure.text,
-            retry: failure.retry,
-        };
-        assert_eq!(state.status(), "Nicht gesendet");
         assert_eq!(
-            state.failure().as_deref(),
-            Some(
-                "Nachricht speichern fehlgeschlagen. liste.txt: Der Inhalt der Datei passt nicht zu ihrem Typ."
-            )
+            failure.text,
+            "Nachricht speichern fehlgeschlagen. liste.txt: Der Inhalt der Datei passt nicht zu ihrem Typ."
         );
+        assert!(!failure.retry, "the same file is refused again");
         p.stage = SendStage::Upload;
         p.status = failed(gelabber_client::ApiError::network(
             gelabber_client::NetworkFault::Interrupted,
@@ -3334,7 +3414,7 @@ mod tests {
         let failure = failure_line(&p);
         assert_eq!(
             failure.text,
-            "Die Anhänge gingen beim Neustart verloren: liste.txt, foto.png."
+            "Anhänge verloren: liste.txt, foto.png. Hänge sie neu an."
         );
         assert!(!failure.retry);
         // GEL-307: stopped, and the composer had no room for it.
@@ -3497,7 +3577,7 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(
             SendState::Queued.status(),
-            "Wird gesendet, sobald die Verbindung steht"
+            "Wird gesendet, sobald du online bist"
         );
         assert_eq!(SendState::Queued.failure(), None);
         for gone in ["Erneut senden", "Bearbeiten", "Verwerfen"] {
@@ -3538,7 +3618,6 @@ mod tests {
                         can_edit: true,
                         can_react: true,
                         can_delete: true,
-                        moderate_reactions: false,
                         poll: None,
                         can_end_poll: false,
                         me,
@@ -3564,6 +3643,7 @@ mod tests {
                         actions: true,
                         quick,
                         shift: false,
+                        narrow: false,
                         pad_x: PAD_X,
                         display: MessageDisplay::Cozy,
                         text_scale: 1.0,

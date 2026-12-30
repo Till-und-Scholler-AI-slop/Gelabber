@@ -107,6 +107,9 @@ export default defineConfig({
           name: "browser",
           include: [BROWSER_TESTS],
           setupFiles: ["src/browserTestSetup.ts"],
+          // `expect.element` waits as long as its test may run; a poll would
+          // give up after a second, which a busy runner needs for one picture.
+          expect: { poll: { timeout: 10_000 } },
           // After the node tests, so Chromium takes no CPU from their timers.
           sequence: { groupOrder: 1 },
           browser: {

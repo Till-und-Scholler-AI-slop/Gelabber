@@ -65,7 +65,7 @@ fn listed(entries: &[(&str, bool)]) -> Vec<(String, bool)> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn adding_an_account_keeps_the_first_signed_in(pool: PgPool) {
     let mut client = signed_in(pool.clone(), "ada@example.com", "Ada").await;
     let ada = client.user_id().to_owned();
@@ -135,7 +135,7 @@ async fn adding_an_account_keeps_the_first_signed_in(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_ends_only_the_account_in_use(pool: PgPool) {
     let mut client = signed_in(pool.clone(), "ada@example.com", "Ada").await;
     let ada = client.user_id().to_owned();
@@ -158,7 +158,7 @@ async fn signing_out_ends_only_the_account_in_use(pool: PgPool) {
     assert_eq!(accounts(&mut client).await, listed(&[("Ada", true)]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_of_all_accounts_ends_every_session(pool: PgPool) {
     let mut client = signed_in(pool.clone(), "ada@example.com", "Ada").await;
     add_account(&mut client, "bob@example.com", "Bob").await;
@@ -179,7 +179,7 @@ async fn signing_out_of_all_accounts_ends_every_session(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn at_most_five_accounts(pool: PgPool) {
     let mut client = signed_in(pool.clone(), "a1@example.com", "A1").await;
     for n in 2..=5 {
@@ -196,7 +196,7 @@ async fn at_most_five_accounts(pool: PgPool) {
     assert_eq!(sessions(&pool).await, 5);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_signed_out_elsewhere_leaves_the_list(pool: PgPool) {
     let mut client = signed_in(pool.clone(), "ada@example.com", "Ada").await;
     let ada = client.user_id().to_owned();
@@ -221,7 +221,7 @@ async fn an_account_signed_out_elsewhere_leaves_the_list(pool: PgPool) {
     assert_eq!(who(&mut client).await, "Bob");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_in_again_to_a_waiting_account_lists_it_once(pool: PgPool) {
     let mut client = signed_in(pool.clone(), "ada@example.com", "Ada").await;
     let res = client

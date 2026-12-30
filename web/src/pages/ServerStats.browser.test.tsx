@@ -57,9 +57,8 @@ beforeEach(() => {
     vi.fn((url: string) => {
       expect(url).toBe("/api/servers/s1/stats");
       return Promise.resolve(
-        new Response(JSON.stringify(answer ?? { error: "internal" }), {
+        Response.json(answer ?? { error: "internal" }, {
           status: answer ? 200 : 500,
-          headers: { "Content-Type": "application/json" },
         }),
       );
     }),

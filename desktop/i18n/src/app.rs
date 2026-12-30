@@ -9,9 +9,9 @@ use crate::{Locale, get, plural};
 crate::strings! {
     // The frame (web shell).
     skip_link = "Zum Inhalt springen" | "Skip to content";
-    recovery_no_answer = "Server antwortet nicht" | "Server is not answering";
-    recovery_no_answer_lead = "Gelabber ist nicht erreichbar. Möglicherweise startet der Server neu."
-        | "Gelabber can’t be reached. The server may be restarting.";
+    recovery_no_answer = "Gelabber antwortet nicht" | "Gelabber is not answering";
+    recovery_no_answer_lead = "Vielleicht startet Gelabber gerade neu."
+        | "Gelabber may be restarting.";
     recovery_checking = "Wird geprüft…" | "Checking…";
     recovery_retry_now = "Jetzt erneut versuchen" | "Try again now";
     recovery_signing_out = "Wird abgemeldet…" | "Signing out…";
@@ -19,53 +19,53 @@ crate::strings! {
     /// The instance's status page, in the browser (GEL-308).
     recovery_status = "Status ansehen" | "View status";
 
-    // The instance setup (native only). "Instanz": the Gelabber
-    // installation the app connects to; "Server" is a community there.
-    setup_guidance = "Die Adresse bekommst du von der Person, die die Instanz betreibt."
-        | "You get the address from the person who runs the instance.";
-    setup_error_refused = "Die Instanz antwortet nicht – stimmen Adresse und Port?"
-        | "The instance isn’t answering – are the address and port right?";
-    setup_error_timed_out = "Keine Antwort von der Instanz – läuft sie und stimmt die Adresse?"
-        | "No answer from the instance – is it running and is the address right?";
-    setup_error_offline = "Kein Netzwerk – ist dein Computer online?"
-        | "No network – is your computer online?";
-    setup_error_host_unreachable = "Die Instanz ist von hier aus nicht erreichbar – bist du im richtigen Netz?"
-        | "The instance can’t be reached from here – are you on the right network?";
-    setup_error_unreachable = "Die Instanz ist nicht erreichbar." | "The instance can’t be reached.";
-    setup_error_not_gelabber = "Unter dieser Adresse läuft keine Gelabber-Instanz."
-        | "There is no Gelabber instance at this address.";
-    setup_error_server_trouble = "Die Instanz hat gerade ein Problem – versuch es gleich noch einmal."
-        | "The instance has a problem right now – try again in a moment.";
-    setup_error_tls = "Keine sichere Verbindung zur Instanz möglich."
-        | "No secure connection to the instance is possible.";
-    setup_error_tls_certificate = "Keine sichere Verbindung zur Instanz möglich – ihr Zertifikat wird nicht anerkannt."
-        | "No secure connection to the instance is possible – its certificate isn’t recognised.";
-    setup_error_empty = "Gib die Adresse deiner Gelabber-Instanz ein."
-        | "Enter the address of your Gelabber instance.";
+    // The first start and the choice of an address (native only). "Server"
+    // is a community in the app; the installation it connects to is named
+    // by its address.
+    setup_welcome_title = "Willkommen" | "Welcome";
+    setup_create_account = "Konto anlegen" | "Create account";
+    setup_sign_in = "Anmelden" | "Sign in";
+    setup_own_server = "Eigener Server" | "Your own server";
+    setup_error_refused = "Keine Antwort. Stimmen Adresse und Port?"
+        | "No answer. Are the address and port right?";
+    setup_error_timed_out = "Keine Antwort. Stimmt die Adresse?"
+        | "No answer. Is the address right?";
+    setup_error_offline = "Kein Netzwerk. Ist dein Computer online?"
+        | "No network. Is your computer online?";
+    setup_error_host_unreachable = "Von hier aus nicht erreichbar. Bist du im richtigen Netz?"
+        | "Can’t be reached from here. Are you on the right network?";
+    setup_error_unreachable = "Nicht erreichbar." | "Can’t be reached.";
+    setup_error_not_gelabber = "Unter dieser Adresse läuft kein Gelabber."
+        | "There is no Gelabber at this address.";
+    setup_error_server_trouble = "Gelabber hat dort gerade ein Problem. Versuche es gleich noch einmal."
+        | "Gelabber has a problem there right now. Try again in a moment.";
+    setup_error_tls = "Keine sichere Verbindung möglich." | "No secure connection is possible.";
+    setup_error_tls_certificate = "Keine sichere Verbindung möglich. Das Zertifikat wird nicht anerkannt."
+        | "No secure connection is possible. The certificate isn’t recognised.";
+    setup_error_empty = "Gib eine Adresse ein." | "Enter an address.";
     setup_error_no_address = "Gib eine Webadresse ein, zum Beispiel gelabber.example.org."
         | "Enter a web address, for example gelabber.example.org.";
-    setup_title_switch = "Instanz wechseln" | "Switch instance";
-    setup_title_connect = "Mit einer Instanz verbinden" | "Connect to an instance";
-    setup_lead = "Mit welcher Gelabber-Instanz soll sich die App verbinden?"
-        | "Which Gelabber instance should the app connect to?";
-    setup_address_label = "Adresse der Instanz" | "Instance address";
+    setup_title_switch = "Adresse wechseln" | "Change address";
+    setup_address_label = "Adresse oder Einladungslink" | "Address or invite link";
     setup_connect = "Verbinden" | "Connect";
     setup_connecting = "Verbinde…" | "Connecting…";
     setup_retry_now = "Jetzt erneut versuchen" | "Retry now";
-    setup_use_another = "Andere Instanz verwenden" | "Use another instance";
-    setup_switch_in_call_title = "Anruf verlassen und Instanz wechseln?"
-        | "Leave the call and switch instance?";
+    setup_use_another = "Andere Adresse verwenden" | "Use another address";
+    setup_switch_in_call_title = "Anruf verlassen und Adresse wechseln?"
+        | "Leave the call and change the address?";
     setup_switch_in_call_message = "Du verlässt dabei den Sprachkanal."
         | "This makes you leave the voice channel.";
-    setup_switch_in_call_confirm = "Instanz wechseln" | "Switch instance";
+    setup_switch_in_call_confirm = "Wechseln" | "Change";
+    /// The toggle in front of what the system said about a failure.
+    setup_details = "Details" | "Details";
 
     // `gelabber://` links (GEL-312, native only).
     link_refused = "Diesen Link kann Gelabber nicht öffnen."
         | "Gelabber can’t open this link.";
-    link_switch_message = "Der Link gehört zu einer anderen Instanz. Du wechselst dafür dorthin."
-        | "The link belongs to another instance. Opening it switches you there.";
-    link_switch_in_call = "Der Link gehört zu einer anderen Instanz. Du verlässt dafür den Sprachkanal."
-        | "The link belongs to another instance. Opening it makes you leave the voice channel.";
+    link_switch_message = "Der Link gehört zu einer anderen Adresse."
+        | "The link belongs to another address.";
+    link_switch_in_call = "Du verlässt dafür den Sprachkanal."
+        | "This makes you leave the voice channel.";
     setup_updates_title = "Updates" | "Updates";
     setup_installing = "Wird installiert…" | "Installing…";
     setup_check_updates = "Nach Updates suchen" | "Check for updates";
@@ -102,17 +102,17 @@ crate::strings! {
     /// The user menu's button while an update waits for a click.
     update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
-    // After an update, once (GEL-286): its button opens Settings › About.
+    // After an update, once (GEL-286): its button opens "About" in Settings › App & help.
     whats_new_view = "Ansehen" | "View";
     // This app and the server more than one minor version apart (GEL-283).
-    version_app_too_old = "Diese App ist zu alt für diesen Server. Lade die neue Version herunter."
-        | "This app is too old for this server. Download the new version.";
-    version_server_too_old = "Dieser Server ist zu alt für diese App. Manches geht vielleicht nicht, bis er aktualisiert ist."
-        | "This server is too old for this app. Some things may not work until it is updated.";
+    version_app_too_old = "Diese App ist zu alt. Lade die neue Version herunter."
+        | "This app is too old. Download the new version.";
+    version_server_too_old = "Dein Betreiber muss Gelabber aktualisieren. Bis dahin geht manches nicht."
+        | "Your operator needs to update Gelabber. Until then some things don’t work.";
     // A server that no longer supports this app (`426 update_required`).
     update_required_title = "Update nötig" | "Update needed";
-    update_required_lead = "Dieser Server unterstützt diese Version von Gelabber nicht mehr. Lade die neue Version herunter, dann geht es weiter."
-        | "This server no longer supports this version of Gelabber. Download the new version to carry on.";
+    update_required_lead = "Lade die neue Version herunter, dann geht es weiter."
+        | "Download the new version to carry on.";
 
     // A link the system could not open (GEL-270): the address goes to the
     // clipboard instead.
@@ -221,6 +221,14 @@ pub fn recovery_retry_in(seconds: u64) -> String {
     }
 }
 
+/// Where the account of the first start lives.
+pub fn setup_welcome_lead(host: &str) -> String {
+    match get() {
+        Locale::De => format!("Dein Konto liegt auf {host}."),
+        Locale::En => format!("Your account is on {host}."),
+    }
+}
+
 /// The question before a `gelabber://` link switches to its instance.
 pub fn link_switch_title(host: &str) -> String {
     match get() {
@@ -232,18 +240,18 @@ pub fn link_switch_title(host: &str) -> String {
 /// The setup's error for a host name that does not resolve.
 pub fn setup_error_not_found(host: &str) -> String {
     match get() {
-        Locale::De => format!("{host} wurde nicht gefunden – ist die Adresse richtig geschrieben?"),
-        Locale::En => format!("{host} wasn’t found – is the address spelt correctly?"),
+        Locale::De => format!("{host} gibt es nicht. Ist die Adresse richtig geschrieben?"),
+        Locale::En => format!("{host} doesn’t exist. Is the address spelt correctly?"),
     }
 }
 
 /// The setup's error for a redirect to another origin.
 pub fn setup_error_redirect(to: &str) -> String {
     match get() {
-        Locale::De => format!(
-            "Die Instanz leitet auf {to} weiter. Nimm diese Adresse nur, wenn du ihr vertraust."
-        ),
-        Locale::En => format!("The instance redirects to {to}. Only use it if you trust it."),
+        Locale::De => {
+            format!("Die Adresse leitet auf {to} weiter. Nimm sie nur, wenn du ihr vertraust.")
+        }
+        Locale::En => format!("The address redirects to {to}. Only use it if you trust it."),
     }
 }
 

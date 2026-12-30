@@ -14,7 +14,7 @@ use crate::text;
 use crate::theme::{Theme, space};
 use crate::widgets::crop::CropTarget;
 use crate::widgets::{
-    Avatar, AvatarSize, Button, ButtonVariant, FormError, Modal, TextField, copy_button,
+    Avatar, AvatarSize, Button, ButtonVariant, FormError, Modal, TextField, copy_button, modal,
 };
 
 /// A new picture for the server, or none.
@@ -150,16 +150,13 @@ impl Form {
                     .on(Theme::of(ui.ctx()).c.elevated)
                     .reference(self.errors.reference.as_deref()),
             );
-            ui.add_space(space::S5);
         }
-        controls::row(ui, 12.0, 36.0, |ui| {
-            let submit = Button::new(submit).primary().pending(waiting);
-            let submitted = ui.add(submit).clicked();
-            let cancel = Button::new(common::cancel())
-                .ghost()
-                .disabled(waiting.is_some());
-            (submitted, ui.add(cancel).clicked())
-        })
+        let submit = Button::new(submit).primary().pending(waiting);
+        let pressed = modal::buttons(ui, submit, None);
+        (
+            pressed.main.clicked(),
+            pressed.cancel.clicked() && waiting.is_none(),
+        )
     }
 }
 
@@ -186,18 +183,23 @@ impl Secret {
                     let rect = controls::paragraph(ui, self.lead, text::BODY, c.text, width);
                     let read = ui.interact(rect, Id::unique("server-secret-lead"), Sense::hover());
                     crate::widgets::announce(&read, egui::Role::Label, self.lead);
-                    ui.add_space(space::S5);
+                    ui.add_space(space::S4);
                     // A copy, so typing cannot change the secret.
                     let mut shown = self.value.clone();
                     TextField::new("server-secret", &mut shown)
                         .label(self.field)
                         .show(ui);
-                    ui.add_space(space::S5);
-                    controls::row(ui, 12.0, 36.0, |ui| {
-                        self.copied |=
-                            copy_button(ui, self.copy, &self.value, ButtonVariant::Secondary);
-                        let done = Button::new(texts::secret_done()).primary();
-                        ui.add(done).clicked()
+                    // Copying is what there is to do; then it is done.
+                    let (copy, done) = if self.copied {
+                        (ButtonVariant::Ghost, ButtonVariant::Primary)
+                    } else {
+                        (ButtonVariant::Primary, ButtonVariant::Ghost)
+                    };
+                    modal::footer(ui, |ui| {
+                        let done = Button::new(texts::secret_done()).variant(done);
+                        let done = ui.add(done).clicked();
+                        self.copied |= copy_button(ui, self.copy, &self.value, copy);
+                        done
                     })
                 },
                 None,

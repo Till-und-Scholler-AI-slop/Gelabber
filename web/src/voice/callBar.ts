@@ -79,13 +79,6 @@ export function dockNotices(
           : null,
     },
     {
-      id: "unsupported",
-      text:
-        sound === "unsupported"
-          ? translate(texts, "notice.soundUnsupported")
-          : null,
-    },
-    {
       id: "ended",
       text: sound === "ended" ? translate(texts, "notice.soundEnded") : null,
     },

@@ -347,7 +347,8 @@ pub fn paint(ui: &Ui) {
             Color32::TRANSPARENT,
             c.hover,
         );
-        ui.painter().rect_filled(t.rect, corner(7.0), fill);
+        ui.painter()
+            .rect_filled(t.rect, corner(theme.radius.sm), fill);
         if t.focused {
             crate::widgets::focus_ring(ui.painter(), t.rect, 7.0, &theme);
         }
@@ -376,7 +377,7 @@ pub fn paint(ui: &Ui) {
         let t = ui.ctx().animate_bool_with_time(
             id.with("lit"),
             on,
-            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
         );
         if e.near && !rest {
             ui.ctx().request_repaint_after_secs(REST);

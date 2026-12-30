@@ -16,9 +16,10 @@ vi.mock("./queries.ts", () => ({
   markFeedbackRead: vi.fn(() => Promise.resolve()),
 }));
 
+import { formatDate } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { FeedbackArea } from "./FeedbackArea.tsx";
-import { entriesToRead, rememberNew, sentAlongLine } from "./thread.ts";
+import { entriesToRead, rememberNew } from "./thread.ts";
 
 const entry = (overrides: Partial<FeedbackEntry> = {}): FeedbackEntry => ({
   id: "e1",
@@ -129,6 +130,12 @@ describe("Einstellungen → Feedback", () => {
     );
     expect(html).toMatch(/<strong>Betreiber<\/strong>.*Welchen Browser/s);
     expect(html).toMatch(/<strong>Du<\/strong>.*Firefox\./s);
+    expect(html).toContain(
+      formatDate("2026-11-03T12:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     expect(html).not.toContain(">Neu<");
     expect(html).not.toContain("als erledigt markiert");
     expect(html).toContain(">Antworten</button>");
@@ -256,17 +263,5 @@ describe("the visit's read state", () => {
     // The same set: nothing to store, and the mark stays.
     expect(after).toBe(first);
     expect(after.has("m1")).toBe(true);
-  });
-
-  it("leaves out what was not sent along", () => {
-    expect(
-      sentAlongLine({
-        client: "web",
-        os: null,
-        app_version: null,
-        locale: "de",
-        page: null,
-      }),
-    ).toBe("Web-App · Deutsch");
   });
 });

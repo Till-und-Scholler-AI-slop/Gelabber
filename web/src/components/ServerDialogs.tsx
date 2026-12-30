@@ -81,11 +81,11 @@ import {
   useMessageText,
   useWhenTextReady,
 } from "./MessageTextField.tsx";
-import { GhostButton, Modal } from "./Modal.tsx";
+import { Modal } from "./Modal.tsx";
 import { requestClose } from "./modalClose.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
-import { Button } from "./ui/Button.tsx";
+import { Button, GhostButton } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { FormField } from "./ui/FormField.tsx";
 import { RadioCard } from "./ui/RadioCard.tsx";

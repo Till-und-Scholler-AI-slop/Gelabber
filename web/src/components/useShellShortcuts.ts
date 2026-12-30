@@ -17,6 +17,7 @@ import {
 import { isPendingId, useServer, useServers } from "../servers/queries.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { useSettingsEntry } from "../pages/lastSettingsArea.ts";
+import { modalOpen } from "../voice/stage.ts";
 import { useVoice } from "../voice/voiceStore.ts";
 import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { CHANNEL_LIST_TOGGLE_ID } from "./SidebarEdge.tsx";
@@ -35,14 +36,6 @@ import {
   type ShellShortcut,
 } from "./shellShortcuts.ts";
 import { useListedChannelId } from "../forums/queries.ts";
-
-function modalOpen(): boolean {
-  try {
-    return document.querySelector("dialog:modal") !== null;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Strg+Alt+S folds the channel list on wide screens. Phones and narrow

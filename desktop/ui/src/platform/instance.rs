@@ -289,9 +289,9 @@ fn claim_for(ask: &Ask) -> Claim {
 
 #[cfg(unix)]
 fn claim_at(path: &std::path::Path, ask: &Ask) -> Claim {
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
-    let listen = |path: &std::path::Path| UnixListener::bind(path);
-    let listener = match listen(path) {
+    let listener = match UnixListener::bind(path) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             match UnixStream::connect(path) {
@@ -308,18 +308,14 @@ fn claim_at(path: &std::path::Path, ask: &Ask) -> Claim {
                 }
                 Err(e) => return unguarded(e),
             }
-            match listen(path) {
+            match UnixListener::bind(path) {
                 Ok(l) => l,
                 Err(e) => return unguarded(e),
             }
         }
         Err(e) => return unguarded(e),
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     let mut instance = Instance::new();
     instance.path = path.to_owned();
     let inbox = instance.inbox.clone();
@@ -332,7 +328,6 @@ fn claim_at(path: &std::path::Path, ask: &Ask) -> Claim {
     Claim::First(instance)
 }
 
-/// The secret a second start sends: kept in the config directory.
 #[cfg(any(windows, test))]
 fn claim_tcp(file: &std::path::Path, ask: &Ask) -> Claim {
     if ask_tcp(file, ask) {
@@ -568,8 +563,6 @@ mod tests {
         shown(&first, &wake_ups);
         drop(first);
         // A socket file left behind does not block the next start.
-        std::fs::write(&path, b"").ok();
-        let _ = std::fs::remove_file(&path);
         let stale = std::os::unix::net::UnixListener::bind(&path).unwrap();
         drop(stale);
         assert!(matches!(claim_at(&path, &Ask::Show), Claim::First(_)));

@@ -10,6 +10,7 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import type { VoiceState } from "./voiceStore.ts";
 
 export type FloatCorner =
@@ -107,20 +108,8 @@ function load<T extends string>(
   values: readonly T[],
   fallback: T,
 ): T {
-  try {
-    const value = localStorage.getItem(key);
-    return values.find((candidate) => candidate === value) ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function keep(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* Storage can be blocked; the view still changes for this tab. */
-  }
+  const value = readStored(key);
+  return values.find((candidate) => candidate === value) ?? fallback;
 }
 
 type FloatState = {
@@ -144,13 +133,13 @@ export const useFloatingLive = create<FloatState>(() => ({
 export function moveFloatingLive(corner: FloatCorner): void {
   if (useFloatingLive.getState().corner === corner) return;
   useFloatingLive.setState({ corner });
-  keep(CORNER_KEY, corner);
+  writeStored(CORNER_KEY, corner);
 }
 
 export function resizeFloatingLive(size: FloatSize): void {
   if (useFloatingLive.getState().size === size) return;
   useFloatingLive.setState({ size });
-  keep(SIZE_KEY, size);
+  writeStored(SIZE_KEY, size);
 }
 
 /** "Ausblenden": the picture goes for this Live, the watch stays. */

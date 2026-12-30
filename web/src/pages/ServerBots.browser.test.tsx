@@ -11,11 +11,12 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 vi.mock("../servers/clipboard.ts", () => ({ copyText: sent.copy }));
 
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { Toasts } from "../components/Toasts.tsx";
+import { formatDate } from "../i18n/format.ts";
 import type { Bot, Member, ServerDetail } from "../servers/types.ts";
 import { BotList } from "./ServerBots.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const TOKEN = "gB7kq0Yp3vR9sT1uW5xZ2aC4dE6fG8hJ0kL2mN4pQ6r";
 
@@ -84,19 +85,7 @@ beforeEach(() => {
     if (method === "DELETE") bots = [];
     return null;
   });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 const ada = member("u1", "Ada", { role_ids: ["Team"] });
@@ -178,6 +167,20 @@ describe("the bots of a server (GEL-292)", () => {
     await button("Löschen").click();
     await expect
       .element(page.getByText("Dieser Server hat noch keine Bots."))
+      .toBeVisible();
+  });
+
+  it("says when a bot's token was last used", async () => {
+    const last_used_at = "2026-12-20T09:30:00Z";
+    bots = [{ ...bot("b1", "Wetter"), last_used_at }];
+    await show([ada, member("b1", "Wetter", { bot: true })]);
+    await expect
+      .element(
+        page.getByText(
+          `Token zuletzt benutzt: ${formatDate(last_used_at, { dateStyle: "medium", timeStyle: "short" })}`,
+          { exact: false },
+        ),
+      )
       .toBeVisible();
   });
 

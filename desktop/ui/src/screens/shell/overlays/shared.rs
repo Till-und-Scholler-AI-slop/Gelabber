@@ -16,7 +16,7 @@ use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::eased;
 
-const NOTE: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+const NOTE: TextStyle = text::META;
 const HEIGHT: f32 = 40.0;
 const PICTURE: f32 = 28.0;
 const NAME_X: f32 = 1.0 + 5.0 + PICTURE + 8.0;
@@ -156,9 +156,9 @@ fn entry(ui: &mut Ui, id: (&str, Uuid), role: Role, label: &str, name: &Block) -
     );
     ui.painter().rect(
         rect,
-        corner(9.0),
+        corner(theme.radius.sm),
         fill,
-        egui::Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         egui::StrokeKind::Inside,
     );
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {

@@ -185,7 +185,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     let mut draft: StatusDraft = ui.data(|d| d.get_temp(draft_id())).unwrap_or_default();
     let response = common::click(ui, profile, profile_id());
     // What the dot stands for is part of the button's name (the web's sr-only).
-    let mut profile_label = name.clone();
+    let mut profile_label = if name.is_empty() {
+        gelabber_i18n::settings::group_account().to_owned()
+    } else {
+        name.clone()
+    };
     if unread {
         profile_label = format!("{profile_label}, {}", shell::user_panel_feedback_unread());
     }
@@ -196,9 +200,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         profile_label = format!("{profile_label}, {}", gelabber_i18n::app::update_ready());
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &profile_label));
-    common::focus_visible(ui, &response, profile, theme.radius.md);
+    common::focus_visible(ui, &response, profile, theme.radius.sm);
     if response.hovered() || draft.open {
-        common::fill(&painter, profile, theme.radius.md, c.hover);
+        common::fill(&painter, profile, theme.radius.sm, c.hover);
     }
     let avatar = Rect::from_min_size(
         pos2(profile.left() + 2.0, profile.center().y - 18.0),
@@ -332,9 +336,9 @@ fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, size: f32, label: &str) -> e
     let theme = Theme::of(ui.ctx());
     let response = common::click(ui, rect, icon_id(icon)).on_hover_text(label);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    common::focus_visible(ui, &response, rect, theme.radius.md);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, theme.c.hover);
+        common::fill(ui.painter(), rect, theme.radius.sm, theme.c.hover);
         theme.c.text
     } else {
         theme.c.muted
@@ -393,7 +397,7 @@ impl MenuItem {
 /// "Tastenkürzel", "Hilfe" where the instance has help pages (GEL-206),
 /// "Betrieb" for operators (`Some` with what is open there), the app's own
 /// update that waits, under "Konto wechseln" the `others` signed in on this
-/// instance and "Konto hinzufügen", "Instanz wechseln …", and after a line
+/// instance and "Konto hinzufügen", "Adresse wechseln …", and after a line
 /// "Abmelden", with others "Von allen Konten abmelden". No
 /// "Einstellungen": the gear is beside the avatar.
 fn menu_items(
@@ -427,7 +431,7 @@ fn menu_items(
         };
         items.push((MenuItem::Operator, label));
     }
-    // The update and "Instanz wechseln …" are the desktop app's own.
+    // The update and "Adresse wechseln …" are the desktop app's own.
     if let Some(notice) = update
         && let Some(action) = notice.offer.action()
     {
@@ -694,13 +698,14 @@ fn duration_id(duration: ModeDuration) -> Id {
     Id::unique(("user-presence-duration", duration))
 }
 
-/// The modes' rows in order, the durations under the one that asks.
-fn mode_ids(asking: Option<PresenceMode>, durations: &[ModeDuration]) -> Vec<Id> {
+/// The modes' rows in order, the durations (those a mute offers, GEL-199)
+/// under the one that asks.
+fn mode_ids(asking: Option<PresenceMode>) -> Vec<Id> {
     let mut ids = Vec::new();
     for mode in PresenceMode::ALL {
         ids.push(mode_id(mode));
         if asking == Some(mode) {
-            ids.extend(durations.iter().copied().map(duration_id));
+            ids.extend(ModeDuration::ALL.into_iter().map(duration_id));
         }
     }
     ids
@@ -768,19 +773,14 @@ fn mode_heading_height() -> f32 {
 }
 
 /// The height of [`mode_menu`].
-fn modes_height(
-    ui: &Ui,
-    width: f32,
-    asking: Option<PresenceMode>,
-    durations: &[ModeDuration],
-) -> f32 {
+fn modes_height(ui: &Ui, width: f32, asking: Option<PresenceMode>) -> f32 {
     mode_heading_height()
         + PresenceMode::ALL
             .into_iter()
             .map(|mode| {
                 let open = asking == Some(mode);
                 let durations = if open {
-                    durations.len() as f32 * (ITEM_H + MENU_GAP)
+                    ModeDuration::ALL.len() as f32 * (ITEM_H + MENU_GAP)
                 } else {
                     0.0
                 };
@@ -806,7 +806,6 @@ fn mode_menu(
     width: f32,
     current: PresenceMode,
     asking: Option<PresenceMode>,
-    durations: &[ModeDuration],
 ) -> Option<ModeChoice> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -862,7 +861,7 @@ fn mode_menu(
         if !open {
             continue;
         }
-        for &duration in durations {
+        for duration in ModeDuration::ALL {
             let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
             let response = common::click(ui, item, duration_id(duration));
             let label = super::overlays::notify::duration_name(duration);
@@ -977,7 +976,6 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
     }
 }
 
-/// What a chosen entry does.
 /// The instance's help pages in the interface language, if its
 /// `/public-pages.json` names any: a web container that could not write
 /// them publishes none.
@@ -986,6 +984,7 @@ fn help_path<'a>(app: &'a AppCtx<'_>) -> Option<&'a str> {
     help.path(gelabber_i18n::get())
 }
 
+/// What a chosen entry does.
 fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
     match item {
         // As the notice's button, which comes back to show how far it is.
@@ -1177,9 +1176,7 @@ fn account_popover(
         entries.update.as_ref(),
         &entries.others,
     );
-    // How long a mode can last: the lengths a mute offers (GEL-199).
-    let durations: &[ModeDuration] = &ModeDuration::ALL;
-    let mut ids = mode_ids(draft.asking, durations);
+    let mut ids = mode_ids(draft.asking);
     ids.extend(
         items
             .iter()
@@ -1206,7 +1203,7 @@ fn account_popover(
             };
             let card_h = 4.0 + 44.8 + 12.0 + StatusEditor::height() + status_h + 4.0;
             // `.user-account`: 4px between the card and the menu.
-            let modes_h = modes_height(ui, width, draft.asking, durations);
+            let modes_h = modes_height(ui, width, draft.asking);
             let height = card_h + 4.0 + modes_h + menu_height(&items);
             let (card, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
             let left = card.left() + 4.0;
@@ -1281,15 +1278,7 @@ fn account_popover(
                 status_ui.add(InlineStatus::new(Some(msg), tone));
             }
             let menu_top = card.top() + card_h + 4.0;
-            let chosen = mode_menu(
-                ui,
-                card.left(),
-                menu_top,
-                width,
-                mode.mode,
-                draft.asking,
-                durations,
-            );
+            let chosen = mode_menu(ui, card.left(), menu_top, width, mode.mode, draft.asking);
             let picked = account_menu(
                 ui,
                 app.images,
@@ -1670,8 +1659,7 @@ mod tests {
         let mut harness = launcher(&api, "/");
         choose_sign_out(&mut harness);
         click_last(&mut harness, Role::Button, "Abmelden");
-        let text =
-            "Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.";
+        let text = "Abmelden nicht bestätigt. Versuche es noch einmal.";
         wait_for_label(&mut harness, text);
         fail.store(false, std::sync::atomic::Ordering::SeqCst);
         click_role(&mut harness, Role::Button, "Erneut abmelden");
@@ -1790,7 +1778,7 @@ mod tests {
                 "Tastenkürzel",
                 "Jonas, @jonas",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden",
                 "Von allen Konten abmelden"
             ]
@@ -1958,7 +1946,7 @@ mod tests {
     /// The entries in the web's order (`AccountMenu`): "Profil bearbeiten",
     /// "Feedback geben" while the instance takes feedback, "Tastenkürzel"
     /// and "Hilfe" (GEL-206), "Betrieb" for operators, the other accounts
-    /// and "Konto hinzufügen" (GEL-281), the app's own "Instanz wechseln …",
+    /// and "Konto hinzufügen" (GEL-281), the app's own "Adresse wechseln …",
     /// then "Abmelden", with other accounts "Von allen Konten abmelden". No
     /// "Einstellungen": the gear is beside the avatar.
     #[test]
@@ -2136,7 +2124,7 @@ mod tests {
                 "Tastenkürzel",
                 "Betrieb (3 offen)",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2207,7 +2195,7 @@ mod tests {
                 "Tastenkürzel",
                 "Betrieb",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2480,7 +2468,7 @@ mod tests {
         // The panel's gear keeps its name (the overview's room card has
         // the call's own gear).
         click_role(&mut harness, Role::Button, "Einstellungen");
-        wait_for_path(&mut harness, "/settings/audio");
+        wait_for_path(&mut harness, "/settings/media");
         assert_eq!(call.state().status, gelabber_call::CallStatus::Connected);
     }
 
@@ -2508,7 +2496,7 @@ mod tests {
                 "Tastenkürzel",
                 "Betrieb",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2572,7 +2560,7 @@ mod tests {
                 "Tastenkürzel",
                 "Update installieren (0.99.0)",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2614,7 +2602,7 @@ mod tests {
                     "Profil bearbeiten",
                     "Tastenkürzel",
                     "Konto hinzufügen",
-                    "Instanz wechseln …",
+                    "Adresse wechseln …",
                     "Abmelden"
                 ]
             );
@@ -2623,52 +2611,54 @@ mod tests {
         }
     }
 
-    /// `/operator/{page}`: operators get the hand-off card, which opens the
-    /// same page in the browser; anyone else meets "not found".
+    /// `/operator/{page}`: for operators the same page opens in the browser
+    /// at once, and the app shows its start; anyone else meets "not found".
     #[test]
     fn betrieb_in_the_app_hands_off_to_the_browser() {
         let _config = TempConfig::new("route-operator");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/operator/reports");
         let opened = crate::platform::open_testing::Recording::start();
-        wait_for_label(&mut harness, "Im Browser öffnen");
-        click_role(&mut harness, Role::Button, "Im Browser öffnen");
+        let mut harness = launcher(&api, "/operator/reports");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(
             opened.opened(),
             [format!("{}/operator/reports", api.origin)]
         );
+        crate::app::testkit::wait_until(&mut harness, "a page of the app", |h| {
+            let app = h.state_mut().app().expect("the app");
+            !app.nav().location().path.starts_with("/operator")
+        });
 
         let api = operator_api(false);
         let mut harness = launcher(&api, "/operator");
         wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        assert_eq!(opened.opened().len(), 1);
     }
 
     /// The area's old address (GEL-257), from an operator mail already
-    /// sent, becomes the new one in place, keeping its query and fragment;
-    /// anyone but an operator meets "not found" there, as before.
+    /// sent, opens the new one in the browser; anyone but an operator meets
+    /// "not found" there, as before.
     #[test]
     fn an_old_operator_address_forwards() {
         let _config = TempConfig::new("route-operator-old");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/betrieb/konten?q=lena#x");
-        wait_for_label(&mut harness, "Im Browser öffnen");
-        crate::app::testkit::wait_until(&mut harness, "the new address", |h| {
-            h.state_mut()
-                .app()
-                .is_some_and(|app| app.nav().location().path == "/operator/accounts")
+        let opened = crate::platform::open_testing::Recording::start();
+        let mut harness = launcher(&api, "/betrieb/konten");
+        wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
+        assert_eq!(
+            opened.opened(),
+            [format!("{}/operator/accounts", api.origin)]
+        );
+        crate::app::testkit::wait_until(&mut harness, "a page of the app", |h| {
+            let app = h.state_mut().app().expect("the app");
+            !app.nav().location().path.starts_with("/operator")
         });
-        let app = harness.state_mut().app().unwrap();
-        let location = app.nav().location();
-        assert_eq!(location.href(), "/operator/accounts?q=lena");
-        assert_eq!(location.fragment, "x");
-        assert!(!app.nav().can_go_back());
+        assert!(!harness.state_mut().app().unwrap().nav().can_go_back());
 
         let api = operator_api(false);
         let mut harness = launcher(&api, "/betrieb/meldungen");
         wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        assert_eq!(opened.opened().len(), 1);
         let path = harness
             .state_mut()
             .app()

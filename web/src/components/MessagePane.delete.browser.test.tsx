@@ -1,10 +1,8 @@
 // Editing a message down to nothing and deleting it (GEL-108), also with
 // the keyboard alone (GEL-104), in the real message pane with the real
 // question.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -12,13 +10,14 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
-import type { ReadState } from "../messages/readState.ts";
 import type { Attachment, Message } from "../messages/types.ts";
 import { useConfirm } from "./confirm.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { hasOpenEdits, resetEditDrafts } from "./editDrafts.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 const BEA = "0197f1c2-3a4b-7c5d-8e6f-0123456789ab";
 /** Not a text file: the preview of one loads after the message is drawn and
@@ -30,22 +29,10 @@ const file = (id: string, filename: string): Attachment => ({
   size: 2048,
 });
 
-/** The answer to "mark as read", 600 ms after the pane opened. Any other one
- * puts a notice over the chat, which moves the message away from the pointer
- * and hides its buttons (GEL-681). */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m1",
+const read = fakeRead({
   read_at: "2025-11-27T08:00:00Z",
-  read_order: 1,
   membership_at: "2025-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+});
 
 let history: Message[] = [];
 let requests: { method: string; path: string; body: unknown }[] = [];
@@ -68,31 +55,14 @@ const mine = (content: string, attachments: Attachment[] = []): Message => ({
 beforeEach(() => {
   requests = [];
   resetEditDrafts();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), location.href).pathname;
       const method = init?.method ?? "GET";
       const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : {};
-      const json = (value: unknown) =>
-        Promise.resolve(
-          new Response(JSON.stringify(value), {
-            headers: { "Content-Type": "application/json" },
-          }),
-        );
+      const json = (value: unknown) => Promise.resolve(Response.json(value));
       if (path === "/api/messages/m1") {
         requests.push({ method, path, body });
         if (method === "DELETE") {
@@ -134,25 +104,9 @@ afterEach(() => {
 
 async function renderPane(...messages: Message[]) {
   history = messages;
-  await render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canReact
-          members={[{ id: BEA, name: "Bea" }]}
-        />
-      </div>
-      <ConfirmHost />
-    </QueryClientProvider>,
+  await renderMessagePane(
+    { members: [{ id: BEA, name: "Bea" }] },
+    { beside: <ConfirmHost /> },
   );
 }
 

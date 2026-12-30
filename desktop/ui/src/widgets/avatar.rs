@@ -21,8 +21,6 @@ pub enum AvatarSize {
     Md,
     /// 64px, 20px.
     Lg,
-    /// 112px, 32px (profile hero, voice room tiles).
-    Hero,
     /// Any other size; initials at 3/8 of it.
     Px(u16),
 }
@@ -33,7 +31,6 @@ impl AvatarSize {
             Self::Sm => 32.0,
             Self::Md => 36.0,
             Self::Lg => 64.0,
-            Self::Hero => 112.0,
             Self::Px(px) => f32::from(px),
         }
     }
@@ -43,7 +40,6 @@ impl AvatarSize {
             Self::Sm => 12.0,
             Self::Md => 14.0,
             Self::Lg => 20.0,
-            Self::Hero => 32.0,
             Self::Px(px) => (f32::from(px) * 0.375).round(),
         }
     }
@@ -61,17 +57,6 @@ pub enum Presence {
 }
 
 impl Presence {
-    /// The wire letter (`o`, `i`, `x`).
-    pub fn from_wire(s: &str) -> Self {
-        match s {
-            "o" => Self::Online,
-            "i" => Self::Away,
-            "d" => Self::Dnd,
-            "v" => Self::Invisible,
-            _ => Self::Offline,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Online => gelabber_i18n::common::online(),
@@ -228,6 +213,8 @@ pub struct Avatar<'a> {
     name: &'a str,
     url: Option<&'a str>,
     images: Option<&'a Images>,
+    /// In place of what is behind the address.
+    picture: Option<&'a TextureHandle>,
     size: AvatarSize,
     presence: Option<Presence>,
     /// The colour behind the presence dot's 2px ring (`--lr-bg` by default).
@@ -243,6 +230,7 @@ impl<'a> Avatar<'a> {
             name,
             url: None,
             images: None,
+            picture: None,
             size: AvatarSize::Sm,
             presence: None,
             ring: None,
@@ -254,6 +242,12 @@ impl<'a> Avatar<'a> {
     pub fn image(mut self, url: Option<&'a str>, images: &'a Images) -> Self {
         self.url = url.filter(|u| !u.is_empty());
         self.images = Some(images);
+        self
+    }
+
+    /// A picture chosen but not uploaded yet, which has no address.
+    pub fn picture(mut self, picture: Option<&'a TextureHandle>) -> Self {
+        self.picture = picture;
         self
     }
 
@@ -283,6 +277,7 @@ impl<'a> Avatar<'a> {
         let theme = Theme::of(ui.ctx());
         let painter = ui.painter();
         let texture = match (self.url, self.images) {
+            _ if self.picture.is_some() => self.picture.cloned(),
             (Some(url), Some(images)) => texture(ui, images, rect, url, self.open),
             _ => None,
         };
@@ -300,7 +295,7 @@ impl<'a> Avatar<'a> {
         } else {
             let tint = theme.tile(person_tone(self.id, self.name));
             painter.circle_filled(rect.center(), radius, tint);
-            let style = text::TextStyle::new(self.size.font(), 600.0, 1.5);
+            let style = text::glyph(self.size.font());
             let block = Block::single(ui, &initials(self.name), style, theme.c.text);
             block.paint(
                 painter,

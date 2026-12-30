@@ -107,8 +107,8 @@ export function useLiveNotices(): void {
           return {
             toasts: settings.messageToasts,
             desktop: settings.desktopNotify,
-            hidden: typeof document !== "undefined" && document.hidden,
-            focused: typeof document === "undefined" || document.hasFocus(),
+            hidden: document.hidden,
+            focused: document.hasFocus(),
             viewingChannelId: viewing.current,
             doNotDisturb: isDoNotDisturb(),
             mobile: useInstallation.getState().mobile,

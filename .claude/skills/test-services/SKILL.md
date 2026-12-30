@@ -34,6 +34,9 @@ them with `&&` instead of starting them in an earlier call.
   drops the database the first run is still using. Another database in `DATABASE_URL`
   on the same server does not prevent that; it only holds sqlx's list of
   test databases.
+  Its databases start with every migration applied (`template1` holds the
+  schema), so a test that starts from an older one calls
+  `common::without_schema` first.
 - Run the tests with nextest, as CI does: install it once with
   `sh .github/workflows/scripts/install-nextest.sh`. Plain `cargo test`
   works too but runs only three tests of a binary at a time

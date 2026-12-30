@@ -7,9 +7,9 @@ import { useRef, useState, type FormEvent } from "react";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { notify } from "../components/toasts.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
@@ -17,7 +17,7 @@ import { Textarea } from "../components/ui/Textarea.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import * as remote from "./api.ts";
 import { useOfficialMessages } from "./queries.ts";
@@ -213,10 +213,7 @@ function SentList({ accountId }: { accountId: string }) {
         <li key={message.id}>
           <p className="operator-official-meta">
             <time dateTime={message.created_at}>
-              {formatDate(message.created_at, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
+              {formatDateTime(message.created_at)}
             </time>{" "}
             {t("official.sentBy", {
               sender:

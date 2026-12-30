@@ -9,16 +9,9 @@ use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
 
 impl Client {
-    /// Op key `create_server`; the new server joins the list. Its picture,
-    /// with its content type, goes up once the server exists, under
-    /// `server_picture:<id>` (GEL-115): the server stays when that fails.
+    /// Op key `create_server`; the new server joins the list.
     /// `template` as for [`crate::Http::create_server`].
-    pub fn create_server(
-        &self,
-        name: &str,
-        template: Option<&str>,
-        picture: Option<(Vec<u8>, &'static str)>,
-    ) {
+    pub fn create_server(&self, name: &str, template: Option<&str>) {
         let name = name.to_owned();
         let template = template.map(str::to_owned);
         let op = self.begin("create_server");
@@ -37,20 +30,11 @@ impl Client {
                     }
                     s.server_details.insert(id, detail);
                 });
-                Ok(id)
+                Ok(())
             };
-            if let Some(id) = this.op(&op, work).await {
+            if this.op(&op, work).await.is_some() {
                 // Now that the state has it.
                 this.sync_topics();
-                if let Some((data, kind)) = picture {
-                    let work = http.upload_server_icon(id, kind, data);
-                    if let Some(server) = this
-                        .op_in(epoch, &format!("server_picture:{id}"), work)
-                        .await
-                    {
-                        this.write_in(epoch, |s| apply_server(s, id, server));
-                    }
-                }
             }
         });
     }
@@ -868,8 +852,6 @@ impl Client {
         );
     }
 
-    // ------------------------------------------------- account & settings
-
     /// "Übergeben": `user` becomes the server's owner. The answer (the
     /// caller now a member) goes into the list and the detail in the same
     /// write that settles the op, as the web's `mergeServer`, so the
@@ -941,8 +923,6 @@ impl Client {
             }
         });
     }
-
-    // ------------------------------------------------------------- gateway
 }
 
 /// A server's new settings, in the list and its detail.

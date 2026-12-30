@@ -42,18 +42,24 @@ const here = new URL(".", import.meta.url).pathname;
 const fixture = JSON.parse(await readFile(join(here, "fixture.json"), "utf8"));
 const [command, who, target, ...words] = process.argv.slice(2);
 
+const psql = (
+  process.env.GELABBER_PARITY_PSQL ??
+  "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
+).split(" ");
+const run = (sql) =>
+  execFileSync(psql[0], psql.slice(1), {
+    input: sql,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+/** An id as SQL text. */
+const uuid = (id) => {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
+  return `'${id}'`;
+};
+
 // Sign-in with Google, written straight into the database: the parity stack
 // has a client id but never talks to Google.
 if (command === "oidc-pending" || command === "oidc-link") {
-  const psql = (
-    process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
-  ).split(" ");
-  const run = (sql) =>
-    execFileSync(psql[0], psql.slice(1), {
-      input: sql,
-      stdio: ["pipe", "inherit", "inherit"],
-    });
   if (command === "oidc-pending") {
     // A new person's verified answer waiting for its name (/sign-in/name#token=…).
     const token = "0123456789abcdef".repeat(4);
@@ -70,11 +76,9 @@ values (${hash}, 'google', 'parity-neu', 'neu@example.test', true, 'Nora Neu',
     const linked = fixture.users[who];
     if (!linked || (target !== undefined && target !== "nopassword"))
       throw new Error("usage: say.mjs oidc-link <user> [nopassword]");
-    if (!/^[0-9a-f-]{36}$/.test(linked.id))
-      throw new Error(`not a uuid: ${linked.id}`);
     run(`
 insert into user_identities (provider, subject, user_id, email)
-values ('google', 'parity-${who}', '${linked.id}', '${linked.email}')
+values ('google', 'parity-${who}', ${uuid(linked.id)}, '${linked.email}')
 on conflict do nothing;
 `);
     // "nopassword": Google only. The shot tools still sign in with the
@@ -89,7 +93,7 @@ end $$;
 set client_min_messages = warning;
 drop trigger if exists parity_drop_password on sessions;
 create trigger parity_drop_password after insert on sessions for each row
-when (new.user_id = '${linked.id}') execute function parity_drop_password();
+when (new.user_id = ${uuid(linked.id)}) execute function parity_drop_password();
 `);
   }
   process.exit(0);
@@ -102,22 +106,13 @@ if (command === "export") {
   const owner = fixture.users[who];
   if (!owner || target !== "ready" || words.length)
     throw new Error("usage: say.mjs export <user> ready");
-  if (!/^[0-9a-f-]{36}$/.test(owner.id))
-    throw new Error(`not a uuid: ${owner.id}`);
-  const psql = (
-    process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
-  ).split(" ");
-  execFileSync(psql[0], psql.slice(1), {
-    input: `
-delete from account_exports where user_id = '${owner.id}';
+  run(`
+delete from account_exports where user_id = ${uuid(owner.id)};
 insert into account_exports (user_id, state, requested_at, attempts, finished_at, expires_at,
                              object_key, size_bytes)
-values ('${owner.id}', 'ready', now() - interval '2 days', 1, now() - interval '2 days',
+values (${uuid(owner.id)}, 'ready', now() - interval '2 days', 1, now() - interval '2 days',
         '2036-11-18 12:00:00+00', 'exports/${owner.id}/parity.zip', 48234496);
-`,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
+`);
   process.exit(0);
 }
 
@@ -135,19 +130,10 @@ if (command === "friends") {
     throw new Error("usage: say.mjs friends <user> <user,…>");
   const rows = others.map((other) => {
     const [low, high] = [one.id, other.id].sort();
-    for (const id of [low, high])
-      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
-    return `('${low}', '${high}', '2026-11-01 12:00:00+00')`;
+    return `(${uuid(low)}, ${uuid(high)}, '2026-11-01 12:00:00+00')`;
   });
-  const psql = (
-    process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
-  ).split(" ");
-  execFileSync(psql[0], psql.slice(1), {
-    input: `insert into friendships (user_low, user_high, created_at) values ${rows.join(", ")}
-on conflict do nothing;`,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
+  run(`insert into friendships (user_low, user_high, created_at) values ${rows.join(", ")}
+on conflict do nothing;`);
   process.exit(0);
 }
 
@@ -157,20 +143,11 @@ if (command === "badges") {
   const owner = fixture.users[who];
   if (!owner || target !== undefined)
     throw new Error("usage: say.mjs badges <user>");
-  if (!/^[0-9a-f-]{36}$/.test(owner.id))
-    throw new Error(`not a uuid: ${owner.id}`);
-  const psql = (
-    process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
-  ).split(" ");
-  execFileSync(psql[0], psql.slice(1), {
-    input: `
-update users set created_at = '2020-03-04 12:00:00+00' where id = '${owner.id}';
-insert into operator_preferences (user_id, profile_badge) values ('${owner.id}', true)
+  run(`
+update users set created_at = '2020-03-04 12:00:00+00' where id = ${uuid(owner.id)};
+insert into operator_preferences (user_id, profile_badge) values (${uuid(owner.id)}, true)
 on conflict (user_id) do update set profile_badge = true;
-`,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
+`);
   process.exit(0);
 }
 
@@ -180,27 +157,16 @@ if (command === "posts-unread") {
   const reader = fixture.users[who];
   if (!reader || target !== undefined)
     throw new Error("usage: say.mjs posts-unread <user>");
-  const quoted = (id) => {
-    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
-    return `'${id}'`;
-  };
   const posts = Object.values(fixture.servers.evening.posts)
-    .map(quoted)
+    .map(uuid)
     .join(", ");
-  const psql = (
-    process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
-  ).split(" ");
-  execFileSync(psql[0], psql.slice(1), {
-    input: `
+  run(`
 update channel_read_state r set message_id = m.id, message_at = m.created_at, created_order = m.created_order
 from (select distinct on (channel_id) channel_id, id, created_at, created_order from messages
-      where author_id = ${quoted(reader.id)} and channel_id in (${posts})
+      where author_id = ${uuid(reader.id)} and channel_id in (${posts})
       order by channel_id, created_order desc) m
-where r.user_id = ${quoted(reader.id)} and r.channel_id = m.channel_id;
-`,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
+where r.user_id = ${uuid(reader.id)} and r.channel_id = m.channel_id;
+`);
   process.exit(0);
 }
 
@@ -261,8 +227,8 @@ if (command === "post") {
   const channel =
     target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
   if (!channel) throw new Error(`unknown channel ${target}`);
-  // A leading "image=<file>" attaches web/public/images/living-room/<file>,
-  // "file=<file>" the text file scripts/parity/files/<file>, and "spoiler="
+  // A leading "image=<file>" attaches the picture scripts/parity/files/<file>,
+  // "file=<file>" the text file of that name there, and "spoiler="
   // before either marks the file as a spoiler (GEL-112). A leading
   // "ghost=<emoji>" reacts with it and then deletes the row in the database,
   // without an event: open clients keep showing a message the server no
@@ -295,11 +261,7 @@ if (command === "post") {
     text = rest.join(" ");
     const image = file.startsWith("image=");
     const filename = file.slice(file.indexOf("=") + 1);
-    const data = await readFile(
-      image
-        ? join(here, "../../public/images/living-room", filename)
-        : join(here, "files", filename),
-    );
+    const data = await readFile(join(here, "files", filename));
     const presigned = await call("POST", `/channels/${channel}/attachments`, {
       filename,
       content_type: image ? "image/png" : "text/plain",
@@ -338,16 +300,7 @@ if (command === "post") {
     );
     // Time for the open clients to show the reaction first.
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (!/^[0-9a-f-]{36}$/.test(message.id))
-      throw new Error(`not a uuid: ${message.id}`);
-    const psql = (
-      process.env.GELABBER_PARITY_PSQL ??
-      "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1"
-    ).split(" ");
-    execFileSync(psql[0], psql.slice(1), {
-      input: `delete from messages where id = '${message.id}';`,
-      stdio: ["pipe", "inherit", "inherit"],
-    });
+    run(`delete from messages where id = ${uuid(message.id)};`);
   }
   console.log(message.id);
 } else if (command === "revoke-unused") {
@@ -389,16 +342,10 @@ if (command === "post") {
     },
   );
   if (!said.ok) throw new Error(`the bot's message → ${said.status} ${await said.text()}`);
-  if (!/^[0-9a-f-]{36}$/.test(bot.user_id)) throw new Error(`not a uuid: ${bot.user_id}`);
-  const psql = (process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
-  execFileSync(psql[0], psql.slice(1), {
-    input: `
-update users set created_at = '2026-11-01 12:00:00+00' where id = '${bot.user_id}';
-update bot_tokens set last_used_at = '2026-11-02 12:00:00+00' where bot_id = '${bot.user_id}';
-`,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
+  run(`
+update users set created_at = '2026-11-01 12:00:00+00' where id = ${uuid(bot.user_id)};
+update bot_tokens set last_used_at = '2026-11-02 12:00:00+00' where bot_id = ${uuid(bot.user_id)};
+`);
 } else if (command === "webhook") {
   const channel = fixture.servers.home.channels[target];
   if (!channel) throw new Error(`unknown channel ${target}`);
@@ -410,15 +357,9 @@ update bot_tokens set last_used_at = '2026-11-02 12:00:00+00' where bot_id = '${
     body: JSON.stringify({ content: text.join(" ") }),
   });
   if (!said.ok) throw new Error(`the webhook's message → ${said.status} ${await said.text()}`);
-  if (!/^[0-9a-f-]{36}$/.test(webhook.id)) throw new Error(`not a uuid: ${webhook.id}`);
-  const psql = (process.env.GELABBER_PARITY_PSQL ??
-    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
-  execFileSync(psql[0], psql.slice(1), {
-    input: `
-update webhooks set created_at = '2026-11-01 12:00:00+00', token_end = 'Ab12' where id = '${webhook.id}';
-`,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
+  run(`
+update webhooks set created_at = '2026-11-01 12:00:00+00', token_end = 'Ab12' where id = ${uuid(webhook.id)};
+`);
 } else if (command === "theme") {
   // A built-in id, or a whole custom theme (theme/model.ts ThemeDefinition)
   // that becomes the active one.

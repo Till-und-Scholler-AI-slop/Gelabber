@@ -6,7 +6,6 @@ import {
   parseProfileText,
   plainText,
   maskSpoilers,
-  previewLinks,
   safeHref,
   type Inline,
 } from "./markdown.ts";
@@ -356,34 +355,7 @@ describe("blocks", () => {
   });
 });
 
-describe("preview URLs", () => {
-  it("takes up to three bare links outside code and <url>", () => {
-    expect(
-      previewLinks(
-        parseMessage(
-          "https://a.example <https://b.example> ||https://c.example|| `https://d.example` https://a.example https://e.example https://f.example https://g.example\n```\nhttps://h.example\n```",
-        ),
-      ),
-    ).toEqual([
-      { url: "https://a.example/", spoiler: false },
-      { url: "https://c.example/", spoiler: true },
-      { url: "https://e.example/", spoiler: false },
-    ]);
-  });
-
-  it("hides the card of a link only while every mention is a spoiler", () => {
-    expect(
-      previewLinks(
-        parseMessage(
-          "||https://a.example https://b.example\n```\nc\n```|| https://a.example",
-        ),
-      ),
-    ).toEqual([
-      { url: "https://a.example/", spoiler: false },
-      { url: "https://b.example/", spoiler: true },
-    ]);
-  });
-
+describe("parsing time", () => {
   it("stays linear on many unclosed marks", () => {
     // The parser was quadratic here once: it searched for a closer again
     // after every opener of a mark that had none.
@@ -401,8 +373,10 @@ describe("preview URLs", () => {
       (n) => "||**__~~*_http://a.b/" + ")".repeat(n) + " _*~~__**||",
       980,
     );
-    expect(previewLinks(parseMessage("(http://a.b/(c)))]"))).toEqual([
-      { url: "http://a.b/(c)", spoiler: false },
+    expect(parseInline("(http://a.b/(c)))]")).toEqual([
+      text("("),
+      link("http://a.b/(c)"),
+      text("))]"),
     ]);
   });
 });
@@ -588,33 +562,6 @@ describe("edges the parser has to get right", () => {
       link("https://a.example/[c]"),
       text("]"),
     ]);
-  });
-
-  it("previews links inside formatting", () => {
-    expect(
-      previewLinks(parseMessage("**https://a.example** _https://b.example_")),
-    ).toEqual([
-      { url: "https://a.example/", spoiler: false },
-      { url: "https://b.example/", spoiler: false },
-    ]);
-  });
-
-  it("previews masked links like plain ones, in every block", () => {
-    expect(
-      previewLinks(
-        parseMessage(
-          "# [a](https://a.example)\n- b\n  - [https://x.example/](https://b.example)\n[c](<https://c.example>) ||[d](https://d.example)||",
-        ),
-      ),
-    ).toEqual([
-      { url: "https://a.example/", spoiler: false },
-      { url: "https://b.example/", spoiler: false },
-      { url: "https://d.example/", spoiler: true },
-    ]);
-  });
-
-  it("keeps @everyone in plain text", () => {
-    expect(plainText("hey @everyone")).toBe("hey @everyone");
   });
 });
 

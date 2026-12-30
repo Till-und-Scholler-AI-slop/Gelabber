@@ -15,8 +15,6 @@ crate::strings! {
     channel_list_hide = "Kanalliste ausblenden" | "Hide channel list";
     edge_channels_label = "Breite der Kanalliste" | "Channel list width";
     edge_members_label = "Breite der Mitgliederliste" | "Member list width";
-    edge_hint = "Ziehen zum Ändern der Breite, Doppelklick für die Standardbreite"
-        | "Drag to change the width, double-click for the default width";
 
     logout_title = "Von Gelabber abmelden?" | "Sign out of Gelabber?";
     logout_ends_call = "Du verlässt dabei den Sprachkanal."
@@ -30,8 +28,6 @@ crate::strings! {
     logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
     logout_confirm = "Abmelden" | "Sign out";
 
-    connection_offline = "Keine Verbindung – dein Gerät ist offline"
-        | "No connection – your device is offline";
     connection_reconnecting = "Keine Verbindung – wird wiederhergestellt…"
         | "No connection – reconnecting…";
     connection_restored = "Verbindung wiederhergestellt" | "Connection restored";
@@ -59,15 +55,11 @@ crate::strings! {
     presence_mode_idle = "Abwesend" | "Away";
     presence_mode_dnd = "Nicht stören" | "Do not disturb";
     presence_mode_invisible = "Unsichtbar" | "Invisible";
-    presence_mode_for = "Wie lange?" | "For how long?";
     presence_mode_hint_dnd = "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter."
         | "No sounds, pop-ups or pushes. Unread messages still count.";
     presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
         | "Others see you offline. In a voice channel, everyone who can see it sees you.";
     presence_mode_not_saved = "Anwesenheit nicht geändert." | "Presence not changed.";
-    user_panel_menu_label = "Benutzermenü" | "User menu";
-    /// The avatar's popover: the status card and the account's entries.
-    user_panel_account_label = "Benutzerkonto" | "User account";
     user_panel_edit_profile = "Profil bearbeiten" | "Edit profile";
     user_panel_sign_out = "Abmelden" | "Sign out";
     user_panel_status = "Statustext" | "Status text";
@@ -81,7 +73,7 @@ crate::strings! {
     status_clear_today = "Heute" | "Today";
     status_clear_never = "Nicht löschen" | "Don't clear";
     /// The desktop app's own menu item: back to the instance setup.
-    user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
+    user_panel_switch_server = "Adresse wechseln …" | "Change address…";
 
     /// Several accounts of one instance signed in at once (GEL-281).
     accounts_switch = "Konto wechseln" | "Switch account";
@@ -256,13 +248,12 @@ crate::strings! {
     shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
         | "Switch between voice activity and push to talk";
     shortcuts_call_channel = "Zum Sprachkanal deines Anrufs" | "Go to your call’s voice channel";
-    shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
+    shortcuts_fullscreen = "Vollbild ein oder aus" | "Full screen on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
-    /// The desktop app's own shortcut, as "Instanz wechseln …".
-    shortcuts_switch_server = "Mit einer anderen Gelabber-Instanz verbinden"
-        | "Connect to another Gelabber instance";
+    /// The desktop app's own shortcut, as "Adresse wechseln …".
+    shortcuts_switch_server = "Adresse wechseln" | "Change address";
 
     someone = "Jemand" | "Someone";
     overview = "Übersicht" | "Overview";
@@ -366,16 +357,11 @@ crate::strings! {
     removed_banned = "Du wurdest vom Server gesperrt." | "You were banned from the server.";
     removed_kicked = "Du wurdest vom Server entfernt." | "You were removed from the server.";
 
-    welcome_title = "Willkommen" | "Welcome";
     welcome_load_failed = "Die Server konnten nicht geladen werden." | "Couldn’t load the servers.";
-    welcome_create_title = "Eigenen Server erstellen" | "Create your own server";
-    welcome_create_lead = "Mit #allgemein und einem Sprachkanal."
-        | "With #general and a voice channel.";
-    welcome_create_action = "Server erstellen" | "Create server";
-    welcome_join_title = "Server beitreten" | "Join a server";
+    first_server_title = "Wie heißt dein Server?" | "What’s your server called?";
+    first_server_create = "Erstellen und betreten" | "Create and join";
+    first_server_invited = "Ich habe eine Einladung" | "I have an invite";
 
-    no_servers = "Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink."
-        | "No servers. Create one with + in the server bar or open an invite link.";
     server_gone = "Server nicht gefunden oder kein Zugriff."
         | "Server not found, or you have no access.";
     channels_load_failed = "Die Kanäle konnten nicht geladen werden." | "Couldn’t load the channels.";
@@ -463,10 +449,10 @@ pub fn removed_banned_from(server: &str) -> String {
 
 /// The desktop app's own: the server turned the upgrade down, with why
 /// ("HTTP 403").
-pub fn connection_refused_with(reason: &str) -> String {
+pub fn connection_refused_with(status: u16) -> String {
     match get() {
-        Locale::De => format!("Keine Verbindung – vom Server abgelehnt ({reason})"),
-        Locale::En => format!("No connection – refused by the server ({reason})"),
+        Locale::De => format!("Keine Verbindung – vom Server abgelehnt (HTTP {status})"),
+        Locale::En => format!("No connection – refused by the server (HTTP {status})"),
     }
 }
 
@@ -856,11 +842,16 @@ pub fn typing_more(first: &str, second: &str, count: u64) -> String {
     }
 }
 
-/// "Willkommen, {name}"
-pub fn welcome_title_named(name: &str) -> String {
+/// The name a first server starts with: "Noras Runde", "Hans’ Runde".
+pub fn first_server_name(person: &str) -> String {
+    let person = person.trim();
+    if person.is_empty() {
+        return String::new();
+    }
     match get() {
-        Locale::De => format!("Willkommen, {name}"),
-        Locale::En => format!("Welcome, {name}"),
+        Locale::De if person.ends_with(['s', 'ß', 'x', 'z']) => format!("{person}’ Runde"),
+        Locale::De => format!("{person}s Runde"),
+        Locale::En => format!("{person}’s place"),
     }
 }
 

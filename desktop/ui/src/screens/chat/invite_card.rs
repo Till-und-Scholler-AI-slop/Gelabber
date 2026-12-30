@@ -3,16 +3,18 @@
 //! or "Öffnen" for its members. Where new members need approval (GEL-153)
 //! the button leads to the invite page and says how the request stands. The
 //! preview is the invite page's (`GET /api/invites/{code}`), asked once per
-//! code, and again once a request changed.
+//! code, and again once a request changed or while the server gives none.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Client, InvitePreview, RequestState, Server};
 use gelabber_i18n::{auth, chat as texts, common, discovery};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use crate::app::{retry_wait, unanswered};
 use crate::images::{ImageState, Images};
 use crate::initials::{initials, tile_tone};
 use crate::task::{Pending, poll};
@@ -120,6 +122,10 @@ struct Entry {
     preview: Option<Result<InvitePreview, ApiError>>,
     /// Asked again on the next frame; what is there shows until then.
     stale: bool,
+    /// Previews in a row the server did not answer.
+    failures: usize,
+    /// When a preview it did not answer is asked for again.
+    retry_at: Option<f64>,
     join: Option<Pending<Result<Server, ApiError>>>,
 }
 
@@ -172,6 +178,27 @@ impl Invites {
         }
         for entry in self.entries.lock().values_mut() {
             entry.stale |= matches!(&entry.preview, Some(Ok(p)) if p.approval.is_some());
+        }
+    }
+
+    /// Previews the server did not answer are asked for again on the
+    /// session's backoff, by the next frame that shows their card.
+    pub fn retry_failed(&self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        for entry in self.entries.lock().values_mut() {
+            let failed = matches!(&entry.preview, Some(Err(e)) if unanswered(e));
+            if !failed || entry.stale || entry.load.is_some() {
+                continue;
+            }
+            let at = *entry.retry_at.get_or_insert_with(|| {
+                entry.failures += 1;
+                now + retry_wait(entry.failures)
+            });
+            if now >= at {
+                entry.retry_at = None;
+                entry.stale = true;
+            }
+            ctx.request_repaint_after(Duration::from_secs_f64((at - now).max(0.0)));
         }
     }
 
@@ -296,9 +323,9 @@ fn paint_card(
     let c = theme.c;
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let inner = rect.shrink2(vec2(12.0, 0.0));
@@ -429,9 +456,16 @@ fn labelled(ui: &Ui, rect: Rect, id: egui::Id, text: &str) {
 }
 
 /// The server's picture, or its initials on its tint.
-fn paint_tile(ui: &Ui, images: &Images, tile: Rect, id: Uuid, name: &str, icon: Option<&str>) {
+pub(crate) fn paint_tile(
+    ui: &Ui,
+    images: &Images,
+    tile: Rect,
+    id: Uuid,
+    name: &str,
+    icon: Option<&str>,
+) {
     let theme = Theme::of(ui.ctx());
-    let radius = corner(theme.radius.md);
+    let radius = corner(theme.radius.sm);
     if let Some(ImageState::Ready(texture)) = icon.map(|url| images.get(ui.ctx(), url)) {
         ui.painter().add(
             egui::epaint::RectShape::filled(tile, radius, Color32::WHITE).with_texture(
@@ -443,12 +477,7 @@ fn paint_tile(ui: &Ui, images: &Images, tile: Rect, id: Uuid, name: &str, icon: 
     }
     ui.painter()
         .rect_filled(tile, radius, theme.tile(tile_tone(&id.to_string())));
-    let letters = Block::single(
-        ui,
-        &initials(name),
-        text::TextStyle::new(15.0, 600.0, 1.0),
-        theme.c.text,
-    );
+    let letters = Block::single(ui, &initials(name), text::glyph(16.0), theme.c.text);
     letters.paint(ui.painter(), tile.center() - letters.size() / 2.0);
 }
 

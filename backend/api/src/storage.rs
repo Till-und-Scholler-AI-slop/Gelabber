@@ -196,7 +196,7 @@ impl ObjectStore {
             Self::Minio(store) if store.inner.delivery == AttachmentDelivery::Proxy => {
                 store.stream(key, range).await.map(ObjectBody::Stream)
             }
-            Self::Minio(store) => store.get_at(key, disposition, Some(content_type), now),
+            Self::Minio(store) => store.get_at(key, disposition, content_type, now),
         }
     }
 
@@ -505,15 +505,13 @@ impl MinioStore {
         &self,
         key: &str,
         disposition: Option<&str>,
-        content_type: Option<&str>,
+        content_type: &str,
         now: SystemTime,
     ) -> Result<ObjectBody, StoreError> {
         let mut action = self.inner.public.get_object(Some(&self.inner.creds), key);
-        if let Some(content_type) = content_type {
-            action
-                .query_mut()
-                .insert("response-content-type", content_type.to_owned());
-        }
+        action
+            .query_mut()
+            .insert("response-content-type", content_type.to_owned());
         // Signed into the URL, so MinIO answers with it: the object never
         // changes, and the link outlives this cache time (see GET_WINDOW).
         action.query_mut().insert(
@@ -903,7 +901,14 @@ mod tests {
         // 2026-10-12T10:00:00Z, the start of a window.
         let start = UNIX_EPOCH + Duration::from_secs(1_791_799_200);
         assert_eq!(get_window(start).1, 1_800);
-        let at = |secs| link(store.get_at("att/x", None, None, start + Duration::from_secs(secs)));
+        let at = |secs| {
+            link(store.get_at(
+                "att/x",
+                None,
+                "image/png",
+                start + Duration::from_secs(secs),
+            ))
+        };
         let first = at(0);
         assert_eq!(first, at(1));
         assert_eq!(first, at(1_799));
@@ -933,7 +938,7 @@ mod tests {
     fn minio_link_signs_the_vouched_content_type() {
         let store = minio();
         let now = UNIX_EPOCH + Duration::from_secs(1_791_799_200);
-        let url = link(store.get_at("att/x", None, Some("text/plain; charset=utf-8"), now));
+        let url = link(store.get_at("att/x", None, "text/plain; charset=utf-8", now));
         assert_eq!(
             query(&url, "response-content-type").as_deref(),
             Some("text/plain; charset=utf-8")
@@ -945,14 +950,14 @@ mod tests {
         let store = minio();
         let now = UNIX_EPOCH + Duration::from_secs(1_791_799_200);
         let disposition = "attachment; filename=\"B_r.png\"; filename*=UTF-8''B%C3%A4r.png";
-        let url = link(store.get_at("att/x", Some(disposition), None, now));
+        let url = link(store.get_at("att/x", Some(disposition), "image/png", now));
         assert_eq!(
             query(&url, "response-content-disposition").as_deref(),
             Some(disposition)
         );
         assert!(query(&url, "X-Amz-Signature").is_some(), "{url}");
         // The display link of the same window stays as it was.
-        assert_ne!(url, link(store.get_at("att/x", None, None, now)));
+        assert_ne!(url, link(store.get_at("att/x", None, "image/png", now)));
     }
 
     #[test]
@@ -1198,18 +1203,31 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
 
     /// `len` bytes, one every `every`, then the end or (`stall`) silence.
+    /// Moves the paused clock itself ([`hold_clock`]).
     fn trickle(len: usize, every: Duration, stall: bool) -> Body {
         let bytes = futures_util::stream::unfold(0, move |sent| async move {
-            if sent == len {
-                if stall {
-                    std::future::pending::<()>().await;
-                }
+            if sent == len && !stall {
                 return None;
             }
-            tokio::time::sleep(every).await;
-            Some((Ok::<_, std::io::Error>(vec![b'x']), sent + 1))
+            loop {
+                tokio::time::advance(every).await;
+                if sent < len {
+                    return Some((Ok::<_, std::io::Error>(vec![b'x']), sent + 1));
+                }
+            }
         });
         Body::from_stream(bytes)
+    }
+
+    /// Until the guard is dropped, a paused clock moves only through
+    /// [`tokio::time::advance`]. Otherwise it jumps to the next timer
+    /// whenever the runtime waits, also for a real socket: a connect then
+    /// runs into its timeout at once (GEL-887). Tokio never does that while
+    /// a blocking task runs.
+    fn hold_clock() -> std::sync::mpsc::Sender<()> {
+        let (guard, dropped) = std::sync::mpsc::channel();
+        tokio::task::spawn_blocking(move || dropped.recv());
+        guard
     }
 
     /// A slow upload is cut only when it stops sending, or at the caller's
@@ -1217,6 +1235,7 @@ mod tests {
     /// is paused, so the gaps between bytes are as long as they say.
     #[tokio::test(start_paused = true)]
     async fn proxy_upload_is_bounded_by_idleness_and_the_deadline() {
+        let _clock = hold_clock();
         let (mut minio, seen) = fake_minio().await;
         let idle = Duration::from_millis(400);
         Arc::get_mut(&mut minio.inner).unwrap().upload_idle = idle;

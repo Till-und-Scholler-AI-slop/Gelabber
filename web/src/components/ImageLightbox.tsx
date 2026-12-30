@@ -158,7 +158,6 @@ export function ImageLightbox({
       });
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
@@ -283,7 +282,7 @@ export function ImageLightbox({
       y: event.clientY,
     });
     const onPicture = event.target === picture.current;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    event.currentTarget.setPointerCapture(event.pointerId);
     setGesturing(true);
     if (pointers.current.size === 2) {
       gesture.current = {

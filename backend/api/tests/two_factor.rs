@@ -81,7 +81,7 @@ async fn methods(client: &mut Client) -> Value {
     res.body["two_factor"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn setting_up_takes_a_code_and_gives_ten_recovery_codes(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state).await;
@@ -134,7 +134,7 @@ async fn setting_up_takes_a_code_and_gives_ten_recovery_codes(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_password_alone_no_longer_signs_in(pool: PgPool) {
     let state = state(pool.clone());
     let (_ada, app) = with_two_factor(&state).await;
@@ -178,7 +178,7 @@ async fn the_password_alone_no_longer_signs_in(pool: PgPool) {
     assert_eq!(res.body["error"], "token_invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ticket_ends_after_five_minutes_and_with_the_password(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
@@ -212,7 +212,7 @@ async fn a_ticket_ends_after_five_minutes_and_with_the_password(pool: PgPool) {
     assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn five_wrong_codes_in_a_row_block_for_fifteen_minutes(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
@@ -261,7 +261,7 @@ async fn five_wrong_codes_in_a_row_block_for_fifteen_minutes(pool: PgPool) {
     assert_eq!(methods(&mut ada).await["recovery_codes_left"], 10);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_recovery_code_signs_in_once(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
@@ -299,7 +299,7 @@ async fn a_recovery_code_signs_in_once(pool: PgPool) {
     assert!(stored.iter().all(|hash| hash.len() == 32));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_code_sent_twice_at_once_signs_in_one(pool: PgPool) {
     let state = state(pool.clone());
     let (_ada, app) = with_two_factor(&state).await;
@@ -322,7 +322,7 @@ async fn one_code_sent_twice_at_once_signs_in_one(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn changing_the_password_asks_for_a_code_last(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
@@ -345,7 +345,7 @@ async fn changing_the_password_asks_for_a_code_last(pool: PgPool) {
     assert_eq!(methods(&mut ada).await["recovery_codes_left"], 9);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_the_account_asks_for_a_code(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
@@ -381,7 +381,7 @@ async fn deleting_the_account_asks_for_a_code(pool: PgPool) {
     assert!(scheduled);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn turning_it_off_takes_a_code_and_forgets_everything(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
@@ -405,7 +405,7 @@ async fn turning_it_off_takes_a_code_and_forgets_everything(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mailed_link_does_not_go_around_the_code(pool: PgPool) {
     let mut state = state(pool.clone());
     let (_ada, app) = with_two_factor(&state).await;
@@ -436,7 +436,7 @@ async fn a_mailed_link_does_not_go_around_the_code(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_the_key_nobody_sets_it_up_but_recovery_codes_work(pool: PgPool) {
     let with_key = state(pool.clone());
     let (_ada, app) = with_two_factor(&with_key).await;

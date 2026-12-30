@@ -1,8 +1,5 @@
-/* global URL */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import { readFile } from "node:fs/promises";
 import { CheckFailure } from "./harness.mjs";
 import { sample, voiceOnlyControl } from "./voice-only-control.mjs";
 
@@ -71,25 +68,12 @@ test("source identity reorder delivers authoritative Consumer messages without n
       publisherEncoderProgress: (value) => value.actualFixture === true,
     },
   };
-  const context = vm.createContext({ window: { __e2e: state }, Date });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./media-extra.mjs", import.meta.url), "utf8"),
-    { context },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
+  const source = await loadMocked("./media-extra.mjs", mocks, {
+    window: { __e2e: state },
+    Date,
   });
-  await source.evaluate();
   let result;
-  await source.namespace.mediaExtraScenarios(
+  await source.mediaExtraScenarios(
     {
       run: async (id, _predecessors, task) => {
         if (id === "forced-track-arrival-reorder-source-identity")
@@ -145,29 +129,13 @@ test("exact SDP scenario preserves failed bounded camera warmup and never inject
       },
     },
   };
-  const context = vm.createContext({
+  const source = await loadMocked("./media-extra.mjs", mocks, {
     Date: class {
       static now() {
         return clock;
       }
     },
   });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./media-extra.mjs", import.meta.url), "utf8"),
-    { context },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
   const h = {
     run: async (id, _predecessors, task) => {
       if (id !== "rejected-native-sdp-keeps-voice-other-source-no-ghost")
@@ -179,7 +147,7 @@ test("exact SDP scenario preserves failed bounded camera warmup and never inject
       }
     },
   };
-  await source.namespace.mediaExtraScenarios(
+  await source.mediaExtraScenarios(
     h,
     { owner: actor, member: actor },
     {
@@ -207,6 +175,7 @@ test("exact SDP scenario preserves failed bounded camera warmup and never inject
 import { sessionAudioControl } from "./session-audio-control.mjs";
 import * as mediaExtra from "./media-extra.mjs";
 import { NativeInterfaceFailure } from "./native-evaluate.mjs";
+import { loadMocked } from "./mocked-module.mjs";
 test("actual audio microphone fixture waits for the freshly joined connected sender and its own RTP", async () => {
   const r = await sessionAudioControl({ micReadyAfterPoll: true });
   assert.equal(r.error, undefined);
@@ -384,7 +353,11 @@ for (const [name, owner, code] of [
 
 // GEL-460: a passing retry keeps its step times, so a slow one that still
 // passes says which step took its time.
-async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
+async function sdpRetryRow(
+  firstFrameMs,
+  { evidenceFails = false, failsAndPagesDie = null } = {},
+) {
+  let dead = false;
   const clock = { now: 10_000 };
   const flows = {
     owner: {
@@ -412,6 +385,7 @@ async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
   const actor = (name) => ({
     page: {
       evaluate: async (fn) => {
+        if (dead) throw new Error("page-does-not-answer");
         if (fn.name === "sendTimeline") return [];
         if (fn.name !== "samplePublicationFlow") return undefined;
         if (evidenceFails) throw new Error("evidence-read-failed");
@@ -429,7 +403,11 @@ async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
   const mocks = {
     "./harness.mjs": {
       CheckFailure,
-      check() {},
+      check(_condition, code) {
+        if (code !== failsAndPagesDie) return;
+        dead = true;
+        throw new CheckFailure(code);
+      },
       click: async () => {},
       liveTiles: (page) => page.locator("figure"),
       snapshot: async () => snapshot,
@@ -453,29 +431,13 @@ async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
           : { last: snapshot },
     },
   };
-  const context = vm.createContext({
+  const source = await loadMocked("./media-extra.mjs", mocks, {
     Date: class {
       static now() {
         return clock.now;
       }
     },
   });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./media-extra.mjs", import.meta.url), "utf8"),
-    { context },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
   let row;
   const h = {
     run: async (id, _predecessors, task) => {
@@ -483,7 +445,7 @@ async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
         row = await task();
     },
   };
-  await source.namespace.mediaExtraScenarios(
+  await source.mediaExtraScenarios(
     h,
     { owner: actor("owner"), member: actor("member") },
     {
@@ -522,6 +484,18 @@ test("a Live retry whose evidence cannot be read still passes, with null steps",
   assert.equal(row.retrySteps.consumerArrived, null);
   assert.equal(row.retrySteps.firstFrame, 4_465);
   assert.equal(row.publisherLive, null);
+});
+test("a failed SDP rejection keeps its reason when the pages stop answering", async () => {
+  await assert.rejects(
+    sdpRetryRow(1_200, { failsAndPagesDie: "rejected-sdp-lost-existing-mic" }),
+    (error) => {
+      assert.equal(error.message, "rejected-sdp-lost-existing-mic");
+      assert.equal(error.metrics.faultExercised, true);
+      assert.equal(error.metrics.publisherLive, null);
+      assert.equal(error.metrics.subscriberLive, null);
+      return true;
+    },
+  );
 });
 
 // The page of an actor that took part in the Live sound scenario: its
@@ -669,7 +643,7 @@ async function liveSoundScenarioFailure(firstStep) {
     },
     "./publisher-encoders.mjs": { publisherEncoderProgress: () => true },
   };
-  const context = vm.createContext({
+  const source = await loadMocked("./media-extra.mjs", mocks, {
     window: {
       localStorage: {
         getItem: () =>
@@ -677,24 +651,8 @@ async function liveSoundScenarioFailure(firstStep) {
       },
     },
   });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./media-extra.mjs", import.meta.url), "utf8"),
-    { context },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
   let failure;
-  await source.namespace.mediaExtraScenarios(
+  await source.mediaExtraScenarios(
     {
       run: async (id, _predecessors, task) => {
         if (id !== "live-sound-volume-mute-deafen") return;

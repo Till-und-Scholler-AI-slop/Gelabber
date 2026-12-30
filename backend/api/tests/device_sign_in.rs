@@ -112,7 +112,7 @@ async fn expire(pool: &PgPool, device: &NewDevice) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_approved_device_signs_in(pool: PgPool) {
     let state = state(pool.clone());
     let first = signed_up(&state, ADA).await;
@@ -177,7 +177,7 @@ async fn an_approved_device_signs_in(pool: PgPool) {
     assert_eq!(mails[0].to, ADA);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_code_works_once_and_only_while_it_lives(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -223,7 +223,7 @@ async fn a_code_works_once_and_only_while_it_lives(pool: PgPool) {
     assert!(res.set_cookie(SESSION).is_none());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn wrong_codes_block_and_an_approval_clears_them(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -274,7 +274,7 @@ async fn wrong_codes_block_and_an_approval_clears_them(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_factor_asks_for_a_code_to_approve(pool: PgPool) {
     let mut state = state(pool.clone());
     authenticator::available(&mut state);
@@ -305,7 +305,7 @@ async fn two_factor_asks_for_a_code_to_approve(pool: PgPool) {
     field(&approve(&mut ada, body).await, "code", "used");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_passkey_approves_in_place_of_the_code(pool: PgPool) {
     let mut state = state(pool.clone());
     authenticator::available(&mut state);
@@ -369,7 +369,7 @@ async fn a_passkey_approves_in_place_of_the_code(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unknown_secret_polls_nothing(pool: PgPool) {
     let state = state(pool);
     let mut client = Client::from_state(state);
@@ -380,7 +380,7 @@ async fn an_unknown_secret_polls_nothing(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn new_codes_count_in_the_sign_in_window_and_polls_do_not(pool: PgPool) {
     let mut state = common::state(pool);
     state.limits.auth_per_min = 2;
@@ -392,5 +392,139 @@ async fn new_codes_count_in_the_sign_in_window_and_polls_do_not(pool: PgPool) {
     refused(&res, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     for _ in 0..3 {
         pending(&phone.poll().await);
+    }
+}
+
+/// A phone the session of `client` approved but that has not polled yet.
+async fn approved_phone(state: &AppState, client: &mut Client) -> NewDevice {
+    let phone = NewDevice::new(state).await;
+    let res = approve(client, json!({ "device_code": phone.code })).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    phone
+}
+
+async fn logged_in(state: &AppState) -> Client {
+    let mut client = Client::from_state(state.clone());
+    client.bootstrap().await;
+    let res = client.login(ADA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    client
+}
+
+#[track_caller]
+fn no_session(res: &Response, status: StatusCode, error: &str) {
+    refused(res, status, error);
+    assert!(res.set_cookie(SESSION).is_none());
+}
+
+/// Whoever holds a stolen session must not keep an approval of their own
+/// device past the owner's password change (GEL-799).
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_approval_ends_with_a_password_change(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_up(&state, ADA).await;
+    let mut stolen = logged_in(&state).await;
+    let mut by_ada = approved_phone(&state, &mut ada).await;
+    let mut by_thief = approved_phone(&state, &mut stolen).await;
+
+    let change = json!({ "current_password": PASSWORD, "password": "battery staple" });
+    let res = post(&mut ada, "/api/auth/password", change).await;
+    assert!(res.status.is_success(), "{} {}", res.status, res.body);
+
+    no_session(&by_ada.poll().await, StatusCode::GONE, "token_invalid");
+    no_session(&by_thief.poll().await, StatusCode::GONE, "token_invalid");
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_approval_ends_when_all_other_devices_are_signed_out(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_up(&state, ADA).await;
+    let mut stolen = logged_in(&state).await;
+    let mut bob = signed_up(&state, BOB).await;
+    let mut by_ada = approved_phone(&state, &mut ada).await;
+    let mut by_thief = approved_phone(&state, &mut stolen).await;
+    let mut by_bob = approved_phone(&state, &mut bob).await;
+
+    let body = json!({ "current_password": PASSWORD });
+    let res = post(&mut ada, "/api/auth/sessions/revoke-others", body).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    no_session(&by_ada.poll().await, StatusCode::GONE, "token_invalid");
+    no_session(&by_thief.poll().await, StatusCode::GONE, "token_invalid");
+    // Another account's approval stands.
+    assert_eq!(by_bob.poll().await.body["user"]["email"], BOB);
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_approval_ends_with_the_session_that_gave_it(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_up(&state, ADA).await;
+    let mut stolen = logged_in(&state).await;
+    let mut by_ada = approved_phone(&state, &mut ada).await;
+    let mut by_thief = approved_phone(&state, &mut stolen).await;
+
+    let res = stolen.send(Method::POST, "/api/auth/logout", None).await;
+    assert!(res.status.is_success(), "{} {}", res.status, res.body);
+
+    no_session(&by_thief.poll().await, StatusCode::GONE, "token_invalid");
+    assert_eq!(by_ada.poll().await.body["user"]["email"], ADA);
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_approval_does_not_restore_a_deactivated_account(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_up(&state, ADA).await;
+    let mut phone = approved_phone(&state, &mut ada).await;
+
+    let res = post(
+        &mut ada,
+        "/api/me/deactivate",
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert!(res.status.is_success(), "{} {}", res.status, res.body);
+
+    no_session(&phone.poll().await, StatusCode::GONE, "token_invalid");
+    let deactivated: bool =
+        sqlx::query_scalar("SELECT deactivated_at IS NOT NULL FROM users WHERE email = $1")
+            .bind(ADA)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(deactivated);
+}
+
+/// The pickup checks the account itself, whatever became of the approval.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_closed_account_gets_no_session_from_an_approval(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_up(&state, ADA).await;
+    for (column, status, error) in [
+        (
+            "deactivated_at",
+            StatusCode::FORBIDDEN,
+            "account_deactivated",
+        ),
+        ("disabled_at", StatusCode::FORBIDDEN, "account_disabled"),
+        ("deleted_at", StatusCode::GONE, "token_invalid"),
+    ] {
+        let mut phone = approved_phone(&state, &mut ada).await;
+        let set = |value: &str| format!("UPDATE users SET {column} = {value}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(set("now()")))
+            .execute(&pool)
+            .await
+            .unwrap();
+        no_session(&phone.poll().await, status, error);
+        let closed: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {column} IS NOT NULL FROM users"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(closed, "{column}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(set("NULL")))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 }

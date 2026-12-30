@@ -6,9 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::{
-    Align2, Color32, Id, Order, Painter, Rect, Stroke, StrokeKind, TextureHandle, pos2, vec2,
-};
+use egui::{Align2, Color32, Id, Order, Painter, Rect, StrokeKind, TextureHandle, pos2, vec2};
 use gelabber_client::{Client, LivePicture};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -140,7 +138,7 @@ pub fn card(ctx: &egui::Context, anchor: Rect, texture: &TextureHandle) {
                 rect,
                 radius,
                 c.elevated,
-                Stroke::new(1.0, c.border),
+                crate::widgets::line(ui.ctx(), c.border),
                 StrokeKind::Inside,
             );
             let place = Rect::from_center_size(rect.center(), CARD);

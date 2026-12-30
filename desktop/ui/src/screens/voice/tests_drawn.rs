@@ -60,7 +60,7 @@ fn harness_at(
 }
 
 /// The same from `builder`'s settings.
-fn harness_from(
+pub(super) fn harness_from(
     builder: HarnessBuilder<Probe>,
     client: Client,
     call: Call,
@@ -601,16 +601,13 @@ fn the_own_live_says_what_becomes_of_its_sound() {
             ..in_sofa(MicStatus::Live)
         });
         let mut h = harness(client, call, |ui, app| {
-            tile::picture(
+            super::show_picture(
                 ui,
                 app,
                 stage_rect(),
                 &own_live(),
                 Some(&lena()),
-                tile::Place::Grid,
-                false,
-                false,
-                1.0,
+                tile::Place::Stage,
                 None,
             );
         });
@@ -667,18 +664,21 @@ fn camera_stage(embed: bool) -> H {
     let (jonas, camera) = jonas_camera();
     harness(client, call, move |ui, app| {
         ui.ctx().set_embed_viewports(embed);
-        tile::picture(
+        super::show_picture(
             ui,
             app,
             stage_rect(),
             &camera,
             Some(&jonas),
-            tile::Place::Grid,
-            false,
-            false,
-            1.0,
+            tile::Place::Stage,
             None,
         );
+        let room = crate::screens::voice::session::Room {
+            occupants: vec![jonas.clone()],
+            cameras: vec![camera.clone()],
+            ..Default::default()
+        };
+        tile::participant_menu(ui, app, &room);
         crate::screens::voice::dialogs::show(ui, app);
     })
 }
@@ -688,7 +688,7 @@ fn a_video_opens_in_a_window_of_its_own() {
     let key = VideoKey::camera(JONAS);
     let mut h = camera_stage(false);
     h.run_steps(6);
-    h.get_by_label("Weitere Aktionen").click();
+    h.get_by_label("Optionen für Jonas").click();
     h.run_steps(6);
     h.get_by_label("Eigenes Fenster").click();
     h.run_steps(6);
@@ -708,12 +708,12 @@ fn a_video_opens_in_a_window_of_its_own() {
     // A backend without windows: the tile says the window did not open.
     let mut h = camera_stage(true);
     h.run_steps(6);
-    h.get_by_label("Weitere Aktionen").click();
+    h.get_by_label("Optionen für Jonas").click();
     h.run_steps(6);
     h.get_by_label("Eigenes Fenster").click();
     h.run_steps(6);
     assert!(!window::is_open(&h.ctx, key));
-    h.get_by_label(window::failed_text());
+    h.get_by_label(gelabber_i18n::voice::window_failed());
 }
 
 #[test]
@@ -883,6 +883,43 @@ fn choosing_a_microphone_without_one_opens_its_settings() {
     assert!(
         h.query_by_label("Mikrofon nicht gefunden oder belegt.")
             .is_none()
+    );
+}
+
+/// GEL-837: a screen reader hears what the sliders of a call's quick
+/// settings are and what they are set to.
+#[test]
+fn the_quick_settings_name_their_sliders() {
+    use egui::accesskit::Role;
+    use gelabber_i18n::voice_settings as texts;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    prefs::update(&h.ctx, |p| {
+        p.input_gain = 1.5;
+        p.output_volume = 2.5;
+        p.source_audio_volume = 1.0;
+    });
+    h.run_steps(4);
+    let value = |h: &H, name: &str| {
+        h.get_by_role_and_label(Role::Slider, name)
+            .accesskit_node()
+            .value()
+    };
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(6);
+    assert_eq!(value(&h, texts::input_gain()), Some(texts::percent("150")));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(6);
+    h.get_by_label("Ausgabeeinstellungen").click();
+    h.run_steps(6);
+    assert_eq!(
+        value(&h, texts::output_calls()),
+        Some(texts::percent("250"))
+    );
+    assert_eq!(
+        value(&h, texts::output_live_sound()),
+        Some(texts::percent("100"))
     );
 }
 
@@ -1089,7 +1126,6 @@ fn the_media_form_lists_devices_as_it_opens_and_on_focus() {
 
 /// The label of the node with the focus.
 pub(super) fn focused(h: &H) -> Option<String> {
-    use egui_kittest::kittest::NodeT;
     h.query_all(egui_kittest::kittest::By::new().predicate(|n| n.is_focused()))
         .next()
         .map(|n| n.accesskit_node().label().unwrap_or_default())
@@ -1120,10 +1156,9 @@ fn popovers_open_with_the_focus_where_the_web_puts_it() {
     assert_eq!(focused(&h).as_deref(), Some("Mikrofon wählen"));
 }
 
-/// The sidebar column's right border runs on down between the user panel
-/// and the call bar (`.user-panel` sits inside `.channel-sidebar`), and
-/// every separator is one whole device pixel, as Chromium draws `1px`, at
-/// the standard text size (1.125) and at 150 % too.
+/// No line parts the sidebar from the page, whose surfaces differ; the line
+/// over the bottom strip is one whole device pixel, at the standard text
+/// size (1.125) and at 150 % too.
 #[test]
 fn separators_run_through_the_bottom_strip_one_device_pixel_wide() {
     let border = crate::theme::Theme::dark().c.border;
@@ -1135,14 +1170,9 @@ fn separators_run_through_the_bottom_strip_one_device_pixel_wide() {
         let image = h.render().expect("render");
         let is_border = |x: u32, y: u32| image.get_pixel(x, y).0[..3] == border.to_array()[..3];
         let device = |v: f32| (v * ppp).round() as u32;
-        // The column 287: in the sidebar, the user panel's strip, and only there.
         let x = device(287.0);
         for y in [device(400.0), device(772.0), device(799.0)] {
-            assert!(is_border(x, y), "{ppp}: border at {x},{y}");
-            assert!(
-                !is_border(x - 1, y) && !is_border(x + 1, y),
-                "{ppp}: one pixel at {x},{y}"
-            );
+            assert!(!is_border(x, y), "{ppp}: no border at {x},{y}");
         }
         // The bottom strip's top line, over the user panel and the call bar.
         let y = device(744.0);
@@ -1239,47 +1269,30 @@ fn watching_from_outside_joins_watches_or_only_opens() {
     assert_eq!(call.with_state(session::joined), Some((SERVER, SOFA)));
 }
 
-/// Esc with a call bar popover open only closes the popover, as
-/// Popover.tsx stops the key; Kino goes with the next Esc.
+/// Esc with a menu open over the full screen only closes the menu; the next
+/// one leaves the full screen.
 #[test]
-fn an_open_popover_takes_the_esc_before_kino() {
-    use crate::screens::voice::{page, stage};
+fn an_open_menu_takes_the_esc_before_the_full_screen() {
+    use crate::screens::voice::fullscreen;
 
-    let (client, call) = offline();
-    call.set_state(in_sofa(MicStatus::Live));
-    let mut h = harness(client, call, |ui, app| {
-        let kino = stage::kino(ui.ctx());
-        page::kino_keys(ui, kino);
-        bar(ui, app);
+    let mut h = sofa_page(744.0, 744.0, |state| {
+        state.participants[1].camera = Some(VideoKey(7))
     });
+    fullscreen::open_stage(&h.ctx);
     h.run_steps(4);
-    stage::set_kino(&h.ctx, true);
-    // As after a click on the popover's background: no control has the
-    // focus (one that has keeps all keys from Kino anyway).
-    let unfocus = |h: &mut H| {
-        h.ctx.memory_mut(|m| {
-            if let Some(id) = m.focused() {
-                m.surrender_focus(id);
-            }
-        });
-        h.run_steps(2);
-    };
-    h.get_by_label("Verbindung: wird gemessen … – Details anzeigen")
-        .click();
+    h.get_by_label("Optionen für Jonas").click();
     h.run_steps(4);
-    h.get_by_label("Alle Details");
-    unfocus(&mut h);
+    h.get_by_label("Kamera ausblenden");
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
     assert!(
-        h.query_by_label("Alle Details").is_none(),
-        "the popover closed"
+        h.query_by_label("Kamera ausblenden").is_none(),
+        "the menu closed"
     );
-    assert!(stage::kino(&h.ctx), "Kino stays");
-    unfocus(&mut h);
+    assert!(fullscreen::is_stage(&h.ctx), "the full screen stays");
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
-    assert!(!stage::kino(&h.ctx), "the next Esc leaves Kino");
+    assert!(!fullscreen::is_open(&h.ctx), "the next Esc leaves it");
 }
 
 /// GEL-114: beside "Beitreten" the microphone and headset to join with,
@@ -1292,7 +1305,7 @@ fn the_room_sets_the_microphone_and_headset_to_join_with() {
             .expect("room");
     let (client, call) = offline();
     let mut h = harness(client, call.clone(), move |ui, app| {
-        crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+        room_at(ui, app, &room, vec2(992.0, 744.0));
     });
     h.run_steps(4);
     let pressed = |h: &H, label: &str| {
@@ -1338,7 +1351,7 @@ fn the_room_sets_the_microphone_and_headset_to_join_with() {
     let (client, call) = offline();
     call.set_state(in_call);
     let mut h = harness(client, call, move |ui, app| {
-        crate::screens::voice::page::room_content(ui, app, &kino, 288.0, 52.0, 992.0);
+        room_at(ui, app, &kino, vec2(992.0, 744.0));
     });
     h.run_steps(4);
     h.get_by_label("Hierher wechseln");
@@ -1356,23 +1369,20 @@ fn the_large_view_has_the_video_to_itself() {
     let (jonas, camera) = jonas_camera();
     let id = camera.id;
     let mut h = harness(client, call.clone(), move |ui, app| {
-        tile::picture(
+        super::show_picture(
             ui,
             app,
             stage_rect(),
             &camera,
             Some(&jonas),
-            tile::Place::Grid,
-            false,
-            false,
-            1.0,
+            tile::Place::Stage,
             None,
         );
     });
     h.run_steps(2);
     assert!(call.video_request(key).is_some(), "the tile asks");
     crate::screens::voice::video::forget(&h.ctx, &call, key);
-    crate::screens::voice::page::open_fullscreen(&h.ctx, id);
+    crate::screens::voice::fullscreen::open(&h.ctx, id);
     h.run_steps(2);
     assert_eq!(call.video_request(key), None);
 }
@@ -1426,16 +1436,13 @@ fn a_tile_drawing_a_received_picture_keeps_the_screen_on() {
         }
         let owner = person(pic.id.user, "Jonas", pic.own);
         let mut h = harness(client, call, move |ui, app| {
-            tile::picture(
+            super::show_picture(
                 ui,
                 app,
                 stage_rect(),
                 &pic,
                 Some(&owner),
-                tile::Place::Grid,
-                false,
-                false,
-                1.0,
+                tile::Place::Stage,
                 None,
             );
         });
@@ -1456,16 +1463,13 @@ fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
     show_picture(&call, live.key.expect("a Live's picture"));
     let jonas = person(JONAS, "Jonas", false);
     let mut h = harness(client, call, move |ui, app| {
-        tile::picture(
+        super::show_picture(
             ui,
             app,
             stage_rect(),
             &live,
             Some(&jonas),
-            tile::Place::Grid,
-            false,
-            false,
-            1.0,
+            tile::Place::Stage,
             None,
         );
     });
@@ -1486,7 +1490,7 @@ fn a_tile_of_a_window_in_the_tray_leaves_the_screen_alone() {
 #[test]
 fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
     use crate::platform::inhibit;
-    use crate::screens::voice::{page as room_page, session};
+    use crate::screens::voice::{fullscreen, page as room_page, session};
     for (own, kept) in [(false, true), (true, false)] {
         let mut state = super::joined();
         let key = VideoKey(7);
@@ -1504,9 +1508,9 @@ fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
         show_picture(&call, key);
         let mut h = harness(client, call, move |ui, app| {
             let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
-            room_page::draw(ui, app, &room, rect);
+            room_page::draw(ui, app, &room, rect, rect.right());
         });
-        room_page::open_fullscreen(
+        fullscreen::open(
             &h.ctx,
             PicId {
                 user,
@@ -1527,7 +1531,7 @@ fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
 #[test]
 fn a_double_click_leaves_the_large_view() {
     use crate::app::testkit::press_at;
-    use crate::screens::voice::{page as room_page, session};
+    use crate::screens::voice::{fullscreen, page as room_page, session};
     let mut state = super::joined();
     let key = VideoKey(7);
     state.participants[1].camera = Some(key);
@@ -1540,20 +1544,20 @@ fn a_double_click_leaves_the_large_view() {
     let builder = Harness::builder().with_step_dt(1.0 / 60.0);
     let mut h = harness_from(builder, client, call, move |ui, app| {
         let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
-        room_page::draw(ui, app, &room, rect);
+        room_page::draw(ui, app, &room, rect, rect.right());
     });
     let jonas = PicId {
         user: JONAS,
         kind: Kind::Camera,
     };
-    room_page::open_fullscreen(&h.ctx, jonas);
+    fullscreen::open(&h.ctx, jonas);
     h.run_steps(2);
     // Above the strip at the bottom: the picture itself.
     let picture = h.ctx.content_rect().center();
     press_at(&mut h, picture);
-    assert_eq!(room_page::large_view(&h.ctx), Some(jonas), "one click");
+    assert_eq!(fullscreen::picture(&h.ctx), Some(jonas), "one click");
     press_at(&mut h, picture);
-    assert_eq!(room_page::large_view(&h.ctx), None);
+    assert_eq!(fullscreen::picture(&h.ctx), None);
 }
 
 /// An audio call: people on the stage, no picture, and the screen is the
@@ -1584,16 +1588,13 @@ fn only_a_live_offers_to_reload_a_missing_picture() {
         pic.watching = true;
         let jonas = person(JONAS, "Jonas", false);
         let mut h = harness(client, call, move |ui, app| {
-            tile::picture(
+            super::show_picture(
                 ui,
                 app,
                 stage_rect(),
                 &pic,
                 Some(&jonas),
-                tile::Place::Grid,
-                false,
-                false,
-                1.0,
+                tile::Place::Stage,
                 None,
             );
         });
@@ -1607,71 +1608,146 @@ fn only_a_live_offers_to_reload_a_missing_picture() {
     }
 }
 
+/// The channel's page in the window's `size`, right of the lists.
+fn room_at(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    room: &crate::screens::voice::session::Room,
+    size: egui::Vec2,
+) {
+    let rect = Rect::from_min_size(pos2(288.0, 0.0), size);
+    crate::screens::voice::page::draw(ui, app, room, rect, rect.right());
+}
+
 /// The page of `room` under `state`, as the channel's page draws it at
 /// 1280×800 with the member list open.
 fn page(state: CallState, room: crate::screens::voice::session::Room) -> H {
     let (client, call) = offline();
     call.set_state(state);
     let mut h = harness(client, call, move |ui, app| {
-        let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
-        crate::screens::voice::page::draw(ui, app, &room, rect);
+        room_at(ui, app, &room, vec2(744.0, 744.0));
     });
     h.run_steps(4);
     h
 }
 
-/// In the call the header carries the facts, the view switch and Kino;
-/// the stage has no bar of its own.
-#[test]
-fn the_header_holds_the_facts_the_view_and_kino() {
-    use crate::screens::voice::{page as room_page, session};
+/// Lena's call in Sofa with Jonas and Mira, changed by `change`, on a page
+/// this large.
+fn sofa_page(width: f32, height: f32, change: impl FnOnce(&mut CallState)) -> H {
+    use crate::screens::voice::session;
     let mut state = super::joined();
-    state.camera = true;
-    state.participants[1].camera = Some(VideoKey(7));
-    state.participants[2].live = Some(VideoKey(8));
+    change(&mut state);
     let mut s = super::state();
-    s.live.insert(SERVER, [(SOFA, vec![super::MIRA])].into());
+    let live = state.participants.iter().filter(|p| p.live.is_some());
+    let live = live.map(|p| p.user).collect();
+    s.live.insert(SERVER, [(SOFA, live)].into());
     let room = session::build(&s, &state, SERVER, SOFA).expect("room");
-    assert_eq!(
-        room_page::facts(&room).as_deref(),
-        Some("3 im Kanal · 1 Live")
-    );
-    let h = page(state, room);
-    for label in ["Raster", "Fokus", "Kino"] {
-        let rect = h.get_by_label(label).rect();
-        assert!(rect.bottom() < 52.0, "{label} in the header: {rect:?}");
-    }
-    // Kino comes after the view switch, right before the members.
-    assert!(h.get_by_label("Fokus").rect().right() < h.get_by_label("Kino").rect().left());
+    let (client, call) = offline();
+    call.set_state(state);
+    let mut h = harness(client, call, move |ui, app| {
+        room_at(ui, app, &room, vec2(width, height));
+    });
+    h.run_steps(4);
+    h
 }
 
-/// A call of two or more without pictures: the people fill the stage in
-/// the pictures' grid, and the header says who is there.
+/// However narrow the page and long the channel's name: "Ansicht", "Chat"
+/// and the members stay in the header, side by side, and nothing lies over
+/// them.
+#[test]
+fn the_header_never_paints_over_itself() {
+    use crate::screens::voice::session;
+    let state = super::joined();
+    let mut room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+    room.channel_name = "Ein Sprachkanal mit einem sehr langen Namen für alle".into();
+    for width in [992.0, 744.0, 560.0, 480.0, 360.0] {
+        let (client, call) = offline();
+        call.set_state(state.clone());
+        let room = room.clone();
+        let mut h = harness(client, call, move |ui, app| {
+            room_at(ui, app, &room, vec2(width, 700.0));
+        });
+        h.run_steps(4);
+        let page = Rect::from_min_size(pos2(288.0, 0.0), vec2(width, 52.0));
+        let rects: Vec<Rect> = h
+            .query_all(egui_kittest::kittest::By::new().predicate(|_| true))
+            .filter(|n| n.accesskit_node().label().is_some())
+            .map(|n| n.rect())
+            .filter(|r| r.is_positive() && r.bottom() < 52.0)
+            .collect();
+        assert!(rects.len() >= 2, "{width}: {rects:?}");
+        for (i, rect) in rects.iter().enumerate() {
+            assert!(page.contains_rect(*rect), "{width}: {rect:?}");
+            for other in &rects[i + 1..] {
+                assert!(!rect.shrink(0.5).intersects(*other), "{width}: {rects:?}");
+            }
+        }
+        for name in ["Ansicht", "Mitgliederliste ausblenden"] {
+            let rect = h.get_by_label(name).rect();
+            assert!(rect.width() >= 24.0 && rect.height() >= 24.0, "{name}");
+        }
+    }
+}
+
+/// A call of three without pictures: everyone at a place of the same size,
+/// side by side in the middle.
 #[test]
 fn the_people_fill_the_stage_without_pictures() {
-    use crate::screens::voice::{page as room_page, session, stage};
-    let state = super::joined();
-    let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
-    assert!(room_page::people_stage(&room));
-    assert_eq!(
-        room_page::facts(&room).as_deref(),
-        Some("Du bist hier mit Jonas und Mira.")
+    let h = sofa_page(744.0, 744.0, |_| {});
+    let circles =
+        ["Lena", "Jonas", "Mira"].map(|name| h.get_by_label(&format!("Profil von {name}")).rect());
+    let [first, second, third] = circles;
+    assert_eq!(first.size(), second.size());
+    assert_eq!(first.size(), third.size());
+    assert!(first.width() >= 96.0, "{first:?}");
+    assert!(first.right() < second.left() && second.right() < third.left());
+    assert_eq!(first.top(), third.top());
+    // With the plus after them in the page's middle, under the header.
+    let plus = h.get_by_label("Leute holen").rect();
+    assert!(third.right() < plus.left());
+    let middle = (second.center().x + plus.width() / 2.0 - (288.0 + 372.0)).abs();
+    assert!(middle < 12.0, "{second:?} {plus:?}");
+    assert!(
+        (second.center().y - (52.0 + 744.0) / 2.0).abs() < 40.0,
+        "{second:?}"
     );
-    let h = page(state, room);
-    // 744 wide under the 52 header: the stage is 696×648 from (312, 72).
-    let rects = stage::raster_rects(3, 696, 648);
-    for (name, rect) in ["Lena", "Jonas", "Mira"].iter().zip(rects) {
-        let tile = rect.on(pos2(312.0, 72.0));
-        let avatar = h.get_by_label(&format!("Profil von {name}")).rect();
-        assert!(
-            (avatar.center().x - tile.center().x).abs() < 1.0,
-            "{name}: {avatar:?} in {tile:?}"
-        );
-        assert_eq!(avatar.width(), stage::person_tile(tile.height()).0);
-    }
-    // No pictures: no view to switch, no Kino.
-    assert!(h.query_by_label("Raster").is_none());
-    assert!(h.query_by_label("Kino").is_none());
+}
+
+/// Someone's camera takes the place of their circle: the others and the
+/// place itself stay where they are, and the picture grows out of it.
+#[test]
+fn a_camera_comes_up_at_its_persons_place() {
+    use crate::screens::voice::session;
+    let state = super::joined();
+    let (client, call) = offline();
+    call.set_state(state.clone());
+    let builder = Harness::builder().with_step_dt(1.0 / 60.0);
+    let mut h = harness_from(builder, client, call.clone(), |ui, app| {
+        let room = session::build(&super::state(), &app.call.state(), SERVER, SOFA).expect("room");
+        room_at(ui, app, &room, vec2(744.0, 744.0));
+    });
+    h.run_steps(30);
+    let place = |h: &H, name: &str| h.get_by_label(name).rect().center();
+    let before = ["Profil von Lena", "Profil von Jonas"].map(|name| place(&h, name));
+    let mut on = state;
+    on.participants[1].camera = Some(VideoKey(7));
+    call.set_state(on);
+    show_picture(&call, VideoKey(7));
+    h.step();
+    let picture = h
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Jonas")
+        .rect();
+    assert!(
+        picture.center().distance(before[1]) < 60.0,
+        "it starts at the circle: {picture:?}, {before:?}"
+    );
+    h.run_steps(30);
+    let picture = h
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Jonas")
+        .rect();
+    let lena = place(&h, "Profil von Lena");
+    assert!(picture.width() > 200.0, "{picture:?}");
+    assert!(lena.x < picture.left(), "Lena is still left of Jonas");
 }
 
 /// Presses and lets go of the primary button at `pos`.
@@ -2199,15 +2275,11 @@ fn mira_live() -> (CallState, crate::screens::voice::session::Room) {
 }
 
 /// A Live's caption counts who watches; the count lists them, and the
-/// others in the channel apart. Fokus's row says who is live and who
-/// watches the Live in front.
+/// others in the channel apart.
 #[test]
 fn a_lives_count_lists_who_watches() {
     let (state, room) = mira_live();
     let mut h = page(state, room);
-    // No Live tag of its own: the caption has the badge.
-    h.get_by_label("Schaut zu");
-    h.get_by_label("Ist live");
     h.get_by_label("1 schaut zu – Liste anzeigen").click();
     h.run_steps(4);
     h.get_by_label("1 schaut zu");
@@ -2314,24 +2386,21 @@ fn a_watched_live_offers_its_picture_quality() {
     let chosen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = chosen.clone();
     let mut h = harness(client, call, move |ui, app| {
-        let out = tile::picture(
+        let out = super::show_picture(
             ui,
             app,
             stage_rect(),
             &live,
             Some(&jonas),
-            tile::Place::Grid,
-            false,
-            false,
-            1.0,
+            tile::Place::Stage,
             None,
         );
-        if let Some(mode) = out.view_mode {
+        if let Some(tile::Act::Quality(mode)) = out.act {
             seen.lock().unwrap().push(mode);
         }
     });
     h.run_steps(6);
-    h.get_by_label("Ton und Bild").click();
+    h.get_by_label("Weitere Aktionen").click();
     h.run_steps(6);
     let radios: Vec<(String, bool)> = h
         .query_all_by_role(egui::accesskit::Role::MenuItemRadio)
@@ -2361,7 +2430,8 @@ fn a_watched_live_offers_its_picture_quality() {
     );
 }
 
-/// Someone else's Live that is not watched, and the own one, have no gear.
+/// Someone else's Live that is not watched has no menu, the own one no
+/// picture quality.
 #[test]
 fn only_a_watched_live_of_someone_else_has_picture_quality() {
     for (own, watching) in [(false, false), (true, false)] {
@@ -2371,264 +2441,209 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
         let mut live = picture(JONAS, Kind::Live, "Jonas — Live", own);
         live.watching = watching;
         let mut h = harness(client, call, move |ui, app| {
-            tile::picture(
+            super::show_picture(
                 ui,
                 app,
                 stage_rect(),
                 &live,
                 Some(&jonas),
-                tile::Place::Grid,
-                false,
-                false,
-                1.0,
+                tile::Place::Stage,
                 None,
             );
         });
         h.run_steps(6);
-        assert!(h.query_by_label("Ton und Bild").is_none());
+        assert_eq!(h.query_by_label("Weitere Aktionen").is_some(), own);
+        if own {
+            h.get_by_label("Weitere Aktionen").click();
+            h.run_steps(6);
+            h.get_by_label("Technische Angaben");
+        }
+        assert!(h.query_by_label("Bildqualität").is_none());
     }
 }
 
-/// GEL-167: a free seat is a way in for the pointer and joins as
-/// "Beitreten" does. The keyboard and screen readers keep that one button.
+/// "Beitreten", the microphone, the headset and the settings stand at the
+/// page's foot, where the call bar is afterwards, inside every window.
 #[test]
-fn a_free_seat_joins_as_the_button_does() {
-    use crate::app::testkit::press_at;
-    use crate::screens::voice::{page, session};
-    let kino = super::KINO;
-    let room = session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
-    let (client, call) = offline();
-    let mut h = harness(client, call.clone(), move |ui, app| {
-        page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
-    });
-    h.run_steps(4);
-    // Nobody in the Kino: three seats, and one node named "Beitreten".
-    let seat = |h: &H, n| h.ctx.read_response(page::seat_id(kino, n)).map(|r| r.rect);
-    assert!(seat(&h, 2).is_some() && seat(&h, 3).is_none());
-    assert_eq!(h.query_all_by_label("Beitreten").count(), 1);
-    assert_eq!(call.join_attempts(), 0);
-
-    let at = seat(&h, 1).expect("the second seat");
-    // On its dashed circle, above the label.
-    press_at(&mut h, egui::pos2(at.center().x, at.center().y - 12.0));
-    assert_eq!(call.join_attempts(), 1);
-    assert_eq!(call.last_join(), Some((SERVER, kino, false)));
-    // No seat takes the focus: Tab passes them.
-    assert!(h.ctx.memory(|m| m.focused()).is_none());
-}
-
-/// Design review F21 (GEL-512): beside the chat the three free seats wrap;
-/// "Beitreten" comes before them and stays where it is.
-#[test]
-fn the_way_in_stays_in_place_however_the_seats_wrap() {
-    use crate::screens::voice::{page, session};
-    let kino = super::KINO;
-    let join_at = |width: f32| {
+fn the_way_in_stands_where_the_call_bar_will_be() {
+    use crate::screens::voice::session;
+    for (width, height) in [(992.0, 720.0), (600.0, 540.0), (480.0, 360.0)] {
         let room =
-            session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
+            session::build(&super::state(), &CallState::default(), SERVER, SOFA).expect("room");
         let (client, call) = offline();
-        let mut h = harness(client, call, move |ui, app| {
-            page::room_content(ui, app, &room, 288.0, 52.0, width);
+        let mut h = harness(client, call.clone(), move |ui, app| {
+            room_at(ui, app, &room, vec2(width, height));
         });
         h.run_steps(4);
-        let join = h
-            .get_by_role_and_label(egui::accesskit::Role::Button, "Beitreten")
-            .rect();
-        let seats: Vec<_> = (0..3)
-            .map(|n| {
-                h.ctx
-                    .read_response(page::seat_id(kino, n))
-                    .expect("a seat")
-                    .rect
-            })
-            .collect();
-        (join, seats)
-    };
-    let (wide, seats) = join_at(744.0);
-    assert!(seats.iter().all(|s| s.top() == seats[0].top()), "one row");
-    assert!(wide.bottom() < seats[0].top());
-    // The stage at its minimum beside the chat: two rows of seats.
-    let (narrow, seats) = join_at(468.0);
-    assert!(seats[2].top() > seats[0].top(), "two rows");
-    assert_eq!(narrow, wide);
-}
-
-/// Who may not join sees no seats.
-#[test]
-fn without_the_permission_the_room_has_no_seats() {
-    use crate::screens::voice::{page, session};
-    let kino = super::KINO;
-    let mut room =
-        session::build(&super::state(), &CallState::default(), SERVER, kino).expect("room");
-    assert!(room.allowed);
-    room.allowed = false;
-    let (client, call) = offline();
-    let mut h = harness(client, call, move |ui, app| {
-        page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
-    });
-    h.run_steps(4);
-    assert!(h.ctx.read_response(page::seat_id(kino, 0)).is_none());
-    assert!(h.query_by_label("Beitreten").is_none());
-}
-
-/// GEL-512: a stage header 640 wide or less (beside the chat) shows the
-/// view and Kino as one menu, its button named after the view; a wider one
-/// keeps the view switch and the Kino button.
-#[test]
-fn a_narrow_stage_header_has_one_view_menu() {
-    use crate::screens::voice::session::Room;
-    use crate::screens::voice::{page, stage};
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
-
-    let draw = |width: f32| {
-        let (jonas, camera) = jonas_camera();
-        let room = Room {
-            server: SERVER,
-            channel: SOFA,
-            channel_name: "Sofa".into(),
-            here: true,
-            allowed: true,
-            me: Some(LENA),
-            occupants: vec![lena(), jonas],
-            cameras: vec![camera],
-            ..Room::default()
-        };
-        let (client, call) = offline();
-        call.set_state(in_sofa(MicStatus::Live));
-        harness(client, call, move |ui, app| {
-            let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(width, 600.0));
-            page::draw(ui, app, &room, rect);
-        })
-    };
-    let expanded = |h: &H| {
-        h.get_by_label("Ansicht: Fokus")
-            .accesskit_node()
-            .data()
-            .is_expanded()
-    };
-
-    let mut h = draw(900.0);
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::RadioButton, "Raster");
-    h.get_by_role_and_label(Role::Button, "Kino").click();
-    h.run_steps(4);
-    assert!(stage::kino(&h.ctx));
-    // Out of Kino, the focus is back on its button.
-    h.key_press(egui::Key::Escape);
-    h.run_steps(4);
-    assert!(!stage::kino(&h.ctx));
-    assert_eq!(focused(&h).as_deref(), Some("Kino"));
-    assert!(h.query_by_label("Ansicht: Raster").is_none());
-
-    let mut h = draw(468.0);
-    h.run_steps(4);
-    assert!(
-        h.query_by_role_and_label(Role::RadioButton, "Raster")
-            .is_none()
-    );
-    assert!(h.query_by_role_and_label(Role::Button, "Kino").is_none());
-    h.get_by_label("Ansicht: Raster").click();
-    h.run_steps(4);
-    assert_eq!(
-        h.get_by_role_and_label(Role::MenuItemRadio, "Raster")
-            .accesskit_node()
-            .toggled(),
-        Some(egui::accesskit::Toggled::True)
-    );
-    let button = h.get_by_label("Ansicht: Raster").accesskit_node();
-    assert_eq!(
-        button.data().has_popup(),
-        Some(egui::accesskit::HasPopup::Menu)
-    );
-    assert_eq!(button.data().is_expanded(), Some(true));
-    // ↑ ↓ Home End walk the entries; the first has the focus.
-    assert_eq!(focused(&h).as_deref(), Some("Raster"));
-    for (key, to) in [
-        (egui::Key::ArrowDown, "Fokus"),
-        (egui::Key::ArrowDown, "Kino"),
-        // Then the stage in full screen and what it leaves out (GEL-180).
-        (egui::Key::ArrowDown, "Bühne im Vollbild"),
-        (egui::Key::End, "Nur Personen mit Bild"),
-        (egui::Key::ArrowDown, "Raster"),
-        (egui::Key::ArrowUp, "Nur Personen mit Bild"),
-        (egui::Key::Home, "Raster"),
-        (egui::Key::ArrowDown, "Fokus"),
-    ] {
-        h.key_press(key);
+        let bar = Rect::from_min_max(
+            pos2(288.0, height - crate::theme::layout::DOCK_HEIGHT),
+            pos2(288.0 + width, height),
+        );
+        for name in [
+            "Beitreten",
+            "Stummschalten",
+            "Taubschalten",
+            "Anrufeinstellungen",
+        ] {
+            let at = h.get_by_label(name).rect();
+            assert!(bar.contains_rect(at), "{width}: {name} {at:?}");
+            assert!(at.width() >= 24.0 && at.height() >= 24.0);
+        }
+        for name in ["Profil von Jonas", "Profil von Mira"] {
+            let at = h.get_by_label(name).rect();
+            assert!(
+                at.bottom() < bar.top() && at.top() > 52.0,
+                "{width}: {name}"
+            );
+        }
+        assert!(h.query_by_label("Mikrofon testen").is_none());
+        h.get_by_label("Beitreten").click();
         h.run_steps(2);
-        assert_eq!(focused(&h).as_deref(), Some(to), "{key:?}");
+        assert_eq!(call.join_attempts(), 1);
     }
-    h.key_press(egui::Key::Enter);
-    h.run_steps(4);
-    // Chosen, the menu closes, its button names the new view and has the
-    // focus again.
-    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
-    assert_eq!(
-        stage::choices(&h.ctx, (SERVER, SOFA), Some((SERVER, SOFA))).view,
-        Some(stage::View::Fokus)
-    );
-    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
-    assert_eq!(expanded(&h), Some(false));
-    // Esc closes it too, and gives the focus back.
-    h.get_by_label("Ansicht: Fokus").click();
-    h.run_steps(4);
-    h.key_press(egui::Key::Escape);
-    h.run_steps(4);
-    assert!(h.query_by_role(Role::MenuItemRadio).is_none());
-    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
-    // Kino from the menu; out of it, the focus is on the menu's button and
-    // the menu stays closed.
-    h.get_by_label("Ansicht: Fokus").click();
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::MenuItem, "Kino").click();
-    h.run_steps(4);
-    assert!(stage::kino(&h.ctx));
-    assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_none());
-    h.key_press(egui::Key::Escape);
-    h.run_steps(4);
-    assert!(!stage::kino(&h.ctx));
-    assert_eq!(focused(&h).as_deref(), Some("Ansicht: Fokus"));
-    // K in the open menu is the menu's, as any control with the focus
-    // keeps its keys from Kino.
-    h.get_by_label("Ansicht: Fokus").click();
-    h.run_steps(4);
-    h.key_press(egui::Key::K);
-    h.run_steps(4);
-    assert!(!stage::kino(&h.ctx));
-    assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_some());
-    // A menu the header stops drawing (Kino from elsewhere) is closed after.
-    stage::set_kino(&h.ctx, true);
-    h.run_steps(4);
-    stage::set_kino(&h.ctx, false);
-    h.run_steps(4);
-    assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_none());
-    assert_eq!(expanded(&h), Some(false));
 }
 
-/// GEL-335: everywhere in the room someone's avatar has their frame, and
-/// while they speak only the speaking ring.
+/// "Dein Platz" is where the own place is in the call: whoever joins moves
+/// nobody.
+#[test]
+fn joining_leaves_everybody_at_their_place() {
+    use crate::screens::voice::session;
+    let state = super::state();
+    // Lena sits down between the others or beside them, as the call has it.
+    let inside = session::build(&state, &in_sofa(MicStatus::Live), SERVER, SOFA).expect("room");
+    let outside = session::build(&state, &CallState::default(), SERVER, SOFA).expect("room");
+    assert_eq!(inside.occupants.len(), outside.occupants.len() + 1);
+    let shown = std::rc::Rc::new(std::cell::RefCell::new(outside));
+    let (client, call) = offline();
+    let room = shown.clone();
+    let mut h = harness(client, call, move |ui, app| {
+        room_at(ui, app, &room.borrow(), vec2(992.0, 720.0));
+    });
+    let places = |h: &H| {
+        let people = inside.occupants.iter();
+        let place = |id| egui::Id::unique(("stage-place", id));
+        people
+            .map(|p| {
+                h.ctx
+                    .read_response(place(p.id))
+                    .expect("a place")
+                    .rect
+                    .left()
+            })
+            .collect::<Vec<_>>()
+    };
+    h.run_steps(30);
+    let before = places(&h);
+    *shown.borrow_mut() = inside.clone();
+    h.run_steps(30);
+    assert_eq!(places(&h), before);
+}
+
+/// Who may not join has no place there, and reads why.
+#[test]
+fn without_the_permission_the_room_has_no_way_in() {
+    use crate::screens::voice::session;
+    let kino = super::KINO;
+    let room = |allowed| {
+        let room = session::build(&super::state(), &CallState::default(), SERVER, kino);
+        let mut room = room.expect("room");
+        assert!(room.allowed);
+        room.allowed = allowed;
+        let (client, call) = offline();
+        let mut h = harness(client, call, move |ui, app| {
+            room_at(ui, app, &room, vec2(992.0, 744.0));
+        });
+        h.run_steps(4);
+        h
+    };
+    let own = egui::Id::unique(("stage-place", LENA));
+    let h = room(true);
+    assert!(h.ctx.read_response(own).is_some());
+    h.get_by_label("Beitreten");
+    drop(h);
+    let h = room(false);
+    assert!(h.ctx.read_response(own).is_none());
+    assert!(h.query_by_label("Beitreten").is_none());
+    h.get_by_label(gelabber_i18n::voice::room_no_permission());
+}
+
+/// "Ansicht" is one menu at every width, for the keyboard too.
+#[test]
+fn the_view_menu_walks_with_the_keyboard() {
+    use crate::screens::voice::{fullscreen, stage};
+    use egui::accesskit::Role;
+
+    let _config = crate::platform::paths::testing::TempConfig::new("view-menu");
+    for width in [744.0, 468.0] {
+        let mut h = sofa_page(width, 600.0, |state| {
+            state.participants[1].camera = Some(VideoKey(7));
+        });
+        let sofa = (SERVER, SOFA);
+        let even = |h: &H| stage::choices(&h.ctx, sofa, Some(sofa)).even;
+        h.get_by_label("Ansicht").click();
+        h.run_steps(4);
+        let button = h.get_by_label("Ansicht").accesskit_node();
+        assert_eq!(
+            button.data().has_popup(),
+            Some(egui::accesskit::HasPopup::Menu)
+        );
+        assert_eq!(button.data().is_expanded(), Some(true));
+        assert_eq!(focused(&h).as_deref(), Some("Vollbild"));
+        for (key, to) in [
+            (egui::Key::ArrowDown, "Alle gleich groß"),
+            (egui::Key::End, "Nur Personen mit Bild"),
+            (egui::Key::ArrowDown, "Vollbild"),
+            (egui::Key::ArrowUp, "Nur Personen mit Bild"),
+            (egui::Key::Home, "Vollbild"),
+            (egui::Key::ArrowDown, "Alle gleich groß"),
+        ] {
+            h.key_press(key);
+            h.run_steps(2);
+            assert_eq!(focused(&h).as_deref(), Some(to), "{key:?}");
+        }
+        assert!(!even(&h));
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        // Chosen, the menu closes and its button has the focus again.
+        assert!(even(&h));
+        assert!(h.query_by_role(Role::MenuItemCheckBox).is_none());
+        assert_eq!(focused(&h).as_deref(), Some("Ansicht"));
+        // Esc closes it too, and gives the focus back.
+        h.get_by_label("Ansicht").click();
+        h.run_steps(4);
+        assert_eq!(
+            h.get_by_role_and_label(Role::MenuItemCheckBox, "Alle gleich groß")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(h.query_by_role(Role::MenuItemCheckBox).is_none());
+        assert_eq!(focused(&h).as_deref(), Some("Ansicht"));
+        // Out of the full screen the focus is on the menu's button.
+        h.get_by_label("Ansicht").click();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::MenuItem, "Vollbild").click();
+        h.run_steps(4);
+        assert!(fullscreen::is_stage(&h.ctx));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(!fullscreen::is_open(&h.ctx));
+        assert_eq!(focused(&h).as_deref(), Some("Ansicht"));
+    }
+}
+
+/// GEL-335: at every place on the stage someone's avatar has their frame,
+/// and while they speak only the speaking ring.
 #[test]
 fn the_speaking_ring_takes_the_frames_place() {
-    type Place = fn(&mut Ui, &mut AppCtx, Rect, &Person);
-    let places: [(&str, Place); 5] = [
-        ("card", |ui, app, rect, p| {
-            tile::card(ui, app, rect, SERVER, p)
-        }),
-        ("chip", |ui, app, rect, p| {
-            tile::chip(ui, app, rect, SERVER, p)
-        }),
-        ("strip", |ui, app, rect, p| {
-            tile::strip_person(ui, app, rect, SERVER, p, false, 1.0, false);
-        }),
-        ("seat", |ui, app, rect, p| {
-            tile::seat_row(ui, app, rect, SERVER, p);
-        }),
-        ("tile", |ui, app, rect, p| {
-            tile::person_tile(ui, app, rect, SERVER, p, false);
-        }),
-    ];
-    for (place, draw) in places {
+    use crate::screens::voice::{place, stage};
+    for (what, size, seat) in [
+        ("large", vec2(240.0, 200.0), false),
+        ("row", vec2(84.0, 84.0), false),
+        ("seat", vec2(120.0, 120.0), true),
+    ] {
         let shapes = |framed: bool, speaking: bool| {
             let mut jonas = person(JONAS, "Jonas", false);
             jonas.speaking = speaking;
@@ -2637,13 +2652,127 @@ fn the_speaking_ring_takes_the_frames_place() {
             }
             let (client, call) = offline();
             let mut h = harness(client, call, move |ui, app| {
-                let rect = Rect::from_min_size(pos2(40.0, 40.0), vec2(240.0, 160.0));
-                draw(ui, app, rect, &jonas);
+                let rect = Rect::from_min_size(pos2(40.0, 40.0), size);
+                let at = place::At {
+                    place: rect,
+                    circle: stage::circle(rect),
+                    shown: 1.0,
+                    picture: 0.0,
+                    seat,
+                };
+                let light = place::Light {
+                    room: 1.0,
+                    voices: 0.0,
+                };
+                place::person(ui, app, SERVER, &jonas, at, light);
             });
             h.run_steps(2);
             h.output().shapes.len()
         };
-        assert!(shapes(true, false) > shapes(false, false), "{place}");
-        assert_eq!(shapes(true, true), shapes(false, true), "{place}");
+        assert!(shapes(true, false) > shapes(false, false), "{what}");
+        assert_eq!(shapes(true, true), shapes(false, true), "{what}");
+    }
+}
+
+/// Frames of 1/60 s, in which something is under way.
+fn in_motion(client: Client, call: Call, draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static) -> H {
+    let builder = Harness::builder().with_step_dt(1.0 / 60.0);
+    harness_from(builder, client, call, draw)
+}
+
+/// A picture that goes to the wall, into the row or over the window is the
+/// same one all the way: nobody lets go of its stream, and the sender is
+/// asked for each new size once, not for those in between.
+#[test]
+fn a_picture_that_moves_keeps_its_stream() {
+    use crate::screens::voice::{fullscreen, session};
+    let live = |user| VideoKey::live(user);
+    let mut state = super::joined();
+    for (at, user) in [(1, super::JONAS), (2, super::MIRA)] {
+        state.participants[at].live = Some(live(user));
+        state.participants[at].watching = true;
+    }
+    let mut s = super::state();
+    let lives = vec![super::JONAS, super::MIRA];
+    s.live.insert(SERVER, [(SOFA, lives)].into());
+    let room = session::build(&s, &state, SERVER, SOFA).expect("room");
+    let (client, call) = offline();
+    call.set_state(state);
+    for user in [super::JONAS, super::MIRA] {
+        call.show_frame(
+            live(user),
+            crate::screens::voice::video::tests::solid(1920, 1080, 128, 128, 128, 1),
+        );
+    }
+    let mut h = in_motion(client, call.clone(), move |ui, app| {
+        room_at(ui, app, &room, vec2(992.0, 720.0));
+    });
+    h.run_steps(60);
+    let mira = |h: &H| h.get_by_label("Mira — Live").rect();
+    let small = mira(&h);
+    // What the sender was asked for in each frame.
+    let key = live(super::MIRA);
+    let mut asked = vec![call.video_request(key)];
+    h.get_by_label("Mira — Live").click();
+    let mut widths = Vec::new();
+    for _ in 0..60 {
+        h.step();
+        widths.push(mira(&h).width());
+        asked.push(call.video_request(key));
+    }
+    let (from, to) = (small.width(), mira(&h).width());
+    assert!(to > 2.0 * from, "{from} {to}");
+    let between = |width: &&f32| **width > from + 1.0 && **width < to - 1.0;
+    assert!(widths.iter().filter(between).count() > 3, "{widths:?}");
+    asked.dedup();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+
+    let id = crate::screens::voice::stage::PicId {
+        user: super::MIRA,
+        kind: crate::screens::voice::stage::Kind::Live,
+    };
+    fullscreen::open(&h.ctx, id);
+    for _ in 0..60 {
+        h.step();
+        asked.push(call.video_request(key));
+    }
+    asked.dedup();
+    assert!(asked.len() <= 3, "{asked:?}");
+    assert!(asked.iter().all(Option::is_some), "{asked:?}");
+}
+
+/// vo51: the chat comes in from the side, beside a stage that makes room;
+/// with reduced motion it is there at once.
+#[test]
+fn the_chat_slides_in_beside_the_stage() {
+    use crate::screens::voice::chat;
+    let _config = crate::platform::paths::testing::TempConfig::new("chat-slide");
+    for reduced in [false, true] {
+        let (client, call) = offline();
+        let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+        let plans = seen.clone();
+        let mut h = in_motion(client, call, move |ui, app| {
+            let plan = chat::plan(ui.ctx(), app, (SERVER, SOFA), 992.0, None);
+            plans.set(Some(plan));
+        });
+        prefs::update(&h.ctx, |p| {
+            p.motion = if reduced {
+                prefs::Motion::Reduce
+            } else {
+                prefs::Motion::Full
+            };
+        });
+        h.run_steps(4);
+        let share = || seen.get().expect("a plan").share;
+        chat::set_shown(&h.ctx, seen.get().expect("a plan"), false);
+        h.run_steps(30);
+        assert_eq!(share(), 0.0);
+        chat::set_shown(&h.ctx, seen.get().expect("a plan"), true);
+        h.run_steps(4);
+        let under_way = share();
+        assert!(under_way > 0.0, "it moves from the first frames on");
+        assert_eq!(under_way == 1.0, reduced, "{under_way}");
+        h.run_steps(30);
+        assert_eq!(share(), 1.0);
     }
 }

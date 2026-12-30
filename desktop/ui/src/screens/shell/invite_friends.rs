@@ -101,12 +101,7 @@ impl InviteFriends {
         let width = ui.available_width();
         let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
         hairline_h(ui.painter(), &theme, rule.x_range(), rule.top());
-        text::label(
-            ui,
-            &servers::invite_friends().to_uppercase(),
-            text::CAPS,
-            c.muted,
-        );
+        text::label(ui, servers::invite_friends(), text::GROUP, c.muted);
         let searchable = listed.len() > SEARCH_ABOVE;
         if searchable {
             TextField::new("invite-friends-search", &mut self.query)

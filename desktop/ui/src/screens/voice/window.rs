@@ -13,11 +13,6 @@ use super::picture_stats;
 use super::video::{self, Fit};
 use super::zoom::{self, Zoom};
 
-/// What the tile says when its window did not open.
-pub fn failed_text() -> &'static str {
-    gelabber_i18n::voice::window_failed()
-}
-
 #[derive(Clone, Default)]
 struct Windows {
     /// Open windows by video, with their title.
@@ -74,10 +69,7 @@ pub fn toggle(ctx: &egui::Context, key: VideoKey, label: &str) {
 pub fn retitle(ctx: &egui::Context, key: VideoKey, label: &str) {
     with(ctx, |w| {
         if let Some(open) = w.open.get_mut(&key) {
-            let now = title(label);
-            if *open != now {
-                *open = now;
-            }
+            *open = title(label);
         }
     });
 }
@@ -456,7 +448,7 @@ mod tests {
         assert!(failed(&harness.ctx, key));
         assert!(!is_open(&harness.ctx, key));
         assert_eq!(
-            failed_text(),
+            gelabber_i18n::voice::window_failed(),
             "Das Videofenster konnte nicht geöffnet werden."
         );
     }
@@ -543,8 +535,5 @@ mod tests {
             _ => None,
         };
         assert_eq!(due(&w, serial), vec![b], "a drew it, c has none yet");
-        // No window open: nothing to wake, and no call kept for it.
-        let ctx = egui::Context::default();
-        wake(&ctx);
     }
 }

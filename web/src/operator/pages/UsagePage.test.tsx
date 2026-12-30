@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { Usage } from "../types.ts";
 import { usageGroups } from "../usage.ts";
@@ -19,6 +20,7 @@ vi.mock("../queries.ts", () => ({
 }));
 
 import { UsagePage } from "./UsagePage.tsx";
+import { htmlText } from "../../html.testing.ts";
 
 // Every field distinct, so each number can be found where it belongs.
 // Sizes come with a no-break space before the unit; the tests read spaces.
@@ -49,11 +51,6 @@ beforeEach(() => {
 afterEach(() => setLocale("de", { persist: false }));
 
 const render = () => renderToStaticMarkup(<UsagePage />);
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 
 describe("Auslastung", () => {
   it("shows every number of the response once, and nothing else", () => {
@@ -99,9 +96,11 @@ describe("Auslastung", () => {
   it("draws the groups as labelled numbers with the mode and the time", () => {
     fixture.result = { data: usage };
     const html = render();
-    const body = text(html);
+    const body = htmlText(html);
     expect(html).toContain(">Auslastung</h1>");
-    expect(body).toContain("Registrierung: nur mit Einladung · Stand:");
+    expect(body).toContain(
+      `Registrierung: nur mit Einladung · Stand: ${formatDate(usage.generated_at, { dateStyle: "medium", timeStyle: "short" })}`,
+    );
     expect(html).toContain('<h2 id="operator-usage-now">Jetzt</h2>');
     expect(html).toContain("<dt>Sockets dieses API-Prozesses</dt><dd>61</dd>");
     expect(html.match(/<dd>/g)).toHaveLength(18);
@@ -119,7 +118,7 @@ describe("Auslastung", () => {
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.result = { data: { ...usage, registration: "open" } };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toContain("Usage");
     expect(body).toContain("Registration: open to everyone · As of");
     expect(body).toContain("Attachments of sent messages 6.8 GB");

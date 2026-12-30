@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Context, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Context, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::RoleColor;
 use gelabber_i18n::{Locale, chat as texts};
 use uuid::Uuid;
@@ -17,8 +17,9 @@ use super::{emoji, emoji_codes, emoji_tone, emoji_usage, own_emoji};
 use crate::bot_label::BotLabel;
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::text::{Block, TextStyle};
+use crate::text::Block;
 use crate::theme::{Theme, corner};
+use crate::widgets::scroll;
 
 /// One row (`.lr-mention-list li`).
 pub const ROW: f32 = 33.0;
@@ -337,12 +338,17 @@ pub fn replace_typed(text: &str, (start, query): &Typed, inserted: &str) -> (Str
     )
 }
 
-/// The list's height for `n` rows with its 1px rule; 0 for none.
-pub fn list_height(n: usize) -> f32 {
+/// Rows seen at once at most; the others scroll.
+const SHOWN: usize = 5;
+
+/// The list's height for `n` rows with its 1px rule; 0 for none. It takes
+/// no more than two fifths of the page or window `room` high.
+pub fn list_height(n: usize, room: f32) -> f32 {
     if n == 0 {
         return 0.0;
     }
-    8.0 + n as f32 * ROW + 1.0
+    let fits = ((room * 0.4 - 9.0) / ROW).floor().max(2.0) as usize;
+    8.0 + n.min(SHOWN).min(fits) as f32 * ROW + 1.0
 }
 
 /// What a frame of the list did; the field keeps the keyboard, but for a
@@ -362,6 +368,8 @@ pub enum Took {
 #[derive(Default)]
 pub struct List {
     active: usize,
+    /// A key moved to a row that may be out of sight.
+    reveal: bool,
     /// Esc closed the list for this.
     dismissed: Option<Typed>,
 }
@@ -401,7 +409,7 @@ impl List {
     }
 
     /// Paints `list` into `rect` (`list_height` tall; rows 4px in, the rule
-    /// on its last pixel row). With `keys`, takes ↑ ↓ (move, wrapping),
+    /// on its last pixel row) on a surface in `ground`. With `keys`, takes ↑ ↓ (move, wrapping),
     /// plain Enter and Tab (pick the lit row) and Esc from the input. A
     /// click picks; a pointer moving over a row lights it. A pick goes into
     /// `draft`, whom it names into `picked`, and an emoji counts as a use
@@ -412,6 +420,7 @@ impl List {
         ui: &mut Ui,
         images: &Images,
         rect: Rect,
+        ground: Color32,
         id: egui::Id,
         list: &Suggestions,
         keys: bool,
@@ -429,23 +438,38 @@ impl List {
         // A list that opens under a resting pointer lights no row for it.
         let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
         let mut entered = false;
-        for (i, row) in rows.iter().enumerate() {
-            let r = Rect::from_min_size(
-                pos2(rect.left() + 4.0, rect.top() + 4.0 + i as f32 * ROW),
-                vec2(rect.width() - 8.0, ROW),
-            );
-            let resp = ui.interact(r, id.with(("mention", i)), Sense::click());
-            if moved && resp.hovered() {
-                self.active = i;
+        let reveal = std::mem::take(&mut self.reveal);
+        let view = rect.shrink(4.0).with_max_y(rect.bottom() - 5.0);
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(view));
+        let area = egui::ScrollArea::vertical()
+            .id_salt((id, "rows", typed))
+            .max_height(view.height())
+            .auto_shrink(false);
+        scroll::soft(&mut inner, area, ground, 4.0, |ui| {
+            let size = vec2(view.width(), rows.len() as f32 * ROW);
+            let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+            for (i, row) in rows.iter().enumerate() {
+                let r = Rect::from_min_size(
+                    pos2(all.left(), all.top() + i as f32 * ROW),
+                    vec2(all.width(), ROW),
+                );
+                if reveal && i == current {
+                    ui.scroll_to_rect(r, None);
+                }
+                let resp = ui.interact(r, id.with(("mention", i)), Sense::click());
+                if moved && resp.hovered() {
+                    self.active = i;
+                }
+                paint_row(ui, images, r, row, i == current && pickable);
+                if !pickable {
+                    let note = row.note.as_deref().unwrap_or_default();
+                    let text = format!("{}. {note}", row.label);
+                    crate::widgets::announce(&resp, egui::Role::Status, &text);
+                } else if resp.clicked() {
+                    pick = Some(i);
+                }
             }
-            paint_row(ui, images, r, row, i == current && pickable);
-            if !pickable {
-                let text = format!("{}. {}", row.label, row.note.as_deref().unwrap_or_default());
-                crate::widgets::announce(&resp, egui::Role::Status, &text);
-            } else if resp.clicked() {
-                pick = Some(i);
-            }
-        }
+        });
         let rule = Theme::of(ui.ctx()).c.border;
         crate::widgets::rule_h(ui.painter(), rule, rect.x_range(), rect.bottom() - 1.0);
         let mut dismissed = false;
@@ -469,6 +493,10 @@ impl List {
             }
             if up {
                 self.active = (current + rows.len() - 1) % rows.len();
+            }
+            if up || down {
+                self.reveal = true;
+                ui.ctx().request_repaint();
             }
             if enter || tab {
                 pick = Some(current);
@@ -512,9 +540,10 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     if lit {
-        ui.painter().rect_filled(r, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(r, corner(theme.radius.sm), c.hover);
     }
-    let style = TextStyle::new(14.0, 400.0, 1.5);
+    let style = crate::text::BODY;
     let mut left = r.left() + 10.0;
     if let Some(Avatar { id, name, url }) = &row.avatar {
         // `.lr-mention-list .gel-avatar`: 21px, then the gap of 8.
@@ -535,7 +564,7 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
     }
     if let Some(emoji) = &row.emoji {
         // `.lr-mention-emoji`: 16px in a box 20 wide, then the gap of 8.
-        let glyph = Block::single(ui, emoji, TextStyle::new(16.0, 400.0, 1.0), c.text);
+        let glyph = Block::single(ui, emoji, crate::text::glyph(16.0), c.text);
         let center = pos2(left + 10.0, r.center().y);
         glyph.paint(ui.painter(), center - glyph.size() / 2.0);
         left += 20.0 + 8.0;
@@ -550,7 +579,9 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
         icons::paint(ui.painter(), icon, at, 14.0, c.muted);
         left += 14.0 + 8.0;
     }
-    let label = Block::single(ui, &row.label, style, c.text);
+    // A role in its own colour.
+    let ink = row.role.and_then(|role| theme.role_name(role));
+    let label = Block::single(ui, &row.label, style, ink.unwrap_or(c.text));
     label.paint(
         &ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0))),
         pos2(left, r.top() + 6.0),
@@ -560,13 +591,8 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
         bot.paint(ui, pos2(after, r.top() + 6.0 + style.line_px() / 2.0));
         after += bot.width();
     }
-    if let Some(color) = row.role {
-        // As a name's role dot.
-        let center = pos2(after + 6.0 + 4.0, r.top() + 6.0 + style.line_px() / 2.0);
-        crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
-    }
     if let Some(note) = &row.note {
-        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let style = crate::text::META;
         let width = r.right() - 10.0 - (after + 8.0);
         crate::screens::shell::common::line(ui, note, style, c.muted, width)
             .paint(ui.painter(), pos2(after + 8.0, r.top() + 6.0 + 2.0));

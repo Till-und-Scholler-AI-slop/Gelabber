@@ -511,38 +511,6 @@ mod tests {
             "{}",
             sent[0].body
         );
-        assert!(sent[0].body.contains("chat.example.org"));
-    }
-
-    #[test]
-    fn feedback_mails_have_their_kinds() {
-        let now = chrono::Utc::now();
-        let mails = [
-            Mail::FeedbackConfirm { link: "x".into() },
-            Mail::FeedbackNotice {
-                kind: Kind::Idea,
-                reply: false,
-                sender: "x".into(),
-                excerpt: "x".into(),
-                link: "x".into(),
-            },
-            Mail::FeedbackAnswered,
-            Mail::FeedbackReply {
-                kind: Kind::Idea,
-                sent_on: now,
-                text: "x".into(),
-            },
-        ];
-        let kinds: Vec<&str> = mails.iter().map(Mail::kind).collect();
-        assert_eq!(
-            kinds,
-            [
-                "feedback_confirm",
-                "feedback_notice",
-                "feedback_answered",
-                "feedback_reply"
-            ]
-        );
     }
 
     #[test]

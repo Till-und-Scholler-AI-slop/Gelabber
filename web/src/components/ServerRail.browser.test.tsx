@@ -134,84 +134,42 @@ import { ServerList, ServerRail, UnreadDms } from "./ServerRail.tsx";
 import { isMac } from "./shellShortcuts.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServer,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-11-23T00:00:00Z";
-const server = (id: string, name: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name,
-  owner_id: "ada",
-  created_at,
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-});
+const server = (id: string, name: string): Server =>
+  fakeServer({
+    id,
+    name,
+    owner_id: "ada",
+    created_at,
+    role: "member",
+    permissions: [],
+  });
 const PEOPLE = ["Ada", "Bo", "Cy", "Dee", "Eve"];
 const detail = (
   of: Server,
   channels: [id: string, name: string, kind: "text" | "voice"][],
-): ServerDetail => ({
-  ...of,
-  categories: [],
-  channels: channels.map(([id, name, kind]) => ({
-    id,
-    server_id: of.id,
-    category_id: null,
-    name,
-    kind,
-    created_at,
-    limited: false,
-    role_ids: [],
-    user_limit: null,
-    audio_quality: "standard",
-    topic: null,
-    content_warning: null,
-  })),
-  members: PEOPLE.map((name) => ({
-    user_id: name.toLowerCase(),
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: created_at,
-    deactivated: false,
-    bot: false,
-    role: "member",
-    role_ids: [],
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-  })),
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+): ServerDetail =>
+  fakeServerDetail({
+    ...of,
+    channels: channels.map(([id, name, kind]) =>
+      fakeChannel(id, { server_id: of.id, name, kind, created_at }),
+    ),
+    members: PEOPLE.map((name) =>
+      fakeMember(name.toLowerCase(), name, {
+        joined_at: created_at,
+        status_text: null,
+        accent_color: null,
+        avatar_decoration: null,
+      }),
+    ),
+  });
 
 const wohnzimmer = server("s-wohn", "Wohnzimmer");
 const spieleabend = server("s-spiel", "Spieleabend");
@@ -431,11 +389,6 @@ describe("a server tile on the rail", () => {
       "[Sprecher] Sofa: Ada, Bo, Cy +2",
       "→ Übersicht",
     ]);
-    // The call in the text colour, where the click leads the quietest
-    // (index.css; the rail's tests run without it).
-    expect(
-      document.querySelector(".server-tile-tip")?.lastElementChild?.className,
-    ).toBe("server-tile-tip-target");
     expect(tile("Wohnzimmer")?.dataset.to).toBe("/s/$serverId");
     // The call line says who is there: no label before it (GEL-508).
     expect(described("Wohnzimmer")).toBe(

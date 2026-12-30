@@ -104,7 +104,7 @@ pub fn area(ui: &mut Ui, s: &mut State) {
     let global = crate::platform::global_shortcuts(&ctx);
     let os = Os::current();
     let theme = Theme::of(&ctx);
-    controls::column(ui, ui.available_width().min(controls::MEASURE), |ui| {
+    controls::column(ui, ui.available_width(), |ui| {
         hint(ui, texts::shortcuts_intro());
         if let Some(GlobalStatus::Failed { reason }) =
             global.as_ref().and_then(|g| g.status.as_ref())
@@ -113,8 +113,7 @@ pub fn area(ui: &mut Ui, s: &mut State) {
             hint(ui, &texts::shortcuts_window_only_note(reason));
         }
         for action in CallAction::ALL {
-            let last = action == CallAction::VoiceInput;
-            setting_row(ui, action.label(), last, |ui| {
+            setting_row(ui, action.label(), |ui| {
                 let recording = s.recording == Some(action);
                 let keys = if recording {
                     texts::media_ptt_recording().to_owned()
@@ -629,7 +628,7 @@ mod tests {
             Some("Überall, auch in anderen Programmen")
         );
         let linux = works(CallAction::Camera, &p, None, Os::Linux).unwrap();
-        assert!(linux.starts_with("Überall, auch in anderen Programmen. Unter Linux"));
+        assert!(linux.starts_with("Überall, auch in anderen Programmen. KDE und GNOME"));
         assert!(linux.contains("„bind = , <Taste>, global, gelabber:camera“"));
         let bound = |status| GlobalShortcuts {
             actions: vec![CallAction::Camera],

@@ -195,8 +195,8 @@ await say(jonas, dm.id, "Hey Lena, hast du die Fotos vom Wochenende noch?");
 await lena.call("POST", `/dms/${dm.id}/accept`);
 await say(lena, dm.id, "Ja, ich schicke sie dir heute Abend.");
 
-// Lena read everything in allgemein except nothing in spiele and musik, so
-// the sidebar shows unread state there.
+// Lena has read allgemein only, so the sidebar shows spiele and musik as
+// unread.
 await lena.call("PUT", `/channels/${g}/read`, {});
 
 // Polls (v0.23), in Spieleabend's allgemein: one that ended with its result
@@ -310,7 +310,7 @@ const share = async (client, path, type, body = {}, spoiler = false) => {
   });
   return post.id;
 };
-const banner = "../../public/images/living-room/community-banner.png";
+const banner = "files/community-banner.png";
 const gallery = {
   file: await share(jonas, "files/playlist.txt", "text/plain", { title: "Musik für den Freitag" }),
   spoiler: await share(tom, banner, "image/png", { title: "So endet die Kampagne" }, true),

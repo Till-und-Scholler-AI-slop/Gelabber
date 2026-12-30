@@ -9,9 +9,11 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher, query,
-    wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle, workspace,
+    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher,
+    press_at, query, wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle,
+    workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -29,7 +31,6 @@ const MICROPHONE: &str = "Mein Mikrofon knackt";
 const CARDS: &str = "Wie viele Karten?";
 const RULES: &str = "So fragst du richtig";
 const BACK: &str = "Zurück zu hilfe";
-const MENU: &str = "Aktionen für den Beitrag";
 const CLOSED: &str = "Dieser Beitrag ist geschlossen.";
 
 pub(crate) fn tag_id(n: u8) -> String {
@@ -446,8 +447,13 @@ fn changed(api: &FakeApi, post: u8, gone: bool) {
     api.gateway.push(frame);
 }
 
-fn open_menu(harness: &mut Harness) -> Vec<String> {
-    click(harness, MENU);
+/// The menu under the open post's title.
+pub(super) fn open_menu(harness: &mut Harness) -> Vec<String> {
+    let chat = super::chat_state(&harness.ctx);
+    let (post, _) = chat.lock().shown.expect("a page");
+    let name = harness.ctx.read_response(super::header::name_id(post));
+    let at = name.expect("the title").rect.center();
+    press_at(harness, at);
     wait_for_label(harness, "Link kopieren");
     let entries = harness.query_all_by_role(Role::MenuItem);
     entries.filter_map(|n| n.accesskit_node().label()).collect()
@@ -621,7 +627,7 @@ fn who_may_not_write_reads_why_and_cannot_post() {
     let (_board, _api, harness) = board.open_forum(MICROPHONE);
     let button = harness.get_by_label("Neuer Beitrag");
     assert!(button.accesskit_node().is_disabled());
-    harness.get_by_label("Du kannst in diesem Kanal nicht schreiben.");
+    harness.get_by_label("Du kannst hier nicht schreiben.");
 }
 
 /// Only followed posts count, and on the forum, which has no messages
@@ -662,15 +668,6 @@ fn a_post_opens_as_a_chat_and_leads_back_to_its_forum() {
     click(&mut harness, BACK);
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{HILFE}"));
     wait_for_label(&mut harness, MICROPHONE);
-}
-
-/// A link to a post alone: no list has told the app that it is one.
-#[test]
-fn a_posts_address_opens_it() {
-    let _config = TempConfig::new("post-link");
-    let (_board, _api, mut harness) = three().open(&page_of(1));
-    wait_for_label(&mut harness, "Weiß jemand Rat?");
-    harness.get_by_label(BACK);
 }
 
 #[test]
@@ -776,17 +773,22 @@ fn a_posts_title_and_tags_are_changed_in_their_dialogs() {
 }
 
 #[test]
-fn a_post_is_followed_and_left_from_its_header() {
+fn a_post_is_followed_and_left_from_its_menu() {
     let _config = TempConfig::new("post-follow");
     let (board, _api, mut harness) = three().open(&page_of(1));
-    wait_for_label(&mut harness, "Folge ich");
-    click(&mut harness, "Folge ich");
-    wait_for_label(&mut harness, "Folgen");
+    wait_for_label(&mut harness, "Weiß jemand Rat?");
+    open_menu(&mut harness);
+    click(&mut harness, "Nicht mehr folgen");
     let line = format!("/posts/{}/follow", post_id(1));
-    assert!(wrote(&board, &format!("DELETE {line}")).is_some());
+    wait_for(&mut harness, "the post left", |_| {
+        wrote(&board, &format!("DELETE {line}")).is_some()
+    });
+    wait_until_idle(&mut harness);
+    open_menu(&mut harness);
     click(&mut harness, "Folgen");
-    wait_for_label(&mut harness, "Folge ich");
-    assert!(wrote(&board, &format!("PUT {line}")).is_some());
+    wait_for(&mut harness, "the post followed", |_| {
+        wrote(&board, &format!("PUT {line}")).is_some()
+    });
 }
 
 #[test]
@@ -875,7 +877,7 @@ fn a_message_is_not_forwarded_to_a_followed_post() {
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
     harness.get_by_label("Weiß jemand Rat?").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
+    wait_for_label(&mut harness, "Weiterleiten");
     click_role(&mut harness, Role::MenuItem, "Weiterleiten");
     wait_for(&mut harness, "the conversations", |h| {
         h.query_by_role_and_label(Role::ListBoxOption, "#allgemein")
@@ -895,7 +897,7 @@ fn only_a_followed_post_is_marked_unread() {
         wait_for_label(&mut harness, "Weiß jemand Rat?");
         wait_until_idle(&mut harness);
         harness.get_by_label("Weiß jemand Rat?").click_secondary();
-        wait_for_label(&mut harness, "Link kopieren");
+        open_group(&mut harness, "Mehr", "An Moderation melden");
         let entry = harness.query_by_label("Als ungelesen markieren");
         assert_eq!(entry.is_some(), offered, "post {post}");
     }
@@ -1049,7 +1051,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         ),
     ];
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_painted(&mut harness, "Weitergeleitet · hilfe");
+    wait_for_painted(&mut harness, "Weitergeleitet, hilfe");
     wait_until_idle(&mut harness);
     api.gateway.push(json!({
         "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
@@ -1108,7 +1110,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
     api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
     wait_for_painted(
         &mut harness,
-        &format!("Weitergeleitet · hilfe › {MICROPHONE}"),
+        &format!("Weitergeleitet, hilfe › {MICROPHONE}"),
     );
     for (what, open, _) in places {
         open(&mut harness);

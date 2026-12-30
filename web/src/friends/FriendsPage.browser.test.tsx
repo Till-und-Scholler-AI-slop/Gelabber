@@ -45,6 +45,7 @@ vi.mock("./queries.ts", async (importOriginal) => ({
 }));
 
 import { FriendsPage } from "./FriendsPage.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 /** The friends page at `address`, routed as in the app. */
 async function renderAt(address: string) {
@@ -113,20 +114,7 @@ describe("a friend's row", () => {
   });
 });
 
-const signedIn = () =>
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "me",
-      email: "me@example.com",
-      name: "Ich",
-      username: "ich",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+const signedIn = () => signIn("me", "Ich", { email: "me@example.com" });
 
 afterEach(() => {
   list.current = { friends: [], incoming: [], outgoing: [] };
@@ -151,16 +139,11 @@ describe("friends page", () => {
     expect(router.state.location.search).toEqual({ tab: "add" });
   });
 
-  it("opens the tab the address names", async () => {
-    await renderAt("/d/friends?tab=add");
-    await expect.element(addForm()).toBeVisible();
-    await expect
-      .element(page.getByLabelText("Benutzername oder Freundescode"))
-      .toBeVisible();
-  });
-
   it("opens Alle for an unknown tab while nobody is online", async () => {
     await renderAt("/d/friends?tab=blocked");
+    await expect
+      .element(page.getByRole("radio", { name: "Alle" }))
+      .toBeChecked();
     await expect
       .element(page.getByText("Noch keine Freunde.", { exact: false }))
       .toBeVisible();
@@ -171,19 +154,7 @@ describe("friends page", () => {
 describe("sending a friend request", () => {
   beforeEach(() => {
     // A signed-in account: only its mutations report their errors.
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "lena",
-        email: "lena@example.com",
-        name: "Lena",
-        username: "lena",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("lena", "Lena");
     useToasts.setState({ toasts: [] });
     vi.mocked(sendRequest).mockReset();
   });

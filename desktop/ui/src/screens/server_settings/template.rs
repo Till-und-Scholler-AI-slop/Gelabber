@@ -9,7 +9,8 @@ use gelabber_client::{ApiError, OwnTemplate, ServerTemplate};
 use gelabber_i18n::{common, server_settings as texts, servers};
 use uuid::Uuid;
 
-use super::{Load, medium_date_time};
+use super::Load;
+use super::dates::medium_date_time;
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::rules::{Failure, FormErrors};
@@ -126,9 +127,7 @@ pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Template, server: Uuid)
         link_row(ui, app, s, &link.code, width);
         ui.add_space(8.0);
         let updated = texts::template_updated(&medium_date_time(link.updated_at));
-        let hint = controls::hint(ui, &updated);
-        let read = ui.interact(hint, ui.scope_id().with("template-updated"), Sense::hover());
-        crate::widgets::announce(&read, egui::Role::Label, &updated);
+        controls::hint(ui, &updated);
         ui.add_space(12.0);
     }
     let mut save = false;
@@ -189,7 +188,7 @@ fn link_row(ui: &mut Ui, app: &AppCtx, s: &mut Template, code: &str, width: f32)
     let button = Button::new(if copied { common::copied() } else { label })
         .icon(if copied { Icon::Check } else { Icon::Copy })
         .width(button_w);
-    if ui.put(at, button).clicked() {
+    if controls::put(ui, at, button).clicked() {
         if crate::screens::chat::clipboard::copy(ui.ctx(), &link) {
             s.copied_at = Some(now);
             s.status.clear();
@@ -242,18 +241,13 @@ pub(super) fn dialog(ctx: &egui::Context, app: &AppCtx, s: &mut Template, server
             if let Some(message) = errors.field("template").or(errors.form.as_deref()) {
                 ui.add(FormError::new(message).reference(errors.reference.as_deref()));
             }
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let button = Button::new(submit)
-                        .primary()
-                        .pending(pending.then_some(texts::template_saving()));
-                    save = ui.add(button).clicked() && !pending;
-                    cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let button = Button::new(submit)
+                    .primary()
+                    .pending(pending.then_some(texts::template_saving()));
+                save = ui.add(button).clicked() && !pending;
+                cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
         },
         None,
     );
@@ -294,7 +288,7 @@ mod tests {
     use crate::screens::settings::controls;
 
     const CREATE: &str = "Vorlagenlink erstellen";
-    const LIMITED: &str = "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:";
+    const LIMITED: &str = "Der Link verrät auch diese eingeschränkten Kanäle:";
 
     /// Wohnzimmer with [`film_night`]'s structure, keeping its link as the
     /// server does.
@@ -332,7 +326,7 @@ mod tests {
         let _config = TempConfig::new("server-template");
         let api = api();
         let path = format!("/servers/{HOME}/template");
-        let page = format!("/s/{HOME}/settings#server-settings-vorlagen");
+        let page = super::super::testing::at("weitergeben");
         let mut h = launcher(&api, &page);
         click_role(&mut h, Role::Button, CREATE);
         wait_for_label(&mut h, LIMITED);
@@ -359,8 +353,8 @@ mod tests {
     fn only_the_owner_has_the_section() {
         let _config = TempConfig::new("server-template-hidden");
         let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
-        let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
-        wait_for_label(&mut h, "Gefahrenzone");
+        let mut h = launcher(&api, &super::super::testing::at("weitergeben"));
+        wait_for_label(&mut h, "Mitglieder");
         wait_until_idle(&mut h);
         assert!(h.query_by_label("Vorlagen").is_none());
         assert!(!api.saw(&format!("GET /servers/{HOME}/template")));

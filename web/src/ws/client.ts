@@ -68,7 +68,6 @@ export type GatewayOptions = {
   retryMs?: number;
   maxRetryMs?: number;
   now?: () => number;
-  onStatus?: (status: GatewayStatus) => void;
 };
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
@@ -88,7 +87,6 @@ export function gatewayUrl(): string {
   return `${proto}://${location.host}${path}`;
 }
 
-export type GapNotice = Topic;
 export type GapRecovery = { topic: Topic; version: number };
 export type TopicCursor = { ep?: string; n: number };
 
@@ -146,7 +144,7 @@ export class Gateway {
   private errListeners = new Set<(err: ErrFrame) => void>();
   private readyListeners = new Set<() => void>();
   private sessionEndedListeners = new Set<(reason: string) => void>();
-  private gapListeners = new Set<(gap: GapNotice) => void>();
+  private gapListeners = new Set<(gap: Topic) => void>();
   private presenceListeners = new Set<(frame: PresenceFrame) => void>();
   private resyncListeners = new Set<() => void>();
   private dmListeners = new Set<(channelId: string) => void>();
@@ -290,7 +288,7 @@ export class Gateway {
     };
   }
 
-  onGap(listener: (gap: GapNotice) => void): () => void {
+  onGap(listener: (gap: Topic) => void): () => void {
     this.gapListeners.add(listener);
     return () => {
       this.gapListeners.delete(listener);
@@ -479,7 +477,6 @@ export class Gateway {
 
   private setStatus(status: GatewayStatus): void {
     this.currentStatus = status;
-    this.opts.onStatus?.(status);
     for (const listener of this.statusListeners) listener(status);
   }
 
@@ -589,9 +586,7 @@ export class Gateway {
         );
       }
       if (this.inFront) this.sendFocus();
-      // The server counts the subscribes above as activity. A v0.25 server
-      // also learns that this client reports its input, before a call is
-      // joined again.
+      // The server counts the subscribes above as activity.
       this.send({
         op: "p",
         st: this.idle ? "i" : "o",

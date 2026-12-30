@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
-use egui::accesskit::Role;
+use egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, wait_for, wait_for_label,
     wait_for_text, wait_until_idle, workspace,
@@ -43,7 +44,6 @@ fn message(n: u8) -> Value {
     })
 }
 
-#[derive(Clone)]
 struct Kept {
     message: u8,
     remind_at: Option<DateTime<Utc>>,
@@ -166,7 +166,7 @@ impl Server {
 
 fn open_menu(harness: &mut Harness) {
     harness.get_by_label(RULES).click_secondary();
-    wait_for_label(harness, "Text kopieren");
+    wait_for_label(harness, "Später");
 }
 
 fn marks(harness: &egui_kittest::Harness<'_, Launcher>) -> usize {
@@ -186,13 +186,14 @@ fn a_message_is_saved_marked_and_taken_out_again() {
     let (server, _api, mut harness) = Server::new(Vec::new()).open();
     assert_eq!(marks(&harness), 0);
     open_menu(&mut harness);
-    click(&mut harness, "Für später speichern");
+    click(&mut harness, "Später");
     wait_for(&mut harness, "the mark", |h| marks(h) == 1);
     assert_eq!(server.kept.lock().len(), 1);
 
     open_menu(&mut harness);
-    assert!(harness.query_by_label("Für später speichern").is_none());
-    click(&mut harness, "Aus „Gespeichert“ entfernen");
+    let later = harness.get_by_label("Später");
+    assert_eq!(later.accesskit_node().toggled(), Some(Toggled::True));
+    click(&mut harness, "Später");
     wait_for(&mut harness, "the mark to go", |h| marks(h) == 0);
     assert!(server.kept.lock().is_empty());
 }
@@ -202,6 +203,7 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     let _config = TempConfig::new("bookmarks-remind");
     let (server, _api, mut harness) = Server::new(Vec::new()).open();
     open_menu(&mut harness);
+    open_group(&mut harness, "Mehr", "Erinnern…");
     click(&mut harness, "Erinnern…");
     for preset in ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"] {
         wait_for_label(&mut harness, preset);
@@ -213,6 +215,7 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     assert_eq!(marks(&harness), 1);
 
     open_menu(&mut harness);
+    open_group(&mut harness, "Mehr", "Erinnerung ändern…");
     click(&mut harness, "Erinnerung ändern…");
     click(&mut harness, "Morgen um 09:00");
     wait_for(&mut harness, "tomorrow at nine", |_| {
@@ -225,7 +228,7 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
 /// dialog itself, which stays open.
 #[test]
 fn a_full_list_says_to_remove_some_first() {
-    const FULL: &str = "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
+    const FULL: &str = "Höchstens 500 gespeichert. Entferne zuerst eine.";
     let _config = TempConfig::new("bookmarks-full");
     let full = Server {
         full: true,
@@ -233,6 +236,7 @@ fn a_full_list_says_to_remove_some_first() {
     };
     let (_server, _api, mut harness) = full.open();
     open_menu(&mut harness);
+    open_group(&mut harness, "Mehr", "Erinnern…");
     click(&mut harness, "Erinnern…");
     click(&mut harness, "In 1 Stunde");
     wait_for(&mut harness, "the reason in the dialog", |h| {
@@ -241,7 +245,7 @@ fn a_full_list_says_to_remove_some_first() {
     });
     click_last(&mut harness, Role::Button, "Abbrechen");
     open_menu(&mut harness);
-    click(&mut harness, "Für später speichern");
+    click(&mut harness, "Später");
     wait_for_text(&mut harness, FULL);
     assert_eq!(marks(&harness), 0);
 }
@@ -327,6 +331,6 @@ fn nothing_of_it_shows_where_it_does_not_go() {
     // A line the server wrote: the row, then its text.
     let line = harness.query_all_by_label_contains("Mia hat etwas getan");
     line.last().expect("the line").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
-    assert!(harness.query_by_label("Für später speichern").is_none());
+    wait_for_label(&mut harness, "Kopieren");
+    assert!(harness.query_by_label("Später").is_none());
 }

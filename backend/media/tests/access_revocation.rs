@@ -510,7 +510,7 @@ async fn absolute_expiry_and_malformed_authorization_never_attach() {
 async fn consumed_grant_is_rechecked_before_sfu_attach() {
     let (_, redis, sfu) = serve().await;
     let authority = Authority::new(&redis).await;
-    let consumed = gelabber_media::ticket::consume(&redis, &authority.mint().await)
+    let consumed = gelabber_media::ticket::consume(sfu.redis(), &authority.mint().await)
         .await
         .unwrap()
         .unwrap();
@@ -519,7 +519,7 @@ async fn consumed_grant_is_rechecked_before_sfu_attach() {
         .await;
     let (out, _) = tokio::sync::mpsc::channel(64);
     assert!(matches!(
-        sfu.join_authorized_version(consumed, 4, out).await,
+        sfu.join_authorized(consumed, out).await,
         Err(gelabber_media::error::SfuError::Revoked)
     ));
     assert_eq!(sfu.room_count(), 0);
@@ -534,8 +534,7 @@ async fn join_claim(
 ) -> Result<gelabber_media::sfu::PeerId, gelabber_media::error::SfuError> {
     let (out, rx) = tokio::sync::mpsc::channel(64);
     held.push(rx);
-    sfu.join_authorized_version(authority.claim.clone(), 4, out)
-        .await
+    sfu.join_authorized(authority.claim.clone(), out).await
 }
 
 #[tokio::test]

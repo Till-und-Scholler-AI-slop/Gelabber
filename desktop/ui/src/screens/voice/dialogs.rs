@@ -8,7 +8,7 @@
 //! another device (GEL-304). The call's settings are a page: Settings →
 //! Audio and Video (#570, [`crate::screens::settings::open_media`]).
 
-use egui::{Color32, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_call::{Call, CallStatus, MicTest, MicTestPhase, MicTestUse};
 use gelabber_client::store::conversation_call;
 use gelabber_client::{ContentNotice, OpState};
@@ -461,9 +461,9 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 let painter = ui.painter();
                 painter.rect(
                     frame,
-                    corner(theme.radius.md),
+                    corner(theme.radius.sm),
                     Color32::TRANSPARENT,
-                    Stroke::new(1.0, c.border),
+                    crate::widgets::line(ui.ctx(), c.border),
                     egui::StrokeKind::Inside,
                 );
                 // The legend interrupts the frame's top edge.

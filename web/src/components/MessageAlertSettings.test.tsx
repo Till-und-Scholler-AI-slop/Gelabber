@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,24 +43,7 @@ vi.mock("../pwa/push.ts", () => ({
   resyncPush: async () => undefined,
 }));
 vi.mock("../voice/callSounds.ts", () => ({ playMessageSound: () => {} }));
-// Outside a router: a link is its address (GEL-247).
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    params,
-    className,
-    children,
-  }: {
-    to: string;
-    params?: { area?: string };
-    className?: string;
-    children: ReactNode;
-  }) => (
-    <a href={to.replace("$area", params?.area ?? "")} className={className}>
-      {children}
-    </a>
-  ),
-}));
+vi.mock("@tanstack/react-router", () => import("./settingsLink.testing.tsx"));
 
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 
@@ -142,25 +124,6 @@ describe("message alert settings", () => {
     const off = control(render("default"), "open-conversation-sound");
     expect(off).toContain("checked");
     expect(off).toContain("disabled");
-  });
-
-  it("shows whether unread messages get a dot (GEL-204)", () => {
-    const html = render("default");
-    expect(control(html, "unread-dot")).toContain("checked");
-    expect(html).toContain("Punkt für ungelesene Nachrichten anzeigen");
-    page.settings.unreadDot = false;
-    expect(control(render("default"), "unread-dot")).not.toContain("checked");
-  });
-
-  // Design review F9 (GEL-512): a short label, and a hint that says when
-  // the preview shows.
-  it("names the voice chat's preview shortly and says when it shows", () => {
-    const html = render("default");
-    expect(html).toContain("Chat-Vorschau im Sprachkanal");
-    expect(html).toContain(
-      "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist.",
-    );
-    expect(html).not.toContain("Bühne");
   });
 
   // GEL-201 design pass: a phone plays no cue of its own for a

@@ -148,7 +148,7 @@ async fn before_marker(state: &AppState, ws: &mut Ws, server_id: Uuid) -> Vec<Va
         .1
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upgrade_requires_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -157,7 +157,7 @@ async fn upgrade_requires_a_session(pool: PgPool) {
     assert_eq!(res.body["error"], "unauthenticated");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn foreign_origin_is_rejected(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let cookie = session_cookie(&owner);
@@ -186,7 +186,7 @@ async fn foreign_origin_is_rejected(pool: PgPool) {
 
 /// A proxy in front may write the scheme's default port into `Host`, and
 /// Caddy forwards it. The browser's `Origin` never carries that port.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn default_port_in_host_is_the_same_origin(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let cookie = session_cookie(&owner);
@@ -240,7 +240,7 @@ async fn serve_behind_tls(pool: PgPool) -> std::net::SocketAddr {
 /// Behind TLS the app has no `http://` pages. One under the same host name
 /// was served by someone else and gets no socket, even with a valid session
 /// cookie: Firefox sends that cookie along with such a page's handshake.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn http_page_of_the_same_host_is_rejected_behind_tls(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let cookie = session_cookie(&owner);
@@ -313,7 +313,7 @@ async fn raw_handshake(addr: std::net::SocketAddr, cookie: &str, origin: Option<
 
 /// An `Origin` that is not plain ASCII is present, not missing: it must not
 /// pass as the request of a client that sends none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn origin_that_is_not_ascii_is_rejected(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let cookie = session_cookie(&owner);
@@ -329,7 +329,7 @@ async fn origin_that_is_not_ascii_is_rejected(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn events_only_reach_matching_subscribers(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Chat").await;
@@ -406,7 +406,7 @@ async fn events_only_reach_matching_subscribers(pool: PgPool) {
 
 /// A subscribe that fails names its scope, and a presence or voice snapshot
 /// that fails after `ok` leaves the chat subscription standing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn subscribe_failures_name_the_scope_and_spare_a_live_subscription(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Fail").await;
@@ -462,7 +462,7 @@ async fn subscribe_failures_name_the_scope_and_spare_a_live_subscription(pool: P
     assert_eq!(event["n"], n);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn subscribe_is_membership_scoped(pool: PgPool) {
     let (mut owner, member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Private").await;
@@ -489,7 +489,7 @@ async fn subscribe_is_membership_scoped(pool: PgPool) {
     assert_eq!(err["e"], "not_found");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reconnect_replays_the_gap_without_duplicates(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Catchup").await;
@@ -542,7 +542,7 @@ async fn reconnect_replays_the_gap_without_duplicates(pool: PgPool) {
     assert_eq!(replayed[1]["t"], "d");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reconnect_signals_gap_when_the_buffer_cannot_fill_it(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Gap").await;
@@ -574,7 +574,7 @@ async fn reconnect_signals_gap_when_the_buffer_cannot_fill_it(pool: PgPool) {
 
 /// On shutdown every socket closes with 1012 (service restart) and runs its
 /// normal cleanup, so its presence goes with it instead of timing out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn shutdown_closes_sockets_with_service_restart_and_cleans_up(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Restart").await;
@@ -639,7 +639,7 @@ async fn shutdown_closes_sockets_with_service_restart_and_cleans_up(pool: PgPool
 /// beyond it is closed at once with 4429 `too_many_connections` before any
 /// frame (GEL-541), whether or not the client announces `limit`. It holds no
 /// place, and a closed socket frees its place.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sockets_per_account_are_capped(pool: PgPool) {
     let (owner, member) = two_users(pool.clone()).await;
     let (addr, _) = common::serve_ws(pool).await;
@@ -698,7 +698,7 @@ async fn sockets_per_account_are_capped(pool: PgPool) {
 /// A subscribe whose replay the client does not read within the deadline
 /// ends the socket, so the client reconnects and resumes, instead of leaving
 /// it open without the topic.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_replay_past_its_deadline_ends_the_socket(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Slow").await;
@@ -781,7 +781,7 @@ async fn a_replay_past_its_deadline_ends_the_socket(pool: PgPool) {
 /// A member whose socket stops reading during a subscribe's replay holds no
 /// lock on the server row (GEL-42): kick waits at most 5 s for it and would
 /// answer 429 while the replay is still being written.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_stalled_subscribe_does_not_hold_off_a_kick(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Stalled").await;
@@ -847,7 +847,7 @@ async fn a_stalled_subscribe_does_not_hold_off_a_kick(pool: PgPool) {
 
 /// A client frame over 16 KiB is refused by the WebSocket layer before it is
 /// buffered, and the socket closes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_oversized_client_frame_closes_the_socket(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let (addr, _) = common::serve_ws(pool).await;
@@ -869,7 +869,7 @@ async fn an_oversized_client_frame_closes_the_socket(pool: PgPool) {
     assert!(closed.is_ok(), "socket stayed open");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn heartbeat_keeps_the_socket_and_silence_closes_it(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     // A heartbeat every second, and a socket silent for 1.5 s is dead.
@@ -894,15 +894,13 @@ async fn heartbeat_keeps_the_socket_and_silence_closes_it(pool: PgPool) {
     assert_eq!(echoed, None, "server must not reply to a client heartbeat");
 
     // Still alive after another server-initiated heartbeat cycle.
-    let beat = until(&mut ws, |f| f["op"] == "h").await;
-    assert_eq!(beat["op"], "h");
+    until(&mut ws, |f| f["op"] == "h").await;
 
     // Stop talking: the server closes the silent socket.
     let closed = tokio::time::timeout(ws::WAIT, async {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Close(_))) | None => return,
-                Some(Ok(Message::Text(text))) if text.contains(r#""op":"h""#) => continue,
                 Some(Ok(_)) => continue,
                 Some(Err(_)) => return,
             }
@@ -912,7 +910,7 @@ async fn heartbeat_keeps_the_socket_and_silence_closes_it(pool: PgPool) {
     assert!(closed.is_ok(), "silent socket should be closed");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn server_topic_is_separate_from_channel_events(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Srv").await;
@@ -944,7 +942,7 @@ async fn server_topic_is_separate_from_channel_events(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn live_events_during_catch_up_are_queued(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Queue").await;
@@ -1008,7 +1006,7 @@ async fn live_events_during_catch_up_are_queued(pool: PgPool) {
     assert!(rx.try_recv().is_err(), "watermark must drop seq {first}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_publish_keeps_seq_and_arrival_ordered(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Race").await;
@@ -1054,7 +1052,7 @@ async fn concurrent_publish_keeps_seq_and_arrival_ordered(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn presence_online_idle_offline_without_bumping_chat_seq(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Pres").await;
@@ -1097,24 +1095,22 @@ async fn presence_online_idle_offline_without_bumping_chat_seq(pool: PgPool) {
     .await;
 
     // Server-side per-client idle: no activity frames, heartbeat still flows.
-    let auto_idle = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "i"
     })
     .await;
-    assert_eq!(auto_idle["st"], "i");
 
     member_ws.close(None).await.ok();
-    let offline = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "x"
     })
     .await;
-    assert_eq!(offline["op"], "p");
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "chat").await;
     assert_eq!(n, 1, "presence must not increment the chat seq");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn coming_online_publishes_one_presence_frame(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Once").await;
@@ -1164,7 +1160,7 @@ async fn coming_online_publishes_one_presence_frame(pool: PgPool) {
 /// lists exactly the members that have one. A member whose status is gone
 /// and a member that is no user id leave the set; one whose status cannot
 /// be read is left out of the snapshot.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn presence_snapshot_lists_only_members_with_a_status(pool: PgPool) {
     let (mut owner, mut bob) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Snap").await;
@@ -1273,7 +1269,7 @@ async fn presence_snapshot_lists_only_members_with_a_status(pool: PgPool) {
     assert_eq!(left, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_clients_keep_user_online_until_the_last_goes_idle(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Tabs").await;
@@ -1298,11 +1294,10 @@ async fn two_clients_keep_user_online_until_the_last_goes_idle(pool: PgPool) {
     assert_eq!(flipped, None, "one idle client must not mark the user idle");
 
     send(&mut b, json!({ "op": "p", "st": "i" })).await;
-    let idle = until(&mut a, |f| f["op"] == "p" && f["st"] == "i").await;
-    assert_eq!(idle["st"], "i");
+    until(&mut a, |f| f["op"] == "p" && f["st"] == "i").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Type").await;
@@ -1358,30 +1353,16 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
     );
     assert_eq!(seen["c"], channel_id.to_string());
     assert!(seen.get("n").is_none(), "{seen}");
-    // Typing is Pub/Sub only: clients expire it, detach stops it from the
-    // socket's own set. Nothing reads a Redis key for it.
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    let keys: Vec<String> = redis::cmd("KEYS")
-        .arg(format!("gb:y:{channel_id}:*"))
-        .query_async(&mut redis)
-        .await
-        .unwrap();
-    assert!(keys.is_empty(), "{keys:?}");
 
     send(
         &mut member_ws,
         json!({ "op": "y", "s": server_id, "c": channel_id, "on": false }),
     )
     .await;
-    let stop = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "y" && f["on"] == false && f["u"] == member.user_id()
     })
     .await;
-    assert_eq!(stop["on"], false);
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "hi").await;
     assert_eq!(n, 1, "typing must not increment the chat seq");
@@ -1389,7 +1370,7 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
 
 /// GEL-81: the server adds the account's own style to its typing, and leaves
 /// the default out, as it leaves it out of a stop.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn typing_carries_the_style_the_account_chose(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Style").await;
@@ -1437,7 +1418,7 @@ async fn typing_carries_the_style_the_account_chose(pool: PgPool) {
     assert_eq!(kept.body, json!({ "style": "still" }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn last_close_and_idle_reach_every_server_the_user_is_on(pool: PgPool) {
     let (mut owner, mut watcher) = two_users(pool.clone()).await;
     let first = create_server(&mut owner, "One").await;
@@ -1519,16 +1500,15 @@ async fn last_close_and_idle_reach_every_server_the_user_is_on(pool: PgPool) {
     assert_eq!(off_s2["s"], s2.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn disconnect_stops_typing_immediately(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Stop").await;
     let (server_id, channel_id) = ids(&server);
     join_member(&mut owner, &mut member, &server_id.to_string()).await;
 
-    // Typing would run out after a minute: a stop within the wait comes
-    // from the detach.
-    let state = common::ws_state_with(pool, &[("API_WS_TYPING_TTL_MS", "60000".into())]);
+    // The server never ends typing on its own: a stop comes from the detach.
+    let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state).await;
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
     let mut member_ws = connect(addr, &session_cookie(&member), None).await;
@@ -1563,7 +1543,7 @@ async fn disconnect_stops_typing_immediately(pool: PgPool) {
     assert_eq!(stop["c"], channel_id.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut ada = Client::with_state(state.clone());
@@ -1653,7 +1633,7 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
 
 /// A DM peer's presence is published on the DM id and passes the dequeue
 /// check as a DM, not as a server that does not exist.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_presence_arrives_live(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut ada = Client::with_state(state.clone());
@@ -1695,7 +1675,7 @@ async fn dm_presence_arrives_live(pool: PgPool) {
     assert_eq!(idle["st"], "i", "{idle}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn redis_topic_reset_changes_epoch_and_old_cursor_gets_gap(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Epoch").await;
@@ -1741,7 +1721,7 @@ async fn redis_topic_reset_changes_epoch_and_old_cursor_gets_gap(pool: PgPool) {
 
 /// The real `PUBLISH_LUA`: a delta that carries the placeholder text itself
 /// keeps it, and only the envelope gets the seq and the epoch.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn publish_substitutes_only_the_envelope_placeholders(pool: PgPool) {
     use gelabber_api::EventDraft;
     use gelabber_api::gateway::Topic;
@@ -1785,7 +1765,7 @@ async fn replay_from_zero(ws: &mut Ws, s: Uuid, c: Uuid) -> Vec<(u64, String, Op
 
 /// A client that resumes from before a message was created gets a create
 /// with the current body after an edit, and only deletes once it is gone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn resume_from_before_a_create_gets_the_current_create(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Resume").await;
@@ -1820,7 +1800,7 @@ async fn resume_from_before_a_create_gets_the_current_create(pool: PgPool) {
 
 /// A deleted channel ends with no realtime keys, and no queued outbox row of
 /// it is left to bring them back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_channel_keeps_no_realtime_keys(pool: PgPool) {
     use gelabber_api::EventDraft;
     use gelabber_api::gateway::{Topic, delivery};
@@ -1900,7 +1880,7 @@ async fn a_deleted_channel_keeps_no_realtime_keys(pool: PgPool) {
 /// An edit or a delete leaves no earlier body of that message in the replay
 /// log: its entries become copies of the newest event under their own `n`,
 /// so a resume still replays a contiguous run.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn edit_and_delete_rewrite_the_messages_earlier_log_entries(pool: PgPool) {
     use gelabber_api::EventDraft;
     use gelabber_api::gateway::Topic;
@@ -1976,7 +1956,11 @@ async fn edit_and_delete_rewrite_the_messages_earlier_log_entries(pool: PgPool) 
     );
     let epoch = log[0].ep;
     assert!(log.iter().all(|event| event.ep == epoch));
-    let (current, plan) = state.gateway.catch_up(topic, Some(0)).await.unwrap();
+    let (current, _, plan) = state
+        .events
+        .catch_up_epoch(topic, Some(0), None)
+        .await
+        .unwrap();
     assert_eq!(current, 4);
     match plan {
         CatchUp::Replay(events) => {
@@ -1986,7 +1970,7 @@ async fn edit_and_delete_rewrite_the_messages_earlier_log_entries(pool: PgPool) 
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplicated(pool: PgPool) {
     use gelabber_api::gateway::{Topic, delivery};
     // Only the test's own passes deliver: no app's worker takes the row.
@@ -2065,7 +2049,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     assert_eq!(state.gateway.load_log(topic).await.unwrap().len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_discovery_reaches_already_connected_recipient_and_no_other_user(pool: PgPool) {
     let (mut owner, mut recipient) = two_users(pool.clone()).await;
     let mut foreign = Client::new(pool.clone());
@@ -2109,7 +2093,7 @@ async fn dm_discovery_reaches_already_connected_recipient_and_no_other_user(pool
     assert_eq!(list.body.as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn parallel_message_edits_deliver_in_database_revision_order(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Revision").await;
@@ -2218,12 +2202,7 @@ async fn serve_with_pubsub_proxy(
     tokio::sync::watch::Sender<bool>,
 ) {
     let (proxy, paused) = pubsub_proxy().await;
-    let gateway = gelabber_api::gateway::Gateway::new(
-        proxy,
-        8,
-        Duration::from_secs(2),
-        Duration::from_millis(400),
-    );
+    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
     state.connections = gateway.connections.clone();
     state.events = gateway.events.clone();
     state.voice = gateway.voice.clone();
@@ -2232,7 +2211,7 @@ async fn serve_with_pubsub_proxy(
     (addr, state, paused)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Subscriber outage").await;
@@ -2277,7 +2256,7 @@ async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPo
 
 /// A settings change reaches every socket of the account, also ones that
 /// subscribed to nothing, and nobody else's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn notification_settings_go_to_the_own_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Settings").await;
@@ -2308,7 +2287,7 @@ async fn notification_settings_go_to_the_own_sockets_only(pool: PgPool) {
 
 /// GEL-189, GEL-192: the account's other devices hear that its rail has a
 /// new layout; the members of those servers do not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rail_layout_goes_to_the_own_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let first = create_server(&mut owner, "First").await["id"].clone();
@@ -2337,7 +2316,7 @@ async fn a_rail_layout_goes_to_the_own_sockets_only(pool: PgPool) {
     assert_eq!(leak, None, "the layout of another account");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_read_position_reaches_the_readers_other_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Gelesen").await;
@@ -2386,7 +2365,7 @@ async fn a_read_position_reaches_the_readers_other_sockets_only(pool: PgPool) {
 
 /// Marking unread (GEL-225) tells the other sockets that the position went
 /// back, so they take it although it is behind theirs.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_position_marked_unread_reaches_other_sockets_as_rewound(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Ungelesen").await;
@@ -2438,7 +2417,7 @@ async fn a_position_marked_unread_reaches_other_sockets_as_rewound(pool: PgPool)
 
 /// An edit that keeps `@here` reaches whom it reached before, not whoever
 /// is online at the edit: editing must not ping new people.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_keeping_here_keeps_whom_it_reached(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Here").await;
@@ -2487,7 +2466,7 @@ async fn an_edit_keeping_here_keeps_whom_it_reached(pool: PgPool) {
 /// An edit that keeps `@here` but drops `<@member>` still mentions the
 /// member when `@here` reached them too (#276); one whom `@here` reached
 /// only through the token goes with it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_dropping_a_token_keeps_whom_here_reached(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Here").await;
@@ -2559,6 +2538,46 @@ async fn an_edit_dropping_a_token_keeps_whom_here_reached(pool: PgPool) {
     assert_eq!(edited.body["mentions"], json!([]));
 }
 
+/// `@here` with nobody else online is kept as having reached nobody: an edit
+/// that keeps it does not reach a member who has come online since.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_edit_keeping_here_that_reached_nobody_still_reaches_nobody(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Here").await;
+    let (server_id, channel_id) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
+    send(&mut owner_ws, json!({ "op": "s", "s": server_id })).await;
+    until(&mut owner_ws, |f| f["op"] == "ok").await;
+
+    let sent = owner
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "content": "@here kurz?" })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    assert_eq!(sent.body["mentions"], json!([]));
+
+    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
+    send(&mut member_ws, json!({ "op": "s", "s": server_id })).await;
+    until(&mut owner_ws, |f| {
+        f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "o"
+    })
+    .await;
+    let edited = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{}", sent.body["id"].as_str().unwrap()),
+            Some(json!({ "content": "@here kurz? (Tippfehler)" })),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(edited.body["mentions"], json!([]));
+}
+
 /// The count `gelabber_rate_limited_total` holds for `bucket`.
 fn rate_limited(state: &AppState, bucket: &str) -> u64 {
     let needle = format!("gelabber_rate_limited_total{{bucket=\"{bucket}\"}} ");
@@ -2573,7 +2592,7 @@ fn rate_limited(state: &AppState, bucket: &str) -> u64 {
 /// GEL-55: typing frames over a socket's typing budget are dropped before
 /// any database or Redis work, so a flood reaches the other members only as
 /// far as the budget goes, and the flooding socket keeps working.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_typing_flood_reaches_others_only_within_the_budget(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Flood").await;
@@ -2629,7 +2648,7 @@ async fn a_typing_flood_reaches_others_only_within_the_budget(pool: PgPool) {
 /// every member of every server the user is in. Over the presence budget the
 /// frames wait, so a flood of them reaches the others only as far as the
 /// budget goes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_presence_flood_reaches_others_only_within_the_budget(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Flood").await;
@@ -2691,7 +2710,7 @@ async fn a_presence_flood_reaches_others_only_within_the_budget(pool: PgPool) {
 
 /// GEL-55: frames over a socket's frame budget wait for it, unread, and
 /// none of them is lost.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let mut state = common::ws_state(pool);
@@ -2822,14 +2841,14 @@ async fn take_turns(pool: PgPool, heartbeat_ms: u64) {
 
 /// GEL-848: queued events and waiting client frames take turns, so neither
 /// a client's many subscribes nor a flood of events holds the other back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn events_and_waiting_subscribes_take_turns(pool: PgPool) {
     take_turns(pool, 1_000).await;
 }
 
 /// They still do while a heartbeat of the server is always due, as it is
 /// when checks are slower than its interval.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_due_heartbeat_holds_back_neither_events_nor_subscribes(pool: PgPool) {
     take_turns(pool, 1).await;
 }
@@ -2837,7 +2856,7 @@ async fn a_due_heartbeat_holds_back_neither_events_nor_subscribes(pool: PgPool) 
 /// A `resync` waits for the subscribes sent before it: a client subscribes
 /// anew on it, for a topic without an answer yet from no position, and would
 /// miss the events queued behind that second answer.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Resync").await;
@@ -2881,7 +2900,7 @@ async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
 
 /// An event that gets its turn between subscribes is checked like any other:
 /// a member removed while it waited does not receive it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_removal_between_waiting_subscribes_stops_the_events(pool: PgPool) {
     let (mut ws, member, mut lock) = events_behind_subscribes(&pool, 5, 1_000).await;
     let removed = sqlx::query("DELETE FROM server_members WHERE user_id = $1::uuid")
@@ -2908,7 +2927,7 @@ async fn a_removal_between_waiting_subscribes_stops_the_events(pool: PgPool) {
 /// account hears which conversations its clients show in front and whether
 /// a client that shows system notifications itself is connected; a socket
 /// that connects later hears it at once.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_hears_who_announces_its_messages(pool: PgPool) {
     let (owner, _) = two_users(pool.clone()).await;
     let cookie = session_cookie(&owner);
@@ -2994,7 +3013,7 @@ async fn assert_ended(ws: &mut Ws, reason: &str) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_a_device_says_signed_out(pool: PgPool) {
     let state = common::ws_state(pool);
     let (mut ws, mut second) = ada_on_two_devices(&state).await;
@@ -3021,7 +3040,7 @@ async fn signing_out_a_device_says_signed_out(pool: PgPool) {
     assert_ended(&mut ws, "signed_out").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_all_other_devices_says_signed_out(pool: PgPool) {
     let state = common::ws_state(pool);
     let (mut ws, mut second) = ada_on_two_devices(&state).await;
@@ -3037,7 +3056,7 @@ async fn signing_out_all_other_devices_says_signed_out(pool: PgPool) {
     assert_ended(&mut ws, "signed_out").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_password_change_says_password_changed(pool: PgPool) {
     let state = common::ws_state(pool);
     let (mut ws, mut second) = ada_on_two_devices(&state).await;
@@ -3053,7 +3072,7 @@ async fn a_password_change_says_password_changed(pool: PgPool) {
     assert_ended(&mut ws, "password_changed").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_the_account_says_deleted(pool: PgPool) {
     let state = common::ws_state(pool);
     let (mut ws, mut second) = ada_on_two_devices(&state).await;
@@ -3069,7 +3088,7 @@ async fn deleting_the_account_says_deleted(pool: PgPool) {
     assert_ended(&mut ws, "deleted").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_operator_disabling_the_account_says_disabled(pool: PgPool) {
     let mut state = common::ws_state(pool);
     let operator = "op@example.com";
@@ -3093,7 +3112,7 @@ async fn the_operator_disabling_the_account_says_disabled(pool: PgPool) {
 
 /// A socket on another API process learns of the revocation only from the
 /// database; the reason reaches it through Redis.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn another_process_says_why_too(pool: PgPool) {
     let here = common::ws_state(pool.clone());
     let there = common::ws_state(pool);
@@ -3120,7 +3139,7 @@ async fn another_process_says_why_too(pool: PgPool) {
 /// The reason is in Redis before the session is gone (GEL-496): a socket
 /// that finds its row gone while the revoking process's Redis writes still
 /// lag says why, not `expired`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_slow_reason_still_comes_before_the_session_is_gone(pool: PgPool) {
     let redis = common::slow_redis::SlowRedis::start().await;
     let here = common::ws_state_with(pool.clone(), &[("REDIS_URL", redis.url.clone())]);

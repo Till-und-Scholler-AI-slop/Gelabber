@@ -28,7 +28,6 @@ import { useVoicePlaces } from "./voicePlaces.ts";
 import { useVoice } from "./voiceStore.ts";
 
 type VoiceAudio = { el: HTMLAudioElement; userId: string | null };
-type SourceKind = "s";
 
 /** Deafened by the user or by a moderator (GEL-145): the call is silent. */
 function callDeafened(): boolean {
@@ -44,11 +43,11 @@ export class ReceivedAudio {
   >();
   private readonly receivedSourceAudio = new Map<
     MediaStreamTrack,
-    { stream?: MediaStream; userId: string; kind: SourceKind }
+    { stream?: MediaStream; userId: string }
   >();
   private readonly sourceAudio = new Map<
     MediaStreamTrack,
-    { el: HTMLAudioElement; userId: string; kind: SourceKind }
+    { el: HTMLAudioElement; userId: string }
   >();
   private readonly blockedPlayback = new Set<HTMLAudioElement>();
   /** The browser blocked the boost output: play at 100 % until a click. */
@@ -103,29 +102,23 @@ export class ReceivedAudio {
   }
 
   /** A publisher's Live sound ended. */
-  dropSource(userId: string, kind: SourceKind): void {
-    this.clearSourcePlayback(userId, kind);
+  dropSource(userId: string): void {
+    this.clearSourcePlayback(userId);
     for (const [track, source] of this.receivedSourceAudio)
-      if (source.userId === userId && source.kind === kind)
-        this.receivedSourceAudio.delete(track);
+      if (source.userId === userId) this.receivedSourceAudio.delete(track);
   }
 
   /** Watching a publisher's Live again plays the sound that still arrives. */
-  resumeSource(userId: string, kind: SourceKind): void {
+  resumeSource(userId: string): void {
     for (const [track, received] of this.receivedSourceAudio) {
-      if (
-        received.userId === userId &&
-        received.kind === kind &&
-        track.readyState !== "ended"
-      )
+      if (received.userId === userId && track.readyState !== "ended")
         this.attachSourceAudio(track, received.stream);
     }
   }
 
-  clearSourcePlayback(userId?: string, kind?: SourceKind): void {
+  clearSourcePlayback(userId?: string): void {
     for (const [track, entry] of this.sourceAudio) {
-      if ((userId && entry.userId !== userId) || (kind && entry.kind !== kind))
-        continue;
+      if (userId && entry.userId !== userId) continue;
       this.silenceAudio(entry.el);
       this.sourceAudio.delete(track);
     }
@@ -149,7 +142,7 @@ export class ReceivedAudio {
       ...this.voiceAudio.values(),
       ...this.sourceAudio.values(),
     ]) {
-      if (el?.srcObject) this.playAudio(el);
+      if (el.srcObject) this.playAudio(el);
     }
   }
 
@@ -227,38 +220,26 @@ export class ReceivedAudio {
     stream: MediaStream | undefined,
   ): boolean {
     const identity = this.hooks.identity(track);
-    const parsed = identity ? { userId: identity.owner, k: identity.k } : null;
-    if (!parsed || parsed.k !== "sa") return false;
+    if (identity?.k !== "sa") return false;
+    const userId = identity.owner;
     this.dropVoiceAudio(track);
     const state = useVoice.getState();
-    const kind = "s";
     this.receivedAudioSources.set(track, "screen-audio");
-    this.receivedSourceAudio.set(track, {
-      stream,
-      userId: parsed.userId,
-      kind,
-    });
+    this.receivedSourceAudio.set(track, { stream, userId });
     const held = this.sourceAudio.get(track);
-    const sameSource =
-      held?.userId === parsed.userId &&
-      held.kind === kind &&
-      held.el.srcObject === stream;
-    if (held && !sameSource) this.clearSourcePlayback(held.userId, held.kind);
-    const allowed = state.sourceSubscriptions[parsed.userId]?.[kind];
+    const sameSource = held?.userId === userId && held.el.srcObject === stream;
+    if (held && !sameSource) this.clearSourcePlayback(held.userId);
+    const allowed = state.sourceSubscriptions[userId]?.s;
     if (
       !allowed ||
-      parsed.userId === this.hooks.self() ||
+      userId === this.hooks.self() ||
       typeof Audio === "undefined"
     )
       return true;
     if (sameSource) return true;
-    this.clearSourcePlayback(parsed.userId, kind);
+    this.clearSourcePlayback(userId);
     for (const [previous, source] of this.receivedSourceAudio) {
-      if (
-        previous !== track &&
-        source.userId === parsed.userId &&
-        source.kind === kind
-      )
+      if (previous !== track && source.userId === userId)
         this.receivedSourceAudio.delete(previous);
     }
     const el = createAudioOutput();
@@ -266,9 +247,9 @@ export class ReceivedAudio {
     el.autoplay = true;
     el.setAttribute("playsinline", "true");
     el.srcObject = stream ?? createStream([track]);
-    el.setAttribute("data-source-audio", kind);
-    el.setAttribute("data-publisher", parsed.userId);
-    this.sourceAudio.set(track, { el, userId: parsed.userId, kind });
+    el.setAttribute("data-source-audio", "s");
+    el.setAttribute("data-publisher", userId);
+    this.sourceAudio.set(track, { el, userId });
     track.addEventListener("ended", () => {
       if (this.sourceAudio.get(track)?.el !== el) return;
       this.receivedSourceAudio.delete(track);
@@ -284,7 +265,7 @@ export class ReceivedAudio {
 
   private forgetSourceAudioReceiver(track: MediaStreamTrack): void {
     const held = this.sourceAudio.get(track);
-    if (held) this.clearSourcePlayback(held.userId, held.kind);
+    if (held) this.clearSourcePlayback(held.userId);
     this.receivedSourceAudio.delete(track);
   }
 
@@ -393,7 +374,7 @@ export class ReceivedAudio {
 
   /** Stops an element the session no longer plays. */
   private silenceAudio(el: HTMLAudioElement): void {
-    el.pause?.();
+    el.pause();
     el.srcObject = null;
     releaseBoost(el);
     this.blockedPlayback.delete(el);

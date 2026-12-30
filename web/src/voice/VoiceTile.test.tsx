@@ -50,9 +50,8 @@ describe("video tile in a browser", () => {
       classes: ["size-full", "object-cover", "-scale-x-100"],
     });
     expect(html).not.toContain("<span>Alex</span>");
-    // Two actions: the spotlight and the whole screen, no third "bigger".
+    // Two actions: the spotlight and the whole screen.
     expect(html).toContain('aria-label="Vollbild"');
-    expect(html).not.toContain("Vergrößern");
     expect(html).not.toContain("Anheften");
   });
 
@@ -168,7 +167,7 @@ describe("watching full size", () => {
         stream={null}
         label="Mia — Live"
         screen
-        onStopWatching={() => undefined}
+        sourceWatch={{ watching: true, toggle: () => undefined }}
         onClose={() => undefined}
       />,
     );

@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 import dgram from "node:dgram";
 import { networkInterfaces } from "node:os";
 
+/** While loss is on, one video packet in this many is dropped. */
+const DROP_EVERY = 3;
+
 /** An RTP packet (not RTCP: RFC 5761 keeps payload types 64-95 for it)
  * with one of the video payload types. */
 export function isVideoRtp(packet, payloadTypes) {
@@ -29,14 +32,13 @@ export function localAddresses() {
  * port of its own on the same address. Each browser socket that sends to it
  * gets its own upstream socket, so the server sees one address per
  * browser socket, as without the relay. */
-export async function receiveLossProxy({ address, port, dropEvery = 3 }) {
+export async function receiveLossProxy({ address, port }) {
   const local = localAddresses();
   assert.ok(
     local.has(address),
     "The relay forwards only to a media server on this host",
   );
   assert.ok(Number.isInteger(port) && port > 1024 && port <= 65535);
-  assert.ok(Number.isInteger(dropEvery) && dropEvery >= 2);
   const counters = {
     clients: 0,
     up: 0,
@@ -77,7 +79,7 @@ export async function receiveLossProxy({ address, port, dropEvery = 3 }) {
       }
       if (isVideoRtp(packet, payloadTypes)) {
         counters.video++;
-        if (loss && ++videoSeen % dropEvery === 0) {
+        if (loss && ++videoSeen % DROP_EVERY === 0) {
           counters.dropped++;
           return;
         }

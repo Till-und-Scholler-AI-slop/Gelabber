@@ -52,27 +52,19 @@ import { useSession } from "../auth/store.ts";
 import { useNewInList } from "../servers/newChannel.ts";
 import { useToasts } from "./toasts.ts";
 import { CategoryDialog, ChannelDialog } from "./ServerDialogs.tsx";
+import {
+  fakeChannel,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 afterEach(() => {
   for (const call of Object.values(fixture)) call.mockReset();
 });
 
 const created_at = "2026-12-01T00:00:00Z";
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position });
 // Planung: seen by Moderation, everyone who sees it talks.
 const planung: Category = {
   id: "cat",
@@ -89,63 +81,25 @@ const channel = (
   category_id: string | null,
   access: string[] | null,
   send: string[] | null = null,
-): Channel => ({
-  id,
-  server_id: "s1",
-  category_id,
-  name: id,
-  kind: "text",
-  created_at,
-  limited: access !== null,
-  role_ids: access ?? [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-  send_limited: send !== null,
-  send_role_ids: send ?? [],
-});
-const server = (channels: Channel[]): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Wohnzimmer",
-  owner_id: "lena",
-  created_at,
-  role: "owner",
-  permissions: ["manage_channels"],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [planung, { ...planung, id: "other", name: "Anderes" }],
-  channels,
-  members: [],
-  roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+): Channel =>
+  fakeChannel(id, {
+    category_id,
+    limited: access !== null,
+    role_ids: access ?? [],
+    send_limited: send !== null,
+    send_role_ids: send ?? [],
+  });
+const server = (channels: Channel[]): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Wohnzimmer",
+    owner_id: "lena",
+    role: "owner",
+    permissions: ["manage_channels"],
+    categories: [planung, { ...planung, id: "other", name: "Anderes" }],
+    channels,
+    roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
+  });
 // "termine" matches Planung; "lager" is open, "laut" lets only Stammgäste
 // talk; "anderswo" differs but lies in another category.
 const channels = [

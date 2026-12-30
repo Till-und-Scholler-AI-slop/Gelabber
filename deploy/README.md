@@ -254,7 +254,7 @@ A message carries up to 10 files, by default at most 25 MiB each and 100 MiB tog
 
 **File types.** Users can share files of any type, programs included. Gelabber does not scan them for viruses and has no setting to block a type. It shows pictures (JPEG, PNG, GIF, WebP), common audio and video formats and small text files in the chat. Every other file is only a download, shown with its full name and size. HTML, SVG and XML are never shown in the browser. Gelabber removes location and other metadata from JPEG, PNG, GIF, WebP, HEIC/HEIF and AVIF pictures only; other formats, such as TIFF, keep it.
 
-**Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
+**Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens (the web app at most every five minutes, so an open tab can use the old limit that long), refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
 
 - A proxy in front of Gelabber must let a request body of that size through on `/api` (Nginx: `client_max_body_size` one MiB above the setting) with `ATTACHMENT_DELIVERY=proxy`, and on the MinIO host with `redirect`, where the browser uploads to MinIO directly. Caddy, including the bundled one, has no limit.
 - Uploads stay limited by the daily quota below; a file larger than the quota never goes up.
@@ -465,7 +465,7 @@ Migration 0096 (GEL-291) adds `users.deletion_due_at`, `users.deletion_keep_mess
 The API keeps two pools of Postgres connections:
 
 - `API_DB_MAX_CONNECTIONS` (default 20) for requests, sign-ins and the worker that hands new messages to the gateway.
-- `API_DB_GATEWAY_CONNECTIONS` (default 10) for the checks of open WebSockets. Each socket checks its session and access before it writes a batch of events, on every frame the client sends, and on a timer (once a second while in a voice channel, otherwise every 10 seconds). With their own pool, thousands of sockets cannot hold up requests or the delivery of new messages; when the sockets wait for this pool, each check carries more events at once. `0` puts the checks back into the main pool.
+- `API_DB_GATEWAY_CONNECTIONS` (default 10) for the checks of open WebSockets. Each socket checks its session and access before it writes a batch of events, on every frame the client sends except heartbeats and whiteboard cursors, and on a timer (once a second while in a voice channel, otherwise every 10 seconds). With their own pool, thousands of sockets cannot hold up requests or the delivery of new messages; when the sockets wait for this pool, each check carries more events at once. `0` puts the checks back into the main pool.
 
 The stack runs one API process, so keep both together well below Postgres' `max_connections` (100 in the bundled Postgres). After changing them, recreate the API: `docker compose up -d --no-deps --force-recreate api`.
 
@@ -596,7 +596,7 @@ The page shows the mode but cannot change it; change `.env` and recreate the API
 
 **Reports** come from members of a server and, while the directory is on, from anyone who can see its listing (`POST /api/servers/{id}/reports`, at most 10 per account and hour; see "Verzeichnis"). Owners never see them; operators close them under "Meldungen".
 
-**Audit:** every operator request that succeeds writes a row to `operator_audit`, reads included (`*.list` with the search in `detail`). Opening the area writes none, nor does loading a feedback image, nor disabling an account that is disabled already. Any other request that changes nothing, such as blocking a server twice, writes a row with `"changed": false` in `detail`. Rows are never purged, and there is no page for them. Read them with SQL (with your `POSTGRES_USER` and `POSTGRES_DB`):
+**Audit:** every operator request that succeeds writes a row to `operator_audit`, reads included (`*.list` with the search in `detail`). Opening the area writes none, nor does changing your own settings there, nor loading the image or the diagnostics of a feedback entry, nor disabling an account that is disabled already. Any other request that changes nothing, such as blocking a server twice, writes a row with `"changed": false` in `detail`. Rows are never purged, and there is no page for them. Read them with SQL (with your `POSTGRES_USER` and `POSTGRES_DB`):
 
 ```sh
 docker compose exec postgres psql -U gelabber gelabber -c "
@@ -839,7 +839,28 @@ checks that every table has the same number of rows on both sides. The dump
 and both row counts stay in `backups/<time>-postgres-18-to-19/`. On success
 the new postgres runs and the rest of the stack is still stopped; on an error
 nothing on the old cluster has changed. Running it again after a successful
-run does nothing.
+run does nothing; after a failed one it starts over. The new cluster is built
+in `19/upgrading` on the volume and becomes `19/docker` only once the row
+counts match, so PostgreSQL 19 does not start on an incomplete one.
+
+Before v0.34 a failed run left its incomplete cluster in `19/docker`. The
+script finds this by a `backups/*-postgres-18-to-19/` folder without
+`SHA256SUMS`, changes nothing and stops. If you never let the instance run on
+that cluster, remove it and run the script again. If the instance has run on
+it, keep it: everything written since is only there. These commands show the
+messages in 19, then remove 19 if the 18 cluster is still on the volume:
+
+```bash
+volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -aq postgres)")
+docker compose up -d --no-deps --wait postgres && docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*), max(created_at) FROM messages"'
+docker compose stop postgres
+docker run --rm -v "$volume:/var/lib/postgresql" postgres:19.0-alpine3.24 sh -c \
+  'test -s /var/lib/postgresql/18/docker/PG_VERSION && rm -rf /var/lib/postgresql/19'
+```
+
+If the instance runs well on 19 and only the old dump folder is left over,
+delete that folder from `backups/`.
 
 The old cluster stays on the volume. Going back means the previous release's
 `compose.yaml` again: it starts PostgreSQL 18 on the old data, as it was
@@ -884,6 +905,21 @@ The "Gelabber" dashboard shows, besides the SFU and API panels:
 Check free disk first when a backup fails: `backup.sh` writes the dump and the MinIO archive to `deploy/compose/backups/` on the host.
 
 An error the server caused shows a reference in the app ("Referenz: 9f2c41d07ab3e815"). It is the `request_id` of that request's lines in the API log, the error line and the access line, so `docker compose logs api | grep 9f2c41d07ab3e815` finds them. Every answer also carries the id in its `x-request-id` header.
+
+## Container logs
+
+Compose limits the log of every container: 10 files of 20 MB, 200 MB in all, and the full files are compressed. After that Docker deletes the oldest file, so an old error reference may no longer be found. `docker compose logs` reads the compressed files too. Recreating a container, as an update does, also deletes its log.
+
+The setting overrides the log driver and limits in the host's `daemon.json`. To keep your own, set them in an override file and add it to your `-f` files or `COMPOSE_FILE`, for each service:
+
+```yaml
+services:
+  api:
+    logging:
+      driver: journald
+```
+
+A running container gets the limit only when it is recreated. The first `docker compose up -d` with this setting recreates every container once, PostgreSQL, Redis, MinIO and coturn included, so plan a short interruption; the volumes stay. The commands in "Rollout and rollback with exact digests" recreate only the services they name: PostgreSQL and Redis keep an unlimited log until a plain `docker compose up -d`.
 
 ## Images and release gate
 

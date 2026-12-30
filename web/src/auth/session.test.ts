@@ -55,6 +55,7 @@ import {
   verifyEmail,
 } from "./session.ts";
 import type { User } from "./types.ts";
+import { fakeUser } from "./user.testing.ts";
 
 const NO_CONSENT = { accept_terms: false, age_confirmed: false };
 
@@ -67,22 +68,10 @@ vi.mock("./passkeys.ts", async (original) => ({
   getPasskey: vi.fn(() => Promise.resolve({ id: "AQI" })),
 }));
 
-const ada: User = {
-  id: "u1",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-13T00:00:00Z",
-  locale: "de",
-};
+const ada = fakeUser("u1", "Ada", { created_at: "2026-09-13T00:00:00Z" });
 
 function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 
 /** Routes by "METHOD path" and records every call. */
@@ -161,14 +150,6 @@ describe("session store", () => {
     expect(useSession.getState().user?.name).toBe("Ada neu");
     await rereadAccount();
     expect(useSession.getState().user?.name).toBe("Ada alt");
-  });
-
-  it("knows no operator when the session does not say so", async () => {
-    fakeApi({
-      "GET /api/auth/session": () => json(200, { user: ada, csrf_token: "c1" }),
-    });
-    await ensureSession();
-    expect(useSession.getState().operator).toBe(false);
   });
 
   it("keeps an unreachable session unresolved and retries authoritatively", async () => {
@@ -1271,6 +1252,22 @@ describe("password change across tabs", () => {
   });
 });
 
+/** A window with an empty `localStorage`; the map is what that holds. */
+function freshStorage(): Map<string, string> {
+  const storage = new Map<string, string>();
+  const local = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => void storage.set(key, value),
+    removeItem: (key: string) => void storage.delete(key),
+  };
+  vi.stubGlobal("localStorage", local);
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), { localStorage: local }),
+  );
+  return storage;
+}
+
 describe("several accounts on one browser (GEL-281)", () => {
   const FENCE = "gelabber:auth-generation";
   const bob: User = { ...ada, id: "u2", name: "Bob", username: "bob" };
@@ -1278,17 +1275,7 @@ describe("several accounts on one browser (GEL-281)", () => {
   beforeEach(() => {
     resetSharedSessionForTests();
     resetSessionForTests();
-    storage = new Map();
-    const local = {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void storage.set(key, value),
-      removeItem: (key: string) => void storage.delete(key),
-    };
-    vi.stubGlobal("localStorage", local);
-    vi.stubGlobal(
-      "window",
-      Object.assign(new EventTarget(), { localStorage: local }),
-    );
+    storage = freshStorage();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -1399,17 +1386,7 @@ describe("signing in by approval on another device (GEL-266)", () => {
   beforeEach(() => {
     resetSharedSessionForTests();
     resetSessionForTests();
-    storage = new Map();
-    const local = {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void storage.set(key, value),
-      removeItem: (key: string) => void storage.delete(key),
-    };
-    vi.stubGlobal("localStorage", local);
-    vi.stubGlobal(
-      "window",
-      Object.assign(new EventTarget(), { localStorage: local }),
-    );
+    storage = freshStorage();
   });
   afterEach(() => {
     vi.unstubAllGlobals();

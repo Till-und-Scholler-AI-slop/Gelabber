@@ -25,7 +25,6 @@ vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
 import { createRef } from "react";
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
   recordEmojiUse,
@@ -59,6 +58,9 @@ import type { ComposerHandle } from "./messagePaneContext.ts";
 // (Tailwind's preflight) and its `sr-only`: the paperclip's file inputs take
 // no room beside the field.
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { typeAcrossFrame } from "../messages/typing.testing.ts";
+import { coarsePointer } from "./touch.testing.ts";
 
 const boxes = document.createElement("style");
 boxes.textContent = `
@@ -74,19 +76,7 @@ beforeEach(() => {
   gifs.enabled = false;
   sent.mutate.mockReset();
   // Drafts are kept per signed-in account.
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   // A channel of its own per test: drafts outlive the component.
   channel += 1;
 });
@@ -532,14 +522,7 @@ describe("composer focus (GEL-143)", () => {
     const { screen } = await renderComposer();
     const link = screen.getByRole("link", { name: "#anderswo" });
     (link.element() as HTMLElement).focus();
-    const real = window.matchMedia.bind(window);
-    const touch = vi
-      .spyOn(window, "matchMedia")
-      .mockImplementation((query) =>
-        query === "(pointer: coarse)"
-          ? ({ ...real(query), matches: true } as MediaQueryList)
-          : real(query),
-      );
+    const touch = coarsePointer();
     try {
       await open(screen);
     } finally {
@@ -1006,19 +989,8 @@ describe("emoji by name (GEL-344)", () => {
     await userEvent.click(field);
     await userEvent.keyboard(":grinsendes_g");
     await expect.element(list).toBeVisible();
-    // No frame is drawn between the pick and the next key, as when someone
-    // types fast or the browser is busy.
-    const held: FrameRequestCallback[] = [];
-    const frame = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => held.push(callback));
-    try {
-      await userEvent.keyboard("{Tab}a");
-    } finally {
-      frame.mockRestore();
-    }
-    for (const callback of held) callback(performance.now());
-    await userEvent.keyboard("b");
+    // No frame is drawn between the pick and the next key.
+    await typeAcrossFrame("{Tab}a", "b");
     await expect.element(field).toHaveValue("😀 ab");
   });
 
@@ -1090,14 +1062,7 @@ describe("emoji by name (GEL-344)", () => {
 describe("composer on a touch device (GEL-185)", () => {
   /** Runs `act` with a touch screen as the main pointer. */
   async function onTouch(act: () => unknown) {
-    const real = window.matchMedia.bind(window);
-    const touch = vi
-      .spyOn(window, "matchMedia")
-      .mockImplementation((query) =>
-        query === "(pointer: coarse)"
-          ? ({ ...real(query), matches: true } as MediaQueryList)
-          : real(query),
-      );
+    const touch = coarsePointer();
     try {
       await act();
     } finally {
@@ -1241,16 +1206,7 @@ describe("formatting the selected text (GEL-333)", () => {
   });
 
   it("opens from a button on a touch screen, above the field", async () => {
-    const real = window.matchMedia.bind(window);
-    const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
-      query === "(pointer: coarse)"
-        ? ({
-            matches: true,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-          } as unknown as MediaQueryList)
-        : real(query),
-    );
+    const touch = coarsePointer();
     try {
       const { screen, field, input } = await withSelection("a b", "b");
       await expect.element(bar).not.toBeInTheDocument();
@@ -1301,6 +1257,15 @@ describe("composer long text (GEL-185)", () => {
     expect(input.content).toBe("Siehe Datei");
     expect(input.files[0]!.type).toBe("text/plain");
     expect(await input.files[0]!.text()).toBe("a".repeat(2001));
+  });
+
+  it("counts no blank ends, which are not sent", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, `${"a".repeat(2000)}\n `);
+    await expect.element(screen.getByText("0 Zeichen übrig")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Senden" }))
+      .toBeEnabled();
   });
 
   it("keeps the draft when the text file does not fit", async () => {

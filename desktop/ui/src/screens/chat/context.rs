@@ -17,8 +17,8 @@ use crate::task::{Pending, poll};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 
-/// The bar's buttons and the state lines: the page's 16px text.
-const TEXT: TextStyle = TextStyle::new(16.0, 400.0, 1.5);
+/// The bar's buttons and the state lines: the text people read.
+const TEXT: TextStyle = crate::text::BODY;
 
 /// The context answer holds at most this many rows before the target, and
 /// the target with at most this many after it (backend messages/workflows.rs).
@@ -298,7 +298,7 @@ fn bordered(ui: &mut Ui, at: egui::Pos2, label: &str, id: egui::Id, enabled: boo
     let alpha = if enabled { 1.0 } else { 0.5 };
     ui.painter().rect_stroke(
         rect,
-        corner(4.0),
+        corner(theme.radius.xs),
         Stroke::new(1.0, c.text.gamma_multiply(alpha)),
         StrokeKind::Inside,
     );
@@ -397,7 +397,6 @@ pub fn show(
         state.load(client, channel);
     }
     if let Some(Ok(excerpt)) = &state.result {
-        let messages = excerpt.messages.clone();
         let (older, newer) = (excerpt.older, excerpt.newer);
         // A reply's context has the pills over its bottom (GEL-213).
         let room = if state.query.is_none() {
@@ -410,7 +409,7 @@ pub fn show(
             body,
             room,
             input,
-            &messages,
+            &excerpt.messages,
             state.target,
             &mut state.scroll,
             revealed,

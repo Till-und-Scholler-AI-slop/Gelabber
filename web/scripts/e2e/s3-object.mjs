@@ -1,4 +1,4 @@
-// Minimal signed GET/HEAD for this runner's own objects; credentials/URLs stay in memory.
+// Minimal signed GET for this runner's own objects; credentials/URLs stay in memory.
 /* global fetch, URL */
 import { createHash, createHmac } from "node:crypto";
 import assert from "node:assert/strict";

@@ -65,9 +65,10 @@ pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use rail::{ARRANGE_RAIL, FOLDER_NAME_MAX, RailItem, RailLayout, RailPlace};
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
-    AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
-    PendingMessage, ProfileOf, SendError, SendStatus, Session, SessionEnd, State, StatusRights,
-    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, Whiteboard, profile_op,
+    AccountClosed, ChannelMessages, Declined, LivePicture, Notice, Occupancy, OpState,
+    OutgoingFile, PendingMessage, PersonCall, ProfileOf, SendError, SendStatus, Session,
+    SessionEnd, State, StatusRights, StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf,
+    Whiteboard, profile_op,
 };
 pub use voice::Voice;
 pub use whiteboard::{
@@ -140,6 +141,8 @@ struct Inner {
     runtime: Option<tokio::runtime::Runtime>,
     http: Http,
     busy: AtomicUsize,
+    /// How long a deleted message can be brought back.
+    undo_time: Mutex<std::time::Duration>,
     /// Timers set for later work (a retry, a debounce), see [`Client::scheduled`].
     scheduled: AtomicUsize,
     repaint: RwLock<Option<Repaint>>,
@@ -151,7 +154,6 @@ struct Inner {
     voice_unseated: Mutex<bool>,
     state: RwLock<State>,
     gateway: Mutex<Option<Gateway>>,
-    gateway_config: Mutex<GatewayConfig>,
     local: Mutex<Local>,
     recovery: Mutex<Recovery>,
     notices: Mutex<Vec<Notice>>,
@@ -231,6 +233,7 @@ impl Client {
                 runtime: Some(runtime),
                 http,
                 busy: AtomicUsize::new(0),
+                undo_time: Mutex::new(commands::UNDO_TIME),
                 scheduled: AtomicUsize::new(0),
                 repaint: RwLock::new(None),
                 voice_hook: RwLock::new(None),
@@ -238,7 +241,6 @@ impl Client {
                 voice_unseated: Mutex::new(false),
                 state: RwLock::new(State::default()),
                 gateway: Mutex::new(None),
-                gateway_config: Mutex::new(GatewayConfig::default()),
                 local: Mutex::new(Local::default()),
                 recovery: Mutex::new(Recovery::default()),
                 notices: Mutex::new(Vec::new()),
@@ -504,11 +506,6 @@ impl Client {
 
     pub fn gateway(&self) -> Option<Gateway> {
         self.inner.gateway.lock().clone()
-    }
-
-    /// Timers for the next gateway start (tests shorten them).
-    pub fn set_gateway_config(&self, config: GatewayConfig) {
-        *self.inner.gateway_config.lock() = config;
     }
 }
 
@@ -923,7 +920,7 @@ mod tests {
             r: None,
             personal: crate::Personal::No,
         }));
-        // Longer than the old 750 ms debounce.
+        // Long enough for a delayed mark-read to be sent.
         std::thread::sleep(std::time::Duration::from_millis(1_200));
         let seen = seen.lock().clone();
         assert!(

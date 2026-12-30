@@ -43,7 +43,7 @@ import {
   isUploading,
   type SendAttempt,
 } from "../messages/pending.ts";
-import { isPendingId } from "../messages/queries.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import type { FileEdit } from "../messages/api.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
 import type {
@@ -120,6 +120,7 @@ import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { useSuggestions } from "./useSuggestions.tsx";
 import {
+  byId,
   fromWire,
   namesIn,
   mentionsMe,
@@ -416,7 +417,6 @@ function MessageRowContent({
     setEditEmoji(false);
     setDraft(fromWire(message.content, members, roles, channels, serverEmoji));
   };
-  const cancelEdit = finishEditing;
   const saveEdit = () => {
     // "Abbrechen" there comes back to the editor, which stays open.
     if (emptied) {
@@ -503,7 +503,7 @@ function MessageRowContent({
     canReport &&
     !message.author.deleted &&
     !message.author.webhook &&
-    !members.some((member) => member.id === message.author.id);
+    !byId(members).has(message.author.id.toLowerCase());
   const reply = asReply(message.reply);
   const forward = asForward(message.forward);
   const editAlt =
@@ -1133,7 +1133,7 @@ function MessageRowContent({
                     return;
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    cancelEdit();
+                    finishEditing();
                   }
                   if (
                     event.key === "Enter" &&
@@ -1169,7 +1169,7 @@ function MessageRowContent({
                 >
                   <SmileIcon size={16} />
                 </button>
-                <button type="button" onClick={cancelEdit}>
+                <button type="button" onClick={finishEditing}>
                   {tc("cancel")}
                 </button>
                 <button type="submit" disabled={Boolean(error)}>
@@ -1188,7 +1188,7 @@ function MessageRowContent({
               {edited}
             </div>
           ) : (
-            !editing && editedAlone
+            editedAlone
           )}
         </div>
         {/* Outside the form: Enter in the picker's search would submit it
@@ -1482,7 +1482,7 @@ function RowFiles({
   editAlt?: AltTextTarget;
 }) {
   const t = useT(forums);
-  const files = message.attachments ?? [];
+  const files = message.attachments;
   const above = useContext(FilesAbove) === message.id;
   return above && files.length > 0 ? (
     <p className="lr-files-above">{t("card.files", { count: files.length })}</p>

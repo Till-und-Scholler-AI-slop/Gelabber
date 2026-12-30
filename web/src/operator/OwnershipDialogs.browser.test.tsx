@@ -4,11 +4,12 @@ import { render } from "vitest-browser-react";
 
 import type { ServerAdmin, TransferCandidate } from "./types.ts";
 
-type Request = { method: string; path: string; body: unknown };
-
 const fixture = vi.hoisted(() => ({
   owned: [] as ServerAdmin[],
   candidates: [] as TransferCandidate[],
+  /** The search whose results have not arrived: the list is the one before. */
+  loading: null as string | null,
+  searched: vi.fn(),
   refresh: vi.fn(),
   notify: vi.fn(),
   requests: [] as Request[],
@@ -21,10 +22,14 @@ vi.mock("./queries.ts", () => ({
     data: { servers: fixture.owned, total: fixture.owned.length },
     isError: false,
   }),
-  useTransferCandidates: () => ({
-    data: { members: fixture.candidates },
-    isError: false,
-  }),
+  useTransferCandidates: (_server: string, q: string) => {
+    fixture.searched(q);
+    return {
+      data: { members: fixture.candidates },
+      isError: false,
+      isPlaceholderData: q === fixture.loading,
+    };
+  },
   useOperatorRefresh: () => fixture.refresh,
 }));
 vi.mock("../components/toasts.ts", () => ({
@@ -36,12 +41,9 @@ import {
   DeleteAccountDialog,
   TransferServerDialog,
 } from "./OwnershipDialogs.tsx";
+import { stubRequests, type Request } from "./requests.testing.ts";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const server = (id: string, name: string, members: number): ServerAdmin => ({
   id,
@@ -69,20 +71,9 @@ const ben: TransferCandidate = {
 beforeEach(() => {
   fixture.owned = [server("s1", "Abend", 3), server("s2", "Keller", 1)];
   fixture.candidates = [ben];
-  fixture.requests = [];
+  fixture.loading = null;
   fixture.answer = () => new Response(null, { status: 204 });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const request = {
-        method: init.method ?? "GET",
-        path: new URL(String(input), location.origin).pathname,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : null,
-      };
-      fixture.requests.push(request);
-      return fixture.answer(request);
-    }),
-  );
+  stubRequests(fixture);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -231,6 +222,37 @@ describe("transferring a server", () => {
       },
     ]);
     expect(fixture.notify).toHaveBeenCalledWith("Abend gehört jetzt Ben.");
+  });
+
+  // GEL-805: a pick from the old list stayed chosen, unseen, once the
+  // results came without that member.
+  it("offers no pick until the results of the search are there", async () => {
+    fixture.candidates = Array.from({ length: 50 }, (_, n) => ({
+      ...ben,
+      id: `m${n}`,
+    }));
+    const dialogOf = () => (
+      <TransferServerDialog
+        server={{ id: "s1", name: "Abend" }}
+        onClose={vi.fn()}
+      />
+    );
+    const screen = await render(dialogOf());
+    const dialog = page.getByRole("dialog", { name: "Abend übertragen" });
+    const picker = dialog.getByLabelText("Neuer Inhaber");
+    await expect.element(picker).toBeEnabled();
+    fixture.loading = "ada";
+    await userEvent.fill(dialog.getByRole("searchbox"), "ada");
+    // Before the search is asked, and while it is on its way.
+    await expect.element(picker).toBeDisabled();
+    await vi.waitFor(() =>
+      expect(fixture.searched).toHaveBeenCalledWith("ada"),
+    );
+    await expect.element(picker).toBeDisabled();
+    fixture.loading = null;
+    fixture.candidates = [{ ...ben, id: "ada", name: "Ada" }];
+    await screen.rerender(dialogOf());
+    await expect.element(picker).toBeEnabled();
   });
 
   it("says at the picker when the member can no longer take it", async () => {

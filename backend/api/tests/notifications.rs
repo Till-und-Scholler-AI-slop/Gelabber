@@ -95,7 +95,7 @@ async fn set(client: &mut Client, path: &str, body: Value) -> (StatusCode, Value
     (r.status, r.body)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mention_counts_for_the_one_mentioned_until_read(pool: PgPool) {
     let World {
         mut a,
@@ -139,7 +139,7 @@ async fn a_mention_counts_for_the_one_mentioned_until_read(pool: PgPool) {
     assert_eq!(read.body["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn everyone_needs_the_right_and_stays_rare(pool: PgPool) {
     let World {
         mut a,
@@ -198,7 +198,7 @@ async fn everyone_needs_the_right_and_stays_rare(pool: PgPool) {
 
 /// Decision: an edit names its mentions anew. Adding one to an unread
 /// message counts it, removing it takes the count back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_changes_what_a_message_mentions(pool: PgPool) {
     let World {
         mut a,
@@ -283,7 +283,7 @@ fn sorted(ids: &[&str]) -> Value {
 
 /// GEL-107: `<@&role>` mentions the role's holders who see the channel,
 /// never the author, and counts as a mention for each of them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_mention_reaches_its_holders_who_see_the_channel(pool: PgPool) {
     let mut world = setup(&pool).await;
     let mut cara = joined(&pool, &mut world, "c@test.example", "Cara").await;
@@ -329,7 +329,7 @@ async fn a_role_mention_reaches_its_holders_who_see_the_channel(pool: PgPool) {
 
 /// GEL-107: without `mention_everyone` only a mentionable role of the
 /// server reaches anyone; otherwise the token is text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_mention_needs_a_mentionable_role_or_the_right(pool: PgPool) {
     let mut world = setup(&pool).await;
     let mut cara = joined(&pool, &mut world, "c@test.example", "Cara").await;
@@ -406,7 +406,7 @@ async fn a_role_mention_needs_a_mentionable_role_or_the_right(pool: PgPool) {
 }
 
 /// GEL-107: an edit names its roles anew, like its users.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_removing_a_role_drops_its_mention(pool: PgPool) {
     let mut world = setup(&pool).await;
     let bob = world.b.user_id().to_owned();
@@ -433,7 +433,7 @@ async fn an_edit_removing_a_role_drops_its_mention(pool: PgPool) {
     assert_eq!(row(&mut b, &channel).await["mention_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_mentions_the_other_participant(pool: PgPool) {
     let World { mut a, mut b, .. } = setup(&pool).await;
     a.befriend(b.user_id()).await;
@@ -464,7 +464,7 @@ async fn a_dm_mentions_the_other_participant(pool: PgPool) {
     assert_eq!(row(&mut a, &channel).await["level"], "all");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_setting_overrides_its_server_and_inherit_falls_back(pool: PgPool) {
     let World {
         mut b,
@@ -503,7 +503,7 @@ async fn a_channel_setting_overrides_its_server_and_inherit_falls_back(pool: PgP
 /// Without a setting of their own a member has the server's default level
 /// (GEL-203); "all" on the server is a setting like any other and wins
 /// over a default of "mentions", and a channel's own wins over both.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_server_default_ends_the_chain_of_levels(pool: PgPool) {
     let World {
         mut a,
@@ -534,7 +534,7 @@ async fn the_server_default_ends_the_chain_of_levels(pool: PgPool) {
     assert_eq!(row(&mut b, &channel).await["level"], "mentions");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mute_ends_on_the_server_clock(pool: PgPool) {
     let World {
         mut a,
@@ -584,7 +584,7 @@ async fn a_mute_ends_on_the_server_clock(pool: PgPool) {
     assert_eq!(row(&mut b, &channel).await["muted"], false);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn settings_are_validated_and_scoped_to_members(pool: PgPool) {
     let World {
         mut b,
@@ -645,7 +645,7 @@ async fn move_to(owner: &mut Client, channel: &str, category: &str) {
 
 /// GEL-171: a category's level goes before its server's and behind the
 /// channel's own, and ends for a channel moved out of it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_category_level_lies_between_channel_and_server(pool: PgPool) {
     let World {
         mut a,
@@ -678,7 +678,7 @@ async fn a_category_level_lies_between_channel_and_server(pool: PgPool) {
 
 /// GEL-171: a category's mute holds for its channels without a level of
 /// their own, and shows the later end when a channel is muted too.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_category_mute_spares_channels_with_their_own_level(pool: PgPool) {
     let World {
         mut a,
@@ -724,7 +724,7 @@ async fn a_category_mute_spares_channels_with_their_own_level(pool: PgPool) {
 
 /// GEL-171: categories are listed apart. The server's own switches are no
 /// category's, and one the member does not see is not found.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn category_settings_are_listed_apart_and_need_sight(pool: PgPool) {
     let World {
         mut a,
@@ -777,7 +777,7 @@ async fn category_settings_are_listed_apart_and_need_sight(pool: PgPool) {
 
 /// GEL-171: a deleted category takes its settings along, alone or with its
 /// server, and its channels follow the server again.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_a_category_forgets_its_settings(pool: PgPool) {
     let World {
         mut a,
@@ -824,7 +824,7 @@ async fn stored(pool: &PgPool, ids: &[&str]) -> i64 {
 
 /// A deleted server or channel takes its settings along. The triggers doing
 /// that find the rows by scope alone, which has its own index (#294).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_a_server_or_channel_forgets_its_settings(pool: PgPool) {
     let indexed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_indexes \
@@ -919,7 +919,7 @@ async fn deleting_a_server_or_channel_forgets_its_settings(pool: PgPool) {
 
 /// The voice push of a server (#616) is asked for on its setting, kept by a
 /// change that does not name it, and never set on a channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_setting_holds_the_voice_push(pool: PgPool) {
     let World {
         mut b,
@@ -971,7 +971,7 @@ async fn a_server_setting_holds_the_voice_push(pool: PgPool) {
 /// Live notices of a server (GEL-235) are a choice of their own beside the
 /// level: kept by a change that does not name them, enough to keep the row,
 /// and never set on a channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_setting_holds_the_live_choice(pool: PgPool) {
     let World {
         mut b,
@@ -1049,7 +1049,7 @@ async fn second_server(a: &mut Client, b: &mut Client) -> (String, String) {
 /// GEL-207: a member who ignores `@everyone` and `@here` in a server is no
 /// longer counted as mentioned by them there; `<@id>` and a role they hold
 /// still count, other members and other servers count as before.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ignoring_crowds_keeps_personal_mentions(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let a = register(Client::from_state(state.clone()), "a@test.example", "Ada").await;
@@ -1143,7 +1143,7 @@ async fn ignoring_crowds_keeps_personal_mentions(pool: PgPool) {
 
 /// GEL-207: the switch is a server's alone, kept by a client that does not
 /// send it, and holds a row on its own, as `voice` does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_crowd_switch_is_a_servers_and_stays(pool: PgPool) {
     let World {
         mut b,

@@ -10,6 +10,7 @@ use egui_kittest::kittest::Queryable;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, launcher, wait_for, wait_for_label,
     wait_until_idle, workspace,
@@ -90,16 +91,18 @@ fn a_moderator_bans_the_account_of_a_former_member() {
     );
     let mut harness = channel(&api);
     harness.get_by_label("Schade").click_secondary();
-    wait_for_label(&mut harness, "Text kopieren");
+    open_group(&mut harness, "Mehr", "An Moderation melden");
     assert!(harness.query_by_label("Konto sperren").is_none(), "Mia");
     harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
     wait_for(&mut harness, "the menu to close", |h| {
-        h.query_by_label("Text kopieren").is_none()
+        h.query_by_label("Mehr").is_none()
     });
     harness
         .get_by_label("Ich bin dann mal weg")
         .click_secondary();
-    wait_for_label(&mut harness, "Konto sperren");
+    open_group(&mut harness, "Mehr", "Konto sperren");
     click(&mut harness, "Konto sperren");
     wait_for_label(&mut harness, "Jonas sperren?");
     harness.get_by_label("Nachrichten löschen");
@@ -121,7 +124,7 @@ fn only_moderators_ban_an_account_from_a_message() {
     harness
         .get_by_label("Ich bin dann mal weg")
         .click_secondary();
-    wait_for_label(&mut harness, "Text kopieren");
+    open_group(&mut harness, "Mehr", "An Moderation melden");
     assert!(harness.query_by_label("Konto sperren").is_none());
 }
 

@@ -29,17 +29,12 @@ import {
   watchOutbox,
 } from "./queries.ts";
 import { replyTo, type Message, type MessagePage } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const user = {
-  id: "a",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const user = fakeUser("a", "Ada", {
   email: "a@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 const author = { id: user.id, name: user.name, avatar_url: null };
 const row = (id: string, content = id): Message => ({
   id,
@@ -54,18 +49,7 @@ const row = (id: string, content = id): Message => ({
   created_at: "2026-09-28T00:00:00Z",
   edited_at: null,
 });
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-function held() {
-  let resolve!: (r: Response) => void;
-  const promise = new Promise<Response>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
+const json = (status: number, body: unknown) => Response.json(body, { status });
 let requests: string[];
 function routes(
   handler: (key: string, init: RequestInit) => Response | Promise<Response>,
@@ -97,9 +81,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The API's answer to a presign. */
+const presigned = (id: string) =>
+  json(200, { id, upload_url: "https://objects.test/put", headers: {} });
+
+const GIF = {
+  slug: "hello-hi-662--kgmD1VZja",
+  query: "hello",
+  gif: {
+    provider: "klipy",
+    slug: "hello-hi-662--kgmD1VZja",
+    title: "Hello",
+    url: "https://static.klipy.com/a.webp",
+    still: null,
+    width: 220,
+    height: 220,
+  },
+};
+
 describe("durable send attempts with controlled HTTP responses", () => {
   it("retains late failed A while parallel B succeeds without any observer", async () => {
-    const a = held();
+    const a = Promise.withResolvers<Response>();
     routes((_key, init) =>
       JSON.parse(String(init.body)).content === "A"
         ? a.promise
@@ -133,15 +135,10 @@ describe("durable send attempts with controlled HTTP responses", () => {
     expect(requests.filter((k) => k.includes("/messages"))).toHaveLength(3);
   });
   it("retries only bind after PUT succeeded, keeps the file and blocks double retry", async () => {
-    const bind = held();
+    const bind = Promise.withResolvers<Response>();
     let writes = 0;
     routes((key) => {
-      if (key.endsWith("/attachments"))
-        return json(200, {
-          id: "attachment",
-          upload_url: "https://objects.test/put",
-          headers: {},
-        });
+      if (key.endsWith("/attachments")) return presigned("attachment");
       if (key.startsWith("PUT")) return new Response(null, { status: 200 });
       return ++writes === 1
         ? json(429, { error: "rate_limited" })
@@ -192,11 +189,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     let writes = 0;
     routes((key) => {
       if (key.endsWith("/attachments"))
-        return json(200, {
-          id: `attachment-${++presigns}`,
-          upload_url: "https://objects.test/put",
-          headers: {},
-        });
+        return presigned(`attachment-${++presigns}`);
       if (key.startsWith("PUT")) return new Response(null, { status: 200 });
       return ++writes === 1
         ? json(429, { error: "rate_limited" })
@@ -222,20 +215,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
       json(422, { error: "validation_failed", fields: { gif: "invalid" } }),
     );
     await login(user.email, "password");
-    const gif = {
-      slug: "hello-hi-662--kgmD1VZja",
-      query: "hello",
-      gif: {
-        provider: "klipy",
-        slug: "hello-hi-662--kgmD1VZja",
-        title: "Hello",
-        url: "https://static.klipy.com/a.webp",
-        still: null,
-        width: 220,
-        height: 220,
-      },
-    };
-    await sendMessageAttempt("c", author, { content: "", gif }).catch(
+    await sendMessageAttempt("c", author, { content: "", gif: GIF }).catch(
       () => undefined,
     );
     const failed = attempts()[0]!;
@@ -253,20 +233,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     async (status, code) => {
       routes(() => json(status, { error: code }));
       await login(user.email, "password");
-      const gif = {
-        slug: "hello-hi-662--kgmD1VZja",
-        query: "hello",
-        gif: {
-          provider: "klipy",
-          slug: "hello-hi-662--kgmD1VZja",
-          title: "Hello",
-          url: "https://static.klipy.com/a.webp",
-          still: null,
-          width: 220,
-          height: 220,
-        },
-      };
-      await sendMessageAttempt("c", author, { content: "", gif }).catch(
+      await sendMessageAttempt("c", author, { content: "", gif: GIF }).catch(
         () => undefined,
       );
       expect(attempts()).toMatchObject([
@@ -291,11 +258,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     let writes = 0;
     routes((key) => {
       if (key.endsWith("/attachments"))
-        return json(200, {
-          id: `attachment-${++presigns}`,
-          upload_url: "https://objects.test/put",
-          headers: {},
-        });
+        return presigned(`attachment-${++presigns}`);
       if (key.startsWith("PUT")) return new Response(null, { status: 200 });
       return ++writes === 1
         ? json(422, {
@@ -337,12 +300,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
     "offers the retry after %s only where it helps",
     async (_name, fields, retry) => {
       routes((key) => {
-        if (key.endsWith("/attachments"))
-          return json(200, {
-            id: "attachment",
-            upload_url: "https://objects.test/put",
-            headers: {},
-          });
+        if (key.endsWith("/attachments")) return presigned("attachment");
         if (key.startsWith("PUT")) return new Response(null, { status: 200 });
         return json(422, { error: "validation_failed", fields });
       });
@@ -446,16 +404,12 @@ describe("durable send attempts with controlled HTTP responses", () => {
   it.each(["presign", "upload"])(
     "stops after account release during held %s",
     async (stage) => {
-      const response = held();
+      const response = Promise.withResolvers<Response>();
       routes((key) =>
         key.endsWith("/attachments")
           ? stage === "presign"
             ? response.promise
-            : json(200, {
-                id: "file",
-                upload_url: "https://objects.test/put",
-                headers: {},
-              })
+            : presigned("file")
           : response.promise,
       );
       await login(user.email, "password");
@@ -469,11 +423,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
       expect(controller.signal.aborted).toBe(true);
       response.resolve(
         stage === "presign"
-          ? json(200, {
-              id: "file",
-              upload_url: "https://objects.test/put",
-              headers: {},
-            })
+          ? presigned("file")
           : new Response(null, { status: 200 }),
       );
       expect(await done).toMatchObject({ name: "AbortError" });
@@ -575,7 +525,7 @@ describe("per-row rollback using real mutation observers", () => {
   }
   it("late edit failure rolls back one row and preserves another row's event", async () => {
     seed();
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const mutation = new MutationObserver(
       client,
@@ -615,7 +565,7 @@ describe("per-row rollback using real mutation observers", () => {
         },
     );
     const shown = () => cached()[0]?.attachments.map((file) => file.id);
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const done = new MutationObserver(client, editMessageOptions(client, "c"))
       .mutate({
@@ -651,7 +601,7 @@ describe("per-row rollback using real mutation observers", () => {
           })),
         },
     );
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const done = new MutationObserver(client, editMessageOptions(client, "c"))
       .mutate({
@@ -670,7 +620,7 @@ describe("per-row rollback using real mutation observers", () => {
   });
   it("does not undo a newer event on the same edited row", async () => {
     seed();
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const mutation = new MutationObserver(
       client,
@@ -687,7 +637,7 @@ describe("per-row rollback using real mutation observers", () => {
   });
   it("late delete failure restores only its row and keeps the page boundary", async () => {
     seed();
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const mutation = new MutationObserver(
       client,
@@ -705,7 +655,7 @@ describe("per-row rollback using real mutation observers", () => {
   });
   it("does not resurrect a newer authoritative delete", async () => {
     seed();
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const mutation = new MutationObserver(
       client,
@@ -718,15 +668,13 @@ describe("per-row rollback using real mutation observers", () => {
     await done;
     expect(cached().map((r) => r.id)).toEqual(["two"]);
   });
-  it("reviewer successful PATCH must replace an older REST snapshot", async () => {
+  /** Edits "one" and reads `messages` over REST before the PATCH answers. */
+  async function editThenRead(messages: Message[]) {
     seed();
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes((key) =>
       key.startsWith("GET ")
-        ? json(200, {
-            messages: [row("one", "one"), row("two")],
-            has_more: false,
-          })
+        ? json(200, { messages, has_more: false })
         : response.promise,
     );
     const mutation = new MutationObserver(
@@ -744,6 +692,14 @@ describe("per-row rollback using real mutation observers", () => {
     await client.fetchInfiniteQuery(
       messageQueryOptions(client, stamp.userId, stamp.generation, "c"),
     );
+    return { response, done };
+  }
+
+  it("a successful PATCH replaces an older REST snapshot", async () => {
+    const { response, done } = await editThenRead([
+      row("one", "one"),
+      row("two"),
+    ]);
     expect(cached()[0]?.content).toBe("one");
     response.resolve(
       json(200, {
@@ -756,7 +712,7 @@ describe("per-row rollback using real mutation observers", () => {
   });
   it("settles its own optimistic clock with the canonical server edit", async () => {
     seed();
-    const response = held();
+    const response = Promise.withResolvers<Response>();
     routes(() => response.promise);
     const mutation = new MutationObserver(
       client,
@@ -772,38 +728,11 @@ describe("per-row rollback using real mutation observers", () => {
     await done;
     expect(cached()[0]).toEqual(canonical);
   });
-  it("reviewer late PATCH response cannot replace a newer REST row", async () => {
-    seed();
-    const response = held();
-    routes((key) =>
-      key.startsWith("GET ")
-        ? json(200, {
-            messages: [
-              {
-                ...row("one", "newer REST"),
-                edited_at: "2099-01-01T00:00:00Z",
-              },
-              row("two"),
-            ],
-            has_more: false,
-          })
-        : response.promise,
-    );
-    const mutation = new MutationObserver(
-      client,
-      editMessageOptions(client, "c"),
-    );
-    const done = mutation.mutate({ id: "one", content: "earlier edit" });
-    await vi.waitFor(() => expect(cached()[0]?.content).toBe("earlier edit"));
-    const stamp = takeStamp()!;
-    await client.invalidateQueries({
-      queryKey: key(),
-      exact: true,
-      refetchType: "none",
-    });
-    await client.fetchInfiniteQuery(
-      messageQueryOptions(client, stamp.userId, stamp.generation, "c"),
-    );
+  it("a late PATCH response cannot replace a newer REST row", async () => {
+    const { response, done } = await editThenRead([
+      { ...row("one", "newer REST"), edited_at: "2099-01-01T00:00:00Z" },
+      row("two"),
+    ]);
     expect(cached()[0]?.content).toBe("newer REST");
     response.resolve(
       json(200, {
@@ -860,7 +789,7 @@ describe("own live event before the POST answer (#355)", () => {
   }
 
   it("swaps the pending row for the event's row at once", async () => {
-    const answer = held();
+    const answer = Promise.withResolvers<Response>();
     routes(() => answer.promise);
     await login(user.email, "password");
     seed();
@@ -881,7 +810,7 @@ describe("own live event before the POST answer (#355)", () => {
   });
 
   it("counts a send as saved when the event came and the answer got lost", async () => {
-    const answer = held();
+    const answer = Promise.withResolvers<Response>();
     routes(() => answer.promise);
     await login(user.email, "password");
     seed();
@@ -910,7 +839,7 @@ describe("own live event before the POST answer (#355)", () => {
   });
 
   it("leaves rows alone for a nonce of another user or channel", async () => {
-    const answer = held();
+    const answer = Promise.withResolvers<Response>();
     routes(() => answer.promise);
     await login(user.email, "password");
     seed();
@@ -940,12 +869,7 @@ describe("mention limits (GEL-154)", () => {
 
   it("keeps a send over the server's limit with its text and files, naming the limit", async () => {
     routes((key) => {
-      if (key.endsWith("/attachments"))
-        return json(200, {
-          id: "attachment-1",
-          upload_url: "https://objects.test/put",
-          headers: {},
-        });
+      if (key.endsWith("/attachments")) return presigned("attachment-1");
       if (key.startsWith("PUT")) return new Response(null, { status: 200 });
       return json(422, {
         error: "too_many_mentions",

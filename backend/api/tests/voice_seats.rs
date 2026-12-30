@@ -22,7 +22,6 @@ fn gateway() -> Gateway {
         redis::Client::open(redis_url()).unwrap(),
         8,
         Duration::from_secs(10),
-        Duration::from_secs(2),
     )
 }
 
@@ -172,7 +171,7 @@ fn outcome(f: &Value) -> bool {
     f["op"] == "err" || f["t"] == "seat"
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn everyone_hears_who_sits_where(pool: PgPool) {
     let Team {
         ada,
@@ -226,7 +225,7 @@ async fn everyone_hears_who_sits_where(pool: PgPool) {
     assert_eq!((seat(&ada), seat(&bob)), (json!(0), json!(4)));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_person_changes_seats_ten_times_a_minute(pool: PgPool) {
     let Team {
         ada,

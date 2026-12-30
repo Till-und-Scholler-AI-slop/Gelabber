@@ -108,7 +108,7 @@ fn picture(ui: &mut Ui, app: &AppCtx) -> bool {
     let width = ui.available_width();
     let (rect, response) =
         ui.allocate_exact_size(vec2(width, (width * 9.0 / 16.0).round()), Sense::hover());
-    let radius = theme.radius.md;
+    let radius = theme.radius.sm;
     ui.painter()
         .rect_filled(rect, corner(radius), theme.c.surface);
     let on_air = app

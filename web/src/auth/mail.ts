@@ -5,14 +5,10 @@ import { api } from "../api/client.ts";
 
 /**
  * Whether the server sends account mail (confirmation and reset links).
- * Fixed per deployment, so it is asked once; while unknown or after a
- * failed check, the sign-in page simply offers no "forgot password".
+ * Fixed per deployment, so it is asked once; `undefined` until the check has
+ * finished. While unknown or after a failed check, the sign-in page simply
+ * offers no "forgot password".
  */
-export function useAccountMail(): boolean {
-  return useAccountMailStatus() === true;
-}
-
-/** Like `useAccountMail`, but `undefined` until the check has finished. */
 export function useAccountMailStatus(): boolean | undefined {
   const { data, isPending } = useQuery({
     queryKey: ["instance", "mail"],

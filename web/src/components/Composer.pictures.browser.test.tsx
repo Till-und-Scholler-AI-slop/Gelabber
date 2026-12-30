@@ -14,7 +14,6 @@ vi.mock("../gifs/queries.ts", () => ({
   useGifStatus: () => ({ data: { enabled: false } }),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { testGif } from "../auth/testImages.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { altTextOf } from "../messages/altText.ts";
@@ -23,36 +22,17 @@ import { noisePicture } from "../messages/noisePicture.testing.ts";
 import { isSpoiler } from "../messages/spoilers.ts";
 import { Composer } from "./Composer.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { coarsePointer } from "./touch.testing.ts";
 
 let channel = 0;
 beforeEach(() => {
   sent.mutate.mockReset();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   // Drafts outlive the component.
   channel += 1;
   // A phone: its menu has the photo picker and the camera.
-  const real = window.matchMedia.bind(window);
-  vi.spyOn(window, "matchMedia").mockImplementation((query) =>
-    query === "(pointer: coarse)"
-      ? ({
-          matches: true,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        } as unknown as MediaQueryList)
-      : real(query),
-  );
+  coarsePointer();
 });
 afterEach(() => {
   vi.restoreAllMocks();

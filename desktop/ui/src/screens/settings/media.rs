@@ -1,6 +1,4 @@
-//! "Audio" and "Video" (voice/VoiceSettings.tsx `MediaSettingsForm`,
-//! PushToTalkSettings.tsx, settingsLayout.tsx, quality.css and the
-//! settings.css overrides). Every value is a device setting in
+//! "Ton & Video" and, under it, "Diagnose". Every value is a device setting in
 //! [`super::prefs`]; the device lists show the system default until the
 //! native media core reports devices.
 
@@ -11,19 +9,18 @@ use gelabber_i18n::{Text, settings as texts, voice_settings as voice_texts};
 
 use super::controls;
 use super::prefs::{self, Prefs};
-use super::section::{self, Section};
+use super::{Page, section};
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::screens::voice::{camera_preview, sound_app};
+use crate::screens::voice::{camera_preview, quick, sound_app};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Button, Switch, eased};
+use crate::theme::{Theme, corner, space};
+use crate::widgets::{Button, Switch};
 
 #[derive(Clone, Default)]
 pub struct State {
     advanced_open: bool,
-    trouble_audio_open: bool,
-    trouble_video_open: bool,
+    trouble_open: bool,
     /// The custom limit as typed.
     limit_text: Option<String>,
     /// The custom limit's field was left (or Enter pressed) since it was
@@ -59,57 +56,30 @@ fn limit_rejected(text: &str, stored: f64) -> bool {
     text != stored_limit_text(stored) && upload_limit_from_field(text).is_none()
 }
 
-const LABEL_W: f32 = 136.0;
-const COL_GAP: f32 = 16.0;
+const LABEL_W: f32 = 184.0;
+/// Narrower than this the controls stand under their name.
+const NARROW: f32 = 480.0;
+/// A control's height.
+const CONTROL: f32 = 36.0;
 /// `.media-hint`.
 const HINT: TextStyle = text::META;
 
 /// `AUDIO_PROCESSING_DESKTOP`: mode, label and hint as the desktop app
 /// words them, since its native core filters, not a browser.
-pub const PROCESSING_MODES: [(&str, Text, Text); 4] = [
-    (
-        "enhanced",
-        texts::media_mode_enhanced,
-        texts::media_mode_enhanced_hint,
-    ),
+pub const PROCESSING_MODES: [(&str, Text, Option<Text>); 4] = [
+    ("enhanced", texts::media_mode_enhanced, None),
     (
         "strong",
         texts::media_mode_strong,
-        texts::media_mode_strong_hint,
+        Some(texts::media_mode_strong_hint),
     ),
-    (
-        "browser",
-        texts::media_mode_browser,
-        texts::media_mode_browser_hint,
-    ),
+    ("browser", texts::media_mode_browser, None),
     (
         "original",
         texts::media_mode_original,
-        texts::media_mode_original_hint,
+        Some(texts::media_mode_original_hint),
     ),
 ];
-
-fn dialog_id() -> Id {
-    Id::unique("gelabber-media-form-in-dialog")
-}
-
-/// The forms inside the Audio & Video dialog: fields on the page colour,
-/// buttons and chips without the settings page's accent text.
-/// The dialog draws over the page's own form: its controls get ids of
-/// their own.
-pub fn set_in_dialog(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(dialog_id(), on));
-    controls::set_id_scope(ctx, on.then_some("media-dialog"));
-}
-
-fn in_dialog(ui: &Ui) -> bool {
-    ui.ctx().data(|d| d.get_temp(dialog_id())).unwrap_or(false)
-}
-
-/// Device choices: the system default, then what the call lists.
-fn devices(list: &[gelabber_call::Device]) -> Vec<(String, String)> {
-    crate::screens::voice::quick::device_options(list)
-}
 
 /// `SourceAudioApp` lists on mount and on focus, and the device lists
 /// follow the system: the call lists both again when `form` opens and when
@@ -133,70 +103,44 @@ fn chosen(id: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-/// `.media-group-head`: the small subtle heading and an optional pill.
-fn group_head(ui: &mut Ui, title: &str, badge: Option<&str>) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let top = ui.cursor().min;
-    let width = ui.available_width();
-    let head_h = if badge.is_some() { 26.8 } else { 22.8 };
-    let text_top = top.y + if badge.is_some() { 8.0 } else { 6.0 };
-    controls::paint(
-        ui,
-        pos2(top.x, text_top),
-        title,
-        HINT.weight(600.0),
-        c.subtle,
-    );
-    if let Some(b) = badge {
-        // A quiet chip: the accent is for actions.
-        let block = Block::single(ui, b, HINT, c.muted);
-        let rect = Rect::from_min_size(
-            pos2(top.x + width - block.width() - 16.0, top.y + 6.0),
-            vec2(block.width() + 16.0, 20.8),
-        );
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.sm), c.surface);
-        block.paint(ui.painter(), pos2(rect.left() + 8.0, rect.top() + 2.0));
-    }
-    ui.allocate_exact_size(vec2(width, head_h), Sense::hover());
+/// The page: sound first, then the camera and Lives, and last what helps
+/// when something does not work. The address of the page under it that was
+/// asked for.
+pub(super) fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) -> Option<String> {
+    audio(ui, app, s);
+    controls::group_gap(ui);
+    video(ui, app, s);
+    controls::group_gap(ui);
+    controls::page_row(ui, Page::Diagnostics.label(), None).then(|| Page::Diagnostics.href())
 }
 
-/// [`group_head`] of a section with an address of its own.
-fn section_head(ui: &mut Ui, section: Section, title: &str, badge: Option<&str>) {
-    let top = ui.cursor().min;
+/// "Diagnose" (#570): what the call is at, right now.
+pub(super) fn diagnostics(ui: &mut Ui, app: &mut AppCtx) {
     let width = ui.available_width();
-    group_head(ui, title, badge);
-    // The h3, under the group head's 6px padding.
-    let h3 = Rect::from_min_max(top + vec2(0.0, 6.0), pos2(top.x + width, ui.cursor().min.y));
-    section::heading(ui, section, h3, title);
-}
-
-/// The diagnostics at the end of Settings → Audio (#570,
-/// voice/DiagnosticsSection.tsx): 28px under the form, the group's small
-/// heading, then the voice diagnostics 12px below it.
-pub fn diagnostics(ui: &mut Ui, app: &mut AppCtx) {
-    ui.add_space(28.0);
-    let width = ui.available_width();
-    let title = gelabber_i18n::voice_settings::diagnostics_title();
-    section_head(ui, Section::Diagnostics, title, None);
-    ui.add_space(12.0);
     crate::screens::voice::diagnostics::tab(ui, app, width);
 }
 
-/// `SettingRow`: the name left (136px), the controls right, a hairline
-/// under it unless it is the group's last row.
-pub(super) fn setting_row(ui: &mut Ui, label: &str, last: bool, content: impl FnOnce(&mut Ui)) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
+/// A setting with its controls right of its name, or under it where the
+/// page is narrow.
+pub(super) fn setting_row(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
+    let c = Theme::of(ui.ctx()).c;
     let top = ui.cursor().min;
     let width = ui.available_width();
-    let name = Block::wrapped(ui, label, text::UI, c.text, LABEL_W);
-    name.paint(ui.painter(), pos2(top.x, top.y + 12.0 + 8.0));
-    let control = Rect::from_min_size(
-        pos2(top.x + LABEL_W + COL_GAP, top.y + 12.0),
-        vec2(width - LABEL_W - COL_GAP, f32::INFINITY),
-    );
+    let id = controls::scoped(ui.ctx(), Id::unique(("gelabber-media-row", label)));
+    // What an address leads to is lit behind the row, as tall as it was.
+    let height: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(CONTROL);
+    section::row(ui, Rect::from_min_size(top, vec2(width, height)), label);
+    let beside = width >= NARROW;
+    let name_w = if beside { LABEL_W } else { width };
+    let name = Block::wrapped(ui, label, text::UI, c.text, name_w);
+    let name_top = top.y + space::S2 + if beside { space::S2 } else { 0.0 };
+    name.paint(ui.painter(), pos2(top.x, name_top));
+    let at = if beside {
+        pos2(top.x + LABEL_W + space::S4, top.y + space::S2)
+    } else {
+        pos2(top.x, name_top + name.height() + space::S1)
+    };
+    let control = Rect::from_min_size(at, vec2(top.x + width - at.x, f32::INFINITY));
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(control)
@@ -204,15 +148,14 @@ pub(super) fn setting_row(ui: &mut Ui, label: &str, last: bool, content: impl Fn
     );
     child.spacing_mut().item_spacing = egui::Vec2::ZERO;
     content(&mut child);
-    let h = child.min_rect().height().max(8.0 + name.height());
-    let bottom = top.y + 12.0 + h + 12.0;
-    if !last {
-        crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, bottom);
-    }
-    ui.advance_cursor_after_rect(Rect::from_min_max(
-        top,
-        pos2(top.x + width, bottom + if last { 0.0 } else { 1.0 }),
-    ));
+    let bottom = child
+        .min_rect()
+        .bottom()
+        .max(name_top + name.height())
+        .max(at.y);
+    let rect = Rect::from_min_max(top, pos2(top.x + width, bottom + space::S2));
+    ui.data_mut(|d| d.insert_temp(id, rect.height()));
+    ui.advance_cursor_after_rect(rect);
 }
 
 /// A gap of 8 between the controls of a row (`.media-row-control`).
@@ -221,9 +164,7 @@ fn gap(ui: &mut Ui) {
 }
 
 pub(super) fn hint(ui: &mut Ui, s: &str) {
-    let theme = Theme::of(ui.ctx());
-    let w = ui.available_width();
-    controls::paragraph(ui, s, HINT, theme.c.muted, w);
+    controls::hint(ui, s);
 }
 
 /// A [`hint`] on what a setting does not do right now, for screen readers
@@ -241,6 +182,7 @@ fn status(ui: &mut Ui, id: &str, words: &str) {
 fn slider(
     ui: &mut Ui,
     id: &str,
+    label: &str,
     value: &mut f64,
     min: f64,
     max: f64,
@@ -260,7 +202,7 @@ fn slider(
     let range = Rect::from_min_size(top, vec2(range_w, 20.0));
     let mut changed = false;
     controls::place(ui, UiBuilder::new().max_rect(range), |ui| {
-        changed = controls::slider(ui, id, value, min, max, step, disabled);
+        changed = controls::slider(ui, id, (label, suffix), value, (min, max, step), disabled);
     });
     out.paint(
         ui.painter(),
@@ -375,19 +317,12 @@ fn toggle(ui: &mut Ui, id: &str, label: &str, on: &mut bool, disabled: bool) -> 
     changed
 }
 
-/// A settings-area button: 36px, accent text (settings.css override).
+/// A settings-area button: 36px.
 pub(super) fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> bool {
-    let theme = Theme::of(ui.ctx());
     // `size="sm"` padding (12px) at the form's 36px min-height.
     let b = Button::new(label)
         .width(button_width(ui, label))
         .disabled(disabled);
-    // Outside the settings page a `size="sm"` button keeps its 32px.
-    let b = if in_dialog(ui) {
-        b.height(32.0)
-    } else {
-        b.text_color(theme.c.accent_text)
-    };
     let b = if ghost { b.ghost() } else { b };
     ui.add(b).clicked()
 }
@@ -418,7 +353,7 @@ fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
         .with_state(|s| s.rights)
         .push_to_talk(p.voice_input == "ptt");
     if ptt || p.processing_mode == "original" {
-        setting_row(ui, texts::media_gate_title(), false, |ui| {
+        setting_row(ui, texts::media_gate_title(), |ui| {
             ui.add_space(9.0);
             hint(
                 ui,
@@ -458,7 +393,7 @@ fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(120));
     }
-    setting_row(ui, texts::media_gate_title(), false, |ui| {
+    setting_row(ui, texts::media_gate_title(), |ui| {
         let theme = Theme::of(ui.ctx());
         let c = &theme.c;
         switch_line(
@@ -534,9 +469,11 @@ fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
                 }
             ),
             None if failed => texts::media_gate_check_failed().to_owned(),
-            None => texts::media_gate_idle().to_owned(),
+            None => String::new(),
         };
-        hint(ui, &state);
+        if !state.is_empty() {
+            hint(ui, &state);
+        }
         if !p.gate_auto {
             gap(ui);
             hint(ui, texts::media_gate_threshold());
@@ -545,6 +482,7 @@ fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
             slider(
                 ui,
                 "gate-threshold",
+                texts::media_gate_threshold(),
                 &mut p.gate_threshold_db,
                 gelabber_call::logic::GATE_THRESHOLD_MIN,
                 gelabber_call::logic::GATE_THRESHOLD_MAX,
@@ -610,13 +548,14 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     reset_answered(&ctx, app, &mut p);
     refresh_lists(ui, app, "audio");
     let listed = app.call.with_state(|s| s.devices.clone());
-    controls::column(ui, ui.available_width().min(720.0), |ui| {
-        section_head(ui, Section::Input, texts::media_input_title(), None);
-        setting_row(ui, texts::media_input_microphone(), false, |ui| {
-            if controls::select(
+    controls::column(ui, ui.available_width(), |ui| {
+        controls::group_legend(ui, texts::media_input_title());
+        setting_row(ui, texts::media_input_microphone(), |ui| {
+            if controls::select_named(
                 ui,
                 "audio-input",
-                &devices(&listed.inputs),
+                Some(texts::media_input_microphone()),
+                &quick::device_options(&listed.inputs),
                 &mut p.audio_input_id,
             ) {
                 app.call.set_input(chosen(&p.audio_input_id));
@@ -628,18 +567,19 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         });
         let gain_scale = [pct(0.0), pct(1.0), pct(2.0)];
-        setting_row(ui, texts::media_input_gain(), false, |ui| {
+        setting_row(ui, texts::media_input_gain(), |ui| {
             let mut v = (p.input_gain * 100.0).round();
             if slider(
                 ui,
                 "input-gain",
+                texts::media_input_gain(),
                 &mut v,
                 0.0,
                 200.0,
                 1.0,
                 &pct(p.input_gain),
                 Some(gain_scale.each_ref().map(String::as_str)),
-                Some(texts::media_input_gain_hint()),
+                None,
                 false,
             ) {
                 p.input_gain = v / 100.0;
@@ -651,32 +591,19 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // (GEL-84): the choice is not offered there, and stays for the
         // other servers.
         let rights = app.call.with_state(|s| s.rights);
-        // The push-to-talk key moved to Tastenkürzel (GEL-256).
         let mut to_shortcuts = false;
-        setting_row(ui, texts::media_ptt_send(), false, |ui| {
+        setting_row(ui, texts::media_ptt_send(), |ui| {
             if !rights.voice_activity {
                 hint(ui, texts::media_ptt_only());
             } else {
-                if let Some(i) = controls::chips(
-                    ui,
-                    "voice-input",
-                    &modes,
-                    usize::from(ptt),
-                    // The settings page makes its chips 36px; elsewhere they stay 32.
-                    if in_dialog(ui) { 32.0 } else { 36.0 },
-                    (!in_dialog(ui)).then_some(c.accent_text),
-                ) {
+                if let Some(i) = controls::chips(ui, "voice-input", &modes, usize::from(ptt), 36.0)
+                {
                     p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
                 }
-                gap(ui);
-                hint(
-                    ui,
-                    if p.voice_input == "ptt" {
-                        texts::media_ptt_ptt_hint()
-                    } else {
-                        texts::media_ptt_activity_hint()
-                    },
-                );
+                if p.voice_input == "ptt" {
+                    gap(ui);
+                    hint(ui, texts::media_ptt_ptt_hint());
+                }
             }
             if rights.push_to_talk(p.voice_input == "ptt") {
                 if p.shortcuts
@@ -694,11 +621,12 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             app.nav.navigate("/settings/shortcuts");
         }
         if rights.push_to_talk(p.voice_input == "ptt") {
-            setting_row(ui, texts::media_ptt_release_delay(), false, |ui| {
+            setting_row(ui, texts::media_ptt_release_delay(), |ui| {
                 let suffix = format!("{} ms", p.ptt_release_delay.round() as i64);
                 slider(
                     ui,
                     "ptt-release-delay",
+                    texts::media_ptt_release_delay(),
                     &mut p.ptt_release_delay,
                     0.0,
                     1000.0,
@@ -711,13 +639,13 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             });
         }
         input_sensitivity(ui, app, &mut p);
-        setting_row(ui, texts::media_input_filter(), true, |ui| {
+        setting_row(ui, texts::media_input_filter(), |ui| {
             for (mode, label, desc) in PROCESSING_MODES {
                 if controls::radio_card(
                     ui,
                     ("processing", mode),
                     label(),
-                    desc(),
+                    desc.map_or("", |words| words()),
                     p.processing_mode == mode,
                 ) {
                     p.processing_mode = mode.into();
@@ -743,14 +671,14 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 hint(ui, &processing);
             }
         });
-        ui.add_space(20.0);
-
-        section_head(ui, Section::Output, texts::media_output_title(), None);
-        setting_row(ui, texts::media_output_speaker(), false, |ui| {
-            if controls::select(
+        controls::group_gap(ui);
+        controls::group_legend(ui, texts::media_output_title());
+        setting_row(ui, texts::media_output_speaker(), |ui| {
+            if controls::select_named(
                 ui,
                 "audio-output",
-                &devices(&listed.outputs),
+                Some(texts::media_output_speaker()),
+                &quick::device_options(&listed.outputs),
                 &mut p.audio_output_id,
             ) {
                 app.call.set_output(chosen(&p.audio_output_id));
@@ -758,35 +686,37 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         let scale_texts = [pct(0.0), pct(1.0), pct(MAX_PLAYBACK)];
         let scale = scale_texts.each_ref().map(String::as_str);
-        setting_row(ui, texts::media_output_calls(), false, |ui| {
+        setting_row(ui, texts::media_output_calls(), |ui| {
             let mut pos = playback_position(p.output_volume);
             if slider(
                 ui,
                 "output-volume",
+                texts::media_output_calls(),
                 &mut pos,
                 0.0,
                 200.0,
                 1.0,
                 &pct(p.output_volume),
                 Some(scale),
-                Some(texts::media_output_calls_hint()),
+                None,
                 false,
             ) {
                 p.output_volume = playback_volume(pos);
             }
         });
-        setting_row(ui, texts::media_output_live_sound(), false, |ui| {
+        setting_row(ui, texts::media_output_live_sound(), |ui| {
             let mut pos = playback_position(p.source_audio_volume);
             if slider(
                 ui,
                 "source-audio-volume",
+                texts::media_output_live_sound(),
                 &mut pos,
                 0.0,
                 200.0,
                 1.0,
                 &pct(p.source_audio_volume),
                 Some(scale),
-                Some(texts::media_output_live_sound_hint()),
+                None,
                 p.source_audio_muted,
             ) {
                 p.source_audio_volume = playback_volume(pos);
@@ -800,11 +730,10 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 false,
             );
         });
-        setting_row(ui, texts::media_output_ducking(), false, |ui| {
+        setting_row(ui, texts::media_output_ducking(), |ui| {
             let on = &mut p.live_ducking;
             let name = texts::media_output_ducking();
-            let hint = texts::media_output_ducking_hint();
-            let switch = switch_line(ui, "live-ducking", hint, on, false);
+            let switch = switch_line(ui, "live-ducking", "", on, false);
             switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
             gap(ui);
             let off = !p.live_ducking;
@@ -820,18 +749,18 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             );
         });
         if let Some(works) = listed.program_volumes {
-            setting_row(ui, texts::media_output_programs(), false, |ui| {
+            setting_row(ui, texts::media_output_programs(), |ui| {
                 programs_row(ui, &mut p, works);
             });
         }
-        setting_row(ui, texts::media_output_spatial(), false, |ui| {
+        setting_row(ui, texts::media_output_spatial(), |ui| {
             let hint = texts::media_output_spatial_hint();
             let on = &mut p.spatial_audio;
             let name = texts::media_output_spatial();
             let switch = switch_line(ui, "spatial-audio", hint, on, false);
             switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
         });
-        setting_row(ui, texts::media_output_live_float(), false, |ui| {
+        setting_row(ui, texts::media_output_live_float(), |ui| {
             switch_line(
                 ui,
                 "live-float",
@@ -840,14 +769,8 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 false,
             );
         });
-        setting_row(ui, texts::media_output_call_sounds(), true, |ui| {
-            switch_line(
-                ui,
-                "call-sounds",
-                texts::media_output_call_sounds_hint(),
-                &mut p.call_sounds,
-                false,
-            );
+        setting_row(ui, texts::media_output_call_sounds(), |ui| {
+            switch_line(ui, "call-sounds", "", &mut p.call_sounds, false);
             gap(ui);
             let off = !p.call_sounds;
             controls::paint(
@@ -862,13 +785,14 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             slider(
                 ui,
                 "call-sound-volume",
+                texts::media_output_call_sound_volume(),
                 &mut p.call_sound_volume,
                 0.0,
                 1.0,
                 0.05,
                 &suffix,
                 None,
-                Some(texts::media_output_call_sound_volume_hint()),
+                None,
                 off,
             );
             gap(ui);
@@ -887,24 +811,12 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         });
         ui.add_space(20.0);
-        disclosure(
+        controls::fold_open(
             ui,
-            "filters",
-            Some(Section::VoiceProcessing),
+            "voice-processing",
             texts::media_advanced_title(),
-            Some(texts::media_advanced_subtitle()),
             &mut s.advanced_open,
             |ui| filters(ui, app.call, &mut p),
-        );
-        ui.add_space(12.0);
-        disclosure(
-            ui,
-            "trouble-audio",
-            None,
-            texts::media_trouble_title(),
-            None,
-            &mut s.trouble_audio_open,
-            |ui| troubleshooting(ui, app.call, None),
         );
     });
     if p != before {
@@ -927,7 +839,6 @@ fn call_sound_group(
     if toggle(ui, &id, sound_group_label(group), &mut on, off) {
         groups.set(group, on);
     }
-    let accent = Theme::of(ui.ctx()).c.accent_text;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for sound in group.sounds() {
@@ -937,7 +848,6 @@ fn call_sound_group(
                 .icon(Icon::Play)
                 .small()
                 .height(36.0)
-                .text_color(accent)
                 .disabled(silent)
                 .ui(ui);
             if play.clicked() {
@@ -983,111 +893,6 @@ fn sound_label(sound: Sound) -> &'static str {
     }
 }
 
-/// `media-disclosure`: a group that is closed in settings, with an optional
-/// subtitle at its right. The address of its `section` opens it.
-fn disclosure(
-    ui: &mut Ui,
-    name: &str,
-    section: Option<Section>,
-    title: &str,
-    subtitle: Option<&str>,
-    open: &mut bool,
-    content: impl FnOnce(&mut Ui),
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let width = ui.available_width();
-    let top = ui.cursor().min;
-    let summary = Rect::from_min_size(top + vec2(1.0, 1.0), vec2(width - 2.0, 44.0));
-    let id = controls::scoped(ui.ctx(), Id::unique(("gelabber-media-disclosure", name)));
-    let response = ui.interact(summary, id, Sense::click());
-    if response.clicked() {
-        *open = !*open;
-    }
-    if let Some(section) = section {
-        *open |= section::wanted(ui.ctx(), section);
-        section::arrive(ui, section, &response);
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
-    ui.ctx()
-        .accesskit_node_builder(id, |node| node.set_expanded(*open));
-    let hover = eased(
-        ui.ctx(),
-        id,
-        response.hovered(),
-        Color32::TRANSPARENT,
-        c.hover,
-    );
-    let body_top = summary.bottom();
-    let painter = ui.painter().clone();
-    let frame_idx = painter.add(egui::Shape::Noop);
-    painter.rect_filled(summary, corner(theme.radius.md), hover);
-    // The chevron: a 6px box with two borders, rotated.
-    let t = ui.ctx().animate_bool_with_time(
-        id.with("open"),
-        *open,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::STANDARD),
-    );
-    let center = pos2(summary.left() + 14.0 + 4.0, summary.center().y);
-    let ang = (-45.0_f32 + 90.0 * t).to_radians();
-    let rot = |x: f32, y: f32| {
-        center + vec2(x * ang.cos() - y * ang.sin(), x * ang.sin() + y * ang.cos())
-    };
-    let stroke = Stroke::new(2.0, c.text);
-    painter.line_segment([rot(3.0, -3.0), rot(3.0, 3.0)], stroke);
-    painter.line_segment([rot(-3.0, 3.0), rot(3.0, 3.0)], stroke);
-    controls::paint(
-        ui,
-        pos2(
-            summary.left() + 14.0 + 6.0 + 12.0,
-            summary.center().y - text::UI.line_px() / 2.0,
-        ),
-        title,
-        text::UI.weight(600.0),
-        c.text,
-    );
-    if let Some(subtitle) = subtitle {
-        let small = Block::single(ui, subtitle, HINT, c.subtle);
-        small.paint(
-            &painter,
-            pos2(
-                summary.right() - 14.0 - small.width(),
-                summary.center().y - small.height() / 2.0,
-            ),
-        );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
-    if *open {
-        let body = Rect::from_min_size(
-            pos2(top.x + 15.0, body_top),
-            vec2(width - 30.0, f32::INFINITY),
-        );
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(body)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        content(&mut child);
-        let h = child.min_rect().height();
-        ui.allocate_exact_size(vec2(width, h), Sense::hover());
-    }
-    let frame = Rect::from_min_max(top, pos2(top.x + width, ui.cursor().min.y));
-    painter.set(
-        frame_idx,
-        egui::epaint::RectShape::new(
-            frame,
-            corner(theme.radius.md),
-            Color32::TRANSPARENT,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        ),
-    );
-}
-
 /// How far something goes down while someone speaks.
 fn ducking_strength(ui: &mut Ui, id: &str, strength: &mut DuckingStrength, off: bool) {
     let names = [
@@ -1096,8 +901,7 @@ fn ducking_strength(ui: &mut Ui, id: &str, strength: &mut DuckingStrength, off: 
         texts::media_output_ducking_strong(),
     ];
     let chosen = DuckingStrength::ALL.iter().position(|s| s == strength);
-    let chips =
-        |ui: &mut Ui| controls::chips(ui, id, &names, chosen.unwrap_or_default(), 36.0, None);
+    let chips = |ui: &mut Ui| controls::chips(ui, id, &names, chosen.unwrap_or_default(), 36.0);
     if let Some(i) = ui.add_enabled_ui(!off, chips).inner {
         *strength = DuckingStrength::ALL[i];
     }
@@ -1106,9 +910,8 @@ fn ducking_strength(ui: &mut Ui, id: &str, strength: &mut DuckingStrength, off: 
 /// "Andere Programme leiser stellen, wenn jemand spricht" (GEL-263).
 fn programs_row(ui: &mut Ui, p: &mut Prefs, works: bool) {
     let on = &mut p.program_ducking;
-    let explained = texts::media_output_programs_hint();
     let name = texts::media_output_programs();
-    named_switch(ui, "program-ducking", name, explained, on, !works);
+    named_switch(ui, "program-ducking", name, "", on, !works);
     gap(ui);
     if works {
         let strength = &mut p.program_ducking_strength;
@@ -1132,8 +935,7 @@ fn filters(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
         let raw_inputs = s.devices.raw_inputs.clone();
         (raw_inputs, s.system_echo_failed, s.raw_microphone_failed)
     });
-    let last = original && raw_inputs.is_none();
-    setting_row(ui, texts::media_advanced_echo(), last, |ui| {
+    setting_row(ui, texts::media_advanced_echo(), |ui| {
         switch_line(
             ui,
             "aec",
@@ -1144,10 +946,9 @@ fn filters(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
     });
     if let Some(raw_inputs) = raw_inputs {
         let name = texts::media_advanced_system_echo();
-        setting_row(ui, name, false, |ui| {
+        setting_row(ui, name, |ui| {
             let off = !p.echo_cancellation;
-            let explained = texts::media_advanced_system_echo_hint();
-            named_switch(ui, "system-echo", name, explained, &mut p.system_echo, off);
+            named_switch(ui, "system-echo", name, "", &mut p.system_echo, off);
             if echo_failed && p.system_echo && !off {
                 gap(ui);
                 let words = texts::media_advanced_system_echo_failed();
@@ -1155,7 +956,7 @@ fn filters(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
             }
         });
         let name = texts::media_advanced_raw();
-        setting_row(ui, name, original, |ui| {
+        setting_row(ui, name, |ui| {
             let supported = raw_inputs.contains(&p.audio_input_id);
             let on = &mut p.raw_microphone;
             // One switched on for another microphone can still go off.
@@ -1170,18 +971,12 @@ fn filters(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
         });
     }
     if browser {
-        setting_row(ui, texts::media_advanced_noise(), false, |ui| {
-            switch_line(
-                ui,
-                "ns",
-                texts::media_advanced_noise_hint(),
-                &mut p.noise_suppression,
-                false,
-            );
+        setting_row(ui, texts::media_advanced_noise(), |ui| {
+            switch_line(ui, "ns", "", &mut p.noise_suppression, false);
         });
     }
     if !original {
-        setting_row(ui, texts::media_advanced_auto_gain(), true, |ui| {
+        setting_row(ui, texts::media_advanced_auto_gain(), |ui| {
             switch_line(
                 ui,
                 "agc",
@@ -1193,11 +988,9 @@ fn filters(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
     }
 }
 
-fn troubleshooting(ui: &mut Ui, call: &gelabber_call::Call, video: Option<&mut VideoChoice>) {
-    if let Some(choice) = video {
-        video_encoding(ui, call, choice);
-    }
-    setting_row(ui, texts::media_trouble_settings(), true, |ui| {
+fn troubleshooting(ui: &mut Ui, call: &gelabber_call::Call, video: &mut VideoChoice) {
+    video_encoding(ui, call, video);
+    setting_row(ui, texts::media_trouble_settings(), |ui| {
         if button(ui, texts::media_trouble_reset(), false, false) {
             let question = controls::Confirm::danger(
                 RESET,
@@ -1223,13 +1016,13 @@ fn reset_answered(ctx: &egui::Context, app: &mut AppCtx, p: &mut Prefs) {
 
 fn video_encoding(ui: &mut Ui, call: &gelabber_call::Call, choice: &mut VideoChoice) {
     let software = texts::media_trouble_software();
-    setting_row(ui, software, false, |ui| {
+    setting_row(ui, software, |ui| {
         let hint = texts::media_trouble_software_hint();
         let on = &mut choice.software;
         let switch = switch_line(ui, "video-software", hint, on, false);
         switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, software));
     });
-    setting_row(ui, texts::media_trouble_codec(), false, |ui| {
+    setting_row(ui, texts::media_trouble_codec(), |ui| {
         // VP8 and AV1 are the core's own; H.264 shows once the encoders are
         // looked up.
         let encoders = call
@@ -1242,7 +1035,8 @@ fn video_encoding(ui: &mut Ui, call: &gelabber_call::Call, choice: &mut VideoCho
             .map(|codec| (codec.as_str().to_owned(), codec_name(codec).to_owned()))
             .collect();
         let mut chosen = choice.preferred.as_str().to_owned();
-        if controls::select(ui, "video-codec", &options, &mut chosen) {
+        let name = Some(texts::media_trouble_codec());
+        if controls::select_named(ui, "video-codec", name, &options, &mut chosen) {
             choice.preferred = PreferredCodec::parse(&chosen);
         }
         gap(ui);
@@ -1277,6 +1071,9 @@ pub fn codec_name(codec: PreferredCodec) -> &'static str {
 
 // ----------------------------------------------------------------- video
 
+/// What all videos together may take in the economy mode, in bit/s.
+const ECONOMY: f64 = 2_500_000.0;
+
 const RESOLUTIONS: [u32; 5] = [480, 720, 1080, 1440, 2160];
 const FRAME_RATES: [u32; 5] = [15, 24, 30, 45, 60];
 
@@ -1294,20 +1091,6 @@ fn profile(id: &str) -> (bool, u32, u32) {
     }
 }
 
-/// `profileSummary`.
-fn summary(id: &str) -> String {
-    let (auto, h, f) = profile(id);
-    if auto {
-        return texts::media_quality_auto().into();
-    }
-    let res = if h == 2160 {
-        "4K".to_owned()
-    } else {
-        format!("{h}p")
-    };
-    format!("{res} · {f} FPS")
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fields {
     Columns,
@@ -1315,7 +1098,7 @@ enum Fields {
 }
 
 /// "Qualität" in the Live menu: the fields of
-/// Settings → Video → Live, and under them when a running Live takes the
+/// Settings → Sound & video → Live, and under them when a running Live takes the
 /// choice later.
 pub(crate) fn live_quality(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
     profile_fields(
@@ -1455,7 +1238,8 @@ fn profile_fields(
             format!("{h}p{f}")
         };
         let next = if fps != "auto" && res == "auto" && auto {
-            // A frame rate chosen on automatic keeps the 720p default.
+            // A frame rate chosen on automatic keeps the height shown
+            // (camera 720p, screen 1080p).
             format!("{height}p{fps}")
         } else {
             next
@@ -1489,74 +1273,60 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let c = &theme.c;
     let mut p = prefs::get(&ctx);
     let before = p.clone();
-    reset_answered(&ctx, app, &mut p);
     refresh_lists(ui, app, "video");
     let listed = app.call.with_state(|s| s.devices.clone());
-    controls::column(ui, ui.available_width().min(720.0), |ui| {
-        section_head(
-            ui,
-            Section::Camera,
-            texts::media_camera_title(),
-            Some(&summary(&p.camera_profile)),
-        );
-        setting_row(ui, texts::media_camera_device(), false, |ui| {
-            if controls::select(
+    controls::column(ui, ui.available_width(), |ui| {
+        controls::group_legend(ui, texts::media_camera_title());
+        setting_row(ui, texts::media_camera_device(), |ui| {
+            if controls::select_named(
                 ui,
                 "video-input",
-                &devices(&listed.cameras),
+                Some(texts::media_camera_device()),
+                &quick::device_options(&listed.cameras),
                 &mut p.video_input_id,
             ) {
                 app.call.set_camera_device(chosen(&p.video_input_id));
             }
         });
-        setting_row(ui, texts::media_camera_background(), false, |ui| {
+        setting_row(ui, texts::media_camera_background(), |ui| {
             let options =
                 prefs::CAMERA_BACKGROUNDS.map(|id| (id.to_owned(), background_name(id).to_owned()));
-            controls::select(ui, "camera-background", &options, &mut p.camera_background);
-            if p.camera_background != "off" {
+            let name = Some(texts::media_camera_background());
+            let value = &mut p.camera_background;
+            controls::select_named(ui, "camera-background", name, &options, value);
+            // A preview that failed says it already.
+            let previewed = !matches!(app.call.camera_preview(), CameraPreview::Failed(_));
+            if p.camera_background != "off"
+                && previewed
+                && let Some(problem) = app.call.background_problem()
+            {
                 gap(ui);
-                // A preview that failed says it already.
-                let previewed = !matches!(app.call.camera_preview(), CameraPreview::Failed(_));
-                let problem = app.call.background_problem().filter(|_| previewed);
-                let (role, words) = match problem {
-                    Some(problem) => (egui::Role::Status, problem.text()),
-                    None => (egui::Role::Label, texts::media_camera_background_hint()),
-                };
                 let id = "gelabber-camera-background-note";
-                let width = ui.available_width();
-                controls::read_paragraph(ui, id, role, words, HINT, c.muted, width);
+                let (role, width) = (egui::Role::Status, ui.available_width());
+                controls::read_paragraph(ui, id, role, problem.text(), HINT, c.muted, width);
             }
         });
         if app.call.with_state(camera_preview::available) {
-            setting_row(ui, texts::media_camera_preview(), false, |ui| {
+            setting_row(ui, texts::media_camera_preview(), |ui| {
                 camera_preview::in_settings(ui, app);
             });
         }
-        setting_row(ui, texts::media_camera_ask_first(), false, |ui| {
-            let why = texts::media_camera_ask_first_hint();
-            switch_line(ui, "camera-preview", why, &mut p.camera_preview, false);
+        setting_row(ui, texts::media_camera_ask_first(), |ui| {
+            switch_line(ui, "camera-preview", "", &mut p.camera_preview, false);
         });
-        setting_row(ui, texts::media_quality_label(), true, |ui| {
+        setting_row(ui, texts::media_camera_quality(), |ui| {
             let value = &mut p.camera_profile;
             profile_fields(ui, "camera-stream-profile", value, false, Fields::Columns);
         });
-        ui.add_space(20.0);
-
-        section_head(
-            ui,
-            Section::Live,
-            texts::media_live_title(),
-            Some(&summary(&p.screen_profile)),
-        );
-        setting_row(ui, texts::media_quality_label(), false, |ui| {
+        controls::group_gap(ui);
+        controls::group_legend(ui, texts::media_live_title());
+        setting_row(ui, texts::media_live_quality(), |ui| {
             let value = &mut p.screen_profile;
             profile_fields(ui, "screen-stream-profile", value, true, Fields::Columns);
-            gap(ui);
-            hint(ui, texts::media_live_quality_hint());
             live_quality_waits(ui, app.call, "gelabber-live-quality-waits");
         });
         // "Text scharf halten" (GEL-26); the same switch sits in the Live menu.
-        setting_row(ui, texts::media_live_keep_sharp(), false, |ui| {
+        setting_row(ui, texts::media_live_keep_sharp(), |ui| {
             let mut sharp = p.screen_mode == "sharp";
             let hint = if sharp {
                 texts::media_live_keep_sharp_on()
@@ -1567,14 +1337,14 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 p.screen_mode = if sharp { "sharp" } else { "smooth" }.into();
             }
         });
-        setting_row(ui, texts::media_live_auto_watch(), false, |ui| {
+        setting_row(ui, texts::media_live_auto_watch(), |ui| {
             let name = texts::media_live_auto_watch();
             let on = &mut p.auto_watch_lives;
             let hint = texts::media_live_auto_watch_hint();
             let switch = switch_line(ui, "auto-watch-lives", hint, on, false);
             switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
         });
-        setting_row(ui, texts::media_live_share_sound(), false, |ui| {
+        setting_row(ui, texts::media_live_share_sound(), |ui| {
             // `sharesSourceAudio` where "every application" leaves Gelabber
             // out: unchosen means on, so off is a choice to keep.
             let mut on = p.source_audio_share != "off";
@@ -1592,11 +1362,12 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         // `SourceAudioApp`: whose sound a Live carries; a saved application
         // that is quiet now stays selectable.
-        setting_row(ui, texts::media_live_sound_from(), true, |ui| {
+        setting_row(ui, texts::media_live_sound_from(), |ui| {
             let saved = &p.source_audio_app;
             let (options, mut chosen) = sound_app::options(&listed.apps, saved, saved);
             let was_open = controls::select_open(ui.ctx(), "source-audio-app");
-            if controls::select(ui, "source-audio-app", &options, &mut chosen) {
+            let name = Some(texts::media_live_sound_from());
+            if controls::select_named(ui, "source-audio-app", name, &options, &mut chosen) {
                 p.source_audio_app = chosen;
             }
             // The list asks again as it opens (`onFocus={load}`).
@@ -1604,30 +1375,20 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 app.call.refresh_devices();
             }
         });
-        ui.add_space(20.0);
-
-        let limit = if p.video_upload_limit > 0.0 {
-            Some(p.video_upload_limit)
-        } else if p.economy_mode {
-            Some(2_500_000.0)
-        } else {
-            None
-        };
-        let badge = limit
-            .map(mbit)
-            .unwrap_or_else(|| texts::media_upload_no_limit_badge().into());
-        group_head(ui, texts::media_upload_title(), Some(&badge));
-        setting_row(ui, texts::media_upload_economy(), false, |ui| {
-            let text_s = if p.economy_mode {
-                texts::media_upload_economy_on(&mbit(limit.unwrap_or(2_500_000.0)))
-            } else {
-                texts::media_upload_economy_off(&mbit(2_500_000.0))
-            };
-            switch_line(ui, "economy-mode", &text_s, &mut p.economy_mode, false);
+        controls::group_gap(ui);
+        controls::group_legend(ui, texts::media_upload_title());
+        setting_row(ui, texts::media_upload_economy(), |ui| {
+            let (name, video) = (texts::media_upload_economy(), mbit(ECONOMY));
+            let hint = texts::media_upload_economy_off();
+            let switch = switch_line(ui, "economy-mode", hint, &mut p.economy_mode, false);
+            crate::widgets::Tooltip::new(&texts::media_upload_economy_on(&video))
+                .on_hover(&switch, crate::widgets::tooltip::Side::Above);
+            let on = p.economy_mode;
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, name));
         });
-        setting_row(ui, texts::media_upload_video_limit(), true, |ui| {
+        setting_row(ui, texts::media_upload_video_limit(), |ui| {
             let first = if p.economy_mode {
-                texts::media_upload_economy_limit(&mbit(2_500_000.0))
+                texts::media_upload_economy_limit(&mbit(ECONOMY))
             } else {
                 texts::media_upload_no_limit().to_owned()
             };
@@ -1650,13 +1411,13 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 let painter = ui.painter();
                 painter.rect(
                     rect,
-                    corner(theme.radius.md),
+                    corner(theme.radius.sm),
                     if checked {
                         c.selected
                     } else {
                         Color32::TRANSPARENT
                     },
-                    Stroke::new(1.0, if checked { c.accent } else { c.border }),
+                    Stroke::new(1.0, if checked { c.text } else { c.border }),
                     StrokeKind::Inside,
                 );
                 controls::radio_mark(ui, pos2(rect.left() + 13.0, rect.top() + 8.0), checked);
@@ -1700,7 +1461,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     let mut t = typed.clone();
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(128.0, 37.0));
                     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-                    let field = ("video-upload-limit", controls::id_scope(ui.ctx()));
+                    let field = "video-upload-limit";
                     let out = crate::widgets::TextField::new(field, &mut t)
                         .name(texts::media_upload_custom_limit_label())
                         .invalid(error.is_some())
@@ -1754,21 +1515,14 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     crate::widgets::announce(&alert, egui::Role::Alert, error);
                 }
             }
-            gap(ui);
-            hint(ui, texts::media_upload_limit_hint());
         });
-        ui.add_space(20.0);
-        let w = ui.available_width();
-        controls::paragraph(ui, texts::media_apply_note(), HINT, c.subtle, w);
-        ui.add_space(20.0);
-        disclosure(
+        controls::group_gap(ui);
+        controls::fold_open(
             ui,
-            "trouble-video",
-            None,
+            "troubleshooting",
             texts::media_trouble_title(),
-            None,
-            &mut s.trouble_video_open,
-            |ui| troubleshooting(ui, app.call, Some(&mut p.video)),
+            &mut s.trouble_open,
+            |ui| troubleshooting(ui, app.call, &mut p.video),
         );
     });
     if p != before {
@@ -1789,9 +1543,7 @@ mod tests {
     }
 
     #[test]
-    fn profiles_and_labels() {
-        assert_eq!(summary("balanced"), "Automatisch");
-        assert_eq!(summary("2160p60"), "4K · 60 FPS");
+    fn a_rate_is_written_in_mbit() {
         assert_eq!(mbit(2_500_000.0), "2,5 Mbit/s");
         assert_eq!(mbit(10_000_000.0), "10 Mbit/s");
     }

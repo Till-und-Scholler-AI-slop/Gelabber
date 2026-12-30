@@ -5,7 +5,13 @@ import {
   resetMediaSettingsForTests,
   useMediaSettings,
 } from "../voice/settings.ts";
-import { decodeKey, resyncPush, syncPush } from "./push.ts";
+import {
+  decodeKey,
+  PUSH_CHOICE_CACHE,
+  PUSH_CHOICE_URL,
+  resyncPush,
+  syncPush,
+} from "./push.ts";
 import { activeServiceWorker } from "./register.ts";
 
 vi.mock("../api/client.ts", () => ({ api: vi.fn() }));
@@ -86,6 +92,24 @@ describe("Web Push subscription", () => {
     });
     // Off keeps the subscription the browser holds.
     expect(manager.current?.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  // GEL-797: public/sw.js sends it when the browser renews the subscription.
+  it("leaves the choice for the worker, also while the server is away", async () => {
+    const put = vi.fn<(url: string, choice: Response) => Promise<void>>();
+    const open = vi.fn(async () => ({ put }));
+    vi.stubGlobal("caches", { open });
+    request.mockRejectedValue(new Error("offline"));
+    useMediaSettings
+      .getState()
+      .patch({ pushEnabled: false, pushKinds: ["dm"] });
+    await expect(
+      syncPush({ pushManager: pushManager() } as never),
+    ).rejects.toThrow("offline");
+    expect(open).toHaveBeenCalledWith(PUSH_CHOICE_CACHE);
+    const [url, choice] = put.mock.calls[0];
+    expect(url).toBe(PUSH_CHOICE_URL);
+    expect(await choice.json()).toEqual({ enabled: false, kinds: ["dm"] });
   });
 
   it("keeps a subscription of the same key and replaces one of another", async () => {

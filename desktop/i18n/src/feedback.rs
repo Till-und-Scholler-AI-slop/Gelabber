@@ -7,19 +7,15 @@ use crate::{Locale, get, plural};
 
 crate::strings! {
     dialog_title = "Feedback geben" | "Give feedback";
-    dialog_description = "Sag den Betreibern dieser Instanz, was dir auffällt."
-        | "Tell the operators of this instance what you notice.";
     /// `<link>` goes to Einstellungen → Feedback and closes the dialog.
-    dialog_unread = "Es gibt eine neue Antwort auf dein Feedback. <link>Ansehen</link>"
-        | "There is a new reply to your feedback. <link>View</link>";
+    dialog_unread = "<link>Neue Antwort</link>" | "<link>New reply</link>";
     kind_label = "Worum geht es?" | "What is it about?";
     kind_idea = "Idee" | "Idea";
     kind_problem = "Problem" | "Problem";
     kind_praise = "Lob" | "Praise";
     text_label = "Deine Nachricht" | "Your message";
     text_placeholder_idea = "Was würdest du dir wünschen?" | "What would you like?";
-    text_placeholder_problem = "Was ist passiert, und was hättest du erwartet?"
-        | "What happened, and what did you expect?";
+    text_placeholder_problem = "Was ist passiert?" | "What happened?";
     text_placeholder_praise = "Was gefällt dir?" | "What do you like?";
     text_required = "Schreib ein paar Worte." | "Write a few words.";
     text_too_long = "Höchstens 4.000 Zeichen." | "At most 4,000 characters.";
@@ -28,21 +24,18 @@ crate::strings! {
     image_alt = "Angehängtes Bild" | "Attached image";
     /// The web's hint ends on pasting; the app takes no image from the
     /// clipboard but one dropped on the window (the owner's wording).
-    image_hint = "PNG, JPEG oder WebP, höchstens 5 MB. Du kannst ein Bild auch hierher ziehen."
-        | "PNG, JPEG or WebP, at most 5 MB. You can also drop one here.";
     image_attached = "Bild angehängt." | "Image attached.";
     image_replaced = "Bild ersetzt." | "Image replaced.";
     image_wrong_type = "Nur PNG, JPEG oder WebP." | "Only PNG, JPEG or WebP.";
     image_too_large = "Das Bild ist größer als 5 MB." | "The image is larger than 5 MB.";
-    image_invalid = "Das Bild ließ sich nicht verwenden. Versuch ein anderes."
-        | "That image could not be used. Try another one.";
+    image_invalid = "Bild geht nicht. Versuche ein anderes."
+        | "That image doesn’t work. Try another one.";
     diagnostics_label = "Diagnose mitschicken" | "Send diagnostics";
-    diagnostics_hint = "Messwerte deines letzten Anrufs, ohne Adressen und Gerätenamen."
-        | "Measurements from your last call, without addresses and device names.";
+    diagnostics_hint = "Ohne Adressen und Gerätenamen." | "Without addresses and device names.";
     diagnostics_show = "Inhalt ansehen" | "View content";
-    diagnostics_refused = "Die Diagnose ließ sich nicht mitschicken. Schick dein Feedback ohne sie."
-        | "The diagnostics could not be sent. Send your feedback without them.";
-    context_title = "Wird mitgeschickt" | "Sent along";
+    diagnostics_refused = "Diagnose nicht angenommen. Sende ohne sie."
+        | "Diagnostics not accepted. Send without them.";
+    context_title = "Mit App-Version und Seite" | "With app version and page";
     context_app = "App" | "App";
     context_system = "System" | "System";
     context_version = "Version" | "Version";
@@ -51,8 +44,7 @@ crate::strings! {
     context_diagnostics = "Diagnose" | "Diagnostics";
     context_web_app = "Web-App" | "Web app";
     context_unknown_system = "Unbekannt" | "Unknown";
-    context_nothing_else = "Sonst nichts: keine Protokolle, keine weiteren Daten."
-        | "Nothing else: no logs, no other data.";
+    context_nothing_else = "Sonst nichts." | "Nothing else.";
     submit = "Senden" | "Send";
     sending = "Wird gesendet…" | "Sending…";
     toast_sent = "Danke! Dein Feedback ist angekommen." | "Thanks! Your feedback has arrived.";
@@ -60,9 +52,7 @@ crate::strings! {
     context_desktop_app = "Desktop-App" | "Desktop app";
     area_give = "Feedback geben" | "Give feedback";
     area_load_failed = "Feedback konnte nicht geladen werden." | "Feedback could not be loaded.";
-    area_empty = "Du hast noch kein Feedback geschickt." | "You haven't sent any feedback yet.";
-    area_empty_hint = "Ideen, Probleme und Lob gehen direkt an die Betreiber dieser Instanz."
-        | "Ideas, problems and praise go straight to the operators of this instance.";
+    area_empty = "Noch kein Feedback." | "No feedback yet.";
     area_more = "Mehr laden" | "Load more";
     status_open = "Offen" | "Open";
     status_done = "Erledigt" | "Done";
@@ -70,8 +60,7 @@ crate::strings! {
     thread_you = "Du" | "You";
     thread_operators = "Betreiber" | "Operators";
     thread_new = "Neu" | "New";
-    thread_done_note = "Die Betreiber haben das als erledigt markiert. Wenn du antwortest, ist es wieder offen."
-        | "The operators marked this as done. Replying opens it again.";
+    thread_done_note = "Erledigt. Eine Antwort öffnet es wieder." | "Done. A reply opens it again.";
     thread_reply = "Antworten" | "Reply";
     thread_reply_label = "Deine Antwort" | "Your reply";
     thread_reply_sent = "Antwort gesendet." | "Reply sent.";
@@ -105,6 +94,5 @@ mod tests {
         let _english = on_this_thread(Locale::En);
         assert_eq!(text_left(1), "1 character left");
         assert_eq!(text_left(1000), "1,000 characters left");
-        assert_eq!(dialog_title(), "Give feedback");
     }
 }

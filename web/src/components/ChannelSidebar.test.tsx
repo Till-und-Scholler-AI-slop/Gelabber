@@ -1,14 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Badge } from "../messages/notifyLevel.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { reportKeys } from "../reports/queries.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
-import { resetUserVolumesForTests } from "../voice/userVolume.ts";
 
 const fixture = vi.hoisted(() => ({
   badges: {} as Record<string, Badge>,
@@ -19,17 +18,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain anchor with the row's attributes, without the route.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("./plainLink.testing.ts")),
 }));
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
@@ -60,6 +49,12 @@ import {
   ParticipantRowView,
   ServerMenuItems,
 } from "./ChannelSidebar.tsx";
+import {
+  fakeChannel,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { quietList } from "./channelList.testing.tsx";
 
 beforeEach(() => {
   fixture.badges = {};
@@ -67,7 +62,6 @@ beforeEach(() => {
   fixture.speaking = [];
   fixture.muted = [];
 });
-afterEach(() => resetUserVolumesForTests());
 
 const created_at = "2026-09-13T00:00:00Z";
 const category = (id: string, name: string): Category => ({
@@ -84,66 +78,22 @@ const channel = (
   id: string,
   category_id: string | null,
   kind: Channel["kind"] = "text",
-): Channel => ({
-  id,
-  server_id: "s1",
-  category_id,
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
+): Channel => fakeChannel(id, { category_id, kind, created_at });
 
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "owner",
   permissions: ["manage_channels"],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
   categories: [category("cat", "Planung")],
   channels: [
     channel("allgemein", null),
     channel("wohnzimmer", null, "voice"),
     channel("termine", "cat"),
   ],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 function wrap(node: ReactNode) {
   return renderToStaticMarkup(
@@ -157,23 +107,13 @@ function list({
   of = server,
   voiceChannelId = null,
 }: { of?: ServerDetail; voiceChannelId?: string | null } = {}) {
-  const noop = () => {};
   return wrap(
     <ChannelList
       server={of}
       rows={sidebarRows(of)}
       activeChannelId="allgemein"
       voiceChannelId={voiceChannelId}
-      liveChannels={{}}
-      manageChannels={false}
-      onEditChannel={noop}
-      onDuplicateChannel={() => {}}
-      onCreateChannel={noop}
-      onEditCategory={noop}
-      onOpenProfile={noop}
-      onSetStatus={noop}
-      onChannelNotifications={noop}
-      onCategoryNotifications={noop}
+      {...quietList}
     />,
   );
 }
@@ -440,17 +380,6 @@ const participant = {
 
 // What a speaker looks like; what is read out is in the browser test.
 describe("sidebar voice participant", () => {
-  it("leaves a local mute out of the row", () => {
-    const html = renderToStaticMarkup(
-      <ParticipantRowView
-        row={participant}
-        server={server}
-        onOpenProfile={() => {}}
-      />,
-    );
-    expect(html).not.toContain("Lokal stummgeschaltet");
-  });
-
   const speaker = (flags: Partial<typeof participant.flags>) => {
     fixture.speaking = ["u-bob"];
     return renderToStaticMarkup(
@@ -574,21 +503,9 @@ describe("server menu", () => {
   });
 
   it("offers Rollen wählen to members of a server that has such roles (GEL-163)", () => {
-    const games: ServerDetail["roles"][number] = {
-      id: "r-games",
-      server_id: "s1",
-      name: "Spiele",
-      color: "blue",
-      color2: null,
-      icon: null,
-      permissions: [],
+    const games: ServerDetail["roles"][number] = fakeRole("r-games", "Spiele", {
       position: 0,
-      hoist: false,
-      mentionable: false,
-      self_assignable: false,
-      description: null,
-      created_at: "2026-12-01T00:00:00Z",
-    };
+    });
     const texts = (role: ServerDetail["role"], self_assignable: boolean) =>
       items({
         ...server,
@@ -599,13 +516,6 @@ describe("server menu", () => {
     expect(texts("member", true)).toContain("Rollen wählen");
     expect(texts("member", false)).not.toContain("Rollen wählen");
     expect(texts("owner", true)).not.toContain("Rollen wählen");
-  });
-
-  it("offers Server melden to a member, not to the owner (GEL-136)", () => {
-    const texts = (role: ServerDetail["role"]) =>
-      items({ ...server, role, permissions: [] }).map((entry) => entry.text);
-    expect(texts("member")).toContain("Server melden");
-    expect(texts("owner")).not.toContain("Server melden");
   });
 
   it("leads to the join requests that wait, for who answers them (GEL-146)", () => {

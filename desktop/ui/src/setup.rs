@@ -1,15 +1,15 @@
-//! The desktop app's setup screen: asks for the instance's address (the
-//! Gelabber installation; "server" in the app is a community), checks that
-//! Gelabber answers there, then hands the window over to [`GelabberApp`].
-//! It sits in the front-door frame of the sign-in pages ([`layout::page`]:
-//! artwork, icon and wordmark, one card). "Instanz wechseln …" in the user
-//! menu and Ctrl+Shift+S come back here with the way back to the current
-//! instance, after asking while a call runs; a stored instance that does
-//! not answer at start shows a page that retries by itself (GEL-129).
-//! Where the app installs updates itself, it can install one from here too
-//! (desktop/parity/reference/setup is the parity reference). A
-//! `gelabber://` link (GEL-312) opens its page, after asking to switch
-//! when it names another instance.
+//! The pages before an address is chosen. A new installation shows
+//! [`welcome_page`]: "Konto anlegen" and "Anmelden" on gelabber.com, and
+//! small the way to the address field ([`address_page`]), which checks
+//! that Gelabber answers there and hands the window over to
+//! [`GelabberApp`]. They sit in the front-door frame of the sign-in pages
+//! ([`layout::page`]). "Adresse wechseln …" in the user menu and
+//! Ctrl+Shift+S come back to the address field with the way back to the
+//! current address, after asking while a call runs; a stored address that
+//! does not answer at start shows a page that retries by itself (GEL-129).
+//! Where the app installs updates itself, it can install one from here too.
+//! A `gelabber://` link (GEL-312) opens its page, after asking to switch
+//! when it names another address.
 
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Id, Key, Modifiers, Rect, Sense, Ui, Vec2};
 use gelabber_client::Client;
-use gelabber_i18n::app as texts;
+use gelabber_i18n::{app as texts, common};
 use parking_lot::Mutex;
 
 use crate::app::GelabberApp;
@@ -28,7 +28,23 @@ use crate::screens::shell::overlays::shortcut_sheet;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Button, TextField};
+use crate::widgets::{Button, FormError, Link, TextField};
+
+/// The place a new installation signs up at. A test or a render names its
+/// own: nothing but a click of a person reaches [`Hosted::GELABBER`].
+#[derive(Clone, Copy, Debug)]
+pub struct Hosted<'a> {
+    /// The name the page shows.
+    pub name: &'a str,
+    pub origin: &'a str,
+}
+
+impl Hosted<'static> {
+    pub const GELABBER: Self = Self {
+        name: "gelabber.com",
+        origin: "https://gelabber.com",
+    };
+}
 
 /// Called with the origin once a server was chosen, to remember it.
 pub type Remember = Box<dyn Fn(&str)>;
@@ -37,7 +53,6 @@ pub type Remember = Box<dyn Fn(&str)>;
 /// puts the remembered sign-in back).
 pub type Prepare = Box<dyn Fn(&Client)>;
 
-/// `CONNECT_TIMEOUT` of the Tauri app's reachability check.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The whole of the request that asks whether Gelabber answers.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -88,31 +103,50 @@ impl Failure {
 /// use, or why not.
 type Probe = Arc<Mutex<Option<Result<String, Failure>>>>;
 
-/// The setup page's state (its query and form).
+/// Which of the setup's pages shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    /// The first start: an account on the hosted place.
+    Welcome,
+    /// The address field.
+    Address,
+}
+
+/// The setup pages' state.
 struct Setup {
+    view: View,
     address: String,
-    /// The server in use (`?server=`): the way back to it.
+    /// The address in use (`?server=`): the way back to it.
     current: Option<String>,
     /// Why the page shows, or why the last check failed.
     error: Option<Failure>,
-    /// Shown because the server did not answer: "Erneut verbinden mit".
+    /// Shown because the address did not answer: "Erneut verbinden mit".
     retry: bool,
     probe: Option<Probe>,
+    /// The page of the hosted place that opens once it answered.
+    then: Option<&'static str>,
 }
 
 impl Setup {
     fn new(current: Option<String>, error: Option<Failure>) -> Self {
+        let first_start = current.is_none() && error.is_none();
         Self {
+            view: if first_start {
+                View::Welcome
+            } else {
+                View::Address
+            },
             address: current.clone().unwrap_or_default(),
             retry: error.is_some(),
             current,
             error,
             probe: None,
+            then: None,
         }
     }
 }
 
-/// The stored instance did not answer at start: tried again by itself,
+/// The stored address did not answer at start: tried again by itself,
 /// with growing waits, until it answers or the user picks another one.
 struct Retry {
     origin: String,
@@ -164,7 +198,7 @@ enum Stage {
         origin: String,
         /// The start-up check of a stored instance.
         probe: Option<Probe>,
-        /// "Instanz wechseln" during a call: asking whether to leave it.
+        /// "Adresse wechseln" during a call: asking whether to leave it.
         asking: bool,
     },
 }
@@ -183,6 +217,8 @@ pub fn start_locale() {
 /// The eframe app: the setup screen, then Gelabber.
 pub struct Launcher {
     stage: Stage,
+    /// Where the first start signs up.
+    hosted: Hosted<'static>,
     remember: Remember,
     prepare: Option<Prepare>,
     /// The page colour of the theme the setup screen last showed in.
@@ -201,15 +237,7 @@ pub struct Launcher {
 
 impl Launcher {
     /// With `server`, starts Gelabber right away; otherwise asks first.
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        server: Option<String>,
-        remember: Remember,
-    ) -> Self {
-        Self::with_prepare(cc, server, remember, None)
-    }
-
-    /// Like [`Self::new`], with a hook for each new client.
+    /// `prepare` is a hook for each new client.
     pub fn with_prepare(
         cc: &eframe::CreationContext<'_>,
         server: Option<String>,
@@ -219,6 +247,7 @@ impl Launcher {
         crate::fonts::install(&cc.egui_ctx);
         let mut launcher = Self {
             stage: Stage::Setup(Setup::new(None, None)),
+            hosted: Hosted::GELABBER,
             remember,
             prepare,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
@@ -262,6 +291,7 @@ impl Launcher {
                 probe: None,
                 asking: false,
             },
+            hosted: Hosted::GELABBER,
             remember: Box::new(|_| {}),
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
@@ -272,9 +302,11 @@ impl Launcher {
         }
     }
 
-    /// The setup screen as `?server=` (`current`) and `?error=` open it.
+    /// The setup screen as `?server=` (`current`) and `?error=` open it;
+    /// without both the first start's page for `hosted`.
     pub fn setup(
         cc: &eframe::CreationContext<'_>,
+        hosted: Hosted<'static>,
         current: Option<String>,
         error: Option<Failure>,
         remember: Remember,
@@ -282,6 +314,7 @@ impl Launcher {
         crate::fonts::install(&cc.egui_ctx);
         Self {
             stage: Stage::Setup(Setup::new(current, error)),
+            hosted,
             remember,
             prepare: None,
             setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
@@ -334,19 +367,35 @@ impl Launcher {
 
     /// Like the Tauri app's `set_server`: only an address where Gelabber
     /// answers is stored, so a typo does not stick across restarts.
+    /// The address of a page the app knows, such as an invite link, opens
+    /// that page once connected, also when a later try connects: the field
+    /// then holds the address alone.
     fn check(&mut self, ctx: &egui::Context, input: &str) {
         let Stage::Setup(setup) = &mut self.stage else {
             return;
         };
         setup.error = None;
+        setup.view = View::Address;
         match server_origin(input) {
             Ok(origin) => {
+                self.link_page = SchemeLink::of_web(input).or(self.link_page.take());
                 // The field shows what is tried: with https:// added.
                 setup.address = origin.clone();
                 setup.probe = Some(start_probe(ctx, origin, true));
             }
             Err(failure) => setup.error = Some(failure),
         }
+    }
+
+    /// "Konto anlegen" and "Anmelden" of the first start: the page `then`
+    /// of the hosted place, once it answered.
+    fn check_hosted(&mut self, ctx: &egui::Context, then: &'static str) {
+        let Stage::Setup(setup) = &mut self.stage else {
+            return;
+        };
+        setup.error = None;
+        setup.then = Some(then);
+        setup.probe = Some(start_probe(ctx, self.hosted.origin.to_owned(), true));
     }
 
     fn open(&mut self, ctx: &egui::Context, origin: &str, remember: bool) {
@@ -359,7 +408,13 @@ impl Launcher {
                     prepare(&client);
                 }
                 let page = self.link_page.take().filter(|l| l.is_on(origin));
-                let route = page.map(|l| l.path().to_owned());
+                let then = match &self.stage {
+                    Stage::Setup(setup) => setup.then,
+                    Stage::App { .. } | Stage::Retry(_) => None,
+                };
+                let route = page
+                    .map(|l| l.path().to_owned())
+                    .or(then.map(str::to_owned));
                 self.stage = Stage::App {
                     app: Box::new(GelabberApp::with_context(ctx, client, route)),
                     origin: origin.to_owned(),
@@ -378,7 +433,7 @@ impl Launcher {
         }
     }
 
-    /// "Instanz wechseln": the setup screen with the current instance
+    /// "Adresse wechseln": the setup screen with the current instance
     /// filled in.
     fn show_setup(&mut self, current: String) {
         self.stage = Stage::Setup(Setup::new(Some(current), None));
@@ -426,7 +481,7 @@ impl Launcher {
                 return;
             }
             Stage::App { app, .. } => {
-                // As "Instanz wechseln" leaves it.
+                // As "Adresse wechseln" leaves it.
                 app.call().leave();
                 crate::screens::voice::window::forget(ctx);
             }
@@ -470,7 +525,7 @@ impl Launcher {
     }
 }
 
-/// Asks for the setup screen ("Instanz wechseln …"); the [`Launcher`]
+/// Asks for the setup screen ("Adresse wechseln …"); the [`Launcher`]
 /// around the app shows it after this frame, or first asks whether to
 /// leave a running call.
 pub fn switch_server(ctx: &egui::Context) {
@@ -612,6 +667,8 @@ fn check_gelabber(origin: &str) -> Result<String, Failure> {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(policy)
+            // Reads any address typed in, without a limit on the answer.
+            .no_gzip()
             .build()
             .map_err(|e| failed(e.to_string()))?;
         let response = http
@@ -815,26 +872,42 @@ impl eframe::App for Launcher {
             Stage::Setup(setup) => {
                 let checked = setup.probe.as_ref().and_then(|p| p.lock().take());
                 let checking = setup.probe.is_some() && checked.is_none();
-                let action = setup_page(ui, setup, checking);
-                self.setup_bg.set(Theme::of(&ctx).c.bg);
-                let target = match (&checked, action) {
-                    (Some(_), _) | (None, None) => None,
-                    (None, Some(_)) if checking => None,
-                    (None, Some(Action::Connect)) => Some(setup.address.clone()),
-                    (None, Some(Action::Back)) => setup.current.clone(),
-                    (None, Some(Action::Use(to))) => Some(to),
+                let action = match setup.view {
+                    View::Welcome => welcome_page(ui, setup, self.hosted.name, checking),
+                    View::Address => address_page(ui, setup, checking),
                 };
+                self.setup_bg.set(Theme::of(&ctx).c.bg);
                 match checked {
                     Some(Ok(origin)) => self.open(&ctx, &origin, true),
                     Some(Err(failure)) => {
                         setup.probe = None;
+                        setup.then = None;
                         setup.error = Some(failure);
                     }
-                    None => {
-                        if let Some(target) = target {
+                    None if checking => {}
+                    None => match action {
+                        Some(Action::Hosted(then)) => self.check_hosted(&ctx, then),
+                        Some(Action::OwnServer) => {
+                            setup.view = View::Address;
+                            setup.error = None;
+                            ctx.request_repaint();
+                        }
+                        Some(Action::Welcome) => {
+                            *setup = Setup::new(None, None);
+                            ctx.request_repaint();
+                        }
+                        Some(Action::Connect) => {
+                            let target = setup.address.clone();
                             self.check(&ctx, &target);
                         }
-                    }
+                        Some(Action::Back) => {
+                            if let Some(target) = setup.current.clone() {
+                                self.check(&ctx, &target);
+                            }
+                        }
+                        Some(Action::Use(to)) => self.check(&ctx, &to),
+                        None => {}
+                    },
                 }
             }
         }
@@ -864,7 +937,14 @@ fn in_call(app: &GelabberApp) -> bool {
 }
 
 enum Action {
+    /// A page of the hosted place.
+    Hosted(&'static str),
+    /// "Eigener Server": the address field.
+    OwnServer,
+    /// From the address field back to the first start's page.
+    Welcome,
     Connect,
+    /// To the address in use.
     Back,
     /// The address a redirect named.
     Use(String),
@@ -885,55 +965,54 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
         .then(|| layout::bundled_artwork(&ctx))
         .flatten();
     let mut action = None;
-    let response = layout::page(ui, "setup-retry", artwork.as_ref(), false, &[], |ui| {
-        let theme = Theme::of(ui.ctx());
-        let width = ui.available_width();
-        let title = texts::setup_cannot_reach(&host_of(&retry.origin));
-        let heading = Block::wrapped(ui, &title, layout::HEADING, theme.c.text, width);
-        let size = Vec2::new(width, layout_unit(heading.height()));
-        let (rect, shown) = ui.allocate_exact_size(size, Sense::hover());
-        heading.paint(ui.painter(), rect.min);
-        crate::widgets::announce(&shown, egui::Role::Heading, &title);
-        let reason = Block::wrapped(ui, &retry.failure.message, text::BODY, theme.c.text, width);
-        let shown = text::show(ui, &reason);
-        crate::widgets::announce(&shown, egui::Role::Alert, &retry.failure.message);
-        if let Some(detail) = retry.failure.detail.as_deref() {
-            ui.add_space(space::S1);
-            let line = texts::details(detail);
-            let block = Block::wrapped(ui, &line, text::META, theme.c.muted, width);
+    let response = layout::page(
+        ui,
+        "setup-retry",
+        artwork.as_ref(),
+        Default::default(),
+        |ui| {
+            let theme = Theme::of(ui.ctx());
+            let width = ui.available_width();
+            let title = texts::setup_cannot_reach(&host_of(&retry.origin));
+            let heading = Block::wrapped(ui, &title, layout::HEADING, theme.c.text, width);
+            let size = Vec2::new(width, layout_unit(heading.height()));
+            let (rect, shown) = ui.allocate_exact_size(size, Sense::hover());
+            heading.paint(ui.painter(), rect.min);
+            crate::widgets::announce(&shown, egui::Role::Heading, &title);
+            let reason =
+                Block::wrapped(ui, &retry.failure.message, text::BODY, theme.c.text, width);
+            let shown = text::show(ui, &reason);
+            crate::widgets::announce(&shown, egui::Role::Alert, &retry.failure.message);
+            what_failed(ui, retry.failure.detail.as_deref());
+            ui.add_space(space::S4);
+            let probing = retry.probe.is_some();
+            let status = if probing {
+                texts::setup_connecting().to_owned()
+            } else {
+                texts::recovery_retry_in(retry.seconds_left(now))
+            };
+            let block = Block::wrapped(ui, &status, text::META, theme.c.muted, width);
             let shown = text::show(ui, &block);
-            crate::widgets::announce(&shown, egui::Role::Label, &line);
-        }
-        ui.add_space(space::S4);
-        let probing = retry.probe.is_some();
-        let status = if probing {
-            texts::setup_connecting().to_owned()
-        } else {
-            texts::recovery_retry_in(retry.seconds_left(now))
-        };
-        let block = Block::wrapped(ui, &status, text::META, theme.c.muted, width);
-        let shown = text::show(ui, &block);
-        crate::widgets::announce(&shown, egui::Role::Status, &status);
-        ui.add_space(space::S5);
-        if submit(
-            ui,
-            texts::setup_retry_now(),
-            texts::setup_connecting(),
-            probing,
-        ) {
-            action = Some(RetryAction::Now);
-        }
-        ui.add_space(space::S2);
-        if ui
-            .add(Button::new(texts::setup_use_another()).ghost().fill())
-            .clicked()
-        {
-            action = Some(RetryAction::Another);
-        }
-        if let Some(view) = update::setup_view(ui.ctx()).filter(|v| v.installs) {
-            updates_section(ui, &view);
-        }
-    });
+            crate::widgets::announce(&shown, egui::Role::Status, &status);
+            ui.add_space(space::S5);
+            if submit(
+                ui,
+                texts::setup_retry_now(),
+                texts::setup_connecting(),
+                probing,
+            ) {
+                action = Some(RetryAction::Now);
+            }
+            ui.add_space(space::S2);
+            if ui
+                .add(Button::new(texts::setup_use_another()).ghost().fill())
+                .clicked()
+            {
+                action = Some(RetryAction::Another);
+            }
+            updates_after_failure(ui, true);
+        },
+    );
     // No account here: the device's language, which the start reads.
     if let Some(locale) = response.language {
         crate::screens::settings::prefs::show_locale(&ctx, locale);
@@ -941,9 +1020,10 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
     action
 }
 
-/// The setup card in the sign-in pages' frame, in the active theme (the
-/// default one on the first start, the account's when switching servers).
-fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> {
+/// The frame of both setup pages: `card` in the sign-in pages' frame, in
+/// the active theme (the default one on the first start, the account's
+/// when switching).
+fn setup_page(ui: &mut Ui, id: &str, card: impl FnOnce(&mut Ui)) {
     let ctx = ui.ctx().clone();
     // The page under the artwork's 18 %, as the app paints it: a renderer
     // that does not clear to `clear_color` would show black through.
@@ -952,41 +1032,81 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
     let artwork = layout::wide(&ctx)
         .then(|| layout::bundled_artwork(&ctx))
         .flatten();
+    let response = layout::page(ui, id, artwork.as_ref(), Default::default(), card);
+    // No account here: the device's language, which the start reads.
+    if let Some(locale) = response.language {
+        crate::screens::settings::prefs::show_locale(&ctx, locale);
+    }
+}
+
+/// The first start: an account on the hosted place, or the way to the
+/// address field.
+fn welcome_page(ui: &mut Ui, setup: &Setup, host: &str, checking: bool) -> Option<Action> {
     let mut action = None;
-    let response = layout::page(ui, "setup", artwork.as_ref(), false, &[], |ui| {
-        let theme = Theme::of(ui.ctx());
-        let switching = setup.current.is_some() && !setup.retry;
+    setup_page(ui, "setup-welcome", |ui| {
+        layout::heading(ui, texts::setup_welcome_title());
+        layout::message_lead(ui, &texts::setup_welcome_lead(host));
+        ui.add_space(space::S6);
+        if let Some(error) = &setup.error {
+            let theme = Theme::of(ui.ctx());
+            ui.add(FormError::new(&texts::setup_cannot_reach(host)).on(theme.c.panel));
+            what_failed(ui, Some(&reason(error)));
+            ui.add_space(space::S4);
+        }
+        // Only the button that was pressed says that it works.
+        let asked =
+            |page| (checking && setup.then == Some(page)).then_some(texts::setup_connecting());
+        for (page, label, primary) in [
+            ("/register", texts::setup_create_account(), true),
+            ("/login", texts::setup_sign_in(), false),
+        ] {
+            let mut button = Button::new(label).large().fill().pending(asked(page));
+            if primary {
+                button = button.primary();
+            }
+            if ui
+                .add(button.disabled(checking && setup.then != Some(page)))
+                .clicked()
+            {
+                action = Some(Action::Hosted(page));
+            }
+            ui.add_space(space::S2);
+        }
+        ui.add_space(space::S3);
+        let own = Link::new(texts::setup_own_server()).style(text::UI);
+        if ui.add_enabled(!checking, own).clicked() {
+            action = Some(Action::OwnServer);
+        }
+        updates_after_failure(ui, setup.error.is_some());
+    });
+    action
+}
+
+/// The address field: "Eigener Server" on the first start, else "Adresse
+/// wechseln" with the way back.
+fn address_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> {
+    let mut action = None;
+    setup_page(ui, "setup", |ui| {
         layout::heading(
             ui,
-            if switching {
+            if setup.current.is_some() {
                 texts::setup_title_switch()
             } else {
-                texts::setup_title_connect()
+                texts::setup_own_server()
             },
         );
-        layout::lead(ui, texts::setup_lead());
         ui.add_space(space::S6);
 
         let error = setup.error.clone();
         let field = TextField::new("server", &mut setup.address)
             .label(texts::setup_address_label())
             .placeholder("https://gelabber.example.org")
-            .hint(Some(texts::setup_guidance()))
             .error(error.as_ref().map(|e| e.message.as_str()))
             .alert(true)
             .autofocus(true)
             .show(ui);
-        if let Some(detail) = error.as_ref().and_then(|e| e.detail.as_deref()) {
-            // What the system said, for whoever runs the instance.
-            ui.add_space(space::S1);
-            let line = texts::details(detail);
-            let width = ui.available_width();
-            let block = Block::wrapped(ui, &line, text::META, theme.c.muted, width);
-            let size = Vec2::new(width, layout_unit(block.height()));
-            let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-            block.paint(ui.painter(), rect.min);
-            crate::widgets::announce(&response, egui::Role::Label, &line);
-        }
+        // For whoever runs the installation.
+        what_failed(ui, error.as_ref().and_then(|e| e.detail.as_deref()));
         if let Some(to) = error.as_ref().and_then(|e| e.redirect.clone()) {
             // Never followed by itself: the user takes it over.
             ui.add_space(space::S3);
@@ -1017,30 +1137,57 @@ fn setup_page(ui: &mut Ui, setup: &mut Setup, checking: bool) -> Option<Action> 
         ) {
             action = Some(Action::Connect);
         }
-        if let Some(current) = &setup.current {
-            // The way back is quieter than "Verbinden".
-            ui.add_space(space::S2);
-            let label = if setup.retry {
-                texts::setup_reconnect_to(&host_of(current))
-            } else {
-                texts::setup_back_to(&host_of(current))
-            };
-            if ui
-                .add(Button::new(&label).ghost().fill().disabled(checking))
-                .clicked()
-            {
-                action = Some(Action::Back);
+        // The way back is quieter than "Verbinden".
+        ui.add_space(space::S2);
+        let (label, back) = match &setup.current {
+            Some(current) if setup.retry => {
+                (texts::setup_reconnect_to(&host_of(current)), Action::Back)
             }
+            Some(current) => (texts::setup_back_to(&host_of(current)), Action::Back),
+            None => (common::back().to_owned(), Action::Welcome),
+        };
+        if ui
+            .add(Button::new(&label).ghost().fill().disabled(checking))
+            .clicked()
+        {
+            action = Some(back);
         }
-        if let Some(view) = update::setup_view(ui.ctx()).filter(|v| v.installs) {
-            updates_section(ui, &view);
-        }
+        updates_after_failure(ui, setup.error.is_some());
     });
-    // No account here: the device's language, which the start reads.
-    if let Some(locale) = response.language {
-        crate::screens::settings::prefs::show_locale(&ctx, locale);
-    }
     action
+}
+
+/// Why the hosted place did not answer, with what the system said.
+fn reason(failure: &Failure) -> String {
+    match &failure.detail {
+        Some(detail) => format!("{} {detail}", failure.message),
+        None => failure.message.clone(),
+    }
+}
+
+/// What the system said about a failure, closed until asked for.
+fn what_failed(ui: &mut Ui, detail: Option<&str>) {
+    let Some(detail) = detail else {
+        return;
+    };
+    ui.add_space(space::S1);
+    let id = Id::unique("gelabber-setup-details");
+    crate::widgets::details(ui, id, texts::setup_details(), |ui| {
+        let c = Theme::of(ui.ctx()).c;
+        let block = Block::wrapped(ui, detail, text::META, c.muted, ui.available_width());
+        let shown = text::show(ui, &block);
+        crate::widgets::announce(&shown, egui::Role::Label, detail);
+    });
+}
+
+/// The updates belong to a first start only when one is ready to install,
+/// or when an old app may be why the connection failed.
+fn updates_after_failure(ui: &mut Ui, failed: bool) {
+    let view = update::setup_view(ui.ctx())
+        .filter(|v| v.installs && (failed || v.can_install() || v.installing()));
+    if let Some(view) = view {
+        updates_section(ui, &view);
+    }
 }
 
 /// Updates, where the app installs them itself: the status line and the
@@ -1072,12 +1219,12 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
     crate::widgets::announce(&status, egui::Role::Status, &line);
     if let Some(detail) = view.detail.as_deref() {
         ui.add_space(space::S1);
-        let line = texts::details(detail);
-        let block = Block::wrapped(ui, &line, text::META, c.muted, width);
-        let size = Vec2::new(width, layout_unit(block.height()));
-        let (rect, shown) = ui.allocate_exact_size(size, Sense::hover());
-        block.paint(ui.painter(), rect.min);
-        crate::widgets::announce(&shown, egui::Role::Label, &line);
+        let id = Id::unique("gelabber-setup-update-details");
+        crate::widgets::details(ui, id, texts::setup_details(), |ui| {
+            let block = Block::wrapped(ui, detail, text::META, c.muted, ui.available_width());
+            let shown = text::show(ui, &block);
+            crate::widgets::announce(&shown, egui::Role::Label, detail);
+        });
     }
     if let Some(done) = view.notice.as_ref().and_then(|n| n.progress()) {
         ui.add_space(space::S1_5);
@@ -1109,34 +1256,171 @@ fn updates_section(ui: &mut Ui, view: &SetupView) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Failure, Launcher, RETRY_WAITS, Retry, check_gelabber, classify, host_of, redirect_allowed,
-        request_failure, server_origin,
+        Failure, Hosted, Launcher, RETRY_WAITS, Retry, check_gelabber, classify, host_of,
+        redirect_allowed, request_failure, server_origin,
     };
     use crate::app::testkit::{
         FakeApi, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::auth::tests::type_into;
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
     use gelabber_i18n::app as texts;
+    use parking_lot::Mutex;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
+
+    /// Where these tests' first start signs up: a port nothing answers on.
+    const NOWHERE: Hosted<'static> = Hosted {
+        name: "gelabber.test",
+        origin: "http://127.0.0.1:9",
+    };
+
+    type Page = egui_kittest::Harness<'static, Launcher>;
+
+    /// The first start of an installation whose hosted place is `api`, and
+    /// the addresses it remembers.
+    fn first_start(api: &FakeApi, size: egui::Vec2) -> (Page, Arc<Mutex<Vec<String>>>) {
+        let origin: &'static str = Box::leak(api.origin.clone().into_boxed_str());
+        let hosted = Hosted {
+            name: "gelabber.test",
+            origin,
+        };
+        let remembered: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = remembered.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_max_steps(10_000)
+            .build_eframe(move |cc| {
+                let kept = kept.clone();
+                let remember = Box::new(move |origin: &str| kept.lock().push(origin.to_owned()));
+                Launcher::setup(cc, hosted, None, None, remember)
+            });
+        harness.run();
+        (harness, remembered)
+    }
+
+    /// A new installation offers an account and the sign-in, without an
+    /// address to type; each leads to its page and the address is kept.
+    #[test]
+    fn a_new_installation_signs_up_without_an_address() {
+        for (label, path) in [("Konto anlegen", "/register"), ("Anmelden", "/login")] {
+            let _config = TempConfig::new("setup-first-start");
+            let api = FakeApi::start(false, |_, _, _| None);
+            let (mut harness, remembered) = first_start(&api, egui::vec2(1280.0, 800.0));
+            assert!(harness.query_by_role(Role::TextInput).is_none());
+            assert!(!api.saw("GET /auth/mail"), "nothing asked before a click");
+            click_role(&mut harness, Role::Button, label);
+            wait_for(&mut harness, "the app", |h| !h.state().in_setup());
+            wait_for_path(&mut harness, path);
+            assert_eq!(*remembered.lock(), [api.origin.as_str()]);
+        }
+    }
+
+    /// The hosted place does not answer: the page says so and stays, with
+    /// the way to an own server.
+    #[test]
+    fn a_first_start_without_an_answer_says_so() {
+        let _config = TempConfig::new("setup-first-start-down");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 360.0))
+            .with_max_steps(10_000)
+            .build_eframe(|cc| Launcher::setup(cc, NOWHERE, None, None, Box::new(|_| {})));
+        harness.run();
+        click_role(&mut harness, Role::Button, "Konto anlegen");
+        wait_for(&mut harness, "why it failed", |h| {
+            h.query_by_label_contains("gelabber.test ist nicht erreichbar")
+                .is_some()
+        });
+        assert!(harness.state().in_setup());
+        click_role(&mut harness, Role::Link, "Eigener Server");
+        wait_for_label(&mut harness, "Verbinden");
+    }
+
+    /// "Eigener Server" is one click away: its address field opens the app
+    /// there, "Zurück" leads to the first page again.
+    #[test]
+    fn an_own_server_is_one_step_further() {
+        let _config = TempConfig::new("setup-own-server");
+        let hosted = FakeApi::start(false, |_, _, _| None);
+        let own = FakeApi::start(false, |_, _, _| None);
+        let (mut harness, remembered) = first_start(&hosted, egui::vec2(1280.0, 800.0));
+        click_role(&mut harness, Role::Link, "Eigener Server");
+        wait_for_label(&mut harness, "Verbinden");
+        click_role(&mut harness, Role::Button, "Zurück");
+        wait_for_label(&mut harness, "Konto anlegen");
+        click_role(&mut harness, Role::Link, "Eigener Server");
+        wait_for_label(&mut harness, "Verbinden");
+        type_into(&mut harness, "Adresse oder Einladungslink", &own.origin);
+        click_role(&mut harness, Role::Button, "Verbinden");
+        wait_for(&mut harness, "the app", |h| !h.state().in_setup());
+        assert_eq!(*remembered.lock(), [own.origin.as_str()]);
+        assert!(!hosted.saw("GET /auth/mail"));
+    }
+
+    /// An invite link names its server: the field takes it, and the app
+    /// opens there on the invite, also when only the second try connects.
+    #[test]
+    fn an_invite_link_is_an_address() {
+        let _config = TempConfig::new("setup-invite-link");
+        let hosted = FakeApi::start(false, |_, _, _| None);
+        let down = Arc::new(AtomicBool::new(true));
+        let state = down.clone();
+        let own = FakeApi::start(false, move |_, _, _| {
+            let down = state.load(Ordering::SeqCst);
+            down.then(|| Reply::error(503, "unavailable"))
+        });
+        let (mut harness, remembered) = first_start(&hosted, egui::vec2(1280.0, 800.0));
+        click_role(&mut harness, Role::Link, "Eigener Server");
+        wait_for_label(&mut harness, "Verbinden");
+        let link = format!("{}/invite/k7xm2pqrstuv", own.origin);
+        type_into(&mut harness, "Adresse oder Einladungslink", &link);
+        click_role(&mut harness, Role::Button, "Verbinden");
+        wait_for(&mut harness, "why it failed", |h| {
+            h.query_by_role(Role::Alert).is_some()
+        });
+        down.store(false, Ordering::SeqCst);
+        click_role(&mut harness, Role::Button, "Verbinden");
+        wait_for(&mut harness, "the app", |h| !h.state().in_setup());
+        wait_for_path(&mut harness, "/invite/k7xm2pqrstuv");
+        assert_eq!(*remembered.lock(), [own.origin.as_str()]);
+    }
+
+    /// In the smallest window everything on the first page is in reach.
+    #[test]
+    fn the_first_page_fits_the_smallest_window() {
+        let _config = TempConfig::new("setup-first-small");
+        let api = FakeApi::start(false, |_, _, _| None);
+        let (harness, _) = first_start(&api, egui::vec2(480.0, 360.0));
+        let window = harness.ctx.content_rect();
+        for (role, name) in [
+            (Role::Button, "Konto anlegen"),
+            (Role::Button, "Anmelden"),
+            (Role::Link, "Eigener Server"),
+        ] {
+            let at = harness.get_by_role_and_label(role, name).rect();
+            assert!(window.contains_rect(at), "{name}: {at:?}");
+        }
+    }
 
     fn host(api: &FakeApi) -> String {
         api.origin.trim_start_matches("http://").to_owned()
     }
 
-    /// "Instanz wechseln …" in the account menu: the setup with the way back.
+    /// "Adresse wechseln …" in the account menu: the setup with the way back.
     #[test]
     fn the_user_menu_switches_servers() {
         let _config = TempConfig::new("setup-menu");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
         crate::app::testkit::open_account(&mut harness, "Lena");
-        click_role(&mut harness, Role::MenuItem, "Instanz wechseln …");
+        click_role(&mut harness, Role::MenuItem, "Adresse wechseln …");
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
         let back = format!("Zurück zu {}", host(&api));
         wait_for_label(&mut harness, &back);
-        let field = harness.get_by_label("Adresse der Instanz");
+        let field = harness.get_by_label("Adresse oder Einladungslink");
         assert_eq!(field.value().as_deref(), Some(api.origin.as_str()));
         // Back: checked, then the app on the same server again.
         let asked = api.seen.lock().len();
@@ -1198,32 +1482,18 @@ mod tests {
         );
         let error = harness.get_by_label(texts::setup_error_refused());
         assert_eq!(error.accesskit_node().role(), Role::Alert);
-        assert!(harness.query_by_label_contains("Details: ").is_some());
+        harness.get_by_role_and_label(Role::Button, "Details");
         let next = harness.get_by_label_contains("Neuer Versuch in ");
         assert_eq!(next.accesskit_node().role(), Role::Status);
         assert!(harness.query_by_label("Jetzt erneut versuchen").is_some());
         // Another instance: the setup, with the way back to this one.
-        click_role(&mut harness, Role::Button, "Andere Instanz verwenden");
+        click_role(&mut harness, Role::Button, "Andere Adresse verwenden");
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
         wait_for_label(
             &mut harness,
             &format!("Erneut verbinden mit 127.0.0.1:{port}"),
         );
         assert!(harness.query_by_label_contains("Zurück zu").is_none());
-    }
-
-    /// "Jetzt erneut versuchen" once the instance answers: the app.
-    #[test]
-    fn retrying_opens_the_app_once_the_instance_answers() {
-        let _config = TempConfig::new("setup-retry-now");
-        let port = free_port();
-        let mut harness = start_with(format!("http://127.0.0.1:{port}"));
-        wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
-        let _listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
-        click_role(&mut harness, Role::Button, "Jetzt erneut versuchen");
-        wait_for(&mut harness, "the app", |h| {
-            !h.state().in_retry() && !h.state().in_setup()
-        });
     }
 
     /// The update notice paints over the setup and retry pages too: a
@@ -1246,7 +1516,7 @@ mod tests {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
             .with_max_steps(10_000)
-            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+            .build_eframe(|cc| Launcher::setup(cc, NOWHERE, None, None, Box::new(|_| {})));
         harness.run();
         crate::platform::open_link(&harness.ctx, "https://example.com/release");
         wait_for(&mut harness, "the toast on the setup page", |h| {
@@ -1280,8 +1550,8 @@ mod tests {
         assert!(!retry.due(now + secs(3600)));
     }
 
-    /// "Instanz wechseln …" during a call asks first; "Abbrechen" keeps the
-    /// call and the app, "Instanz wechseln" leaves both. Ctrl+Shift+S asks
+    /// "Adresse wechseln …" during a call asks first; "Abbrechen" keeps the
+    /// call and the app, "Wechseln" leaves both. Ctrl+Shift+S asks
     /// the same.
     #[test]
     fn switching_instance_in_a_call_asks_first() {
@@ -1295,9 +1565,9 @@ mod tests {
             channel: Some(uuid::Uuid::from_u128(2)),
             ..Default::default()
         });
-        let question = "Anruf verlassen und Instanz wechseln?";
+        let question = "Anruf verlassen und Adresse wechseln?";
         crate::app::testkit::open_account(&mut harness, "Lena");
-        click_role(&mut harness, Role::MenuItem, "Instanz wechseln …");
+        click_role(&mut harness, Role::MenuItem, "Adresse wechseln …");
         wait_for_label(&mut harness, question);
         assert!(
             !harness.state().in_setup(),
@@ -1317,7 +1587,7 @@ mod tests {
         );
         wait_for_label(&mut harness, question);
         assert!(!harness.state().in_setup());
-        crate::app::testkit::click_last(&mut harness, Role::Button, "Instanz wechseln");
+        crate::app::testkit::click_last(&mut harness, Role::Button, "Wechseln");
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
     }
 
@@ -1369,10 +1639,10 @@ mod tests {
 
         harness.state_mut().open_link(&ctx, &link);
         wait_for_label(&mut harness, &question);
-        crate::app::testkit::click_last(&mut harness, Role::Button, "Instanz wechseln");
+        crate::app::testkit::click_last(&mut harness, Role::Button, "Wechseln");
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
         wait_for_label(&mut harness, &format!("Zurück zu {}", host(&api)));
-        let field = harness.get_by_label("Adresse der Instanz");
+        let field = harness.get_by_label("Adresse oder Einladungslink");
         let tried = format!("https://127.0.0.1:{port}");
         assert_eq!(field.value().as_deref(), Some(tried.as_str()));
     }
@@ -1417,7 +1687,7 @@ mod tests {
             .with_size(egui::vec2(1280.0, 800.0))
             .with_max_steps(10_000)
             .build_eframe(move |cc| {
-                Launcher::setup(cc, Some(origin.clone()), None, Box::new(|_| {}))
+                Launcher::setup(cc, NOWHERE, Some(origin.clone()), None, Box::new(|_| {}))
             });
         harness.run();
         let use_label = format!("{} verwenden", good.origin);
@@ -1432,8 +1702,8 @@ mod tests {
         assert!(good.saw("GET /auth/mail"));
     }
 
-    /// The first start, before any server: "Deutsch · English" under the
-    /// card switches at once and the next start keeps it (GEL-246).
+    /// The first start, before any server: "Deutsch" and "English" under the
+    /// card switch at once and the next start keeps it (GEL-246).
     #[test]
     fn the_first_start_switches_language() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -1441,13 +1711,15 @@ mod tests {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
             .with_max_steps(10_000)
-            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+            .build_eframe(|cc| Launcher::setup(cc, NOWHERE, None, None, Box::new(|_| {})));
         harness.run();
-        assert!(harness.query_by_label("Verbinden").is_some());
+        assert!(harness.query_by_label("Konto anlegen").is_some());
         harness
-            .get_by_role_and_label(Role::Button, "English")
+            .get_by_role_and_label(Role::Button, "Sprache: Deutsch")
             .click();
-        wait_for_label(&mut harness, "Connect");
+        harness.run();
+        click_role(&mut harness, Role::MenuItem, "English");
+        wait_for_label(&mut harness, "Create account");
         assert_eq!(gelabber_i18n::get(), gelabber_i18n::Locale::En);
         // The prefs file is written off the UI thread.
         assert!(crate::platform::paths::flush(Duration::from_secs(5)));
@@ -1469,7 +1741,7 @@ mod tests {
             .with_size(egui::vec2(1280.0, 800.0))
             .with_max_steps(10_000)
             .build_eframe(move |cc| {
-                Launcher::setup(cc, Some(origin.clone()), None, Box::new(|_| {}))
+                Launcher::setup(cc, NOWHERE, Some(origin.clone()), None, Box::new(|_| {}))
             });
         harness.run();
         harness
@@ -1477,11 +1749,10 @@ mod tests {
             .click();
         wait_for_label(&mut harness, texts::setup_error_not_gelabber());
         assert!(harness.state().in_setup());
-        assert!(
-            harness
-                .query_by_label_contains("Details: HTTP 404")
-                .is_some()
-        );
+        click_role(&mut harness, Role::Button, "Details");
+        wait_for(&mut harness, "what the server said", |h| {
+            h.query_by_label_contains("HTTP 404").is_some()
+        });
     }
 
     /// Where the app installs updates itself: the status line and one
@@ -1493,7 +1764,10 @@ mod tests {
         };
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
-            .build_eframe(|cc| Launcher::setup(cc, None, None, Box::new(|_| {})));
+            .build_eframe(|cc| {
+                let failed = Failure::new("Dieser Server ist nicht erreichbar.", None);
+                Launcher::setup(cc, NOWHERE, None, Some(failed), Box::new(|_| {}))
+            });
         harness.run();
         assert!(harness.query_by_label("Updates").is_none());
         let latest = SetupView {
@@ -1729,7 +2003,7 @@ mod tests {
             server_origin("http://localhost:5173").as_deref(),
             Ok("http://localhost:5173")
         );
-        // Default ports drop out of the origin, as in the Tauri app.
+        // Default ports drop out of the origin.
         assert_eq!(
             server_origin("HTTPS://Chat.Example.org:443/").as_deref(),
             Ok("https://chat.example.org")

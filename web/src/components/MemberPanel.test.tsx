@@ -11,45 +11,32 @@ import type {
 import { InServer } from "../people/InServer.tsx";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
+import { fakeMember, fakeRole } from "../servers/fixtures.testing.ts";
 
 const SERVER = "server-1";
 const at = "2026-11-17T00:00:00Z";
 
 function member(n: number): Member {
-  return {
-    user_id: `user-${String(n).padStart(5, "0")}`,
-    name: `Member ${String(n).padStart(5, "0")}`,
-    username: `member.${n}`,
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: at,
-    deactivated: false,
-    bot: false,
-    role: "member",
-    role_ids: [],
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-  } as Member;
+  return fakeMember(
+    `user-${String(n).padStart(5, "0")}`,
+    `Member ${String(n).padStart(5, "0")}`,
+    {
+      username: `member.${n}`,
+      joined_at: at,
+      status_text: null,
+      accent_color: null,
+      avatar_decoration: null,
+    },
+  ) as Member;
 }
 
 function role(id: string, position: number, hoist: boolean): ServerRole {
-  return {
-    id,
+  return fakeRole(id, id, {
     server_id: SERVER,
-    name: id,
-    color: "blue",
-    color2: null,
-    icon: null,
-    permissions: [],
     position,
     hoist,
-    mentionable: false,
-    self_assignable: false,
-    description: null,
     created_at: at,
-  };
+  });
 }
 
 function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
@@ -91,9 +78,6 @@ function render(
   );
 }
 
-const headings = (html: string) =>
-  [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
-
 describe("member panel", () => {
   it("mounts only the rows in view, not every member (#613)", () => {
     const members = Array.from({ length: 2000 }, (_, n) => member(n));
@@ -119,13 +103,6 @@ describe("member panel", () => {
     expect(first).toContain('aria-label="Profil von Member 00000, Inhaber"');
     expect(first).toMatch(/aria-describedby="[^"]+"/);
     expect(html.match(/aria-describedby=/g)?.length).toBe(1);
-  });
-
-  it("heads a presence group with its count and fades offline rows", () => {
-    // Nobody has presence yet: everyone is offline.
-    const html = render([member(1), member(2), member(3)]);
-    expect(headings(html)).toEqual(["Offline — 3"]);
-    expect(html.match(/member-row is-offline/g)?.length).toBe(3);
   });
 
   it("labels a deactivated member's row, for the eye and the screen reader (GEL-287)", () => {

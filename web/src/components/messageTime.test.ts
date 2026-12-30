@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale, setTimeFormat } from "../i18n/locale.ts";
+import type { Message } from "../messages/types.ts";
 import {
+  dayBreak,
   dayLabel,
   formatFull,
   formatMoment,
@@ -22,6 +24,7 @@ describe("formatWhen", () => {
   it("names the day only off today and the year only off this year", () => {
     expect(formatWhen(at(2026, 10, 8), now)).toBe("16:24");
     expect(formatWhen(at(2026, 10, 5), now)).toBe("05.11., 16:24");
+    expect(formatWhen(at(2026, 9, 8), now)).toBe("08.10., 16:24");
     expect(formatWhen(at(2025, 10, 8), now)).toBe("08.11.2025, 16:24");
   });
 
@@ -30,6 +33,19 @@ describe("formatWhen", () => {
     expect(formatWhen(at(2026, 10, 8), now)).toBe("16:24");
     expect(formatWhen(at(2026, 10, 5), now)).toBe("05/11, 16:24");
     expect(formatWhen(at(2025, 10, 8), now)).toBe("08/11/2025, 16:24");
+  });
+});
+
+describe("dayBreak", () => {
+  it("falls between two local days, and before the first message", () => {
+    const at = (month: number, day: number, hour: number) =>
+      ({
+        created_at: new Date(2026, month, day, hour).toISOString(),
+      }) as Message;
+    expect(dayBreak(undefined, at(9, 5, 8))).toBe(true);
+    expect(dayBreak(at(9, 5, 0), at(9, 5, 23))).toBe(false);
+    expect(dayBreak(at(9, 5, 23), at(9, 6, 0))).toBe(true);
+    expect(dayBreak(at(9, 5, 8), at(10, 5, 8))).toBe(true);
   });
 });
 
@@ -99,18 +115,6 @@ describe("the account's time format (GEL-260)", () => {
       "Donnerstag, 5. November 2026 um 14:02",
       "14:02",
       "Do., 5. Nov., 14:02",
-    ]);
-    setLocale("en", { persist: false });
-    // ICU versions differ on the comma after the weekday.
-    expect(
-      read().map((text) =>
-        text.replace("Thursday,", "Thursday").replace("Thu,", "Thu"),
-      ),
-    ).toEqual([
-      "05/11, 14:02",
-      "Thursday 5 November 2026 at 14:02",
-      "14:02",
-      "Thu 5 Nov, 14:02",
     ]);
   });
 

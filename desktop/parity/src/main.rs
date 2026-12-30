@@ -13,10 +13,10 @@
 //!
 //! Reads web/scripts/parity/{scenes,fixture}.json from the repository.
 //! A scene's actions (click, link, menuitem, rightclick, clicktext, hover,
-//! focus, key, type, say, wait, back, placeholder, call) mean the same in
-//! shots.mjs; a name written `/…/` is a regular expression. `before` runs
-//! say.mjs words ahead of the page, posts and `after` are undone with say.mjs
-//! once the screenshot is taken. A scene with `page` shows the Tauri app's
+//! focus, key, type, say, wait, back, placeholder, select, call) mean the
+//! same in shots.mjs; a name written `/…/` is a regular expression.
+//! `before` runs say.mjs words ahead of the page, posts and `after` are
+//! undone with say.mjs once the screenshot is taken. A scene with `page` shows the Tauri app's
 //! setup page (kept in desktop/parity/reference/setup) instead of a route:
 //! the Launcher here. A scene with `update` shows the update notice over the
 //! page: the Tauri app's BANNER (reference/update-banner.js) there,
@@ -66,10 +66,6 @@ struct Scene {
     /// The system's colour scheme, "light" (Playwright's default) or "dark".
     scheme: Option<String>,
     user: Option<String>,
-    /// The web shot shows the web client as the Tauri app did (shots.mjs);
-    /// this one always is the desktop app.
-    #[serde(default, rename = "desktop")]
-    _desktop: bool,
     /// `channel people` for call.mjs: people kept in a voice channel.
     call: Option<String>,
     /// Steps after the page settled, the same in both shot tools.
@@ -341,7 +337,6 @@ struct Call(std::process::Child);
 
 impl Call {
     fn start(spec: &str) -> Self {
-        use std::io::{BufRead, BufReader};
         let mut child = std::process::Command::new("node")
             .arg(parity_dir().join("call.mjs"))
             .args(spec.split(' '))
@@ -349,14 +344,18 @@ impl Call {
             .spawn()
             .expect("run call.mjs");
         let out = child.stdout.take().expect("call.mjs stdout");
-        for line in BufReader::new(out).lines() {
-            let line = line.expect("read call.mjs");
-            if line.contains("in the call") {
-                break;
-            }
-        }
+        Self::joined(std::io::BufReader::new(out));
         std::thread::sleep(Duration::from_millis(1500));
         Self(child)
+    }
+
+    /// Reads call.mjs's output until everyone is in the call. An output that
+    /// ends before that stops the run: the scene would show no call.
+    fn joined(out: impl std::io::BufRead) {
+        let joined = out
+            .lines()
+            .any(|line| line.expect("read call.mjs").contains("in the call"));
+        assert!(joined, "call.mjs ended before everyone was in the call");
     }
 }
 
@@ -633,16 +632,6 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                     }
                     Action::Clicktext(label) => {
                         reveal(&mut harness, size.y, label, &[]);
-                        if std::env::var_os("PARITY_DEBUG").is_some() {
-                            use egui_kittest::kittest::{NodeT, Queryable};
-                            for n in harness.query_all_by_label(label) {
-                                eprintln!(
-                                    "{label}: {:?} {:?}",
-                                    n.accesskit_node().role(),
-                                    n.rect()
-                                );
-                            }
-                        }
                         // getByText skips aria-labels, such as a rail icon's: links
                         // only when nothing else carries the text.
                         find_text(&harness, label)
@@ -815,6 +804,11 @@ fn page_app(cc: &eframe::CreationContext<'_>, page: &str, query: &str) -> gelabb
     let query = gelabber_ui::Location::parse(&format!("/{query}"));
     gelabber_ui::Launcher::setup(
         cc,
+        // Nothing listens there: a render never reaches gelabber.com.
+        gelabber_ui::setup::Hosted {
+            name: "gelabber.com",
+            origin: "http://127.0.0.1:9",
+        },
         query.query("server").map(str::to_owned),
         query.query("error").map(|message| {
             gelabber_ui::setup::Failure::new(message, query.query("detail").map(str::to_owned))
@@ -1061,6 +1055,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_scene_waits_until_everyone_is_in_the_call() {
+        Call::joined(&b"lena joins\nin the call; Ctrl+C or SIGTERM ends it\n"[..]);
+    }
+
+    #[test]
+    #[should_panic(expected = "call.mjs ended before everyone was in the call")]
+    fn a_call_that_ends_before_the_join_stops_the_run() {
+        Call::joined(&b"no \"Beitreten\" button\n"[..]);
+    }
+
+    #[test]
     fn a_mask_follows_the_crop() {
         let crop = [100, 50, 200, 100];
         // Inside: shifted by the crop's origin.
@@ -1112,18 +1117,6 @@ mod tests {
             vec!["lgoin".to_owned()]
         );
         assert!(unknown_scenes(&scenes, None).is_empty());
-    }
-
-    /// The web shot's `userAgent` (the Security scenes) is the browser's
-    /// business; the app sends its own, so the scene reads without it.
-    #[test]
-    fn a_scene_with_a_user_agent_reads() {
-        let scenes: Vec<Scene> = serde_json::from_value(serde_json::json!([
-            {"name": "settings-konto", "path": "/settings/security", "user": "lena",
-             "userAgent": "Gelabber-Desktop/0.10.0 (linux)"}
-        ]))
-        .unwrap();
-        assert_eq!(scenes[0].name, "settings-konto");
     }
 
     /// The operator pages are web-only: the flag reads, and render and

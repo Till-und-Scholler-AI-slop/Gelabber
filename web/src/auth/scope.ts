@@ -29,14 +29,6 @@ export function takeSessionStamp(): SessionStamp {
   };
 }
 
-export function sessionStampHolds(stamp: SessionStamp): boolean {
-  return (
-    stamp.userId === currentUserId() &&
-    stamp.generation === requestGeneration &&
-    stamp.sharedGeneration === sessionCookieGeneration()
-  );
-}
-
 /** Supersede pending auth/HTTP work without dropping the current account cache. */
 export function invalidateSessionRequests(): void {
   requestGeneration += 1;
@@ -50,11 +42,6 @@ export function nextScopeGeneration(): number {
   generation += 1;
   invalidateSessionRequests();
   return generation;
-}
-
-export function resetScopeGenerationForTests(): void {
-  generation = 0;
-  requestGeneration = 0;
 }
 
 /** Who the tab is right now, or nothing when signed out. */

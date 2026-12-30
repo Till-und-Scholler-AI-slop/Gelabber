@@ -32,10 +32,10 @@ const ROW: f32 = 44.0;
 const PAD_X: f32 = 20.0;
 const MARK: f32 = 36.0;
 const GAP: f32 = 12.0;
-const NAME: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
-const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+const NAME: TextStyle = text::BODY.weight(600.0);
+const TIME: TextStyle = text::TIME;
 /// The conversation header's title (chat/header.rs).
-const TITLE: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
+const TITLE: TextStyle = text::TITLE_SM;
 const HEADER: f32 = 52.0;
 
 /// Whether there is anything to pin: at least one message.
@@ -73,7 +73,7 @@ pub fn entry(ui: &mut Ui, app: &mut AppCtx, sidebar: Rect, top: f32) -> f32 {
     } else {
         Color32::TRANSPARENT
     };
-    common::fill(ui.painter(), row, theme.radius.md, fill);
+    common::fill(ui.painter(), row, theme.radius.sm, fill);
     let under = if fill == Color32::TRANSPARENT {
         c.panel
     } else {
@@ -127,7 +127,7 @@ pub fn entry(ui: &mut Ui, app: &mut AppCtx, sidebar: Rect, top: f32) -> f32 {
         right - left,
     );
     official_badge(ui, pos2(left, row.center().y + 10.0), 16.0, under);
-    common::focus_visible(ui, &response, row, theme.radius.md);
+    common::focus_visible(ui, &response, row, theme.radius.sm);
     if response.clicked() {
         app.nav.navigate(&Route::OperatorMessages.path());
     }
@@ -179,19 +179,19 @@ fn paint_title(
     paint_mid(ui.painter(), &suffix, left_mid.x + name.width(), left_mid.y);
 }
 
-/// "OFFIZIELL" as an accent `.ui-badge` `height` high, starting at
+/// "Offiziell" as a neutral `.ui-badge` `height` high, starting at
 /// `left_mid`'s x and centred on its y; returns where it lies.
 fn official_badge(ui: &Ui, left_mid: egui::Pos2, height: f32, under: Color32) -> Rect {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = texts::operator_official().to_uppercase();
-    let block = Block::single(ui, &label, text::CAPS, c.accent_text);
+    let label = texts::operator_official();
+    let block = Block::single(ui, label, text::GROUP, c.text);
     let rect = Rect::from_min_size(
         pos2(left_mid.x, left_mid.y - height / 2.0),
         vec2(block.width() + 12.0, height),
     );
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.xs), over(under, c.accent, 0.16));
+        .rect_filled(rect, corner(theme.radius.xs), over(under, c.text, 0.10));
     block.paint(
         ui.painter(),
         pos2(rect.left() + 6.0, rect.center().y - block.height() / 2.0),
@@ -325,14 +325,7 @@ fn header(ui: &Ui, page: Rect, title: &str) {
     let mid = bar.top() + (HEADER - 1.0) / 2.0;
     let left = bar.left() + crate::screens::layout::HEADER_LEAD + 20.0;
     // Room for the badge after the name.
-    let badge_w = Block::single(
-        ui,
-        &texts::operator_official().to_uppercase(),
-        text::CAPS,
-        c.text,
-    )
-    .width()
-        + 12.0;
+    let badge_w = Block::single(ui, texts::operator_official(), text::GROUP, c.text).width() + 12.0;
     let name = line(
         ui,
         title,
@@ -579,9 +572,9 @@ mod tests {
                 )
             );
             let entry = h.get_by_label(&label).rect();
-            let requests = h.get_by_label("Anfragen").rect();
-            // Under "Freunde" and "Anfragen", above the conversations.
-            assert!(entry.top() > requests.bottom(), "{entry:?} {requests:?}");
+            let people = h.get_by_label("Leute").rect();
+            // Under "Leute", above the conversations.
+            assert!(entry.top() > people.bottom(), "{entry:?} {people:?}");
         }
     }
 
@@ -606,7 +599,7 @@ mod tests {
             .rect();
         assert!(welcome.top() < hidden.top(), "oldest first");
         assert!(
-            h.query_by_label_contains("Antworten ist hier nicht möglich.")
+            h.query_by_label_contains("Antworten geht hier nicht.")
                 .is_some()
         );
         // Nothing to type into.
@@ -667,9 +660,12 @@ mod tests {
         });
         let mut h = launcher(&api, "/d");
         // `push` reaches open sockets only: a frame pushed before the socket
-        // is up is lost.
-        wait_for(&mut h, "the read and the socket", |_| {
-            api.saw("GET /me/operator-messages") && !api.gateway.sent_by_app().is_empty()
+        // is up is lost. The popup's title has the instance's name from the
+        // read; one that comes before it is titled with the host.
+        crate::app::testkit::wait_until(&mut h, "the read and the socket", |h| {
+            let app = h.state_mut().app();
+            app.is_some_and(|app| app.client().with_state(|s| s.operator_messages.is_some()))
+                && !api.gateway.sent_by_app().is_empty()
         });
         *current.lock() = answer(Value::Null, two());
         api.gateway.push(json!({"op": "om", "m": {

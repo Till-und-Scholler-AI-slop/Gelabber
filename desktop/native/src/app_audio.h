@@ -63,7 +63,9 @@ namespace gelabber
 		// {"state":"live","streams":n,"frames":n,"underruns":n,"overruns":n}:
 		// streams captured now, blocks delivered, and how often a playing
 		// stream ran dry (its application paused, or its sound came too
-		// late) or was cut back for being too far ahead.
+		// late) or was cut back for being too far ahead. Windows, every
+		// application: "interrupted" while the system's audio service lets
+		// nothing be captured; it is tried again every second.
 		virtual std::string StateJson() const = 0;
 	};
 } // namespace gelabber

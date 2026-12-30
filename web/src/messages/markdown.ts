@@ -759,8 +759,10 @@ function runLength(src: string, i: number, ch: string): number {
   return n;
 }
 
-/** The end of a code span opened by `run` backticks at `i`, or -1. */
-function codeSpanEnd(src: string, i: number, run: number): number {
+/** The end of a code span opened by `run` backticks at `i`, or -1: only a
+ * run of the same length closes it, as on the server (`code_span_end` in
+ * backend/api/src/previews/urls.rs). */
+export function codeSpanEnd(src: string, i: number, run: number): number {
   let j = i + run;
   while (j < src.length) {
     const next = src.indexOf("`", j);
@@ -902,31 +904,6 @@ export function inlineRuns(block: Block): Inline[][] {
     default:
       return [block.children];
   }
-}
-
-/** Link targets that may get a preview: http(s) links outside code and
- *  `<url>`, in order, without duplicates, at most `max`. `spoiler`: every
- *  place the link stands at is inside a spoiler, and its card is covered
- *  (GEL-112). */
-export function previewLinks(
-  blocks: Block[],
-  max = 3,
-): { url: string; spoiler: boolean }[] {
-  const found = new Map<string, boolean>();
-  const walk = (nodes: Inline[], hidden: boolean) => {
-    for (const node of nodes) {
-      if (node.type === "link") {
-        if (node.suppressed || node.href.startsWith("mailto:")) continue;
-        const known = found.get(node.href);
-        if (known !== undefined || found.size < max)
-          found.set(node.href, hidden && known !== false);
-      } else if ("children" in node)
-        walk(node.children, hidden || node.type === "spoiler");
-    }
-  };
-  for (const block of blocks)
-    for (const run of inlineRuns(block)) walk(run, false);
-  return [...found].map(([url, spoiler]) => ({ url, spoiler }));
 }
 
 /** What stands for a spoiler in plain text. */

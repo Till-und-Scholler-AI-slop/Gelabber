@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
-use crate::gateway::GatewayStatus;
+use crate::gateway::{GatewayStatus, Refusal};
 use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
@@ -139,7 +139,6 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "accept_rules" => servers::error_rules_not_accepted(),
         "acknowledge" => servers::error_content_not_confirmed(),
         "ask_rules_again" => servers::error_rules_not_asked_again(),
-        "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -335,6 +334,21 @@ pub enum Undo {
     /// A DM closed (GEL-282): its peer, with whom `POST /api/dms` opens it
     /// again.
     ClosedDm { peer: Uuid },
+    /// An own message deleted (GEL-913), until its delete leaves.
+    Deleted(Uuid),
+    /// A message pinned (GEL-913).
+    Pinned { channel: Uuid, message: Uuid },
+    /// A request declined in the list: it goes out once the notice is gone.
+    Declined(Declined),
+}
+
+/// A request the user declined whose answer is not sent yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// The friend request of this person.
+    Friend(Uuid),
+    /// The message request in this DM.
+    Message(Uuid),
 }
 
 /// A one-off message for a toast.
@@ -489,6 +503,9 @@ pub struct State {
     pub friends: Option<FriendList>,
     /// Incoming message requests (#563), newest first; `None` until read.
     pub dm_requests: Option<Vec<DirectMessage>>,
+    /// Requests declined but still listed: "Rückgängig" is offered, or the
+    /// answer is on its way. They count no more.
+    pub declined: Vec<Declined>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
     /// The account's nicknames by person (GEL-313); empty until read.
@@ -553,7 +570,6 @@ pub struct State {
     /// The newest revision of them the gateway told of (GEL-220), or may
     /// have told of while the socket was down.
     pub(crate) themes_announced: i64,
-    pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
     /// The account's favourite GIFs; `None` until read, and from a server
     /// that keeps none.
@@ -584,10 +600,9 @@ pub struct State {
     /// its data loaded: a call a start would join again stays left.
     pub voice_moved: bool,
     pub gateway: GatewayStatus,
-    /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`,
-    /// `too_many_connections`) while it retries only slowly; `None` once
-    /// it opens.
-    pub gateway_refused: Option<String>,
+    /// Why the gateway's upgrade is turned down while it retries only
+    /// slowly; `None` once it opens.
+    pub gateway_refused: Option<Refusal>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
     /// Roles the user just picked (`true`) or handed back, by role, until
@@ -1245,18 +1260,14 @@ impl State {
 
     /// Clears all account data (sign-out, other account).
     pub fn reset_account(&mut self) {
-        let mail = self.mail;
         let public_pages = self.public_pages.take();
         let epoch = self.epoch + 1;
         *self = State {
-            mail,
             public_pages,
             epoch,
             ..State::default()
         };
     }
-
-    // ----------------------------------------------------------- badges
 
     pub fn channel_mut(&mut self, channel: Uuid) -> &mut ChannelMessages {
         self.channels.entry(channel).or_default()
@@ -1290,6 +1301,29 @@ impl State {
             return;
         }
         channel.upsert(message);
+    }
+
+    /// Whether "Rückgängig" still brings back the deleted message `id`.
+    pub fn can_undo_delete(&self, id: Uuid) -> bool {
+        self.undoable_deletes().any(|held| held == id)
+    }
+
+    pub(crate) fn undoable_deletes(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.channels.values().flat_map(|c| c.undoable())
+    }
+
+    pub(crate) fn withhold(&mut self, id: Uuid) -> bool {
+        self.channels.values_mut().any(|c| c.withhold(id))
+    }
+
+    pub(crate) fn give_back(&mut self, id: Uuid) -> bool {
+        self.channels.values_mut().any(|c| c.give_back(id))
+    }
+
+    /// The delete of `id` leaves now: its channel, unless it was taken back.
+    pub(crate) fn send_delete(&mut self, id: Uuid) -> Option<Uuid> {
+        let mut channels = self.channels.iter_mut();
+        channels.find_map(|(channel, c)| c.send_delete(id).then_some(*channel))
     }
 
     pub fn apply_delete(&mut self, channel: Uuid, id: Uuid) {
@@ -1707,8 +1741,6 @@ impl State {
         self.report_notices.insert(0, notice);
         true
     }
-
-    // ----------------------------------------------------------- presence
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a

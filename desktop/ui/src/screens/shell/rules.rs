@@ -1,12 +1,12 @@
 //! The rules of a server (GEL-160, web servers/Rules.tsx): the dialog that
-//! shows them and takes "Akzeptieren", and the notice over the server while
-//! the user has not accepted them. The dialog opens by itself once per
+//! shows them and takes "Akzeptieren", and the row on the server's
+//! pages while the user has not accepted them. The dialog opens by itself once per
 //! membership and version while the app runs ([`super::join_steps`]); the
 //! notice, the overview and the server menu open it at any time.
 
 use std::collections::HashSet;
 
-use egui::{Context, Id, Rangef, Rect, Sense, Ui, pos2, vec2};
+use egui::{Context, Id, Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{Hold, OpState, ServerDetail};
 use gelabber_i18n::{common, servers as texts};
 use uuid::Uuid;
@@ -15,18 +15,11 @@ use super::state::{self, Dialog};
 use super::welcome;
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::platform::update::{self, NoticeButton};
-use crate::route::Route;
+use crate::text::{self, Block};
+use crate::theme::{Theme, control, space};
 use crate::timeout;
 use crate::widgets::modal::ModalWidth;
 use crate::widgets::{Button, Modal};
-
-/// Its place among the top notices.
-const KEY: &str = "gelabber-rules";
-/// Below the shell's 52px header, as the other top notices.
-const TOP: f32 = 52.0 + 8.0;
-/// Between it and a notice above it.
-const GAP: f32 = 8.0;
 
 /// The rules open in the dialog.
 pub struct Reading {
@@ -52,10 +45,10 @@ pub fn open(ctx: &Context, server: Uuid) {
     });
 }
 
-/// "Regeln" on the overview, `gap` under `y`, on a server that has some.
-/// Returns the bottom.
+/// "Regeln" on the overview, `gap` under `y`, on a server that has some;
+/// [`row`] leads to those still to accept. Returns the bottom.
 pub fn link(ui: &mut Ui, detail: &ServerDetail, (left, y): (f32, f32), gap: f32) -> f32 {
-    if detail.rules.is_none() {
+    if detail.rules.is_none() || detail.server.needs_rules {
         return y;
     }
     let button = || {
@@ -72,31 +65,45 @@ pub fn link(ui: &mut Ui, detail: &ServerDetail, (left, y): (f32, f32), gap: f32)
     rect.bottom()
 }
 
-/// "Akzeptiere die Regeln, um mitzumachen." with the way to them, until the
-/// user accepted; a preview of the server as a role (GEL-110) shows none.
-pub fn banner(ctx: &Context, app: &AppCtx, route: &Route) {
-    let Some(server) = route.server() else {
-        return;
-    };
+/// "Akzeptiere die Regeln, um mitzumachen." and the way to them in a row
+/// at the top of `page`, until the user accepted; a preview of the server
+/// as a role (GEL-110) shows none. Returns what is left of the page.
+pub fn row(ui: &mut Ui, app: &AppCtx, server: Uuid, page: Rect) -> Rect {
     let asked = app.client.with_state(|s| {
         !s.previewing(server) && s.raw_server(server).is_some_and(|v| v.needs_rules)
     });
     if !asked {
-        return;
+        return page;
     }
-    // Under the notices above it, as the pause of the joins stacks.
-    let middle = ctx.content_rect().center().x;
-    let top = super::top_notices::bottom_over_others(ctx, Rangef::new(middle, middle), KEY)
-        .map_or(TOP, |bottom| (bottom + GAP).max(TOP));
-    let text = timeout::sentence(Hold::Rules, app.client.http().server_now());
-    let show = [NoticeButton {
-        label: texts::rules_show(),
-        primary: true,
-        external: false,
-    }];
-    if update::paint_notice(ctx, KEY, top, &text, None, &show, true).is_some() {
-        open(ctx, server);
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let sentence = timeout::sentence(Hold::Rules, app.client.http().server_now());
+    let button = || Button::new(texts::rules_label()).small().primary();
+    let button_w = button().natural_width(ui);
+    let room = page.width() - 2.0 * space::S4 - button_w - space::S3;
+    let block = Block::wrapped(ui, &sentence, text::UI, c.text, room.max(80.0));
+    let height = (block.height() + 2.0 * space::S2).max(control::SM + 2.0 * space::S2);
+    let row = Rect::from_min_size(page.min, vec2(page.width(), height));
+    ui.painter().rect_filled(row, 0.0, c.surface);
+    let at = pos2(
+        row.left() + space::S4,
+        row.center().y - block.height() / 2.0,
+    );
+    block.paint(ui.painter(), at);
+    let said = ui.interact(
+        Rect::from_min_size(at, block.size()),
+        Id::unique(("rules-row", server)),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&said, egui::Role::Label, &sentence);
+    let place = Rect::from_center_size(
+        pos2(row.right() - space::S4 - button_w / 2.0, row.center().y),
+        vec2(button_w, control::SM),
+    );
+    if ui.put(place, button()).clicked() {
+        open(ui.ctx(), server);
     }
+    Rect::from_min_max(row.left_bottom(), page.max)
 }
 
 /// The dialog; false once it closes.

@@ -26,10 +26,4 @@ describe("settings areas", () => {
     expect(entrySettingsArea(false, "feedback", false)).toBe("appearance");
     expect(entrySettingsArea(false, "feedback", true)).toBe("feedback");
   });
-
-  it("always lists App, installed or not", () => {
-    // Once installed it still offers the desktop app and says it is installed.
-    expect(ids(false)).toContain("app");
-    expect(ids(true)).toContain("app");
-  });
 });

@@ -26,7 +26,7 @@ import { translate, useT } from "../../i18n/catalog.ts";
 import { feedback } from "../../i18n/catalogs/feedback.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import {
-  formatDate,
+  formatDateTime,
   formatFromNow,
   formatWholeBytes,
 } from "../../i18n/format.ts";
@@ -47,7 +47,7 @@ import {
   type FeedbackKindFilter,
 } from "../feedbackActions.ts";
 import { usePaging } from "../paging.ts";
-import { AppLink, Pager, RowMenuButton } from "../parts.tsx";
+import { AppLink, None, Pager, RowMenuButton } from "../parts.tsx";
 import {
   useOperatorFeedback,
   useOperatorFeedbackEntry,
@@ -59,11 +59,6 @@ import type {
   OperatorFeedback,
   OperatorFeedbackMessage,
 } from "../types.ts";
-
-const WHEN: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
 
 export function FeedbackPage({ entry }: { entry?: string }) {
   const t = useT(operator);
@@ -269,7 +264,7 @@ export function FeedbackCard({
             <time
               className="operator-feedback-when"
               dateTime={entry.last_activity_at}
-              title={formatDate(entry.last_activity_at, WHEN)}
+              title={formatDateTime(entry.last_activity_at)}
             >
               {formatFromNow(entry.last_activity_at)}
             </time>
@@ -363,10 +358,7 @@ function TechnicalDetails({ entry }: { entry: OperatorFeedback }) {
                 </>
               ) : null}
               {row.value === null ? (
-                <>
-                  <span aria-hidden="true">{t("cell.none")}</span>
-                  <span className="sr-only">{t("cell.noneLabel")}</span>
-                </>
+                <None />
               ) : row.code ? (
                 <code className={row.link ? "operator-muted" : undefined}>
                   {row.value}
@@ -397,7 +389,7 @@ function ThreadMessage({
       <p className="operator-feedback-meta">
         <strong>{authorName(entry, message)}</strong>
         <time dateTime={message.created_at}>
-          {formatDate(message.created_at, WHEN)}
+          {formatDateTime(message.created_at)}
         </time>
         {message.mail === "failed" ? (
           <Badge tone="danger">{t("feedback.mail.failed")}</Badge>

@@ -88,7 +88,7 @@ async fn post_message(client: &mut Client, channel_id: &str, content: &str) -> V
     res.body
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn message_routes_require_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -110,7 +110,7 @@ async fn message_routes_require_a_session(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_can_post_read_edit_and_delete_own_message(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -164,7 +164,7 @@ async fn member_can_post_read_edit_and_delete_own_message(pool: PgPool) {
     assert_eq!(empty.body["messages"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn content_is_validated(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -224,7 +224,7 @@ async fn delivered_events(pool: &PgPool, server: &Value, channel_id: &str) -> Ve
 /// #355: the sender's attempt id comes back on the response and the live
 /// event, so the client swaps its pending row whichever arrives first.
 /// History and later events do not carry it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_echoes_its_nonce_on_response_and_event(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -295,7 +295,7 @@ async fn history_len(client: &mut Client, channel_id: &str) -> usize {
 /// GEL-306: a client that could not tell whether its send arrived sends it
 /// again with the same nonce; the message is written once, and the repeat
 /// answers with it as the first send did, without a second event.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_repeated_send_answers_with_the_first_message(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -317,7 +317,7 @@ async fn a_repeated_send_answers_with_the_first_message(pool: PgPool) {
 }
 
 /// GEL-306: a nonce is one author's; another's send with it is their own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_same_nonce_from_two_authors_is_two_messages(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -334,7 +334,7 @@ async fn the_same_nonce_from_two_authors_is_two_messages(pool: PgPool) {
 
 /// GEL-306: a send attempt goes to one channel; the same nonce in another
 /// is refused for good, and nothing is written there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nonce_sent_again_in_another_channel_is_taken(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let first = text_channel_id(&create_server(&mut owner, "Team").await);
@@ -357,7 +357,7 @@ async fn a_nonce_sent_again_in_another_channel_is_taken(pool: PgPool) {
 
 /// GEL-306: two sends of one attempt that both found no message yet meet
 /// at the insert; the second answers with the first one's message.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn racing_repeats_of_a_send_write_one_message(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -403,7 +403,7 @@ async fn racing_repeats_of_a_send_write_one_message(pool: PgPool) {
     assert_eq!(stored, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_messages_is_required_to_post_and_edit(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -461,7 +461,7 @@ async fn send_messages_is_required_to_post_and_edit(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cannot_edit_or_delete_someone_elses_message(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -558,7 +558,7 @@ fn file_names(message: &Value) -> Vec<&str> {
 
 /// GEL-108: the author takes one attachment off; everyone gets the message
 /// without it, marked edited.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_author_removes_one_attachment(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -609,7 +609,7 @@ async fn the_author_removes_one_attachment(pool: PgPool) {
 
 /// GEL-108: an edit that would leave neither text nor attachment is
 /// refused whole.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_leaves_text_or_an_attachment(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -643,7 +643,7 @@ async fn an_edit_leaves_text_or_an_attachment(pool: PgPool) {
 
 /// GEL-108: two devices each remove the attachment the other leaves. The
 /// second to get the channel's lock is refused.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn racing_removals_leave_an_attachment(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -697,7 +697,7 @@ async fn hold_server_row(
     writer
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn in_flight_send_rechecks_membership_after_the_writer_lock(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -739,7 +739,7 @@ async fn in_flight_send_rechecks_membership_after_the_writer_lock(pool: PgPool) 
     assert_eq!(stored, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -784,7 +784,7 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
     assert_eq!(kept, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -857,7 +857,91 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
     assert!(delta.get("previews").is_none(), "{delta}");
 }
 
-#[sqlx::test]
+/// GEL-807: a reaction and a preview removal that waited while the author
+/// took a file off send the message out without it.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
+    let channel_id = text_channel_id(&server);
+    let channel: Uuid = channel_id.parse().unwrap();
+    let files = ["a.txt", "b.txt"];
+    let sent = post_files(&mut owner, &channel_id, "https://example.org/", &files).await;
+    let message: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query(
+        "WITH p AS (INSERT INTO link_previews (url_hash, url, status, title) \
+         VALUES (sha256('https://example.org/'), 'https://example.org/', 'ok', 'Beispiel') RETURNING id) \
+         INSERT INTO message_previews (message_id, preview_id, position) SELECT $1, id, 0 FROM p",
+    )
+    .bind(message)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut blocker = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut blocker, channel).await.unwrap();
+    let path = format!("/api/messages/{message}/reactions/%F0%9F%98%80");
+    let reaction = tokio::spawn(async move { member.send(Method::PUT, &path, None).await });
+    let path = format!("/api/messages/{message}/previews");
+    let previews = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
+    common::advisory_waiters(&pool, 2, || {
+        reaction.is_finished() || previews.is_finished()
+    })
+    .await;
+    // The author's removal from another device, made under the lock both
+    // wait for.
+    sqlx::query("DELETE FROM attachments WHERE id = $1")
+        .bind(file_id(&sent, "a.txt").parse::<Uuid>().unwrap())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    blocker.commit().await.unwrap();
+    let reaction = reaction.await.unwrap();
+    assert_eq!(reaction.status, StatusCode::OK, "{}", reaction.body);
+    assert_eq!(file_names(&reaction.body), ["b.txt"]);
+    let previews = previews.await.unwrap();
+    assert_eq!(previews.status, StatusCode::NO_CONTENT, "{}", previews.body);
+
+    let state = common::state(pool.clone());
+    drain_outbox(&state, &pool, channel).await;
+    let edits: Vec<_> = state
+        .gateway
+        .load_log(Topic::of(server_id, Some(channel)))
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.t == EventKind::E && event.i == Some(message))
+        .map(|event| event.d.expect("delta"))
+        .collect();
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    for edit in &edits {
+        assert_eq!(file_names(edit), ["b.txt"], "{edit}");
+    }
+}
+
+/// Delivers what waits for `channel`.
+async fn drain_outbox(state: &gelabber_api::AppState, pool: &PgPool, channel: Uuid) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            delivery::deliver_pending(state, 32).await.unwrap();
+            let queued: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
+                    .bind(channel)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if queued == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("outbox delivered");
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn foreign_channel_is_not_found(pool: PgPool) {
     let (mut owner, mut stranger) = two_users(pool).await;
     let server = create_server(&mut owner, "Secret").await;
@@ -874,7 +958,7 @@ async fn foreign_channel_is_not_found(pool: PgPool) {
     assert_eq!(res.body["error"], "not_found");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn history_pages_by_id_cursor_and_time(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -987,7 +1071,7 @@ async fn history_pages_by_id_cursor_and_time(pool: PgPool) {
 
 /// The clock of the database's host steps back, as a time service does it
 /// (GEL-676): what is written next is still the newest.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_clock_that_steps_back_keeps_the_order(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1045,7 +1129,7 @@ async fn a_clock_that_steps_back_keeps_the_order(pool: PgPool) {
     assert_eq!(missed.body["messages"].as_array().unwrap().len(), 3);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dead_id_cursor_still_pages_with_time_bound(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1110,7 +1194,7 @@ async fn dead_id_cursor_still_pages_with_time_bound(pool: PgPool) {
 /// Two deletes of one message (author and moderator) both find it, then
 /// queue on the channel lock held here. The one that runs second deletes
 /// nothing: it answers 204 like the first and publishes no second event.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1130,7 +1214,6 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     });
     let by_owner = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
     // Both have passed `message_for` once they wait on the lock.
-    // Both deletes wait on the channel lock.
     common::advisory_waiters(&pool, 2, || {
         by_author.is_finished() || by_owner.is_finished()
     })
@@ -1183,7 +1266,7 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
 
 /// GEL-107: `mention_roles` is on every message, as the response, the live
 /// events and the history show it, and follows an edit. A DM has no roles.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mention_roles_travel_with_the_message(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1299,7 +1382,7 @@ fn ids(page: &Value) -> Vec<&str> {
 /// GEL-329: without `read_history` a member reads only what was written
 /// since they joined, in the history, around a jump, in search and when
 /// reacting. With it they read everything.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_a_member_reads_from_their_join(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1412,7 +1495,7 @@ async fn grant_mention_everyone(owner: &mut Client, server: &Value) {
 /// GEL-154: above the server's limit of distinct users and roles a send
 /// and an edit are refused; who manages the server or moderates members
 /// is exempt, and without a limit nothing changes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_mention_limit_refuses_more_mentions(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1480,7 +1563,7 @@ async fn a_server_mention_limit_refuses_more_mentions(pool: PgPool) {
 }
 
 /// GEL-154: a send the limit refuses spends no `@everyone` of the window.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refused_send_spends_no_everyone(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1499,7 +1582,7 @@ async fn a_refused_send_spends_no_everyone(pool: PgPool) {
 
 /// GEL-154: a ping the `@everyone` window dropped is named in the answer
 /// to the send and the edit, not in the message others read.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_answer_names_an_everyone_the_window_dropped(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;

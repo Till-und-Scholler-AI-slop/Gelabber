@@ -7,6 +7,7 @@ mod account;
 mod activity;
 mod bookmarks;
 mod conversations;
+mod deletes;
 mod directory;
 mod events;
 mod forums;
@@ -26,6 +27,7 @@ mod voice;
 mod whiteboard;
 
 pub use bookmarks::BookmarkChange;
+pub(crate) use deletes::UNDO_TIME;
 pub use events::SAVE_EVENT;
 pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
@@ -292,6 +294,8 @@ impl AccountChoice {
 mod tests;
 #[cfg(test)]
 mod tests_bookmarks;
+#[cfg(test)]
+mod tests_deletes;
 #[cfg(test)]
 mod tests_display;
 #[cfg(test)]

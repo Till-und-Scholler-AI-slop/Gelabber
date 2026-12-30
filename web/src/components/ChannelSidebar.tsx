@@ -588,56 +588,54 @@ export function ChannelSidebar({
 
       <UserPanel contextId={server.id} />
       {/* Outside the drawer, which closes as they open. */}
-      {typeof document === "undefined"
-        ? null
-        : createPortal(
-            <>
-              <ChannelDialog
-                server={server}
-                state={channelDialog}
-                onClose={() => setChannelDialog(null)}
-              />
-              <CategoryDialog
-                server={server}
-                state={categoryDialog}
-                onClose={() => setCategoryDialog(null)}
-              />
-              <InviteDialog
-                server={server}
-                open={inviting}
-                onClose={() => setInviting(false)}
-              />
-              <PauseJoinsDialog
-                serverId={server.id}
-                open={pausing}
-                onClose={() => setPausing(false)}
-              />
-              <ServerProfileDialog
-                server={server}
-                open={editingProfile}
-                onClose={() => setEditingProfile(false)}
-              />
-              <RoleChoiceDialog
-                server={server}
-                open={choosingRoles}
-                onClose={() => setChoosingRoles(false)}
-              />
-              <CallStatusDialog
-                serverId={server.id}
-                channelId={statusOf ?? ""}
-                open={statusOf !== null}
-                onClose={() => setStatusOf(null)}
-              />
-              {profileId ? (
-                <MemberProfileDialog
-                  server={server}
-                  memberId={profileId}
-                  onClose={() => setProfileId(null)}
-                />
-              ) : null}
-            </>,
-            document.body,
-          )}
+      {createPortal(
+        <>
+          <ChannelDialog
+            server={server}
+            state={channelDialog}
+            onClose={() => setChannelDialog(null)}
+          />
+          <CategoryDialog
+            server={server}
+            state={categoryDialog}
+            onClose={() => setCategoryDialog(null)}
+          />
+          <InviteDialog
+            server={server}
+            open={inviting}
+            onClose={() => setInviting(false)}
+          />
+          <PauseJoinsDialog
+            serverId={server.id}
+            open={pausing}
+            onClose={() => setPausing(false)}
+          />
+          <ServerProfileDialog
+            server={server}
+            open={editingProfile}
+            onClose={() => setEditingProfile(false)}
+          />
+          <RoleChoiceDialog
+            server={server}
+            open={choosingRoles}
+            onClose={() => setChoosingRoles(false)}
+          />
+          <CallStatusDialog
+            serverId={server.id}
+            channelId={statusOf ?? ""}
+            open={statusOf !== null}
+            onClose={() => setStatusOf(null)}
+          />
+          {profileId ? (
+            <MemberProfileDialog
+              server={server}
+              memberId={profileId}
+              onClose={() => setProfileId(null)}
+            />
+          ) : null}
+        </>,
+        document.body,
+      )}
     </aside>
   );
 }

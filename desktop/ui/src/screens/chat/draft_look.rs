@@ -212,7 +212,7 @@ impl Look {
         for Run { styles, bytes, .. } in &self.runs {
             let mut style = base;
             if styles.has(Styles::STRONG) {
-                style = style.weight(700.0);
+                style = style.weight(600.0);
             }
             if styles.has(Styles::EM) {
                 style = style.italic();
@@ -222,7 +222,7 @@ impl Look {
                 color = c.muted;
             } else if styles.has(Styles::UNIT) {
                 style = style.weight(600.0);
-                color = c.accent_text;
+                color = c.text;
             }
             let mut format = style.format(color);
             if styles.has(Styles::CODE) {
@@ -285,7 +285,7 @@ impl Look {
                 touches(unit.start, before, |u| u.end),
                 touches(unit.end, self.units.get(i + 1), |u| u.start),
             ];
-            boxes(unit, pads, 4.0, tint(c.accent, 46));
+            boxes(unit, pads, 4.0, c.selected);
         }
         Shape::Vec(shapes)
     }
@@ -402,7 +402,7 @@ mod tests {
     /// height: the caret does not jump while a mark is typed.
     #[test]
     fn formatting_changes_neither_the_size_nor_the_line() {
-        let base = TextStyle::new(14.5, 400.0, 1.5);
+        let base = crate::text::BODY;
         let theme = Theme::dark();
         let look = Look::new("a **b**\n# c\n`d`", &[], false);
         let job = look.job(&theme, base, 100.0);
@@ -413,7 +413,7 @@ mod tests {
             let found = sections.find(|s| (s.byte_range.start.0..s.byte_range.end.0).contains(&at));
             &found.expect("a section").format
         };
-        assert_eq!(*of("b"), base.weight(700.0).format(theme.c.text));
+        assert_eq!(*of("b"), base.weight(600.0).format(theme.c.text));
         assert_eq!(*of("**"), base.format(theme.c.muted));
         for section in &job.sections {
             assert_eq!(section.format.font_id.size, base.size);

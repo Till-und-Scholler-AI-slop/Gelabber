@@ -57,8 +57,8 @@ pub enum ApiError {
         /// Seconds to wait before trying again (`retry_after` of a 429,
         /// else its `Retry-After` header).
         retry_after: Option<f64>,
-        /// The failed request's id (`request_id`, GEL-216); servers before
-        /// v0.17 send none.
+        /// The failed request's id (`request_id`, GEL-216), which only a
+        /// server fault carries.
         request_id: Option<Thin>,
         /// Which limit a `429 rate_limited` hit (`scope`); only the hourly
         /// upload limit names one (GEL-227).
@@ -139,14 +139,6 @@ impl ApiError {
     pub fn scope(&self) -> Option<LimitScope> {
         match self {
             Self::Api { scope, .. } => *scope,
-            _ => None,
-        }
-    }
-
-    /// The mention limit a `too_many_mentions` names (`ApiError.limit`).
-    pub fn limit(&self) -> Option<u16> {
-        match self {
-            Self::Api { limit, .. } => *limit,
             _ => None,
         }
     }
@@ -505,6 +497,7 @@ pub struct Start {
 #[derive(Clone)]
 pub struct Http {
     base: url::Url,
+    /// Asks for compressed answers; a file goes through [`Http::file`].
     client: reqwest::Client,
     /// Without cookies: presigned uploads go to another origin (MinIO).
     plain: reqwest::Client,
@@ -519,15 +512,11 @@ pub struct Http {
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
     update_required: Arc<RwLock<Option<Hook>>>,
-    /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
-    held: Arc<RwLock<Option<HeldSignOut>>>,
+    /// The session cookie of a sign-out the server has not confirmed yet;
+    /// see [`Http::sign_out`].
+    held: Arc<RwLock<Option<String>>>,
     /// Sign-outs sent with their own session on their way; see `Cookies`.
     signing_out: Arc<AtomicUsize>,
-}
-
-#[derive(Clone)]
-struct HeldSignOut {
-    cookie: String,
 }
 
 /// `User-Agent` of every request: the version and the system this build is
@@ -605,17 +594,20 @@ impl Http {
             .default_headers(headers)
             .user_agent(user_agent)
             .timeout(REQUEST_TIMEOUT)
+            .gzip(true)
             .build()
             .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let plain = reqwest::Client::builder()
             .user_agent(user_agent)
             .timeout(UPLOAD_TIMEOUT)
+            .no_gzip()
             .build()
             .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let foreign = reqwest::Client::builder()
             .user_agent(user_agent)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(UPLOAD_TIMEOUT)
+            .no_gzip()
             .build()
             .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         Ok(Self {
@@ -720,12 +712,6 @@ impl Http {
     pub fn clear_session_cookie(&self) {
         self.jar
             .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
-    }
-
-    /// Whether the jar holds a session cookie (not whether it is valid).
-    pub fn has_session_cookie(&self) -> bool {
-        self.cookie_header()
-            .is_some_and(|c| c.split("; ").any(|kv| kv.starts_with("gelabber_session=")))
     }
 
     pub fn csrf_token(&self) -> Option<String> {
@@ -872,10 +858,10 @@ impl Http {
             self.track_clock(&res);
             let status = res.status();
             let wait = retry_after_header(res.headers());
-            let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+            let bytes = read_answer(res).await?;
             if status.is_success() {
                 self.remember_csrf(&bytes);
-                return Ok(bytes.to_vec());
+                return Ok(bytes);
             }
             let error = self.refused(envelope(status, &bytes, wait));
             if write && !retried && error.code() == "csrf_invalid" {
@@ -886,7 +872,7 @@ impl Http {
             if error.is_unauthenticated() {
                 self.report_unauthenticated(session_in(cookies.as_deref()));
             }
-            *refusal = Some(bytes.to_vec());
+            *refusal = Some(bytes);
             return Err(error);
         }
     }
@@ -1052,7 +1038,7 @@ impl Http {
             .map_err(ApiError::from_reqwest)?;
         self.track_clock(&res);
         let status = res.status();
-        let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+        let bytes = read_answer(res).await?;
         if !status.is_success() {
             return Err(self.refused(envelope(status, &bytes, None)));
         }
@@ -1073,12 +1059,12 @@ impl Http {
             let mut held = self.held.write();
             if let Some(cookie) = self.session_cookie() {
                 self.clear_session_cookie();
-                *held = Some(HeldSignOut { cookie });
+                *held = Some(cookie);
             }
             held.clone()
         };
         let path = "/auth/logout";
-        let cookie = held.as_ref().map(|h| h.cookie.as_str());
+        let cookie = held.as_deref();
         /// Counts the sign-out as on its way until it ends, however it ends.
         struct OnItsWay<'a>(&'a AtomicUsize);
         impl Drop for OnItsWay<'_> {
@@ -1094,7 +1080,7 @@ impl Http {
         drop(on_its_way);
         let bytes = bytes?;
         let mut current = self.held.write();
-        if current.as_ref().map(|h| &h.cookie) == held.as_ref().map(|h| &h.cookie) {
+        if *current == held {
             *current = None;
         }
         drop(current);
@@ -1173,6 +1159,15 @@ impl Http {
         Ok((SignIn::Session(self.session().await?), answer))
     }
 
+    /// A GET of a file of the own origin, uncompressed: a compressed answer
+    /// has no length for the progress and the caps, and a range of it is
+    /// not a range of the file.
+    fn file(&self, url: String) -> reqwest::RequestBuilder {
+        self.client
+            .get(url)
+            .header(header::ACCEPT_ENCODING, "identity")
+    }
+
     /// Raw bytes of a resource (avatars, attachments, images), at most
     /// `kind`'s cap. Another origin (a member's avatar URL, a GIF CDN) gets
     /// neither the session cookie nor a redirect followed.
@@ -1184,14 +1179,14 @@ impl Http {
             self.url(path_or_url)
         };
         let same_origin = url::Url::parse(&url).is_ok_and(|u| u.origin() == self.base.origin());
-        let client = if same_origin {
-            &self.client
+        let request = if same_origin {
+            self.file(url)
         } else {
-            &self.foreign
+            self.foreign.get(url)
         };
         // Attachments can be large (up to 1 GiB, GEL-614): as in
         // `download_to`, the whole may take long, a pause may not.
-        let request = client.get(url).timeout(DOWNLOAD_TOTAL).send();
+        let request = request.timeout(DOWNLOAD_TOTAL).send();
         let mut res = tokio::time::timeout(DOWNLOAD_IDLE, request)
             .await
             .map_err(ApiError::timeout)?
@@ -1224,8 +1219,7 @@ impl Http {
         let cookies = self.cookies_for(&url, None);
         let last = max.saturating_sub(1);
         let mut req = self
-            .client
-            .get(url)
+            .file(url)
             .header(header::RANGE, format!("bytes=0-{last}"))
             .timeout(DOWNLOAD_TOTAL);
         if let Some(cookies) = &cookies {
@@ -1285,8 +1279,7 @@ impl Http {
         let url = self.url(path);
         let cookies = self.cookies_for(&url, None);
         let mut req = self
-            .client
-            .get(url)
+            .file(url)
             // Large files: no limit on the whole, only on silence.
             .timeout(DOWNLOAD_TOTAL);
         if let Some(cookies) = &cookies {
@@ -1447,6 +1440,23 @@ async fn next_chunk(
         Ok(chunk) => chunk.map_err(ApiError::from_reqwest),
         Err(elapsed) => Err(ApiError::timeout(elapsed)),
     }
+}
+
+/// The most of an API answer read, counted once decompressed, so that a
+/// small compressed one cannot fill the memory. The detail of a server with
+/// 10,000 members and 300 channels is 6 MB.
+const ANSWER_MAX: usize = 128 * 1024 * 1024;
+
+/// The whole body of an API answer, at most [`ANSWER_MAX`].
+pub(crate) async fn read_answer(mut res: reqwest::Response) -> Result<Vec<u8>, ApiError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(ApiError::from_reqwest)? {
+        if bytes.len() + chunk.len() > ANSWER_MAX {
+            return Err(ApiError::Decode(texts::error_too_large(ANSWER_MAX)));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 enum Body {
@@ -1806,13 +1816,19 @@ mod tests {
             None,
         );
         assert_eq!(refused.code(), "too_many_mentions");
-        assert_eq!(refused.limit(), Some(20));
+        assert!(matches!(
+            refused,
+            ApiError::Api {
+                limit: Some(20),
+                ..
+            }
+        ));
         let other = envelope(
             StatusCode::UNPROCESSABLE_ENTITY,
             br#"{"error":"validation_failed","fields":{"content":"too_long"}}"#,
             None,
         );
-        assert_eq!(other.limit(), None);
+        assert!(matches!(other, ApiError::Api { limit: None, .. }));
         let blocked = envelope(
             StatusCode::FORBIDDEN,
             br#"{"error":"name_blocked","message":"Your name is not allowed on this server."}"#,
@@ -1826,8 +1842,8 @@ mod tests {
         );
     }
 
-    /// A server fault names its request (GEL-216); a refusal and an answer
-    /// from a server before v0.17 have no reference.
+    /// A server fault names its request (GEL-216); a refusal and a fault
+    /// without an id, such as a proxy's, have no reference.
     #[test]
     fn a_server_fault_carries_its_reference() {
         let fault = envelope(
@@ -1953,7 +1969,7 @@ mod tests {
         assert_eq!(error.code(), "update_required");
         assert_eq!(
             error.text(),
-            "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+            "Diese Version ist zu alt. Lade die neue herunter."
         );
         assert_eq!(refusals.load(Ordering::SeqCst), 2);
         // Other refusals leave it alone.
@@ -2000,6 +2016,112 @@ mod tests {
         // The same body is fine for a picture.
         let image = runtime.block_on(http.bytes("/large", Download::Image));
         assert_eq!(image.unwrap().len(), cap + 1);
+    }
+
+    fn gzip(body: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        out.write_all(body).unwrap();
+        out.finish().unwrap()
+    }
+
+    fn gzipped(body: &[u8]) -> Vec<u8> {
+        let body = gzip(body);
+        let mut out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend(body);
+        out
+    }
+
+    /// Behind a proxy that compresses for whoever asks, as the deployment's
+    /// Caddy does: API answers come compressed, files as they are, with the
+    /// length their progress and a range of them need.
+    #[test]
+    fn api_answers_come_compressed_and_files_do_not() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let members = serde_json::json!(vec![serde_json::json!({"name": "Lena"}); 2_000]);
+        let text = members.to_string().into_bytes();
+        let (size, body) = (text.len(), text.clone());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let wire = sent.clone();
+        let (base, _) = serve(move |head| {
+            let head = head.to_lowercase();
+            let asked = head
+                .lines()
+                .any(|l| l.starts_with("accept-encoding:") && l.contains("gzip"));
+            let answer = if asked {
+                gzipped(&body)
+            } else {
+                let mut out = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                )
+                .into_bytes();
+                out.extend(&body);
+                out
+            };
+            wire.store(answer.len(), Ordering::SeqCst);
+            answer
+        });
+        let http = Http::new(&base).unwrap();
+
+        let answer: serde_json::Value = runtime.block_on(http.get("/servers/x")).unwrap();
+        assert_eq!(answer, members);
+        let compressed = sent.load(Ordering::SeqCst);
+        assert!(compressed < size / 10, "{compressed} of {size} bytes sent");
+
+        let file = "/api/attachments/notes";
+        let shown = runtime.block_on(http.bytes(file, Download::Text)).unwrap();
+        assert_eq!(shown, text);
+        let start = runtime.block_on(http.first_bytes(file, 100)).unwrap();
+        assert_eq!(start.bytes, text[..100]);
+        assert_eq!(start.length, size as u64);
+        let target =
+            std::env::temp_dir().join(format!("gelabber-notes-{}.txt", uuid::Uuid::new_v4()));
+        let mut heard = Vec::new();
+        runtime
+            .block_on(http.download_to(file, &target, Download::File, |p| heard.push(p)))
+            .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), text);
+        std::fs::remove_file(&target).unwrap();
+        assert!(heard.iter().all(|p| p.total == Some(size as u64)));
+        assert_eq!(heard.last().unwrap().percent(), Some(100));
+    }
+
+    /// The caps count what an answer unpacks to: a small one that inflates
+    /// past its cap is refused, also where a server compresses a file
+    /// although none was asked for.
+    #[test]
+    fn an_answer_that_inflates_past_its_cap_is_refused() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let cap = Download::Text.max_bytes();
+        // Whitespace is valid around JSON, so only the size is wrong.
+        let answer = gzipped(&vec![b' '; ANSWER_MAX + 1]);
+        assert!(answer.len() < ANSWER_MAX / 100);
+        let (base, _) = serve(move |head| {
+            if head.starts_with("GET /notes") {
+                gzipped(&vec![b' '; cap + 1])
+            } else {
+                answer.clone()
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let refused = runtime
+            .block_on(http.get::<serde_json::Value>("/servers"))
+            .unwrap_err();
+        assert_eq!(refused.detail(), Some("mehr als 134217728 Bytes"));
+        let refused = runtime.block_on(http.session()).unwrap_err();
+        assert_eq!(refused.detail(), Some("mehr als 134217728 Bytes"));
+        let refused = runtime
+            .block_on(http.bytes("/notes", Download::Text))
+            .unwrap_err();
+        assert_eq!(refused.detail(), Some("mehr als 102400 Bytes"));
+        let target = std::env::temp_dir().join(format!("gelabber-{}", uuid::Uuid::new_v4()));
+        let refused = runtime.block_on(http.download_to("/notes", &target, Download::Text, |_| {}));
+        assert!(matches!(refused, Err(DownloadError::Api(_))), "{refused:?}");
+        assert!(!target.exists());
     }
 
     #[test]
@@ -2150,11 +2272,11 @@ mod tests {
         }
         assert_eq!(
             api("password_required").text(),
-            "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden."
+            "Lege zuerst ein Passwort fest."
         );
         assert_eq!(
             api("last_sign_in_method").text(),
-            "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu."
+            "Lege zuerst ein Passwort fest."
         );
     }
 
@@ -2237,9 +2359,6 @@ mod tests {
         };
         let expected = format!("Gelabber-Desktop/{} ({os})", env!("CARGO_PKG_VERSION"));
         assert_eq!(USER_AGENT, expected);
-        let rest = USER_AGENT.strip_prefix("Gelabber-Desktop/").unwrap();
-        let (_, tail) = rest.split_once('(').unwrap();
-        assert_eq!(tail.split_once(')').unwrap().0.trim(), os);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = serve(|_| ok_body(1));
         let http = Http::new(&base).unwrap();
@@ -2451,7 +2570,7 @@ mod tests {
         assert_eq!(api("owns_servers").code(), "owns_servers");
         assert_eq!(
             api("owns_servers").text(),
-            "Dir gehören noch Server. Übergib sie an ein anderes Mitglied oder lösche sie zuerst."
+            "Übergib oder lösche zuerst deine Server."
         );
         assert_eq!(api("export_pending").code(), "export_pending");
         assert_eq!(

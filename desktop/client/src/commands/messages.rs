@@ -378,7 +378,7 @@ impl Client {
         });
     }
 
-    async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
+    pub(super) async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
         // Gone on the server: the newer-than-the-page rule of a refetch
         // would keep the row, so it goes here.
         let gone = self.with_state(
@@ -461,16 +461,7 @@ impl Client {
         );
     }
 
-    /// Adds my reaction, or removes it when I already reacted. Op key
-    /// `react:<id>`.
-    pub fn toggle_reaction(&self, id: Uuid, emoji: &str) {
-        let mine = self.with_state(|s| {
-            let me = s.me().map(|u| u.id)?;
-            s.find_message(id).map(|m| m.reacted(emoji, me))
-        });
-        self.set_reaction(id, emoji, !mine.unwrap_or(false));
-    }
-
+    /// Adds my reaction or takes it back. Op key `react:<id>`.
     pub fn set_reaction(&self, id: Uuid, emoji: &str, on: bool) {
         let http = self.http().clone();
         let emoji = emoji.to_owned();
@@ -718,6 +709,4 @@ impl Client {
             |_, ()| {},
         );
     }
-
-    // ---------------------------------------------------------------- read
 }

@@ -5,7 +5,6 @@ import { animatedAvatarUrl, isStoredAvatar } from "../auth/avatarUrl.ts";
 import { safeColor } from "../auth/rules.ts";
 import type { ProfileCard as CardFields } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
-import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
@@ -29,6 +28,7 @@ import { StyledName } from "./StyledName.tsx";
 import { notify } from "./toasts.ts";
 import { Badge } from "./ui/Badge.tsx";
 import { CopyIconButton } from "./ui/CopyButton.tsx";
+import { presenceLabel } from "./userPresence.ts";
 import "./profileCard.css";
 
 export type CardPerson = CardFields & {
@@ -88,13 +88,6 @@ export function ProfileCardView({
   children?: ReactNode;
 }) {
   const t = useT(members);
-  const tc = useT(common);
-  const presenceLabel: Record<PresenceStatus, string> = {
-    o: tc("online"),
-    i: t("card.away"),
-    d: t("card.dnd"),
-    x: tc("offline"),
-  };
   const banner = bannerOf(person);
   const [failedBanner, setFailedBanner] = useState<string | null>(null);
   const image = banner && "image" in banner ? banner.image : null;
@@ -161,7 +154,6 @@ export function ProfileCardView({
       <div
         className="profile-card__banner"
         style={color ? { background: color } : undefined}
-        data-testid="profile-card-banner"
       >
         {showImage ? (
           <img src={image} alt="" onError={() => setFailedBanner(image)} />
@@ -226,7 +218,7 @@ export function ProfileCardView({
           {person.deactivated ? (
             <p className="profile-card__presence">{t("deactivated")}</p>
           ) : presence && !person.bot ? (
-            <p className="profile-card__presence">{presenceLabel[presence]}</p>
+            <p className="profile-card__presence">{presenceLabel(presence)}</p>
           ) : null}
           <ProfileBadges badges={badges} />
         </div>

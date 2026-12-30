@@ -1,5 +1,5 @@
-//! Kick, ban, unban (issue #15). They need `moderate_members` (v0.10; before,
-//! `manage_server`). Kick and ban reach only members ranked below the caller
+//! Kick, ban, unban (issue #15). They need `moderate_members`. Kick
+//! and ban reach only members ranked below the caller
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
 //! survives membership, so an invite cannot bring the user back, and it
 //! reaches an account that is no member. Pruning (GEL-126) kicks every
@@ -773,7 +773,7 @@ async fn set_timeout(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     let until: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO server_timeouts (server_id, user_id, until) \
          VALUES ($1, $2, now() + make_interval(secs => $3)) \
@@ -785,8 +785,7 @@ async fn set_timeout(
     .bind(seconds as f64)
     .fetch_one(&mut *tx)
     .await?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
