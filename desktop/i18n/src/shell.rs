@@ -147,8 +147,6 @@ crate::strings! {
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";
     keys_shift = "Umschalt" | "Shift";
-    /// The Windows or Super key, in a shortcut (GEL-256).
-    keys_super = "Super" | "Super";
     keys_enter = "Eingabe" | "Enter";
     keys_home = "Pos1" | "Home";
     keys_end = "Ende" | "End";
@@ -248,7 +246,7 @@ crate::strings! {
     shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
         | "Switch between voice activity and push to talk";
     shortcuts_call_channel = "Zum Sprachkanal deines Anrufs" | "Go to your call’s voice channel";
-    shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
+    shortcuts_fullscreen = "Vollbild ein oder aus" | "Full screen on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";

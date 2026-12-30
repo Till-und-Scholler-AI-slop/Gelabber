@@ -33,8 +33,7 @@ class Client {
   }
 
   async call(method, path, body) {
-    // Without the header a v0.32 server leaves forums out; remove in v0.34.
-    const headers = { Accept: "application/json", "X-Gelabber-Knows": "forums" };
+    const headers = { Accept: "application/json" };
     if (this.cookies.size)
       headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     if (body !== undefined) headers["Content-Type"] = "application/json";

@@ -2940,3 +2940,25 @@ fn held_rows_keep_their_places_an_ended_one_too_and_a_new_one_comes_last() {
         [("Lounge", true), ("Kino", false), ("Garten", false)]
     );
 }
+
+/// A deleted message the reader can still bring back stays out of sight
+/// through a fresh page and an edit, and comes back as it is by then.
+#[test]
+fn a_withheld_message_comes_back_as_it_is_now() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![message(1, 10, 1), message(2, 20, 1)]));
+    assert!(c.withhold(id(1)));
+    let shown = |c: &ChannelMessages| c.messages.iter().map(|m| m.id).collect::<Vec<_>>();
+    c.replace(page(vec![message(1, 10, 1), message(2, 20, 1)]));
+    let mut edited = message(1, 10, 2);
+    edited.content = "neu".into();
+    c.upsert(edited);
+    assert_eq!(shown(&c), [id(2)]);
+    assert!(c.give_back(id(1)));
+    assert_eq!(shown(&c), [id(1), id(2)]);
+    assert_eq!(c.messages[0].content, "neu");
+    // Deleted on another device meanwhile: nothing to bring back.
+    c.withhold(id(1));
+    c.remove(id(1));
+    assert!(!c.give_back(id(1)));
+}

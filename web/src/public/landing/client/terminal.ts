@@ -3,6 +3,8 @@
 // up the browser window (`data-up`). It runs once when it comes into view
 // and again whenever the visitor wants.
 
+import { phone } from "./phone.ts";
+
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const KEY_MS = 22;
 const LINE_MS = 130;
@@ -10,7 +12,6 @@ const THINK_MS = 420;
 /** How long the containers take one by one; real ones need longer. */
 const TASK_MS = [90, 90, 90, 420, 260, 110, 110, 240, 130, 380, 260, 200];
 /** A finger scrolls past faster than a wheel, so a phone waits less. */
-const phone = matchMedia("(max-width: 759px)");
 const PHONE_PACE = 0.45;
 
 const pause = (ms: number) =>

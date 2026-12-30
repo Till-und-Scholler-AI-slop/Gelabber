@@ -53,15 +53,6 @@ const rtp: RtpParameters = {
   ],
   encodings: [{ ssrc: 17 }],
 };
-const deferred = <T>() => {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-};
 const tick = async () => {
   for (let count = 0; count < 15; count += 1) await Promise.resolve();
 };
@@ -157,7 +148,7 @@ class PublicTransport {
   productionErrors: Error[] = [];
   failNativeSendOnce = false;
   nativeSendTainted = false;
-  consumeGate: ReturnType<typeof deferred<NativeConsumer>> | null = null;
+  consumeGate: PromiseWithResolvers<NativeConsumer> | null = null;
   constructor(
     readonly id: string,
     private readonly trace: string[],
@@ -510,7 +501,7 @@ describe("bounded live publication recovery through the public SDK", () => {
     await f.start();
     await f.connection.publish(publication("a", new Capture("mic", "audio")));
     const send = f.device.transports[1],
-      pending = deferred<NativeProducer>();
+      pending = Promise.withResolvers<NativeProducer>();
     send.produce.mockImplementationOnce(() => pending.promise);
     const capture = new Capture("live", "video");
     const publishing = f.connection.publish(
@@ -537,7 +528,7 @@ describe("bounded live publication recovery through the public SDK", () => {
     await f.start();
     const capture = new Capture("live", "video");
     const old = await f.connection.publish(publication("s", capture));
-    const pending = deferred<{ producerId: string }>();
+    const pending = Promise.withResolvers<{ producerId: string }>();
     f.intercept((method) =>
       method === "produce" ? pending.promise : undefined,
     );
@@ -578,7 +569,7 @@ describe("bounded live publication recovery through the public SDK", () => {
     const f = fixture();
     await f.start();
     await f.connection.publish(publication("a", new Capture("mic", "audio")));
-    const pending = deferred<NativeProducer>();
+    const pending = Promise.withResolvers<NativeProducer>();
     f.device.transports[1].produce.mockImplementationOnce(
       () => pending.promise,
     );
@@ -609,7 +600,7 @@ describe("bounded live publication recovery through the public SDK", () => {
     vi.useFakeTimers();
     const f = fixture();
     await f.start();
-    const pending = deferred<TransportOptions>();
+    const pending = Promise.withResolvers<TransportOptions>();
     f.intercept((method, data) =>
       method === "transport" &&
       (data as MediaRequests["transport"]).direction === "send"
@@ -654,7 +645,7 @@ describe("bounded live publication recovery through the public SDK", () => {
       await f.connection.closeSource("s");
     }
     const old = f.device.transports[1],
-      pending = deferred<Record<string, never>>();
+      pending = Promise.withResolvers<Record<string, never>>();
     f.intercept((method) =>
       method === "closeTransport" ? pending.promise : undefined,
     );
@@ -716,7 +707,7 @@ describe("bounded live publication recovery through the public SDK", () => {
       );
       await f.connection.closeSource("v");
     }
-    const pending = deferred<NativeProducer>();
+    const pending = Promise.withResolvers<NativeProducer>();
     f.device.configureSend = (transport) =>
       transport.produce.mockImplementationOnce(() => pending.promise);
     const publishing = f.connection.publish(
@@ -763,7 +754,7 @@ describe("public mediasoup connection lifecycle", () => {
     const f = fixture();
     await f.start();
     const recv = f.device.transports[0],
-      pending = deferred<NativeConsumer>();
+      pending = Promise.withResolvers<NativeConsumer>();
     recv.consumeGate = pending;
     f.connection.handleEvent(announcement());
     await tick();
@@ -839,7 +830,7 @@ describe("public mediasoup connection lifecycle", () => {
     for (const closing of ["connection", "consumer"] as const) {
       const f = fixture();
       await f.start();
-      const pending = deferred<NativeConsumer>();
+      const pending = Promise.withResolvers<NativeConsumer>();
       f.device.transports[0].consumeGate = pending;
       f.connection.handleEvent(announcement());
       await tick();
@@ -906,7 +897,7 @@ describe("public mediasoup connection lifecycle", () => {
 
   it("never constructs an SDK transport from a server response delivered after close", async () => {
     const f = fixture(),
-      pending = deferred<TransportOptions>();
+      pending = Promise.withResolvers<TransportOptions>();
     f.intercept((method) =>
       method === "transport" ? pending.promise : undefined,
     );
@@ -928,7 +919,7 @@ describe("public mediasoup connection lifecycle", () => {
   it("does not acknowledge a native connect callback after its connection closes", async () => {
     const f = fixture();
     await f.start();
-    const pending = deferred<Record<string, never>>();
+    const pending = Promise.withResolvers<Record<string, never>>();
     f.intercept((method) =>
       method === "connect" ? pending.promise : undefined,
     );
@@ -1314,7 +1305,7 @@ describe("public mediasoup connection lifecycle", () => {
     const f = fixture();
     await f.start();
     const mic = new Capture("mic", "audio"),
-      pending = deferred<NativeProducer>();
+      pending = Promise.withResolvers<NativeProducer>();
     await f.connection.publish(publication("a", mic));
     f.device.transports[1].failNativeSendOnce = true;
     f.device.configureSend = (transport) => {
@@ -1422,7 +1413,7 @@ describe("public mediasoup connection lifecycle", () => {
   it("closes a producer acknowledged after connection close instead of publishing it", async () => {
     const f = fixture();
     await f.start();
-    const pending = deferred<{ producerId: string }>();
+    const pending = Promise.withResolvers<{ producerId: string }>();
     f.intercept((method) =>
       method === "produce" ? pending.promise : undefined,
     );
@@ -1630,7 +1621,7 @@ describe("public mediasoup connection lifecycle", () => {
     vi.useFakeTimers();
     const f = fixture(20);
     await f.start();
-    const pending = deferred<NativeConsumer>();
+    const pending = Promise.withResolvers<NativeConsumer>();
     f.device.transports[0].consumeGate = pending;
     f.connection.handleEvent(announcement());
     await tick();
@@ -1652,7 +1643,7 @@ describe("public mediasoup connection lifecycle", () => {
   it("cancels a hung SDK consume immediately on close and retires its late receiver", async () => {
     const f = fixture();
     await f.start();
-    const pending = deferred<NativeConsumer>();
+    const pending = Promise.withResolvers<NativeConsumer>();
     f.device.transports[0].consumeGate = pending;
     f.connection.handleEvent(announcement());
     await tick();
@@ -1673,7 +1664,7 @@ describe("public mediasoup connection lifecycle", () => {
     await f.start();
     await f.connection.publish(publication("a", new Capture("mic", "audio")));
     const capture = new Capture("screen", "video"),
-      pending = deferred<NativeProducer>();
+      pending = Promise.withResolvers<NativeProducer>();
     f.device.transports[1].produce.mockImplementationOnce(
       () => pending.promise,
     );
@@ -1797,7 +1788,7 @@ describe("public mediasoup connection lifecycle", () => {
     const f = fixture();
     await f.start();
     await f.connection.publish(publication("a", new Capture("mic", "audio")));
-    const pending = deferred<NativeProducer>();
+    const pending = Promise.withResolvers<NativeProducer>();
     f.device.transports[1].produce.mockImplementationOnce(
       () => pending.promise,
     );
@@ -1872,7 +1863,7 @@ describe("public mediasoup connection lifecycle", () => {
   it("fails closed on receive backlog overflow with no fabricated Ready or attachments", async () => {
     const f = fixture();
     await f.start();
-    const pending = deferred<NativeConsumer>();
+    const pending = Promise.withResolvers<NativeConsumer>();
     f.device.transports[0].consumeGate = pending;
     f.connection.handleEvent(announcement({ consumerId: "consumer-0" }));
     await tick();
@@ -1919,13 +1910,13 @@ describe("many consumers at once", () => {
     await f.start();
     const answers = new Map<
       string,
-      ReturnType<typeof deferred<Record<string, never>>>
+      PromiseWithResolvers<Record<string, never>>
     >();
     let open = 0;
     let most = 0;
     f.intercept((method, data) => {
       if (method !== "consumerReady") return undefined;
-      const answer = deferred<Record<string, never>>();
+      const answer = Promise.withResolvers<Record<string, never>>();
       answers.set((data as MediaRequests["consumerReady"]).consumerId, answer);
       most = Math.max(most, ++open);
       const done = () => {
@@ -1981,7 +1972,7 @@ describe("many consumers at once", () => {
 
   it("keeps the SDK step of one consumer apart from the next", async () => {
     const f = await held();
-    const gate = deferred<NativeConsumer>();
+    const gate = Promise.withResolvers<NativeConsumer>();
     f.device.transports[0].consumeGate = gate;
     await f.announce(2);
     expect(f.device.transports[0].consume).toHaveBeenCalledOnce();
@@ -2040,7 +2031,7 @@ describe("many consumers at once", () => {
 
   it("applies a state that comes before the ready answer, over an older queued one", async () => {
     const f = await held();
-    const gate = deferred<NativeConsumer>();
+    const gate = Promise.withResolvers<NativeConsumer>();
     f.device.transports[0].consumeGate = gate;
     await f.announce(1);
     f.state("c0", true);
@@ -2132,7 +2123,7 @@ describe("the browser SDK's chunk", () => {
     // 20 ms SDK budget after the download, while the device loads.
     vi.useFakeTimers();
     const f = browser({ sdkTimeoutMs: 20 });
-    const chunk = deferred<Sdk>();
+    const chunk = Promise.withResolvers<Sdk>();
     setBrowserSdkImportForTests(() => chunk.promise);
     const started = f.start();
     // Longer than the SDK budget; the chunk then arrives.
@@ -2143,7 +2134,7 @@ describe("the browser SDK's chunk", () => {
   });
 
   it("gives up after its own budget; the download carries on for the next call", async () => {
-    const chunk = deferred<Sdk>();
+    const chunk = Promise.withResolvers<Sdk>();
     const load = vi.fn(() => chunk.promise);
     setBrowserSdkImportForTests(load);
     vi.useFakeTimers();

@@ -213,6 +213,8 @@ pub struct Avatar<'a> {
     name: &'a str,
     url: Option<&'a str>,
     images: Option<&'a Images>,
+    /// In place of what is behind the address.
+    picture: Option<&'a TextureHandle>,
     size: AvatarSize,
     presence: Option<Presence>,
     /// The colour behind the presence dot's 2px ring (`--lr-bg` by default).
@@ -228,6 +230,7 @@ impl<'a> Avatar<'a> {
             name,
             url: None,
             images: None,
+            picture: None,
             size: AvatarSize::Sm,
             presence: None,
             ring: None,
@@ -239,6 +242,12 @@ impl<'a> Avatar<'a> {
     pub fn image(mut self, url: Option<&'a str>, images: &'a Images) -> Self {
         self.url = url.filter(|u| !u.is_empty());
         self.images = Some(images);
+        self
+    }
+
+    /// A picture chosen but not uploaded yet, which has no address.
+    pub fn picture(mut self, picture: Option<&'a TextureHandle>) -> Self {
+        self.picture = picture;
         self
     }
 
@@ -268,6 +277,7 @@ impl<'a> Avatar<'a> {
         let theme = Theme::of(ui.ctx());
         let painter = ui.painter();
         let texture = match (self.url, self.images) {
+            _ if self.picture.is_some() => self.picture.cloned(),
             (Some(url), Some(images)) => texture(ui, images, rect, url, self.open),
             _ => None,
         };

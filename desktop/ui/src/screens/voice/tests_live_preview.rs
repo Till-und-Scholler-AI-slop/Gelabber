@@ -18,8 +18,8 @@ use crate::setup::Launcher;
 const BLUE: [u8; 3] = [0, 0, 255];
 const GREEN: [u8; 3] = [0, 255, 0];
 
-/// Pixels of the picture in the header's pill, and in the larger places.
-const PILL: std::ops::Range<usize> = 500..1_000;
+/// Pixels of the picture under the header, and in the larger places.
+const LINE: std::ops::Range<usize> = 1_000..1_250;
 const OVERVIEW: std::ops::Range<usize> = 16_000..19_000;
 const CARD: std::ops::Range<usize> = 50_000..60_000;
 
@@ -146,14 +146,14 @@ fn the_overview_shows_the_newest_picture_of_a_live() {
 }
 
 /// Resting on the "Live" mark in the channel list shows the whole picture,
-/// as the keyboard's focus on the row does; the header's pill has it small.
+/// as the keyboard's focus on the row does; the line under the header has it small.
 #[test]
 fn the_live_mark_in_the_channel_list_shows_the_picture() {
     let _config = TempConfig::new("live-preview-list");
     let server = server();
     let (mut h, _call) = open(&server.api, JONAS, true);
     h.set_size(egui::vec2(1600.0, 800.0));
-    wait_for_pixels(&mut h, "the pill's picture", BLUE, &PILL);
+    wait_for_pixels(&mut h, "the line's picture", BLUE, &LINE);
 
     hover_person(&mut h);
     let mark = egui::Id::unique(("voice-person", id(LOUNGE), id(JONAS))).with("live-mark");
@@ -162,7 +162,7 @@ fn the_live_mark_in_the_channel_list_shows_the_picture() {
     h.hover_at(at);
     wait_for_pixels(&mut h, "the card", BLUE, &CARD);
     h.hover_at(egui::pos2(900.0, 400.0));
-    wait_for_pixels(&mut h, "no card", BLUE, &PILL);
+    wait_for_pixels(&mut h, "no card", BLUE, &LINE);
 
     let person = egui::Id::unique(("voice-person", id(LOUNGE), id(JONAS)));
     h.ctx.memory_mut(|m| m.request_focus(person));

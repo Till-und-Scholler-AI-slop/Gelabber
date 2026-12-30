@@ -1,10 +1,61 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LOST_SEAT_BUDGET_MS, MediaRetry } from "./mediaPeer.ts";
+import type { MediaServerFrame } from "./media.ts";
+import { LOST_SEAT_BUDGET_MS, MediaPeer, MediaRetry } from "./mediaPeer.ts";
 import { QUIET_MS } from "./testTiming.ts";
 
 /** The largest value the random source gives, just under 1. */
 const MAX_JITTER = 1 - Number.EPSILON;
+
+describe("the answer to a join", () => {
+  const joined = {
+    v: 4,
+    generation: "0b8a1f8e-1111-4222-8333-444455556666",
+    routerRtpCapabilities: {},
+    c: "voice",
+    u: "ada",
+  };
+
+  function join(result: unknown) {
+    const peer = new MediaPeer();
+    let answer: (frame: MediaServerFrame) => void = () => {};
+    peer.bind(
+      {
+        send: (frame) =>
+          queueMicrotask(() =>
+            answer({
+              op: "result",
+              id: (frame as { id: number }).id,
+              data: result,
+            } as unknown as MediaServerFrame),
+          ),
+        close: () => {},
+        onFrame: (handler) => {
+          answer = handler;
+          return () => {};
+        },
+        onClose: () => () => {},
+      },
+      () => {},
+    );
+    return { peer, reply: peer.request("j", { tk: "ticket", v: 4 }) };
+  }
+
+  it("is taken with the seat's generation", async () => {
+    const { peer, reply } = join(joined);
+    await reply;
+    expect(peer.serverGeneration).toBe(joined.generation);
+  });
+
+  it.each([undefined, 7, "", "0b8a1f8e", `${joined.generation}0`])(
+    "is refused with the generation %s",
+    async (generation) => {
+      const { peer, reply } = join({ ...joined, generation });
+      await expect(reply).rejects.toMatchObject({ code: "invalid_response" });
+      expect(peer.accepted).toBe(false);
+    },
+  );
+});
 
 describe("the reconnect backoff", () => {
   beforeEach(() => {

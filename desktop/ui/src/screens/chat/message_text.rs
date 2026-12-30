@@ -197,9 +197,15 @@ impl MessageText {
         if look.list_below {
             self.list_below(ui, images, look, me, rect, &list, draft);
         } else {
-            let place = pos2(rect.left(), rect.top() - row::list_space(list.len()));
+            let place = pos2(
+                rect.left(),
+                rect.top() - row::list_space(ui.ctx(), list.len()),
+            );
             if self.suggesting {
-                list_box(ui, Rect::from_min_size(place, list_size(width, &list)));
+                list_box(
+                    ui,
+                    Rect::from_min_size(place, list_size(ui.ctx(), width, &list)),
+                );
             }
             above = list;
         }
@@ -239,7 +245,7 @@ impl MessageText {
             return;
         }
         let place = field.left_bottom() + vec2(0.0, 6.0);
-        let rect = Rect::from_min_size(place, list_size(field.width(), list));
+        let rect = Rect::from_min_size(place, list_size(ui.ctx(), field.width(), list));
         egui::Area::new(look.id.with("suggestions"))
             .order(egui::Order::Foreground)
             .fixed_pos(place)
@@ -247,14 +253,15 @@ impl MessageText {
             .show(ui.ctx(), |ui| {
                 ui.allocate_rect(rect, Sense::hover());
                 list_box(ui, rect);
+                let ground = Theme::of(ui.ctx()).c.elevated;
                 self.ui
-                    .show_list(ui, images, look.id, rect, list, draft, me);
+                    .show_list(ui, images, look.id, rect, ground, list, draft, me);
             });
     }
 }
 
-fn list_size(width: f32, list: &Suggestions) -> Vec2 {
-    vec2(width, suggest::list_height(list.len()))
+fn list_size(ctx: &egui::Context, width: f32, list: &Suggestions) -> Vec2 {
+    vec2(width, row::list_height(ctx, list.len()))
 }
 
 fn list_box(ui: &Ui, rect: Rect) {

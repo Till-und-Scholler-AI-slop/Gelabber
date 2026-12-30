@@ -1757,10 +1757,10 @@ async fn delete_message(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// How many messages one transaction of [`delete_recent_in_server`] deletes.
+/// How many messages one transaction of [`delete_written_in_server`] deletes.
 const DELETE_BATCH: i64 = 200;
 
-/// A message [`delete_recent_in_server`] deleted.
+/// A message [`delete_written_in_server`] deleted.
 #[derive(FromRow)]
 struct Deleted {
     id: Uuid,
@@ -1776,27 +1776,30 @@ struct Deleted {
     pushed: bool,
 }
 
-/// Deletes `author`'s messages in the server's channels written at or after
-/// `since` (a ban, GEL-118), each as [`delete_message`] does: a delete
+/// Deletes `author`'s messages in the server's channels written from `since`
+/// to `until` (a ban, GEL-118), each as [`delete_message`] does: a delete
 /// event for the channel and a recall of its pushes, and the forum posts
-/// `author` opened since then that nobody else wrote in. One channel and up to
+/// `author` opened in that time that nobody else wrote in. One channel and up to
 /// [`DELETE_BATCH`] messages per transaction, so no channel lock is held
-/// long. The caller makes sure `author` writes nothing new there.
-pub(crate) async fn delete_recent_in_server(
+/// long.
+pub(crate) async fn delete_written_in_server(
     state: &AppState,
     server: Uuid,
     author: Uuid,
     since: DateTime<Utc>,
+    until: DateTime<Utc>,
 ) -> Result<(), ApiError> {
     loop {
         let mut tx = state.db.begin().await?;
         let channel: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
             "SELECT m.channel_id, c.parent_id FROM messages m JOIN channels c ON c.id = m.channel_id \
-             WHERE c.server_id = $1 AND m.author_id = $2 AND m.created_at >= $3 LIMIT 1",
+             WHERE c.server_id = $1 AND m.author_id = $2 \
+               AND m.created_at BETWEEN $3 AND $4 LIMIT 1",
         )
         .bind(server)
         .bind(author)
         .bind(since)
+        .bind(until)
         .fetch_optional(&mut *tx)
         .await?;
         let Some((channel, forum)) = channel else {
@@ -1806,7 +1809,8 @@ pub(crate) async fn delete_recent_in_server(
         let deleted: Vec<Deleted> = sqlx::query_as(
             "DELETE FROM messages m USING users u \
              WHERE u.id = m.author_id AND m.id IN (SELECT id FROM messages \
-                 WHERE channel_id = $1 AND author_id = $2 AND created_at >= $3 LIMIT $4) \
+                 WHERE channel_id = $1 AND author_id = $2 \
+                   AND created_at BETWEEN $3 AND $4 LIMIT $5) \
              RETURNING m.id, m.created_at, m.sender_only, u.name AS author_name, \
                  m.mentions_everyone, m.mentions || m.hidden_mentions AS mentioned, \
                  m.content, m.mention_roles, m.reply_to, \
@@ -1815,6 +1819,7 @@ pub(crate) async fn delete_recent_in_server(
         .bind(channel)
         .bind(author)
         .bind(since)
+        .bind(until)
         .bind(DELETE_BATCH)
         .fetch_all(&mut *tx)
         .await?;
@@ -1863,7 +1868,7 @@ pub(crate) async fn delete_recent_in_server(
         }
     }
     let mut tx = state.db.begin().await?;
-    let empty = posts::remove_empty(&mut tx, author, Some((server, since))).await?;
+    let empty = posts::remove_empty(&mut tx, author, Some((server, since, until))).await?;
     tx.commit().await?;
     posts::announce_removed(state, &empty).await;
     Ok(())

@@ -157,27 +157,28 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
-    // The window is 1280 wide with both sidebars at their defaults: a
-    // page of 744, the stage at its minimum and the chat beside it. The
-    // chat could grow by 4 only, so it has no edge to drag (GEL-512).
-    assert!(edge(&harness).is_none());
-    let page_left = 1280.0 - 248.0 - 744.0;
-    let split = page_left + STAGE_MIN;
+    // The window is 1280 wide with both sidebars at their defaults: the
+    // chat, never under 320, takes the member list's room, and the stage
+    // keeps more than its minimum.
+    let page_left = 1280.0 - 992.0;
+    let split = 1280.0 - layout::CHAT_DEFAULT;
+    assert_eq!(edge(&harness).expect("the edge").center().x, split);
+    assert!(split - page_left > STAGE_MIN);
     let members = harness
-        .query_by_label("Mitgliederliste ausblenden")
+        .query_by_label("Mitgliederliste einblenden")
         .expect("the stage's members button")
         .rect();
     let toggle = button(&harness).expect("the Chat button").rect();
     assert!(toggle.right() < members.left());
-    // The stage ends at its minimum: its header's last button sits 12 in.
+    // The header's last button sits 12 in from the stage's end.
     assert_eq!(members.right(), split - 12.0);
     let composer = harness
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
         .rect();
-    assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
+    assert!(composer.left() > split && composer.right() <= 1280.0);
     assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 120.0);
-    // The way into the call is on screen, before the room's cards (design
+    // The way into the call is on screen, at the stage's foot (design
     // review F21).
     let join = harness
         .query_by_role_and_label(Role::Button, "Beitreten")
@@ -365,10 +366,10 @@ fn the_open_chat_folds_the_member_list_where_only_its_room_is_missing() {
 }
 
 /// Design review F24 (GEL-512): seven people in the room, and the stage
-/// beside the chat keeps three of their cards in a row; at 1280 the member
-/// list makes way for it.
+/// beside the chat keeps room for three of their pictures in a row; at 1280
+/// the member list makes way for it.
 #[test]
-fn a_busy_stage_keeps_three_cards_beside_the_chat() {
+fn a_busy_stage_keeps_more_room_beside_the_chat() {
     let _config = TempConfig::new("voice-chat-busy");
     let api = api(&unread(json!([chat_row(0, 0)])));
     let mut harness = open(&api);
@@ -388,17 +389,18 @@ fn a_busy_stage_keeps_three_cards_beside_the_chat() {
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
-    // The list folds: a page of 992, the stage 680 and the chat 312.
+    // The list folds: a page of 992, the stage 652 and the chat 340.
     let members = harness
         .query_by_label("Mitgliederliste einblenden")
         .expect("the folded list's button")
         .rect();
-    assert_eq!(members.right(), 1280.0 - 992.0 + STAGE_MIN_BUSY - 12.0);
+    assert_eq!(members.right(), 1280.0 - layout::CHAT_DEFAULT - 12.0);
+    let stage = 992.0 - layout::CHAT_DEFAULT;
+    assert!(stage >= STAGE_MIN_BUSY, "{stage}");
 }
 
-/// Design review F24: outside the call a Live has no picture on the stage
-/// (page.rs), only its card, so the stage keeps its usual minimum and the
-/// member list its place.
+/// Design review F24: outside the call a Live only waits on the stage, so
+/// the stage keeps its usual minimum and a wide chat the rest.
 #[test]
 fn a_live_outside_the_call_keeps_the_stage_narrow() {
     let _config = TempConfig::new("voice-chat-live-outside");
@@ -416,14 +418,12 @@ fn a_live_outside_the_call_keeps_the_stage_narrow() {
         app.client()
             .with_state(|s| s.is_live(HOME.parse().unwrap(), LOUNGE.parse().unwrap(), ada))
     });
+    layout::set_chat_width(&harness.ctx, Some(layout::CHAT_MAX));
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);
     wait_until_idle(&mut harness);
-    let members = harness
-        .query_by_label("Mitgliederliste ausblenden")
-        .expect("the member list beside the chat")
-        .rect();
-    assert_eq!(members.right(), 1280.0 - 248.0 - 744.0 + STAGE_MIN - 12.0);
+    let split = edge(&harness).expect("the edge").center().x;
+    assert_eq!(split, 1280.0 - 992.0 + STAGE_MIN);
 }
 
 /// Design review F2 and F7: where the chat takes the stage's place, it
@@ -916,7 +916,7 @@ fn the_preview_counts_a_burst_and_stays_under_the_pointer() {
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     api.gateway.push(message_event(2, "Ich bin gleich da", &[]));
-    let label = "Chat öffnen: Jonas · 2 neu: Ich bin gleich da";
+    let label = "Chat öffnen: Jonas, 2 neu: Ich bin gleich da";
     wait_for_label(&mut harness, label);
     let at = harness.get_by_label(label).rect().center();
     harness.event(egui::Event::PointerMoved(at));

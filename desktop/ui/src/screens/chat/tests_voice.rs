@@ -336,7 +336,7 @@ fn a_right_lost_meanwhile_drops_the_recording() {
 #[test]
 fn a_call_ends_the_recording_and_keeps_the_next_one_away() {
     let mut bench = Bench::open("voice-call", json!([]));
-    let why = "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen.";
+    let why = "Im Anruf gehen keine Sprachnachrichten.";
     bench.record(700);
     bench.call.count_joins_only();
     bench

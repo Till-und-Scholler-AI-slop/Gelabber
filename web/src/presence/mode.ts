@@ -112,18 +112,23 @@ export function ownShown(
   }
 }
 
-/** "Nicht stören bis 18:30", or "bis morgen, 09:00" for an end on another
+/** "18:30" on the day of `now`, "Di., 09:00" on another one. */
+export function endTime(end: Date, now: Date): string {
+  const time = formatTime(end);
+  return end.toDateString() === now.toDateString()
+    ? time
+    : `${formatDate(end, { weekday: "short" })}, ${time}`;
+}
+
+/** "Nicht stören bis 18:30", or "bis Di., 09:00" for an end on another
  * day; just the mode's name without an end. */
 export function modeLabel(state: ModeState, now = Date.now()): string {
   const name = translate(shell, `presenceMode.${state.mode}`);
   if (state.mode === "auto" || state.until === null) return name;
-  const end = new Date(state.until);
-  const sameDay = new Date(now).toDateString() === end.toDateString();
-  const time = formatTime(end);
-  const when = sameDay
-    ? time
-    : `${formatDate(end, { weekday: "short" })}, ${time}`;
-  return translate(shell, "presenceMode.until", { mode: name, when });
+  return translate(shell, "presenceMode.until", {
+    mode: name,
+    when: endTime(new Date(state.until), new Date(now)),
+  });
 }
 
 function apply(userId: string | null, state: ModeState): void {

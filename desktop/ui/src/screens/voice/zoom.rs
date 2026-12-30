@@ -197,7 +197,7 @@ fn picture_id(ctx: &Context) -> Id {
 
 /// Nothing has the keyboard, or a Live that was pressed or reached with
 /// Tab, which takes its zoom's keys itself ([`interact`]): push-to-talk,
-/// K, C, M, Leertaste and typing a message stay as they are without it.
+/// F, C, M, Leertaste and typing a message stay as they are without it.
 pub fn keyboard_free(ctx: &Context) -> bool {
     // Asked before `data`: the context's lock is not reentrant.
     let id = picture_id(ctx);
@@ -237,7 +237,7 @@ pub fn interact(ui: &Ui, response: &Response, contained: Rect, zoom: Zoom, label
     let id = picture_id(ui.ctx());
     ui.ctx().data_mut(|d| d.insert_temp(id, response.id));
 
-    // Not over a button or one of Kino's small pictures on top of it.
+    // Not over a button or something else on top of it.
     if response.hovered()
         && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
     {

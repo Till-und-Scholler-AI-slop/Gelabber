@@ -396,8 +396,7 @@ export type MessageNoticeDeps = {
 export type NamedPost = {
   forumId: string;
   title: string;
-  /** Absent from a v0.32 server (remove in v0.34). */
-  personal?: boolean | undefined;
+  personal: boolean;
 };
 
 export type MessageNoticeMemory = {
@@ -484,8 +483,7 @@ export function createMessageNotices(
     // leaves out whom the message answers, but says that it is personal.
     const mentioned =
       !own &&
-      ((named !== undefined &&
-        (named.personal ?? message.mentions.includes(userId))) ||
+      (named?.personal ||
         countsAsMention(
           message,
           userId,

@@ -38,7 +38,7 @@ pub fn ease_in(t: f32) -> f32 {
 
 /// The moment a frame is shown: half a frame on, so the first one of a
 /// movement has already left its start.
-fn now(ctx: &Context) -> f64 {
+pub fn now(ctx: &Context) -> f64 {
     ctx.input(|i| i.time + f64::from(i.predicted_dt) * 0.5)
 }
 
@@ -180,8 +180,18 @@ pub fn list_shift(ctx: &Context, id: impl std::hash::Hash + std::fmt::Debug, hei
 /// 0 or 1 for something that is one thing or the other (a microphone, open
 /// or closed), gliding between them. What it is at first stands at once.
 pub fn toggled(ctx: &Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool) -> f32 {
+    toggled_in(ctx, id, on, motion::FEEDBACK)
+}
+
+/// [`toggled`] in a time of its own.
+pub fn toggled_in(
+    ctx: &Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    on: bool,
+    seconds: f32,
+) -> f32 {
     let id = Id::unique(("gelabber-toggled", id));
-    settle(ctx, id, if on { 1.0 } else { 0.0 }, motion::FEEDBACK)
+    settle(ctx, id, if on { 1.0 } else { 0.0 }, seconds)
 }
 
 /// `value`, gliding there from the last one.

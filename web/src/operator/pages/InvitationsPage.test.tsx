@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type {
   Invitation,
@@ -87,6 +88,14 @@ const chipLabels = (label: string) =>
   fixture.chips.find((chips) => chips.label === label)?.options;
 
 describe("Beta-Einladungen page", () => {
+  it("gives the exact end of an invitation on hover", () => {
+    const expires_at = "2099-12-14T21:30:00Z";
+    fixture.result = { data: page([invitation({ expires_at })]) };
+    expect(render()).toContain(
+      `title="${formatDate(expires_at, { dateStyle: "medium", timeStyle: "short" })}"`,
+    );
+  });
+
   it("shows the registration mode", () => {
     fixture.result = { data: page([]) };
     expect(htmlText(render())).toContain("Registrierung: nur mit Einladung");

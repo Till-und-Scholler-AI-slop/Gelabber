@@ -5,6 +5,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
 import { formatDate, formatTime } from "../i18n/format.ts";
+import { sameDay } from "../lib/localDay.ts";
 import { plainText } from "../messages/markdown.ts";
 import { readableMentions, type MentionMember } from "../messages/mentions.ts";
 import { isImageType } from "../messages/rules.ts";
@@ -100,11 +101,6 @@ export function rowPreview(
   const status = dm.kind === "dm" ? statusLine(dm.peer) : undefined;
   return status ? { kind: "status", text: status } : { kind: "none" };
 }
-
-const sameDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() &&
-  a.getMonth() === b.getMonth() &&
-  a.getDate() === b.getDate();
 
 /** "14:32" today, "Gestern", "12.11." earlier this year and "12.11.25"
  *  before it ("Yesterday", "12/11", "12/11/25" in English). */

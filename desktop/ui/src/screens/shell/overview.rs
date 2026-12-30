@@ -202,7 +202,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     }
     // The way to the whiteboard shows once the server is loaded.
     if bar(ui, &theme, rect, detail.is_some()) {
-        crate::screens::whiteboard::open(app, server);
+        crate::screens::whiteboard::open(ui.ctx(), app, server);
     }
     let Some(detail) = detail else {
         skeleton(ui, rect);
@@ -2580,7 +2580,9 @@ fn shared_column(
                     }),
             );
             if covered {
-                attachments::paint_spoiler(ui, tile, attachments::RADIUS);
+                let label = gelabber_i18n::chat::attachment_spoiler();
+                let place = (tile, attachments::RADIUS);
+                attachments::paint_spoiler(ui, app.images, &f.attachment, place, label);
             } else {
                 picture(ui, app, theme, &f.attachment, tile, radius);
             }

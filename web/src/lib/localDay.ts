@@ -5,6 +5,12 @@ export function localDay(now: Date): string {
   return `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
 }
 
+/** Whether both times fall on the same local calendar day. */
+export const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
 /** Milliseconds from `now` until the next local day begins. */
 export function msUntilNextDay(now: Date): number {
   const next = new Date(now);

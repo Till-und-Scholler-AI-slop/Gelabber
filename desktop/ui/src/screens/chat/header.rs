@@ -1,7 +1,7 @@
 //! The conversation header (chat.css `.lr-channel-header`,
 //! MessagePane.tsx, ChannelPage.tsx, DmChannelPage.tsx): the title, the
-//! search field with its Strg F hint, the bell and the member toggle, or
-//! in a DM the profile's.
+//! search field with its Strg F hint, the details and the member toggle,
+//! or in a DM the call, the details and the profile's.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
 use gelabber_client::ChannelKind;
@@ -17,11 +17,11 @@ use crate::screens::shell::row_menu;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Avatar, Badge, Button, Presence, eased};
+use crate::widgets::{Avatar, Badge, Presence, eased};
 
 pub const HEIGHT: f32 = 52.0;
-const TITLE: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
-const SEARCH: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+const TITLE: TextStyle = crate::text::TITLE_SM;
+const SEARCH: TextStyle = crate::text::UI;
 
 pub enum Title<'a> {
     Channel {
@@ -64,9 +64,6 @@ pub enum Title<'a> {
         name: &'a str,
         forum: &'a str,
         closed: bool,
-        /// Whether the account follows it; `None` in a preview, which has
-        /// neither "Folgen" nor the menu.
-        following: Option<bool>,
     },
 }
 
@@ -79,20 +76,16 @@ pub struct HeaderOut {
     pub peer_clicked: bool,
     /// "Anrufen" (GEL-322).
     pub call_clicked: bool,
-    /// Where the bell is, once it was clicked.
-    pub bell_clicked: Option<Rect>,
-    pub pins_clicked: bool,
-    /// The button of the details, or the conversation's name.
     pub details_clicked: bool,
     /// The close button of a voice channel's chat.
     pub close_clicked: bool,
-    /// The way back from a post, its "Folgen" and the button of its menu,
-    /// with whether that was pressed.
+    /// The way back from a post.
     pub back_clicked: bool,
-    pub follow_clicked: bool,
-    pub menu: Option<(Rect, bool)>,
+    /// The conversation's name, which opens its menu, and whether it was
+    /// pressed.
+    pub name: Option<(Rect, bool)>,
     /// Where the title ends and the search field starts, and the middle
-    /// line: room for the Live pill between them.
+    /// line: room for the topic between them.
     pub title_right: f32,
     pub search_left: f32,
     /// The search field's frame.
@@ -109,21 +102,14 @@ pub enum Toggle {
     Profile,
 }
 
-/// The button of the pin list (GEL-116).
-#[derive(Clone, Copy)]
-pub struct PinsButton {
-    /// The list is open.
-    pub on: bool,
-    /// Someone pinned a message since the list was last opened.
-    pub unseen: bool,
-}
-
 /// The buttons of what was sent in a conversation.
 #[derive(Clone, Copy)]
 pub struct Sent {
-    pub pins: PinsButton,
     /// What was shared here is listed now (GEL-148).
     pub details: bool,
+    /// Someone pinned a message since the pins were last looked at
+    /// (GEL-116).
+    pub unseen_pins: bool,
     /// "Anrufen" is offered (GEL-322).
     pub call: bool,
 }
@@ -136,17 +122,17 @@ fn call_id(channel: uuid::Uuid) -> egui::Id {
     search_id(channel).with("call")
 }
 
-pub fn pins_id(channel: uuid::Uuid) -> egui::Id {
-    search_id(channel).with("pins")
+/// The conversation's name, which opens its menu.
+pub fn name_id(channel: uuid::Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-header-name", channel))
 }
 
 pub fn search_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-header-search", channel))
 }
 
-/// The least of a channel's or a person's name beside the search field;
-/// with less room the field is a button.
-const NAME_MIN: f32 = 80.0;
+/// The arrow after the name, with its gap.
+const CHEVRON: f32 = 4.0 + 16.0;
 /// The lock after the name of a limited channel, with its gap.
 const LOCK_ROOM: f32 = 10.0 + 14.0;
 /// With less room than this the name is left out, rather than run under
@@ -157,11 +143,33 @@ const NAME_FLOOR: f32 = 24.0;
 /// button.
 const TIGHT_BELOW: f32 = 300.0;
 /// Narrower, a post's title keeps the room and the search is a button; and
-/// narrower still, "Folgen" is in the menu alone and the forum's name and
-/// bell are left to the forum (forums.css).
+/// narrower still, the forum's name is left to the forum (forums.css).
 pub const POST_ROOMY: f32 = 900.0;
 const POST_TIGHT: f32 = 600.0;
-const BACK: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
+const BACK: TextStyle = crate::text::BODY;
+
+/// The strip of a header at the top of `page`: its middle line.
+fn strip(ui: &Ui, page: Rect) -> f32 {
+    let c = Theme::of(ui.ctx()).c;
+    let rect = Rect::from_min_size(page.min, vec2(page.width(), HEIGHT));
+    let painter = ui.painter_at(rect);
+    crate::gradient::paint_page(&painter, rect);
+    crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
+    rect.top() + (HEIGHT - 1.0) / 2.0
+}
+
+/// A channel's header with its name alone: nothing of the channel is there
+/// yet.
+pub fn plain(ui: &Ui, page: Rect, name: &str, kind: ChannelKind) {
+    let c = Theme::of(ui.ctx()).c;
+    let mid = strip(ui, page);
+    let left = page.left() + layout::HEADER_LEAD + 20.0;
+    let icon = channel_icon(kind);
+    icons::paint(ui.painter(), icon, pos2(left, mid - 9.0), 18.0, c.muted);
+    let left = left + 18.0 + 10.0;
+    let name = crate::text::line(ui, name, TITLE, c.text, page.right() - 12.0 - left);
+    name.paint(ui.painter(), pos2(left, mid - TITLE.line_px() / 2.0));
+}
 
 /// Draws the header at the top of `page`. A forum has no messages of its
 /// own, so nothing `sent`.
@@ -172,7 +180,6 @@ pub fn show(
     channel: uuid::Uuid,
     title: Title,
     toggle: Option<Toggle>,
-    muted: bool,
     sent: Option<Sent>,
     search: &mut String,
     images: &Images,
@@ -180,23 +187,17 @@ pub fn show(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let rect = Rect::from_min_size(page.min, vec2(page.width(), HEIGHT));
-    let painter = ui.painter_at(rect);
-    crate::gradient::paint_page(&painter, rect);
-    crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    let mid = rect.top() + (HEIGHT - 1.0) / 2.0;
+    let mid = strip(ui, page);
     let mut out = HeaderOut {
         search_changed: false,
         search_focused: false,
         search_wide: None,
         peer_clicked: false,
         call_clicked: false,
-        bell_clicked: None,
-        pins_clicked: false,
         details_clicked: false,
         close_clicked: false,
         back_clicked: false,
-        follow_clicked: false,
-        menu: None,
+        name: None,
         title_right: rect.left(),
         search_left: rect.right(),
         search_rect: Rect::NOTHING,
@@ -213,8 +214,7 @@ pub fn show(
     };
     // Right side, from the end: the member or profile toggle, the chat's close
     // button where it covers the stage (the stage's member toggle goes
-    // with the stage, so the chat has one too), the bell, the details,
-    // the pin list, the search.
+    // with the stage, so the chat has one too), the details, the search.
     let mut right = rect.right() - 12.0;
     let mut take = |width: f32| {
         let r = Rect::from_min_size(pos2(right - width, mid - 16.0), vec2(width, 32.0));
@@ -233,56 +233,15 @@ pub fn show(
         )
         .then_some(Toggle::Members))
         .map(|toggle| (toggle, take(32.0)));
-    let close_rect = close.then(|| take(32.0));
-    let small_post = matches!(title, Title::Post { .. }) && rect.width() < POST_TIGHT;
-    if let Title::Post {
-        following: Some(following),
-        ..
-    } = title
-    {
-        let at = take(32.0);
-        let open = row_menu::is_open_for(ui.ctx(), channel);
-        // Its tooltip would cover the open menu.
-        let tip = if open { "" } else { forums::post_menu() };
-        let button = header_icon(ui, at, Icon::More, 18.0, open, tip, menu_id(channel));
-        button.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, forums::post_menu())
-        });
-        out.menu = Some((at, button.clicked()));
-        if !small_post {
-            let button = if following {
-                Button::new(forums::post_following()).ghost()
-            } else {
-                Button::new(forums::post_follow())
-            };
-            let button = button.small();
-            let at = take(button.natural_width(ui));
-            let button = ui.put(at, button);
-            Tooltip::new(forums::post_follow_hint()).on_hover(&button, Side::Below);
-            out.follow_clicked = button.clicked();
-        }
-    }
-    let bell_rect = (!small_post).then(|| take(32.0));
-    if let Some(Sent {
-        pins,
-        details,
+    let close = close.then(|| take(32.0));
+    let sent = sent.map(|sent| (sent, take(32.0)));
+    let call = sent.filter(|(sent, _)| sent.call).map(|_| take(32.0));
+    let ends = Ends {
         call,
-    }) = sent
-    {
-        let (id, label) = (details_id(channel), texts::details_title());
-        let button = header_icon(ui, take(32.0), Icon::Info, 16.0, details, label, id);
-        button.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, details, label));
-        out.details_clicked = button.clicked();
-        let button = pins_button(ui, take(32.0), pins, pins_id(channel));
-        out.pins_clicked = button.clicked();
-        if call {
-            let label = gelabber_i18n::voice::call_start();
-            let at = take(32.0);
-            let button = header_icon(ui, at, Icon::Phone, 16.0, false, label, call_id(channel));
-            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-            out.call_clicked = button.clicked();
-        }
-    }
+        sent,
+        close,
+        toggle,
+    };
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
@@ -300,8 +259,8 @@ pub fn show(
     };
     let closed_badge = match title {
         Title::Post { closed: true, .. } => {
-            let label = forums::card_closed().to_uppercase();
-            Block::single(ui, &label, crate::text::CAPS, c.muted).width() + 12.0 + 10.0
+            let style = crate::text::TIME.weight(500.0);
+            Block::single(ui, forums::card_closed(), style, c.muted).width() + 12.0 + 10.0
         }
         _ => 0.0,
     };
@@ -319,14 +278,15 @@ pub fn show(
     // is the column's button then, as the web's at that width (`chat.css`,
     // max-width 800).
     let chat = Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted);
-    let name_need = match title {
-        Title::VoiceChat { name, .. } => {
-            Block::single(ui, name, TITLE, c.text).width() + 8.0 + chat.width()
-        }
-        Title::Channel { limited: true, .. } => NAME_MIN + LOCK_ROOM,
-        Title::Post { .. } => NAME_MIN + closed_badge,
-        _ => NAME_MIN,
+    let (name, beside) = match title {
+        Title::VoiceChat { column: true, .. } => (texts::voice_chat_title(), 0.0),
+        Title::VoiceChat { name, .. } => (name, 8.0 + chat.width()),
+        Title::Channel { name, limited, .. } => (name, if limited { LOCK_ROOM } else { 0.0 }),
+        Title::Post { name, .. } => (name, closed_badge),
+        Title::Dm { name, .. } | Title::Group { name, .. } => (name, 0.0),
     };
+    // The name comes first: only where all of it is shown is there a field.
+    let name_need = Block::single(ui, name, TITLE, c.text).width() + beside + CHEVRON;
     let narrow = column
         || matches!(title, Title::Post { .. }) && rect.width() < POST_ROOMY
         || name_left + name_need + 10.0 > right - 200.0;
@@ -334,9 +294,9 @@ pub fn show(
     let covered = narrow && wide;
     // The name's room beside the field in use, or beside its button.
     let name_room = if narrow {
-        right - 34.0 - 10.0 - name_left
+        right - 34.0 - 10.0 - name_left - CHEVRON
     } else {
-        (right - 260.0 - 10.0 - name_left).max(name_need)
+        name_need - CHEVRON
     };
     let name_block = |name: &str, room: f32| {
         let mut job = crate::text::job(name, TITLE, c.text, Some(room));
@@ -345,24 +305,8 @@ pub fn show(
         Block::new(ui, job, TITLE)
     };
     let name_top = mid - TITLE.line_px() / 2.0;
-    // NotificationBell's aria-label: "#allgemein", the voice channel or
-    // the person.
-    let bell_name = match &title {
-        Title::Channel {
-            name,
-            kind: ChannelKind::Text,
-            ..
-        } => texts::header_bell_label(&format!("#{name}"), muted),
-        // The bell is the forum's, also from a post of it.
-        Title::Channel { name, .. } | Title::Post { forum: name, .. } => {
-            texts::header_bell_label(name, muted)
-        }
-        Title::Dm { name, .. } | Title::Group { name, .. } | Title::VoiceChat { name, .. } => {
-            texts::header_bell_label(name, muted)
-        }
-    };
     out.title_right = icon_left + icon;
-    // What a click on opens the details: the name as shown.
+    // The name as shown, which opens the menu.
     let mut name_shown = None;
     let glyph = match title {
         Title::Channel { kind, .. } => Some(channel_icon(kind)),
@@ -411,7 +355,7 @@ pub fn show(
             deleted,
         } => {
             let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
-            // The name opens the details, the avatar alone the profile.
+            // The name opens the menu, the avatar alone the profile.
             let button = Rect::from_min_size(
                 pos2(icon_left - 6.0, mid - 20.0),
                 vec2(6.0 + 32.0 + 6.0, 40.0),
@@ -444,7 +388,8 @@ pub fn show(
                 Color32::TRANSPARENT,
                 c.hover,
             );
-            ui.painter().rect_filled(button, corner(7.0), fill);
+            ui.painter()
+                .rect_filled(button, corner(theme.radius.sm), fill);
             let avatar_rect = Rect::from_min_size(pos2(icon_left, mid - 16.0), Vec2::splat(32.0));
             Avatar::new(Some(id), name)
                 .image(avatar, images)
@@ -465,7 +410,7 @@ pub fn show(
         }
         Title::Group { name, faces, count } => {
             let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
-            // As a DM's: the name opens the details, the avatars the
+            // As a DM's: the name opens the menu, the avatars the
             // group's own dialog.
             let button = Rect::from_min_size(
                 pos2(icon_left - 6.0, mid - 20.0),
@@ -487,7 +432,8 @@ pub fn show(
                 Color32::TRANSPARENT,
                 c.hover,
             );
-            ui.painter().rect_filled(button, corner(7.0), fill);
+            ui.painter()
+                .rect_filled(button, corner(theme.radius.sm), fill);
             let size = 22.0;
             let spots = [
                 Rect::from_min_size(pos2(icon_left, mid - 16.0), Vec2::splat(size)),
@@ -580,16 +526,14 @@ pub fn show(
     if let Some(back) = &back {
         out.back_clicked = back.show(ui, pos2(icon_left, mid), channel);
     }
-    if let Some((name, width)) = name_shown {
-        let name_rect =
-            Rect::from_min_size(pos2(name_left, name_top), vec2(width, TITLE.line_px()));
-        if sent.is_some() {
-            out.details_clicked |= name_button(ui, name_rect, name, channel).clicked();
-        } else {
-            let id = egui::Id::unique(("gelabber-header-name", channel));
-            let title = ui.interact(name_rect, id, Sense::hover());
-            crate::widgets::announce(&title, egui::Role::Heading, name);
-        }
+    if let Some((name, _)) = name_shown {
+        let end = out.title_right + CHEVRON;
+        let rect = Rect::from_min_max(
+            pos2(name_left - 6.0, mid - 16.0),
+            pos2(end + 4.0, mid + 16.0),
+        );
+        out.name = Some((rect, name_button(ui, rect, name, channel).clicked()));
+        out.title_right = end;
     }
 
     // The search field: 200 wide, 260 while focused or filled. Where it is
@@ -639,7 +583,7 @@ pub fn show(
     let kbd = Block::single(
         ui,
         texts::header_search_shortcut(),
-        TextStyle::new(11.0, 400.0, 1.5),
+        crate::text::TIME,
         c.muted,
     );
     let kbd_rect = Rect::from_min_size(
@@ -722,9 +666,7 @@ pub fn show(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
-        return finish(
-            ui, out, id, bell_rect, toggle, close_rect, muted, &bell_name,
-        );
+        return finish(ui, out, channel, ends);
     }
     let color = c.text;
     let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
@@ -765,7 +707,7 @@ pub fn show(
     if search.is_empty() && !narrow {
         ui.painter().rect(
             kbd_rect,
-            corner(5.0),
+            corner(theme.radius.xs),
             Color32::TRANSPARENT,
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
@@ -780,41 +722,38 @@ pub fn show(
     }
     Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
 
-    finish(
-        ui, out, id, bell_rect, toggle, close_rect, muted, &bell_name,
-    )
+    finish(ui, out, channel, ends)
 }
 
-/// The bell and the buttons at the end (`.lr-header-icon`): the close
-/// button of a voice channel's chat, and the member or profile toggle.
-#[allow(clippy::too_many_arguments)]
-fn finish(
-    ui: &mut Ui,
-    mut out: HeaderOut,
-    id: egui::Id,
-    bell_rect: Option<Rect>,
+/// The buttons at the end (`.lr-header-icon`) and their places, from left to
+/// right.
+struct Ends {
+    call: Option<Rect>,
+    sent: Option<(Sent, Rect)>,
+    /// The close button of a voice channel's chat.
+    close: Option<Rect>,
     toggle: Option<(Toggle, Rect)>,
-    close_rect: Option<Rect>,
-    muted: bool,
-    bell_name: &str,
-) -> HeaderOut {
-    if let Some(r) = bell_rect {
-        let (icon, title) = if muted {
-            (Icon::BellOff, texts::header_bell_title_muted())
-        } else {
-            (Icon::Bell, texts::header_bell_title())
-        };
-        let bell = header_icon(ui, r, icon, 16.0, false, title, id.with("bell"));
-        bell.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, bell_name));
-        out.bell_clicked = bell.clicked().then_some(r);
+}
+
+/// Draws them last, so Tab goes from the name over the search to them.
+fn finish(ui: &mut Ui, mut out: HeaderOut, channel: uuid::Uuid, ends: Ends) -> HeaderOut {
+    let id = search_id(channel);
+    if let Some(r) = ends.call {
+        let label = gelabber_i18n::voice::call_start();
+        let button = header_icon(ui, r, Icon::Phone, 16.0, false, label, call_id(channel));
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        out.call_clicked = button.clicked();
     }
-    if let Some(r) = close_rect {
+    if let Some((sent, r)) = ends.sent {
+        out.details_clicked = details_button(ui, r, sent, details_id(channel)).clicked();
+    }
+    if let Some(r) = ends.close {
         let label = texts::voice_chat_close();
         let button = header_icon(ui, r, Icon::Close, 18.0, false, label, close_id());
         button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         out.close_clicked = button.clicked();
     }
-    match toggle {
+    match ends.toggle {
         Some((Toggle::Members, r)) => {
             members_toggle(ui, r, id.with("members"));
         }
@@ -870,10 +809,11 @@ impl Back {
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         crate::widgets::announce(&response, egui::Role::Link, &self.label);
         if response.hovered() {
-            ui.painter().rect_filled(rect, corner(7.0), c.hover);
+            ui.painter()
+                .rect_filled(rect, corner(theme.radius.sm), c.hover);
         }
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring_edge(ui.painter(), rect, 7.0, &theme);
+            crate::widgets::focus_ring_edge(ui.painter(), rect, theme.radius.sm, &theme);
         }
         let color = if response.hovered() { c.text } else { c.muted };
         let icon = pos2(left.x, left.y - Self::ICON / 2.0);
@@ -888,11 +828,6 @@ impl Back {
         Tooltip::new(&self.label).on_hover(&response, Side::Below);
         response.clicked()
     }
-}
-
-/// The button of a post's menu.
-pub fn menu_id(channel: Uuid) -> egui::Id {
-    search_id(channel).with("post-menu")
 }
 
 /// The close button of a voice channel's chat where it takes the stage's
@@ -937,39 +872,51 @@ fn profile_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) {
     }
 }
 
-/// The conversation's name, which opens its details.
+/// The conversation's name with the arrow behind it: everything that
+/// belongs to the conversation is in its menu.
 fn name_button(ui: &Ui, rect: Rect, name: &str, channel: uuid::Uuid) -> egui::Response {
     let theme = Theme::of(ui.ctx());
-    let id = egui::Id::unique(("gelabber-header-name", channel));
-    let response = ui.interact(rect, id, Sense::click());
+    let c = theme.c;
+    let id = name_id(channel);
+    let open = row_menu::is_open_from(ui.ctx(), id);
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     crate::widgets::announce(&response, egui::Role::Button, name);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        let (top, color) = (rect.top(), theme.c.text);
-        crate::widgets::link::underline(ui.painter(), TITLE, top, rect.left(), rect.right(), color);
-    }
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_expanded(open));
+    let lit = open || response.hovered();
+    let ink = eased(ui.ctx(), id.with("arrow"), lit, c.muted, c.text);
+    icons::paint(
+        ui.painter(),
+        Icon::Chevron,
+        pos2(rect.right() - 4.0 - 16.0, rect.center().y - 8.0),
+        16.0,
+        ink,
+    );
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect.expand2(vec2(3.0, 0.0)), 5.0, &theme);
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
-    Tooltip::new(texts::details_title()).on_hover(&response, Side::Below);
     response
 }
 
-fn pins_button(ui: &mut Ui, rect: Rect, pins: PinsButton, id: egui::Id) -> egui::Response {
+/// Everything sent here (GEL-148), with a dot while a pin is new.
+fn details_button(ui: &mut Ui, rect: Rect, sent: Sent, id: egui::Id) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
-    let button = header_icon(ui, rect, Icon::Pin, 16.0, pins.on, texts::pins_title(), id);
-    if pins.unseen {
+    let label = if sent.unseen_pins {
+        texts::details_title_new()
+    } else {
+        texts::details_title()
+    };
+    let button = header_icon(ui, rect, Icon::Info, 18.0, sent.details, label, id);
+    if sent.unseen_pins {
         // `.unread-dot`, 2 in from the corner, with a ring of the page's fill.
         let center = rect.right_top() + vec2(-6.0, 6.0);
         ui.painter().circle_filled(center, 6.0, c.bg);
         ui.painter().circle_filled(center, 4.0, c.accent);
     }
-    let label = if pins.unseen {
-        texts::pins_title_new()
-    } else {
-        texts::pins_title()
-    };
-    button.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, pins.on, label));
+    button
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sent.details, label));
     button
 }
 
@@ -993,9 +940,10 @@ fn header_icon(
         Color32::TRANSPARENT,
         c.hover,
     );
-    ui.painter().rect_filled(rect, corner(7.0), fill);
+    ui.painter()
+        .rect_filled(rect, corner(theme.radius.sm), fill);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, 7.0, &theme);
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     icons::paint_centered(
         ui.painter(),

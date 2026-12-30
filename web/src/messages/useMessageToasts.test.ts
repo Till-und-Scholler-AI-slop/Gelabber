@@ -741,7 +741,11 @@ describe("a new message", () => {
         written.d as { channel_id: string },
         "me",
       );
-      await w.hear(event, { forumId: "hilfe", title: "Regelfrage" });
+      await w.hear(event, {
+        forumId: "hilfe",
+        title: "Regelfrage",
+        personal: true,
+      });
       expect(w.toast).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           channelLabel: "hilfe › Regelfrage · Runde",
@@ -783,7 +787,7 @@ describe("a new message", () => {
         });
         await w.hear(
           mentionEvent("srv", written.d as { channel_id: string }, "me"),
-          { forumId: "hilfe", title: "Regelfrage" },
+          { forumId: "hilfe", title: "Regelfrage", personal: true },
         );
         const [popup] = w.toast.mock.calls[0]!;
         expect(popup).toMatchObject({
@@ -806,7 +810,7 @@ describe("a new message", () => {
       const written = created("srv", "frage", { mentions: ["me"] });
       await w.hear(
         mentionEvent("srv", written.d as { channel_id: string }, "me"),
-        { forumId: "hilfe", title: "Regelfrage" },
+        { forumId: "hilfe", title: "Regelfrage", personal: true },
       );
       follows(w, { unread_count: 1, mention_count: 1 });
       await w.hear(written);
@@ -821,7 +825,7 @@ describe("a new message", () => {
       const written = created("srv", "frage");
       await w.hear(
         mentionEvent("srv", written.d as { channel_id: string }, "me"),
-        { forumId: "hilfe", title: "Regelfrage" },
+        { forumId: "hilfe", title: "Regelfrage", personal: false },
       );
       expect(w.toast.mock.calls[0]![0]).toMatchObject({ mentioned: false });
       expect(w.notified[0]).toMatchObject({
@@ -859,7 +863,11 @@ describe("a new message", () => {
         late.d as { channel_id: string; mentioned_now: string[] },
         "me",
       );
-      await w.hear(event, { forumId: "hilfe", title: "Regelfrage" });
+      await w.hear(event, {
+        forumId: "hilfe",
+        title: "Regelfrage",
+        personal: true,
+      });
       expect(w.notified[0]).toMatchObject({
         title: "Ada hat dich erwähnt",
         path: "/s/srv/c/frage",

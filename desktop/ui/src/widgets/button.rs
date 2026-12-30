@@ -8,7 +8,7 @@ use super::{eased_fill, focus_ring, keyboard_focus, snap};
 use crate::gradient::Fill;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, brightness, control, corner, motion};
+use crate::theme::{Colors, Theme, brightness, control, corner, mix, motion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -242,6 +242,21 @@ struct Look {
     text: Color32,
 }
 
+/// The fill of a plain button, at rest and under the pointer. It stands out
+/// from the page by itself: only fields have a border.
+pub(crate) fn raised(c: &Colors) -> (Color32, Color32) {
+    (mix(c.surface, c.text, 0.07), mix(c.surface, c.text, 0.14))
+}
+
+/// The border of a filled button: only high contrast needs one.
+fn outline(theme: &Theme) -> Color32 {
+    if theme.definition.is_high_contrast() {
+        theme.c.border_strong
+    } else {
+        Color32::TRANSPARENT
+    }
+}
+
 fn look(theme: &Theme, variant: ButtonVariant) -> Look {
     let c = &theme.c;
     match variant {
@@ -252,9 +267,9 @@ fn look(theme: &Theme, variant: ButtonVariant) -> Look {
             text: c.accent_ink,
         },
         ButtonVariant::Secondary => Look {
-            fill: c.surface.into(),
-            hover_fill: c.hover.into(),
-            border: c.border_strong,
+            fill: raised(c).0.into(),
+            hover_fill: raised(c).1.into(),
+            border: outline(theme),
             text: c.text,
         },
         ButtonVariant::Ghost => Look {
@@ -336,7 +351,7 @@ impl Widget for Button<'_> {
             look = Look {
                 fill: theme.c.surface.into(),
                 hover_fill: theme.c.surface.into(),
-                border: theme.c.border,
+                border: outline(&theme),
                 text: theme.c.subtle,
             };
         }
@@ -459,6 +474,8 @@ pub struct IconButton<'a> {
     title: Option<&'a str>,
     /// The icon turned clockwise by quarters (`rotate`).
     turn: u8,
+    /// Its left and right change places.
+    mirrored: bool,
 }
 
 impl<'a> IconButton<'a> {
@@ -476,6 +493,7 @@ impl<'a> IconButton<'a> {
             plain: false,
             title: None,
             turn: 0,
+            mirrored: false,
         }
     }
 
@@ -488,6 +506,12 @@ impl<'a> IconButton<'a> {
     /// The icon turned clockwise by `quarters` × 90°.
     pub fn turned(mut self, quarters: u8) -> Self {
         self.turn = quarters;
+        self
+    }
+
+    /// The icon as in a mirror: what goes back goes on.
+    pub fn mirrored(mut self) -> Self {
+        self.mirrored = true;
         self
     }
 
@@ -557,14 +581,16 @@ impl Widget for IconButton<'_> {
         }
         let hovered = !self.disabled && response.hovered();
         let (rest_fill, rest_fg, border) = if self.secondary {
-            (Fill::from(c.surface), c.text, c.border_strong)
+            (Fill::from(raised(c).0), c.text, outline(&theme))
         } else {
             (Color32::TRANSPARENT.into(), c.muted, Color32::TRANSPARENT)
         };
         let (mut fill, mut fg) = (rest_fill, rest_fg);
         if hovered {
             fg = c.text;
-            if !self.plain {
+            if self.secondary {
+                fill = raised(c).1.into();
+            } else if !self.plain {
                 fill = c.hover.into();
             }
         }
@@ -616,7 +642,9 @@ impl Widget for IconButton<'_> {
             super::focus_ring_edge(painter, shown, theme.radius.sm, &theme);
         }
         let size = self.icon_size * scale;
-        if self.turn == 0 {
+        if self.mirrored {
+            icons::paint_mirrored(painter, self.icon, rect.center(), size, fg);
+        } else if self.turn == 0 {
             icons::paint_centered(painter, self.icon, rect, size, fg);
         } else {
             let min = rect.center() - Vec2::splat(size / 2.0);

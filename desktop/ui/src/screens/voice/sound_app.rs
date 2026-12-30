@@ -131,7 +131,7 @@ mod tests {
             let labels: Vec<_> = options.into_iter().map(|(_, label)| label).collect();
             (labels, chosen)
         };
-        let all = "Alle Anwendungen außer Gelabber";
+        let all = "Alle außer Gelabber";
         assert_eq!(
             labels("", ""),
             (vec![all.into(), "Firefox".into()], String::new())

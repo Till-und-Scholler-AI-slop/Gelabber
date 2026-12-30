@@ -94,7 +94,7 @@ pub(super) fn section(
         if a.failed {
             failed(ui, app, a, server, None);
         } else {
-            super::hint(ui, texts::audit_loading());
+            controls::hint(ui, texts::audit_loading());
         }
         return;
     }
@@ -104,7 +104,7 @@ pub(super) fn section(
         } else {
             texts::audit_empty()
         };
-        super::hint(ui, empty);
+        controls::hint(ui, empty);
         return;
     }
     let now = app.client.http().server_now();
@@ -142,7 +142,7 @@ pub(super) fn section(
 
 /// A page that did not come, with "Erneut versuchen".
 fn failed(ui: &mut Ui, app: &AppCtx, a: &mut Audit, server: Uuid, before: Option<i64>) {
-    super::hint(ui, texts::audit_load_failed());
+    controls::hint(ui, texts::audit_load_failed());
     ui.add_space(8.0);
     if ui.add(Button::new(common::try_again()).small()).clicked() {
         a.fetch(app, server, before);

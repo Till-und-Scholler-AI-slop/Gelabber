@@ -12,6 +12,7 @@ import {
   reportMalformed,
   resetMalformedReports,
   whole,
+  wholeAuditPage,
   wholePage,
   wholePostPage,
   wholeRows,
@@ -77,6 +78,31 @@ describe("what the server hands over", () => {
       true,
     );
     expect(isMessage({ ...message, system: { kind: "x" } })).toBe(false);
+  });
+
+  it("leaves an audit entry out whose person is not whole", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ada = { id: "u1", name: "Ada", avatar_url: null };
+    const entry = (id: number, actor: unknown) => ({
+      id,
+      action: "member_kick",
+      actor,
+      user: null,
+      target: null,
+      changes: null,
+      reason: null,
+      created_at: "2026-11-27T18:00:00Z",
+    });
+    const entries = [
+      entry(1, ada),
+      entry(2, null),
+      entry(3, without(ada, "name")),
+      entry(4, "Ada"),
+    ];
+    expect(
+      wholeAuditPage({ entries, next: null }).entries.map(({ id }) => id),
+    ).toEqual([1, 2]);
   });
 
   it("leaves a malformed row out of a page and keeps the others", () => {

@@ -193,11 +193,11 @@ fn a_starred_gif_leads_the_picker_until_its_star_is_taken() {
     let mut harness = open(&api);
     open_picker(&mut harness);
     assert!(harness.query_by_label("Favoriten").is_none());
-    assert!(top(&harness, "Themen") < top(&harness, "Angesagt"));
+    assert!(top(&harness, "Hallo") < top(&harness, "GIF: Hund"));
     click(&mut harness, "GIF: Hund, Favorit");
     wait_for_label(&mut harness, "Favoriten");
     wait_until_idle(&mut harness);
-    assert!(top(&harness, "Favoriten") < top(&harness, "Themen"));
+    assert!(top(&harness, "Favoriten") < top(&harness, "Hallo"));
     assert!(api.saw("PUT /gifs/favourites/Hund--a1"));
     // Both its tiles say so; nothing was sent.
     assert_eq!(stars(&harness, "Hund"), [true, true]);
@@ -250,5 +250,5 @@ fn a_topic_runs_its_search() {
     click_role(&mut harness, Role::Button, "Danke");
     wait_for_label(&mut harness, "GIF: Applaus");
     assert!(api.asked("GET /api/gifs/search?q=Danke"));
-    assert!(harness.query_by_label("Themen").is_none());
+    assert!(harness.query_by_label("Hallo").is_none());
 }

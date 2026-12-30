@@ -141,8 +141,7 @@ pub fn avatar(
 }
 
 /// The voice state from `min` (`VoiceStateIcons`), `size` square with 2
-/// between: the closed microphone, else the `speaker` colour's speaker
-/// where one is shown, then the closed headset. A moderator's mute or
+/// between: the closed microphone, then the closed headset. A moderator's mute or
 /// deafen (GEL-145) is marked in the danger colour, the person's own in
 /// `mark`.
 pub fn state_icons(
@@ -151,7 +150,6 @@ pub fn state_icons(
     min: Pos2,
     size: f32,
     p: &Person,
-    speaker: Option<Color32>,
     mark: Color32,
 ) {
     let held = |by_moderator: bool| if by_moderator { theme.c.danger } else { mark };
@@ -162,21 +160,16 @@ pub fn state_icons(
         share("headset-off", p.headset_off()),
     );
     let mut x = min.x;
-    let mut paint = |marks: [Option<(Icon, Color32, f32)>; 2]| {
-        let marks = marks.into_iter().flatten().filter(|m| m.2 > 0.0);
-        let at = if x > min.x { x + 2.0 } else { x };
-        for (icon, color, share) in marks {
-            let color = color.gamma_multiply(share);
-            icons::paint(painter, icon, pos2(at, min.y), size, color);
-            x = at + size;
+    for (icon, by_moderator, share) in [
+        (Icon::MicOff, p.moderator_muted, mic),
+        (Icon::HeadsetOff, p.moderator_deafened, headset),
+    ] {
+        if share > 0.0 {
+            let color = held(by_moderator).gamma_multiply(share);
+            icons::paint(painter, icon, pos2(x, min.y), size, color);
+            x += size + 2.0;
         }
-    };
-    paint([
-        Some((Icon::MicOff, held(p.moderator_muted), mic)),
-        speaker.map(|color| (Icon::Speaker, color, 1.0 - mic)),
-    ]);
-    let headset = (Icon::HeadsetOff, held(p.moderator_deafened), headset);
-    paint([Some(headset), None]);
+    }
 }
 
 /// A dashed circle (`border: 1.5px dashed`), as Chromium dashes a round

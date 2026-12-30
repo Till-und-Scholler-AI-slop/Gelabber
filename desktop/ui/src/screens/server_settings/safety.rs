@@ -348,7 +348,13 @@ fn adult(ui: &mut Ui, app: &AppCtx, server: &Server) {
     let mut on = server.adult != saving;
     let hint = Some(texts::adult_hint());
     let label = texts::adult_label();
-    if controls::switch_row_open(ui, "server-adult", label, hint, &mut on, saving) {
+    if controls::switch_row(
+        ui,
+        "server-adult",
+        controls::Named::new(label).hint(hint),
+        &mut on,
+        saving,
+    ) {
         app.client.set_adult(server.id, on);
     }
 }
@@ -361,7 +367,7 @@ fn form(ui: &mut Ui, app: &AppCtx, s: &mut Safety, server: Uuid) -> bool {
                 reload(app, s, server);
             }
         } else {
-            super::hint(ui, texts::safety_loading());
+            controls::hint(ui, texts::safety_loading());
         }
         return false;
     };

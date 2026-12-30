@@ -155,8 +155,16 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
         .iter()
         .filter(|(_, r)| r.top() < layout::HEADER_HEIGHT)
         .collect();
-    // The channel list's button, search, pins, details, bell, members.
-    assert!(header.len() >= 6, "{header:?}");
+    let named = |name: &str| header.iter().any(|(label, _)| label == name);
+    for name in [
+        shell::channel_list_toggle(),
+        "allgemein",
+        "Suchen",
+        "Nachschlagen",
+        chat::header_members_show(),
+    ] {
+        assert!(named(name), "{name}: {header:?}");
+    }
     for (i, (a, ra)) in header.iter().enumerate() {
         for (b, rb) in &header[i + 1..] {
             let overlap = ra.intersect(*rb);
@@ -172,7 +180,7 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
     assert!(shown(&h, "Leute einladen"));
 }
 
-/// Settings at 320 points: the cards stack, every control stays in the
+/// Settings at 320 points: every control stays in the
 /// window.
 #[test]
 fn the_smallest_window_keeps_the_settings_controls_whole() {
@@ -184,33 +192,36 @@ fn the_smallest_window_keeps_the_settings_controls_whole() {
     for (label, r) in &all {
         assert!(r.right() <= 320.0 + 0.5, "{label} {r:?} is cut off");
     }
-    // The density's chips take a second line, and the next row starts under
-    // it (GEL-236).
+    // The three steps of the density do not fit side by side: a list, under
+    // its name, and the next row starts under it (GEL-236).
     let control = |name: &str| {
         let found = all.iter().find(|(label, _)| label.starts_with(name));
         found.unwrap_or_else(|| panic!("{name} in {all:?}")).1
     };
-    let first = control(settings::appearance_density_compact());
-    let last = control(settings::appearance_density_spacious());
+    let list = control(settings::appearance_density());
     let next = control(settings::appearance_participant_names());
-    assert!(first.bottom() < last.top(), "{first:?} {last:?}");
-    assert!(last.bottom() < next.top(), "{last:?} {next:?}");
+    assert!(list.width() > 180.0, "{list:?}");
+    assert!(list.bottom() < next.top(), "{list:?} {next:?}");
 }
 
-/// A voice channel at 320 points: the buttons beside "Beitreten" go under
-/// it.
+/// A voice channel at 320 points: "Beitreten" and the buttons beside it fit
+/// in the window, apart from each other.
 #[test]
 fn the_smallest_window_keeps_the_voice_buttons_whole() {
     let _config = TempConfig::new("narrow-voice");
     let route = format!("/s/{HOME}/c/{WOHNZIMMER}");
     let (_api, h) = app(&route, "200", 480.0, 1200.0);
     assert!(close(width(&h), 320.0));
+    let mut left = 0.0;
     for label in [
-        voice::room_test_microphone(),
+        voice::room_join(),
+        voice::controls_mute(),
         voice_settings::quick_call_settings(),
     ] {
         let r = rect(&h, label);
+        assert!(r.left() >= left, "{label} {r:?} overlaps the one before");
         assert!(r.right() <= 320.0, "{label} {r:?} is cut off");
+        left = r.right();
     }
 }
 

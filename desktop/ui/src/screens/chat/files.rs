@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "Ordner können nicht angehängt werden. Häng die Dateien darin an.",
+                "Ordner gehen nicht. Zieh die Dateien hierher.",
                 "leer.txt ist leer.",
             ]
         );

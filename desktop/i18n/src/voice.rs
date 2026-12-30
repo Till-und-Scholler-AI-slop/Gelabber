@@ -77,8 +77,6 @@ crate::strings! {
         | "End Live";
     live_switch_source = "Quelle wechseln"
         | "Switch source";
-    live_you_are_live = "Du bist live"
-        | "You’re live";
     live_hint = "Sehen alle im Sprachkanal"
         | "Everyone in the voice channel sees it";
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
@@ -95,6 +93,8 @@ crate::strings! {
         | "End";
     live_to_own = "Zum Live"
         | "Go to your Live";
+    hint_close = "Ausblenden"
+        | "Hide";
     live_share_sound = "Ton mitsenden"
         | "Share sound";
     live_keep_sharp = "Text scharf halten"
@@ -127,10 +127,6 @@ crate::strings! {
         | "Live audio is muted for all Lives.";
     live_sound_all_on = "Live-Ton für alle Lives wieder einschalten"
         | "Unmute Live audio for all Lives";
-    view_label = "Ton und Bild"
-        | "Sound and picture";
-    view_options = "Bildoptionen"
-        | "Picture options";
     view_quality = "Bildqualität"
         | "Picture quality";
     view_auto = "Wie gesendet"
@@ -195,16 +191,10 @@ crate::strings! {
         | "Settings";
     quality_all_details = "Alle Details"
         | "All details";
-    people_speaking = "spricht"
-        | "speaking";
     people_someone = "Jemand"
         | "Someone";
-    notice_sound_unavailable = "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter."
-        | "Your browser didn’t share any Live audio. The video keeps going.";
     notice_sound_ended = "Der Live-Ton wurde beendet. Das Video läuft weiter."
         | "The Live audio has ended. The video keeps going.";
-    notice_sound_next_live = "Ton ab dem nächsten Live."
-        | "Sound from your next Live.";
     notice_mic_silent = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes."
         | "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.";
     notice_choose_mic = "Mikrofon wählen"
@@ -213,10 +203,6 @@ crate::strings! {
         | "Microphone is sending again";
     names_you = "Du"
         | "You";
-    summary_only_you = "Nur du bist im Kanal."
-        | "It’s just you in the channel.";
-    summary_nobody = "Niemand im Kanal."
-        | "Nobody in the channel.";
     watch_watch = "Zuschauen"
         | "Watch";
     watch_to_channel = "Zum Kanal"
@@ -233,10 +219,8 @@ crate::strings! {
         | "Camera on";
     room_view_label = "Ansicht"
         | "View";
-    room_view_grid = "Raster"
-        | "Grid";
-    room_view_focus = "Fokus"
-        | "Focus";
+    room_view_even = "Alle gleich groß"
+        | "All the same size";
     room_view_room = "Raum"
         | "Room";
     room_seats = "Plätze im Raum"
@@ -245,28 +229,24 @@ crate::strings! {
         | "You changed seats too often just now. Wait a moment.";
     room_seat_refused = "Der Platz wurde nicht gewechselt."
         | "Your seat was not changed.";
-    room_cinema = "Kino"
-        | "Cinema";
-    room_cinema_title = "Kino (K)"
-        | "Cinema (K)";
-    room_leave_cinema = "Kino verlassen"
-        | "Leave Cinema";
-    room_esc_key = "Esc"
-        | "Esc";
     room_camera_hidden = "Kamera ausgeblendet"
         | "Camera hidden";
-    room_stage_options = "Bühne anpassen"
-        | "Adjust the stage";
-    room_stage_fullscreen = "Bühne im Vollbild"
-        | "Stage in full screen";
     room_hide_own_picture = "Eigenes Bild ausblenden"
         | "Hide own picture";
     room_only_with_picture = "Nur Personen mit Bild"
         | "Only people with a picture";
     room_own_camera_on_hint = "Deine Kamera sendet. Nur du siehst dein Bild hier nicht."
         | "Your camera is sending. Only you don’t see your picture here.";
-    room_switch_note_unnamed = "Du verlässt dabei deinen Sprachkanal."
-        | "This leaves your voice channel.";
+    room_join_watch = "Beitreten und zuschauen"
+        | "Join and watch";
+    room_copy_link = "Link kopieren"
+        | "Copy link";
+    /// The own place before joining.
+    place_own = "Dein Platz"
+        | "Your place";
+    /// Asks somebody into the call.
+    place_fetch = "Holen"
+        | "Invite";
     room_join = "Beitreten"
         | "Join";
     room_switch_here = "Hierher wechseln"
@@ -277,8 +257,6 @@ crate::strings! {
     /// "Beitreten".
     room_preview = "Vorschau: Sprachkanäle lassen sich nicht betreten."
         | "Preview: voice channels can’t be joined.";
-    room_test_microphone = "Mikrofon testen"
-        | "Test microphone";
     /// The call of a DM or group (GEL-322): the header's button, the card of
     /// who is called, and the line of a running call.
     call_start = "Anrufen"
@@ -298,8 +276,6 @@ crate::strings! {
         | "Declined";
     call_limited = "Gerade erst angerufen"
         | "Called a moment ago";
-    call_only_you = "Nur du bist im Anruf."
-        | "It’s just you in the call.";
     /// [`participant_present`] in the call of a conversation.
     participant_present_in_call = "Im Anruf"
         | "In the call";
@@ -338,8 +314,6 @@ crate::strings! {
         | "Speaking";
     participant_present = "Im Raum"
         | "In the room";
-    participant_self = "(du)"
-        | "(you)";
     participant_hide_camera = "Kamera ausblenden"
         | "Hide camera";
     participant_show_camera = "Kamera einblenden"
@@ -356,8 +330,6 @@ crate::strings! {
         | "No sound";
     tile_stop_watching = "Nicht mehr zuschauen"
         | "Stop watching";
-    tile_pin = "Anheften"
-        | "Pin";
     tile_fullscreen = "Vollbild"
         | "Full screen";
     tile_fullscreen_title = "Vollbild (auch per Doppelklick)"
@@ -401,13 +373,12 @@ crate::strings! {
     float_hide = "Ausblenden" | "Hide";
     float_hide_title = "Bild ausblenden, der Ton läuft weiter" | "Hide the picture; the sound keeps playing";
     float_show = "Bild einblenden" | "Show the picture";
-    float_place = "Position und Größe" | "Position and size";
+    float_place = "Position" | "Position";
     float_corner_top_left = "Oben links" | "Top left";
     float_corner_top_right = "Oben rechts" | "Top right";
     float_corner_bottom_left = "Unten links" | "Bottom left";
     float_corner_bottom_right = "Unten rechts" | "Bottom right";
-    float_size_small = "Klein" | "Small";
-    float_size_large = "Groß" | "Large";
+    float_size = "Größe" | "Size";
     float_previous = "Vorheriges Live" | "Previous Live";
     float_next = "Nächstes Live" | "Next Live";
     // What the desktop says keeps the screen on (KDE's battery applet,
@@ -443,10 +414,6 @@ crate::strings! {
         | "Nobody’s watching – show list";
     watchers_not_watching = "Im Kanal, schaut nicht zu"
         | "In the channel, not watching";
-    strip_is_live = "Ist live"
-        | "Live now";
-    strip_watching = "Schaut zu"
-        | "Watching";
     /// The participant menu's moderation (GEL-145), for a moderator who
     /// ranks above the person.
     participant_disconnect = "Trennen"
@@ -513,14 +480,6 @@ pub fn room_take_seat(seat: usize) -> String {
     match get() {
         Locale::De => format!("Platz {seat} nehmen"),
         Locale::En => format!("Take seat {seat}"),
-    }
-}
-
-/// The stage header's view menu button (GEL-512): "Ansicht: Raster".
-pub fn room_view_menu(view: &str) -> String {
-    match get() {
-        Locale::De => format!("Ansicht: {view}"),
-        Locale::En => format!("View: {view}"),
     }
 }
 
@@ -612,6 +571,45 @@ pub fn call_notice(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} ruft an"),
         Locale::En => format!("{name} is calling"),
+    }
+}
+
+/// Somebody or something and how it is: "Lena, Stumm".
+pub fn place_state(name: &str, state: &str) -> String {
+    if state.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}, {state}")
+    }
+}
+
+/// The button that asks `name` into the call.
+pub fn place_fetch_name(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} holen"),
+        Locale::En => format!("Invite {name}"),
+    }
+}
+
+/// The small picture that opens the Live of `name`.
+pub fn watch_live_of(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Live von {name} ansehen"),
+        Locale::En => format!("Watch {name}’s Live"),
+    }
+}
+
+/// The header's button for the member list, with how many are in the
+/// channel; without `word` where there is no room for it, and without a
+/// zero.
+pub fn header_members(count: usize, word: bool) -> String {
+    match (get(), word) {
+        (_, false) if count == 0 => String::new(),
+        (Locale::De, true) if count == 0 => "Mitglieder".into(),
+        (Locale::En, true) if count == 0 => "Members".into(),
+        (_, false) => count.to_string(),
+        (Locale::De, true) => format!("Mitglieder {count}"),
+        (Locale::En, true) => format!("Members {count}"),
     }
 }
 
@@ -753,38 +751,6 @@ pub fn is_live_self_and_others(names: &str) -> String {
     }
 }
 
-/// "Du bist hier mit {names}.".
-pub fn summary_you_with(names: &str) -> String {
-    match get() {
-        Locale::De => format!("Du bist hier mit {names}."),
-        Locale::En => format!("You’re here with {names}."),
-    }
-}
-
-/// "{names} ist da.".
-pub fn summary_there_one(names: &str) -> String {
-    match get() {
-        Locale::De => format!("{names} ist da."),
-        Locale::En => format!("{names} is here."),
-    }
-}
-
-/// "{names} sind da.".
-pub fn summary_there_many(names: &str) -> String {
-    match get() {
-        Locale::De => format!("{names} sind da."),
-        Locale::En => format!("{names} are here."),
-    }
-}
-
-/// "{there} {live}.".
-pub fn summary_there_and_live(there: &str, live: &str) -> String {
-    match get() {
-        Locale::De => format!("{there} {live}."),
-        Locale::En => format!("{there} {live}."),
-    }
-}
-
 pub fn call_status_label() -> &'static str {
     match get() {
         Locale::De => "Kanalstatus",
@@ -839,22 +805,6 @@ pub fn call_duration_label(time: &str) -> String {
     }
 }
 
-/// "{count} im Anruf": [`facts_people`] in the call of a conversation.
-pub fn facts_people_in_call(count: &str) -> String {
-    match get() {
-        Locale::De => format!("{count} im Anruf"),
-        Locale::En => format!("{count} in the call"),
-    }
-}
-
-/// "{count} im Kanal".
-pub fn facts_people(count: &str) -> String {
-    match get() {
-        Locale::De => format!("{count} im Kanal"),
-        Locale::En => format!("{count} in the channel"),
-    }
-}
-
 /// Under the stage (GEL-180): "{count} Personen ohne Bild ausgeblendet".
 pub fn room_people_hidden(count: u64) -> String {
     match get() {
@@ -871,35 +821,11 @@ pub fn room_people_hidden(count: u64) -> String {
     }
 }
 
-/// "{count} Kameras".
-pub fn facts_cameras(count: u64) -> String {
-    match get() {
-        Locale::De => plural(count, format!("{count} Kamera"), format!("{count} Kameras")),
-        Locale::En => plural(count, format!("{count} camera"), format!("{count} cameras")),
-    }
-}
-
 /// "{what} in {channel}".
 pub fn hint_in(what: &str, channel: &str) -> String {
     match get() {
         Locale::De => format!("{what} in {channel}"),
         Locale::En => format!("{what} in {channel}"),
-    }
-}
-
-/// "{sentence}.".
-pub fn hint_sentence(sentence: &str) -> String {
-    match get() {
-        Locale::De => format!("{sentence}."),
-        Locale::En => format!("{sentence}."),
-    }
-}
-
-/// "{sentence} in <link>{channel}</link>.".
-pub fn hint_sentence_in(sentence: &str, channel: &str) -> String {
-    match get() {
-        Locale::De => format!("{sentence} in <link>{channel}</link>."),
-        Locale::En => format!("{sentence} in <link>{channel}</link>."),
     }
 }
 
@@ -926,14 +852,6 @@ pub fn float_moved(corner: &str) -> String {
     match get() {
         Locale::De => format!("Verschoben: {corner}"),
         Locale::En => format!("Moved: {corner}"),
-    }
-}
-
-/// "Größe: {size}": the floating view's new size, for a screen reader.
-pub fn float_resized(size: &str) -> String {
-    match get() {
-        Locale::De => format!("Größe: {size}"),
-        Locale::En => format!("Size: {size}"),
     }
 }
 
@@ -1036,22 +954,6 @@ pub fn slow_owner_upload(name: &str) -> String {
     match get() {
         Locale::De => format!("Die Leitung von {name} bremst das Live"),
         Locale::En => format!("{name}’s connection is slowing the Live down"),
-    }
-}
-
-/// "{count} Live": the header's facts while a Live runs.
-pub fn facts_live(count: &str) -> String {
-    match get() {
-        Locale::De => format!("{count} Live"),
-        Locale::En => format!("{count} live"),
-    }
-}
-
-/// "{a}, {b} und {more} weiteren": the names after "mit" (dative).
-pub fn names_more_dative(a: &str, b: &str, more: &str) -> String {
-    match get() {
-        Locale::De => format!("{a}, {b} und {more} weiteren"),
-        Locale::En => format!("{a}, {b} and {more} more"),
     }
 }
 

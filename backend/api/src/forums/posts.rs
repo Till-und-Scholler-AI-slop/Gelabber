@@ -1107,23 +1107,24 @@ async fn delete_posts(conn: &mut PgConnection, posts: &[Uuid]) -> Result<Vec<Rem
 }
 
 /// Deletes the posts `author` opened that no message is left in: those of a
-/// deleted account, or with `banned` those in this server from this time on.
-/// Call [`announce_removed`] after the commit.
+/// deleted account, or with `banned` those in this server between the two
+/// times. Call [`announce_removed`] after the commit.
 pub(crate) async fn remove_empty(
     conn: &mut PgConnection,
     author: Uuid,
-    banned: Option<(Uuid, DateTime<Utc>)>,
+    banned: Option<(Uuid, DateTime<Utc>, DateTime<Utc>)>,
 ) -> Result<Vec<Removed>, ApiError> {
     // Waits for replies being written, which the second statement then sees.
     let mine: Vec<Uuid> = sqlx::query_scalar(
         "SELECT c.id FROM posts p JOIN channels c ON c.id = p.channel_id \
          WHERE p.author_id = $1 AND ($2::uuid IS NULL OR c.server_id = $2) \
-           AND ($3::timestamptz IS NULL OR p.created_at >= $3) \
+           AND ($3::timestamptz IS NULL OR p.created_at BETWEEN $3 AND $4) \
          ORDER BY c.id FOR UPDATE OF c",
     )
     .bind(author)
-    .bind(banned.map(|(server, _)| server))
-    .bind(banned.map(|(_, since)| since))
+    .bind(banned.map(|(server, ..)| server))
+    .bind(banned.map(|(_, since, _)| since))
+    .bind(banned.map(|(.., until)| until))
     .fetch_all(&mut *conn)
     .await?;
     let empty: Vec<Uuid> = sqlx::query_scalar(

@@ -441,10 +441,10 @@ impl GelabberApp {
 
         self.sync_workspace();
         self.follow_account_locale(&ctx);
-        screens::settings::appearance::settle_language(&ctx, &self.client, || {
+        screens::settings::locale::settle_language(&ctx, &self.client, || {
             account_locale(&self.session, &self.client).map(|(_, l)| l)
         });
-        screens::settings::appearance::show_time_format(&ctx, &self.client, &self.session);
+        screens::settings::locale::show_time_format(&ctx, &self.client, &self.session);
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
         let in_call = call_busy(&self.call);
@@ -511,7 +511,7 @@ impl GelabberApp {
             self.toasts.notify_action(
                 gelabber_i18n::app::whats_new_notice(&entry.version.to_string()),
                 gelabber_i18n::app::whats_new_view(),
-                "/settings/about",
+                "/settings/app#about",
             );
         }
     }
@@ -523,6 +523,9 @@ impl GelabberApp {
     /// or a closed conversation ("Rückgängig").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
+        let client = &self.client;
+        self.toasts
+            .while_deletable(|id| client.with_state(|s| s.can_undo_delete(id)));
         match self.toasts.show(ui, !is_workspace(self.nav.route())) {
             Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
@@ -544,6 +547,13 @@ impl GelabberApp {
             Some(crate::toasts::Acted::ShowSteps(server)) => {
                 screens::shell::first_steps::show_again(ui.ctx(), &self.client, server);
             }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Deleted(id))) => {
+                self.client.undo_delete(id)
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Pinned {
+                channel,
+                message,
+            })) => self.client.set_pin(channel, message, false),
             None => {}
         }
     }

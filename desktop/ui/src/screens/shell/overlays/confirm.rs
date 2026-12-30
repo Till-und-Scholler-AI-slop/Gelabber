@@ -474,9 +474,7 @@ fn pause_fields(ui: &mut Ui, pause: &mut PauseJoins) {
         None => servers::pause_joins_until_resumed(),
     });
     let at = PauseJoins::HOURS.iter().position(|h| *h == pause.hours);
-    if let Some(i) =
-        controls::chips_wrapped(ui, "pause-joins", &names, at.unwrap_or(0), control::SM)
-    {
+    if let Some(i) = controls::chips(ui, "pause-joins", &names, at.unwrap_or(0), control::SM) {
         pause.hours = PauseJoins::HOURS[i];
     }
     ui.add_space(16.0);
@@ -546,7 +544,7 @@ fn durations(ui: &mut Ui, seconds: &mut u32) {
     ui.add_space(8.0);
     let names = Timeout::SECONDS.map(duration_label);
     let at = Timeout::SECONDS.iter().position(|s| s == seconds);
-    if let Some(i) = controls::chips_wrapped(ui, "timeout", &names, at.unwrap_or(0), control::SM) {
+    if let Some(i) = controls::chips(ui, "timeout", &names, at.unwrap_or(0), control::SM) {
         *seconds = Timeout::SECONDS[i];
     }
 }

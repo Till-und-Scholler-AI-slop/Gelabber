@@ -2,6 +2,7 @@ use crate::app::testkit::{click, click_role};
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
@@ -261,10 +262,7 @@ fn a_listed_dm_shows_its_load_error() {
     let _config = TempConfig::new("dm-load-error");
     let api = FakeApi::start(true, |method, path, _| dms(method, path));
     let mut harness = launcher(&api, &format!("/d/{DM}"));
-    wait_for_label(
-        &mut harness,
-        "Diese Unterhaltung konnte nicht geladen werden.",
-    );
+    wait_for_label(&mut harness, "Unterhaltung nicht geladen.");
     assert!(api.saw(&format!("GET /dms/{DM}")));
     // The list still has Jonas.
     harness.get_by_label("Jonas");
@@ -539,7 +537,7 @@ fn a_dm_opens_when_the_list_failed() {
     assert!(api.saw(&format!("GET /dms/{DM}")));
     assert!(
         harness
-            .query_by_label("Diese Unterhaltung konnte nicht geladen werden.")
+            .query_by_label("Unterhaltung nicht geladen.")
             .is_none()
     );
 }
@@ -628,7 +626,7 @@ fn message_text_selects_across_rows() {
     harness
         .get_by_label("Erst Film, dann Spiel.")
         .click_secondary();
-    wait_for_label(&mut harness, "Text kopieren");
+    wait_for_label(&mut harness, "Auswahl kopieren");
 }
 
 /// A message that arrives while the window is in the background is
@@ -876,7 +874,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
     harness
         .get_by_label("Ich bringe Chips mit.")
         .click_secondary();
-    wait_for_label(&mut harness, "Als ungelesen markieren");
+    open_group(&mut harness, "Mehr", "Als ungelesen markieren");
     click(&mut harness, "Als ungelesen markieren");
     wait_for(&mut harness, "the request", |_| {
         api.saw(&format!("PUT /channels/{ALLGEMEIN}/unread"))
@@ -905,7 +903,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
     harness
         .get_by_label("Ich bringe Chips mit.")
         .click_secondary();
-    wait_for_label(&mut harness, "Als ungelesen markieren");
+    open_group(&mut harness, "Mehr", "Als ungelesen markieren");
     click(&mut harness, "Als ungelesen markieren");
     wait_for(&mut harness, "the second request", |_| *read.lock() == 1);
     wait_until_idle(&mut harness);
@@ -920,137 +918,94 @@ fn mark_unread_holds_the_lists_own_mark_read() {
     wait_for(&mut harness, "the list's own mark", |_| marks() > before);
 }
 
+/// What was clicked comes first, then at most six lines: a group of one
+/// entry is that entry (GEL-913).
 #[test]
-fn menu_entries_follow_what_was_clicked() {
-    use super::{MenuEntry::*, MenuRights, menu_entries, overlays::Saved, row};
+fn menu_lines_follow_what_was_clicked() {
+    use super::{Group, Line, MenuEntry::*, MenuRights, Saved, menu_lines, row};
     let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
         link: link.map(str::to_owned),
         selection: selection.map(str::to_owned),
         file: None,
     };
+    let entry = Line::Entry;
+    let copy = || Line::Group(Group::Copy, vec![CopyText, CopyMessageLink]);
+    let more = |entries: &[_]| Line::Group(Group::More, entries.to_vec());
     let text = MenuRights {
         text: true,
         ..MenuRights::default()
     };
-    // Someone else's message, as a member who may write.
-    let theirs = MenuRights {
+    let link = on(Some("https://example.org"), Some("Plan"));
+    let mine = MenuRights {
         reply: true,
-        report: true,
+        edit: true,
         ..text
     };
     assert_eq!(
-        menu_entries(
-            &on(Some("https://example.org"), Some("Plan")),
-            MenuRights {
-                reply: true,
-                edit: true,
-                delete: true,
-                ..text
-            }
-        ),
+        menu_lines(&link, mine),
         [
-            CopySelection,
-            CopyLink,
-            OpenLink,
-            Reply,
-            Edit,
-            CopyText,
-            CopyMessageLink,
-            Delete
+            entry(CopySelection),
+            entry(CopyLink),
+            entry(OpenLink),
+            entry(Reply),
+            entry(Edit),
+            copy()
         ]
     );
-    // Someone else's message: in a server channel "An Moderation melden"
-    // (GEL-136), then "Nachricht melden", before the moderator's "Löschen".
-    assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                flag: true,
-                delete: true,
-                ..theirs
-            }
-        ),
-        [Reply, CopyText, CopyMessageLink, Flag, Report, Delete]
-    );
-    assert_eq!(
-        menu_entries(&on(None, None), theirs),
-        [Reply, CopyText, CopyMessageLink, Report]
-    );
-    // A former member's, to a moderator: "Konto sperren" after the reports
-    // and before "Löschen" (GEL-121).
-    assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                flag: true,
-                ban: true,
-                delete: true,
-                ..theirs
-            }
-        ),
-        [
-            Reply,
-            CopyText,
-            CopyMessageLink,
-            Flag,
-            Report,
-            BanAccount,
-            Delete
-        ]
-    );
-    assert_eq!(
-        menu_entries(&on(None, Some("Plan")), text),
-        [CopySelection, CopyText, CopyMessageLink]
-    );
-    // "Als ungelesen markieren" after the message's link (GEL-225).
-    assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                mark_unread: true,
-                ..theirs
-            }
-        ),
-        [Reply, CopyText, CopyMessageLink, MarkUnread, Report]
-    );
-    // Saving for later and a reminder (GEL-120), by what it has already.
-    let saving = |saved| {
-        let rights = MenuRights {
-            saved: Some(saved),
-            mark_unread: true,
-            ..text
-        };
-        menu_entries(&on(None, None), rights)
+    // Everything somebody else's message can have, for a moderator.
+    let all = MenuRights {
+        reply: true,
+        forward: true,
+        reactions: true,
+        text: true,
+        report: true,
+        flag: true,
+        ban: true,
+        pinned: Some(false),
+        saved: Some(Saved::No),
+        mark_unread: true,
+        ..MenuRights::default()
     };
     assert_eq!(
-        saving(Saved::No),
-        [CopyText, CopyMessageLink, Save, Remind, MarkUnread]
-    );
-    assert_eq!(
-        saving(Saved::Bookmark),
-        [CopyText, CopyMessageLink, Unsave, Remind, MarkUnread]
-    );
-    assert_eq!(
-        saving(Saved::Reminder),
+        menu_lines(&on(None, None), all),
         [
-            CopyText,
-            CopyMessageLink,
-            Unsave,
-            ChangeReminder,
-            MarkUnread
+            entry(Reply),
+            entry(Forward),
+            copy(),
+            Line::Later(Saved::No),
+            more(&[
+                Remind,
+                MarkUnread,
+                ViewReactions,
+                Pin,
+                Flag,
+                Report,
+                BanAccount
+            ])
         ]
     );
-    // "Reaktionen ansehen" once someone reacted (GEL-100).
+    // A pinned one with a reminder.
+    let kept = MenuRights {
+        pinned: Some(true),
+        saved: Some(Saved::Reminder),
+        ..text
+    };
     assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                edit: true,
-                reactions: true,
-                ..text
-            }
-        ),
-        [Edit, ViewReactions, CopyText, CopyMessageLink]
+        menu_lines(&on(None, None), kept),
+        [
+            copy(),
+            Line::Later(Saved::Reminder),
+            more(&[ChangeReminder, Unpin])
+        ]
+    );
+    // A picture without text, in a preview: one entry each, no groups.
+    let report = MenuRights {
+        report: true,
+        ..MenuRights::default()
+    };
+    assert_eq!(
+        menu_lines(&on(None, None), report),
+        [entry(CopyMessageLink), entry(Report)]
     );
 }
 
@@ -1085,10 +1040,10 @@ fn a_right_click_on_a_link_offers_its_address() {
         .get_by_role_and_label(egui::accesskit::Role::Link, "https://example.org/plan")
         .click_secondary();
     wait_for_label(&mut harness, "Linkadresse kopieren");
-    assert!(harness.query_by_label("Kopieren").is_none());
+    assert!(harness.query_by_label("Auswahl kopieren").is_none());
     let top = |label: &str| harness.get_by_label(label).rect().top();
     assert!(top("Linkadresse kopieren") < top("Link öffnen"));
-    assert!(top("Link öffnen") < top("Text kopieren"));
+    assert!(top("Link öffnen") < top("Kopieren"));
     click(&mut harness, "Linkadresse kopieren");
     wait_for_label(&mut harness, "Text kopiert.");
     assert_eq!(
@@ -1140,10 +1095,10 @@ fn a_right_click_on_selected_text_offers_copy() {
     harness
         .get_by_label("Erst Film, dann Spiel.")
         .click_secondary();
-    wait_for_label(&mut harness, "Kopieren");
+    wait_for_label(&mut harness, "Auswahl kopieren");
     let top = |label: &str| harness.get_by_label(label).rect().top();
-    assert!(top("Kopieren") < top("Text kopieren"));
-    click(&mut harness, "Kopieren");
+    assert!(top("Auswahl kopieren") < top("Kopieren"));
+    click(&mut harness, "Auswahl kopieren");
     wait_for_label(&mut harness, "Text kopiert.");
     assert_eq!(
         copied(&harness.ctx).as_deref(),
@@ -1156,8 +1111,8 @@ fn a_right_click_on_selected_text_offers_copy() {
     harness
         .get_by_label("Film oder Spiel heute?")
         .click_secondary();
-    wait_for_label(&mut harness, "Text kopieren");
-    assert!(harness.query_by_label("Kopieren").is_none());
+    wait_for_label(&mut harness, "Kopieren");
+    assert!(harness.query_by_label("Auswahl kopieren").is_none());
 }
 
 /// Two members share a name: the edit mentions the one picked from the
@@ -1365,16 +1320,16 @@ fn the_keys_jump_to_the_newest_and_the_first_unread_message() {
     wait_for_label(&mut harness, "Neue Nachrichten");
     click(&mut harness, "Nachricht an #allgemein");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::End);
-    harness.run_steps(4);
+    harness.run_steps(20);
     harness.get_by_label("Nachricht 120");
     assert!(harness.query_by_label("Neue Nachrichten").is_none());
     harness.key_press_modifiers(Modifiers::SHIFT, Key::PageUp);
-    harness.run_steps(4);
+    harness.run_steps(20);
     harness.get_by_label("Neue Nachrichten");
     assert!(harness.query_by_label("Nachricht 120").is_none());
     harness.event(egui::Event::Text("Hallo".into()));
     harness.key_press_modifiers(Modifiers::SHIFT, Key::PageDown);
-    harness.run_steps(4);
+    harness.run_steps(20);
     assert!(harness.query_by_label("Nachricht 120").is_none());
 }
 
@@ -1743,10 +1698,7 @@ fn the_emoji_key_opens_the_picker() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     press(&mut harness, Row::Emoji, 0);
-    // The button and the picker's title.
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Emoji einfügen").count() > 1
-    });
+    wait_for_label(&mut harness, "Emoji suchen");
 }
 
 /// A picker left open closes with its page: back (Alt+←) and forward
@@ -1762,19 +1714,16 @@ fn a_picker_closes_when_the_route_changes() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     click(&mut harness, "Emoji einfügen");
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Emoji einfügen").count() > 1
-    });
+    wait_for_label(&mut harness, "Emoji suchen");
     press(&mut harness, Row::History, 0);
     wait_for_label(&mut harness, "Nachricht an #spiele");
     harness.run_steps(4);
-    assert_eq!(harness.query_all_by_label("Emoji einfügen").count(), 1);
+    assert!(harness.query_by_label("Emoji suchen").is_none());
     press(&mut harness, Row::History, 1);
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
-    assert_eq!(
-        harness.query_all_by_label("Emoji einfügen").count(),
-        1,
+    assert!(
+        harness.query_by_label("Emoji suchen").is_none(),
         "closed with its page"
     );
 }
@@ -1807,10 +1756,7 @@ fn the_conversation_speaks_english() {
     assert!(harness.query_by_label("Nachricht an #allgemein").is_none());
     harness.run_steps(4);
     click(&mut harness, "Insert emoji");
-    // The picker's title is the button's label.
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Insert emoji").count() > 1
-    });
+    wait_for_label(&mut harness, "Search emoji");
 }
 
 /// GEL-278: the open channel deleted elsewhere says so in a toast and
@@ -2051,7 +1997,10 @@ fn moderators_take_reactions_off_from_the_chip() {
         harness.run_steps(2);
         if !moderates {
             harness.get_by_label("👍: 1 Reaktion").click_secondary();
-            wait_for_label(&mut harness, "Text kopieren");
+            wait_for(&mut harness, "who reacted", |h| {
+                h.query_by_role_and_label(Role::Heading, "Reaktionen")
+                    .is_some()
+            });
             assert!(
                 harness
                     .query_by_label("Alle 👍-Reaktionen entfernen")
@@ -2065,25 +2014,27 @@ fn moderators_take_reactions_off_from_the_chip() {
             .get_by_label("🎉: 2 Reaktionen, du hast reagiert")
             .click_secondary();
         wait_for_label(&mut harness, "Alle 🎉-Reaktionen entfernen");
-        harness.get_by_label("Reaktionen ansehen");
-        // The people who reacted, I as "Du"; not the message's menu.
-        harness.get_by_label("Mia");
-        harness.get_by_label("Du");
+        // The people who reacted; not the message's menu.
+        harness.get_by_role_and_label(Role::Button, "Mia");
         assert_eq!(harness.query_all_by_label("Entfernen").count(), 2);
-        assert!(harness.query_by_label("Text kopieren").is_none());
+        assert!(harness.query_by_label("Antworten").is_none());
         click(&mut harness, "Alle 🎉-Reaktionen entfernen");
         wait_for(&mut harness, "🎉 to come off", |h| {
-            h.query_by_label_contains("🎉: ").is_none()
+            h.query_all_by_label_contains("🎉: ").next().is_none()
         });
         assert!(api.asked(&format!(
             "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%8E%89/all"
         )));
 
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_all_by_label("👍: 1 Reaktion").count() == 1
+        });
         harness.get_by_label("👍: 1 Reaktion").click_secondary();
         wait_for_label(&mut harness, "Alle 👍-Reaktionen entfernen");
         click_role(&mut harness, Role::Button, "Entfernen");
         wait_for(&mut harness, "Mia's 👍 to come off", |h| {
-            h.query_by_label("👍: 1 Reaktion").is_none()
+            h.query_all_by_label("👍: 1 Reaktion").next().is_none()
         });
         assert!(api.asked(&format!(
             "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%91%8D/users/{MIA}"
@@ -2100,7 +2051,7 @@ fn only_the_roles_of_the_list_write() {
     use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE, lena};
     use egui_kittest::kittest::NodeT;
     const ONLY: &str = "Nur Moderation und Stammgäste können hier schreiben.";
-    const READ_ONLY: &str = "Du kannst in diesem Kanal nicht schreiben.";
+    const READ_ONLY: &str = "Du kannst hier nicht schreiben.";
     for (flags, held, note) in [
         (&["send_messages", "add_reactions"][..], &[][..], Some(ONLY)),
         (
@@ -2316,18 +2267,15 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
 }
 
 /// GEL-103: the start of #spiele, limited to Moderation and Stammgäste,
-/// says whom it is for. Lena, its owner and Wohnzimmer's only member, gets
-/// "Kanal bearbeiten", which opens the channel dialog, and in the empty
-/// channel "Leute einladen", which opens the invite dialog. #allgemein,
-/// open and with a message, names nobody and offers no invite.
+/// says whom it is for. Lena, Wohnzimmer's only member, gets "Leute
+/// einladen" in the empty channel, which opens the invite dialog.
+/// #allgemein, open and with a message, names nobody and offers no invite.
 #[test]
 fn the_start_of_a_limited_channel_says_whom_it_is_for() {
-    use crate::app::testkit::{
-        ALLGEMEIN, HOME, SPIELE, click_node, click_role, focused_label, wait_for,
-    };
+    use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, click_node, wait_for};
     use egui::accesskit::Role;
     use egui_kittest::kittest::NodeT;
-    const FOR: &str = "Dieser Kanal ist für Moderation, Stammgäste.";
+    const FOR: &str = "Nur für Moderation, Stammgäste.";
     let _config = TempConfig::new("channel-start");
     let api = FakeApi::start(true, |method, path, _| {
         if (method, path) == ("GET", &format!("/channels/{ALLGEMEIN}/messages")) {
@@ -2344,38 +2292,12 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, "Hallo");
     harness.run_steps(2);
-    assert!(
-        harness
-            .query_by_label_contains("Dieser Kanal ist")
-            .is_none()
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Kanal bearbeiten")
-            .is_some()
-    );
+    assert!(harness.query_by_label(FOR).is_none());
     assert_eq!(invites(&harness), 1, "the sidebar's button alone");
-    // Tab reaches the start's button, which is not one of the list's rows.
-    let reached = (0..200).any(|_| {
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(1);
-        focused_label(&harness).as_deref() == Some("Kanal bearbeiten")
-    });
-    assert!(reached, "Tab never reached „Kanal bearbeiten“");
 
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
     wait_for_label(&mut harness, FOR);
     assert_eq!(invites(&harness), 2, "the sidebar's and the start's");
-    click_role(&mut harness, Role::Button, "Kanal bearbeiten");
-    wait_for(&mut harness, "the channel dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
-            .is_some()
-    });
-    harness.key_press(egui::Key::Escape);
-    wait_for(&mut harness, "the dialog closed", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
-            .is_none()
-    });
     // The start's button lies right of the sidebar's.
     click_node(&mut harness, "the start's invite", |h| {
         h.query_all_by_label("Leute einladen")

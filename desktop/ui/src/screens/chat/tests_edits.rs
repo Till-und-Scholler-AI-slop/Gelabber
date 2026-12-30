@@ -8,6 +8,7 @@ use egui_kittest::kittest::Queryable;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::set_undo_time;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, launcher, wait_for, wait_for_label,
     wait_until_idle, workspace,
@@ -132,48 +133,35 @@ fn clear(harness: &mut Harness) {
     assert_eq!(editing(harness).as_deref(), Some(""));
 }
 
-/// Saving an emptied message asks to delete it and shows which one goes;
-/// "Abbrechen" and Esc come back to the editor, "Löschen" deletes it.
+/// Saving an emptied message deletes it, and "Rückgängig" brings it back as
+/// it was (GEL-913).
 #[test]
-fn an_emptied_message_asks_to_be_deleted() {
+fn an_emptied_message_is_deleted_with_a_way_back() {
     let _config = TempConfig::new("edit-emptied");
     let server = Server::new("Kommt ihr **heute**?\n||Um acht||", &[]);
     let (_api, mut harness) = server.edit();
     clear(&mut harness);
-    for close in ["Abbrechen", "Esc"] {
-        harness.key_press(Key::Enter);
-        wait_for_label(&mut harness, "Nachricht löschen?");
-        wait_until_idle(&mut harness);
-        harness.get_by_label("Kommt ihr heute?\n▒▒▒");
-        harness.get_by_label("Das lässt sich nicht rückgängig machen.");
-        harness.get_by_label("Halte Umschalt gedrückt, um diese Frage zu überspringen.");
-        if close == "Esc" {
-            harness.key_press(Key::Escape);
-        } else {
-            // The editor's "Abbrechen" lies under the dialog.
-            crate::app::testkit::click_last(&mut harness, egui::accesskit::Role::Button, close);
-        }
-        wait_for(&mut harness, "the question to close", |h| {
-            h.query_by_label("Nachricht löschen?").is_none()
-        });
-        wait_until_idle(&mut harness);
-        assert_eq!(editing(&harness).as_deref(), Some(""), "{close}");
-        // The editor has the keyboard again.
-        harness.event(egui::Event::Text("x".into()));
-        harness.run_steps(2);
-        assert_eq!(editing(&harness).as_deref(), Some("x"), "{close}");
-        clear(&mut harness);
-    }
+    harness.key_press(Key::Enter);
+    wait_for_label(&mut harness, "Nachricht gelöscht.");
+    assert_eq!(editing(&harness), None);
+    assert!(harness.query_by_label_contains("Kommt ihr").is_none());
+    click(&mut harness, "Rückgängig");
+    wait_for(&mut harness, "the message", |h| {
+        h.query_by_label_contains("Kommt ihr").is_some() && h.query_by_label("Rückgängig").is_none()
+    });
     assert!(server.written().is_empty());
 
-    click(&mut harness, "Speichern");
-    wait_for_label(&mut harness, "Nachricht löschen?");
+    set_undo_time(&mut harness, 0);
+    click(&mut harness, FIELD);
+    harness.run_steps(2);
+    press(&mut harness, Row::EditLast, 0);
+    wait_for_label(&mut harness, "Speichern");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Löschen");
+    clear(&mut harness);
+    click(&mut harness, "Speichern");
     wait_for(&mut harness, "the delete", |_| !server.written().is_empty());
     wait_until_idle(&mut harness);
     assert_eq!(server.written(), ["DELETE"]);
-    assert_eq!(editing(&harness), None);
 }
 
 /// The editor's keys, as the shortcut sheet names them (GEL-206).
@@ -273,8 +261,8 @@ fn a_file_becomes_a_spoiler_with_the_edit() {
     });
 }
 
-/// Text may go while a file stays; without either the save asks to delete
-/// the message, files counted.
+/// Text may go while a file stays; without either the save deletes the
+/// message.
 #[test]
 fn a_message_keeps_text_or_a_file() {
     let _config = TempConfig::new("edit-last-file");
@@ -285,15 +273,17 @@ fn a_message_keeps_text_or_a_file() {
     click(&mut harness, "Liste.pdf entfernen");
     wait_for_label(&mut harness, "Liste.pdf behalten");
     click(&mut harness, "Speichern");
-    wait_for_label(&mut harness, "Nachricht löschen?");
-    harness.get_by_label("2 Anhänge");
-    wait_until_idle(&mut harness);
-    harness.key_press(Key::Escape);
-    wait_for(&mut harness, "the question to close", |h| {
-        h.query_by_label("Nachricht löschen?").is_none()
+    wait_for_label(&mut harness, "Nachricht gelöscht.");
+    click(&mut harness, "Rückgängig");
+    wait_for(&mut harness, "the message", |h| {
+        h.query_by_label_contains("Liste.pdf").is_some()
     });
     assert!(server.written().is_empty());
-    click(&mut harness, "Liste.pdf behalten");
+    click(&mut harness, FIELD);
+    harness.run_steps(2);
+    press(&mut harness, Row::EditLast, 0);
+    wait_for_label(&mut harness, "Plan.pdf entfernen");
+    click(&mut harness, "Plan.pdf entfernen");
     wait_for_label(&mut harness, "Liste.pdf entfernen");
     click(&mut harness, "Speichern");
     wait_for(&mut harness, "the edit", |_| !server.written().is_empty());

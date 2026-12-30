@@ -1,6 +1,6 @@
 //! GEL-234: the ways to go live, to end it and to watch. The call bar drawn
 //! against a hand-made call, and the channel list, its menu, the profile
-//! and the header's pill in the running app against the stand-in API.
+//! and the line under the header in the running app against the stand-in API.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -285,7 +285,7 @@ pub(super) fn hover_person(h: &mut Harness<'_, Launcher>) {
 }
 
 fn watch_buttons(h: &Harness<'_, Launcher>) -> usize {
-    // The header's pill has one of its own, outside the list.
+    // The line under the header has one of its own.
     let row = person_row(h).expect("the row");
     h.query_all_by_role_and_label(Role::Button, "Zuschauen")
         .filter(|n| row.contains_rect(n.rect()))
@@ -423,9 +423,9 @@ fn the_profile_of_who_is_live_offers_to_watch() {
     });
 }
 
-/// The own Live's pill leads back to the call from another page.
+/// The line of the own Live leads back to the call from another page.
 #[test]
-fn the_pill_of_the_own_live_opens_the_call() {
+fn the_line_of_the_own_live_opens_the_call() {
     let _config = TempConfig::new("go-live-pill");
     let api = home(true, Arc::new(AtomicBool::new(true)));
     let (mut h, call) = open(&api, LENA, true);

@@ -24,6 +24,11 @@ export default tseslint.config(
         "warn",
         { allowConstantExport: true },
       ],
+      // `{ a, b, ...rest }` leaves a and b out of rest.
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { ignoreRestSiblings: true },
+      ],
     },
   },
   {

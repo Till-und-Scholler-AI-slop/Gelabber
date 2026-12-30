@@ -7,11 +7,8 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import type { CSSProperties, ReactNode } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
-import {
-  apiErrorMessage,
-  errorMessage,
-  shownReference,
-} from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
+import { errorMessage, shownReference } from "../auth/rules.ts";
 import { useSession, useSessionProblems } from "../auth/session.ts";
 import { FormError } from "../components/FormError.tsx";
 import { initials, tileTint } from "../components/initials.ts";
@@ -55,10 +52,6 @@ const DEAD_INVITE: readonly ApiErrorCode[] = [
 
 const errorCode = (error: unknown): ApiErrorCode =>
   error instanceof ApiError ? error.code : "internal";
-
-/** The error's line, with a server fault's reference (GEL-216). */
-const errorText = (error: unknown): string =>
-  error instanceof ApiError ? apiErrorMessage(error) : errorMessage("internal");
 
 export function InvitePage() {
   const { code } = useParams({ from: "/auth/invite/$code" });

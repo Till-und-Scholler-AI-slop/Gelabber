@@ -160,6 +160,9 @@ impl eframe::App for Desktop {
 
     fn on_exit(&mut self) {
         self.platform.on_exit();
+        if let Some(app) = self.launcher.app() {
+            app.client().finish_deletes();
+        }
     }
 }
 

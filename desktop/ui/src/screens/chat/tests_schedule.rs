@@ -13,13 +13,13 @@ use serde_json::{Value, json};
 use super::composer::Replying;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role_now, focused_label,
-    launcher, open_account, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
+    launcher, open_account, painted_texts, wait_for, wait_for_label, wait_for_path,
+    wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
 type App = egui_kittest::Harness<'static, crate::setup::Launcher>;
 
-const ARROW: &str = "Planen…";
 const SHOW: &str = "Anzeigen";
 const TITLE: &str = "Geplante Nachrichten";
 const FIRST: &str = "00000000-0000-4000-8000-0000000000e1";
@@ -178,7 +178,7 @@ fn open(api: &FakeApi) -> App {
     let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for(&mut harness, "the composer", |h| {
         h.query_by_label("Nachricht an #allgemein").is_some()
-            || h.query_by_label("Du kannst in diesem Kanal nicht schreiben.")
+            || h.query_by_label("Du kannst hier nicht schreiben.")
                 .is_some()
     });
     wait_for(&mut harness, "the scheduled messages", |_| {
@@ -186,6 +186,13 @@ fn open(api: &FakeApi) -> App {
     });
     wait_until_idle(&mut harness);
     harness
+}
+
+/// A right click on "Senden" opens the times to choose from.
+fn open_times(harness: &mut App) {
+    harness.get_by_label("Senden").click_secondary();
+    wait_for_label(harness, "In 1 Stunde");
+    harness.run_steps(2);
 }
 
 fn composer<R>(harness: &App, f: impl FnOnce(&mut super::ComposerState) -> R) -> R {
@@ -236,7 +243,7 @@ fn a_message_is_scheduled_from_the_composer() {
     let mut harness = open(&api);
     let reply = write(&mut harness);
     let asked_at = Utc::now();
-    click(&mut harness, ARROW);
+    open_times(&mut harness);
     click(&mut harness, "In 1 Stunde");
     wait_for_label(&mut harness, "1 Nachricht geplant");
 
@@ -274,7 +281,7 @@ fn scheduling_everyone_asks_first() {
     harness.run_steps(2);
     // Who will be online then is not known.
     let question = "Das benachrichtigt bis zu 25 Personen.";
-    click(&mut harness, ARROW);
+    open_times(&mut harness);
     click(&mut harness, "In 1 Stunde");
     wait_for_label(&mut harness, question);
     harness.run_steps(2);
@@ -285,7 +292,7 @@ fn scheduling_everyone_asks_first() {
     composer(&harness, |c| assert_eq!(c.draft, text));
     assert!(!kept.was_asked("POST "));
 
-    click(&mut harness, ARROW);
+    open_times(&mut harness);
     click(&mut harness, "In 1 Stunde");
     wait_for_label(&mut harness, question);
     harness.run_steps(2);
@@ -310,11 +317,11 @@ fn a_refused_message_stays_in_the_composer() {
     let api = api(&kept);
     let mut harness = open(&api);
     let reply = write(&mut harness);
-    click(&mut harness, ARROW);
+    open_times(&mut harness);
     click(&mut harness, "In 1 Stunde");
     wait_for_label(
         &mut harness,
-        "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
+        "Höchstens 25 geplant. Sende oder lösche zuerst eine.",
     );
     composer(&harness, |c| {
         assert_eq!(c.draft, "Guten Morgen @Lena :wave:");
@@ -323,7 +330,7 @@ fn a_refused_message_stays_in_the_composer() {
     });
 
     *kept.refuses.lock() = None;
-    click(&mut harness, ARROW);
+    open_times(&mut harness);
     click(&mut harness, "In 1 Stunde");
     wait_for_label(&mut harness, "1 Nachricht geplant");
 }
@@ -343,7 +350,7 @@ fn an_upload_to_schedule_is_cancelled() {
     let mut harness = open(&api);
     write(&mut harness);
     let held = kept.uploads.lock();
-    click(&mut harness, ARROW);
+    open_times(&mut harness);
     click_role_now(&mut harness, Role::MenuItem, "In 1 Stunde");
     wait_for(&mut harness, "the upload", |h| {
         h.query_by_label_contains("Wird hochgeladen").is_some()
@@ -363,32 +370,74 @@ fn an_upload_to_schedule_is_cancelled() {
     assert!(kept.changes.lock().is_empty());
 }
 
-/// The arrow needs something to schedule, and with a GIF it says why not.
+/// The paperclip's entry needs something to schedule, and with a GIF it
+/// says why not.
 #[test]
-fn the_arrow_is_off_without_a_message_and_with_a_gif() {
+fn the_paperclip_plans_a_message_but_no_gif() {
     let _config = TempConfig::new("schedule-gif");
     let api = api(&Kept::with(Vec::new()));
     let mut harness = open(&api);
-    let arrow = |harness: &App| {
-        let node = harness.get_by_role_and_label(Role::Button, ARROW);
-        let node = node.accesskit_node();
-        (node.is_disabled(), node.description())
+    let mut off = |draft: &str| {
+        composer(&harness, |c| c.draft = draft.into());
+        harness.run_steps(2);
+        click(&mut harness, "Anhängen");
+        wait_for_label(&mut harness, "Planen…");
+        let entry = harness.get_by_role_and_label(Role::MenuItem, "Planen…");
+        let off = entry.accesskit_node().is_disabled();
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the menu to close", |h| {
+            h.query_by_label("Planen…").is_none()
+        });
+        off
     };
-    assert_eq!(arrow(&harness), (true, None));
-    composer(&harness, |c| c.draft = "Hallo".into());
-    harness.run_steps(2);
-    assert_eq!(arrow(&harness), (false, None));
+    assert!(off(""));
+    assert!(!off("Hallo"));
     // "/msg" opens a conversation, "/me" writes a message.
-    composer(&harness, |c| c.draft = "/msg Jonas".into());
-    harness.run_steps(2);
-    assert_eq!(arrow(&harness), (true, None));
-    composer(&harness, |c| c.draft = "/me winkt".into());
-    harness.run_steps(2);
-    assert_eq!(arrow(&harness), (false, None));
+    assert!(off("/msg Jonas"));
+    assert!(!off("/me winkt"));
+
+    click(&mut harness, "Anhängen");
+    wait_for_label(&mut harness, "Planen…");
+    click(&mut harness, "Planen…");
+    wait_for_label(&mut harness, "In 1 Stunde");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
     composer(&harness, |c| c.gif = Some(super::gif::tests::picked()));
     harness.run_steps(2);
-    let reason = Some("Ein GIF lässt sich nicht planen.".to_owned());
-    assert_eq!(arrow(&harness), (true, reason));
+    click(&mut harness, "Anhängen");
+    wait_for_label(&mut harness, "Planen…");
+    let shown = painted_texts(&harness);
+    let why = "Ein GIF lässt sich nicht planen.";
+    assert!(shown.iter().any(|(text, _)| text == why), "{shown:?}");
+}
+
+/// Held down, "Senden" opens the times as a right click does, and letting
+/// go sends nothing.
+#[test]
+fn a_long_press_on_send_opens_the_times() {
+    let _config = TempConfig::new("schedule-long-press");
+    let kept = Kept::with(Vec::new());
+    let api = api(&kept);
+    let mut harness = open(&api);
+    composer(&harness, |c| c.draft = "Hallo".into());
+    harness.run_steps(2);
+    let at = harness.get_by_label("Senden").rect().center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    harness.event(egui::Event::PointerMoved(at));
+    harness.event(button(true));
+    harness.step();
+    assert!(harness.query_by_label("In 1 Stunde").is_none());
+    wait_for_label(&mut harness, "In 1 Stunde");
+    harness.event(button(false));
+    harness.run_steps(3);
+    assert!(harness.query_by_label("In 1 Stunde").is_some());
+    composer(&harness, |c| assert_eq!(c.draft, "Hallo"));
 }
 
 /// A right click on "Senden" opens the menu, which Esc closes; its last
@@ -490,7 +539,7 @@ fn the_line_counts_and_opens_the_list() {
     api.gateway.push(json!({"op": "sc"}));
     wait_for_label(
         &mut harness,
-        "Geplant: 1 Nachricht konnte nicht gesendet werden · 1 Nachricht geplant",
+        "Geplant: 1 Nachricht konnte nicht gesendet werden, 1 Nachricht geplant",
     );
     click(&mut harness, SHOW);
     wait_for_label(&mut harness, "Zu spät");

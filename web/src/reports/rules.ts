@@ -3,6 +3,7 @@
 
 import type { FieldCode } from "../api/client.ts";
 import { can } from "../servers/permissions.ts";
+import { validateReason } from "../servers/rules.ts";
 import type { Server } from "../servers/types.ts";
 import type { ReportReason } from "./types.ts";
 
@@ -22,14 +23,9 @@ export function validateReportDetails(
   raw: string,
   reason: ReportReason,
 ): FieldCode | null {
-  const value = raw.trim();
-  if (Array.from(value).length > REPORT_DETAILS_MAX) return "too_long";
-  // Operator's check: control characters other than line breaks and tabs.
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value))
-    return "invalid";
-  if (value.length === 0 && reason === "other") return "required";
-  return null;
+  const problem = validateReason(raw, REPORT_DETAILS_MAX);
+  if (problem) return problem;
+  return raw.trim() === "" && reason === "other" ? "required" : null;
 }
 
 /** Who sees a server's flags and marks them done (GEL-136): the owner,

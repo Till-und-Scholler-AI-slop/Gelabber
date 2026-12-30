@@ -5,10 +5,11 @@ use gelabber_client::{ApiError, Ban};
 use gelabber_i18n::server_settings as texts;
 use uuid::Uuid;
 
+use super::Load;
 use super::rows::{list_top, row_frame};
-use super::{Load, hint};
 use crate::app::AppCtx;
 use crate::rules::{Failure, failure_message};
+use crate::screens::settings::controls::hint;
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};

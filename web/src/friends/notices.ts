@@ -5,30 +5,20 @@
 // server says it in `n` of the frames `fr` and `mr`, only where a push
 // would go; someone the account blocks is never announced.
 
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef } from "react";
-
-import { serverNow } from "../api/client.ts";
-import {
-  scopeGeneration,
-  stampHolds,
-  useUserId,
-  type ScopeStamp,
-} from "../auth/scope.ts";
 import { blocksAuthor } from "../blocks/queries.ts";
 import { translate } from "../i18n/catalog.ts";
 import { friends } from "../i18n/catalogs/friends.ts";
+import {
+  noticeCue,
+  showNoticeNotification,
+  useNoticeBridge,
+  type NoticeContext,
+} from "../messages/accountNotices.ts";
 import { dmNoticeDecision } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
-import { useInstallation } from "../pwa/install.ts";
-import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { playMessageSound } from "../voice/callSounds.ts";
-import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
-import { getGateway, type Gateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import type { FriendPerson } from "./types.ts";
 
@@ -104,14 +94,7 @@ function notificationChannel(notice: RequestNotice, me: string): string {
 /** The popup, the system notification and the cue for one notice. */
 export function announceRequest(
   notice: RequestNotice,
-  context: {
-    client: QueryClient;
-    stamp: ScopeStamp;
-    /** The path of the page in front. */
-    pathname: string;
-    serverNow: number;
-    open: (path: string) => void;
-  },
+  context: NoticeContext,
 ): void {
   const { client, stamp } = context;
   if (blocksAuthor(client, stamp.userId, stamp.generation, notice.user.id))
@@ -131,12 +114,7 @@ export function announceRequest(
     announcedElsewhere: announcedElsewhere(channelId) !== null,
   });
   const text = requestText(notice);
-  const cue = () => {
-    if (useInstallation.getState().mobile || useVoice.getState().deafened)
-      return;
-    void oneCue(stamp.userId, playMessageSound);
-  };
-  if (decision.sound) cue();
+  if (decision.sound) noticeCue(stamp.userId);
   if (decision.toast)
     useMessageToasts.getState().push({
       channelId: `${notice.kind}-request:${notice.user.id}`,
@@ -153,7 +131,7 @@ export function announceRequest(
       request: notice,
     });
   if (!decision.desktop) return;
-  void showMessageNotification(
+  showNoticeNotification(
     {
       title: text,
       body: "",
@@ -165,52 +143,15 @@ export function announceRequest(
       icon: notice.user.avatar_url,
     },
     () => context.open(path),
-  ).then((shown) => {
-    if (shown === "worker" || shown === "page") cue();
-  });
+  );
 }
 
-/** Hands every notice the gateway's `fr` and `mr` carry to `announce`;
- * frames without one only reload (queries.ts `applyFriendFrame`). */
-export function attachRequestNotices(
-  gateway: Pick<Gateway, "onAccount">,
-  announce: (notice: RequestNotice) => void,
-): () => void {
-  return gateway.onAccount((frame) => {
-    const notice = requestNotice(frame);
-    if (notice) announce(notice);
-  });
+/** Announces the notice of a frame; one without only reloads (queries.ts
+ * `applyFriendFrame`). */
+function announceFrame(frame: AccountFrame, context: NoticeContext): void {
+  const notice = requestNotice(frame);
+  if (notice) announceRequest(notice, context);
 }
 
 /** Mounted once in the app shell. */
-export function useRequestNoticeBridge(): void {
-  const client = useQueryClient();
-  const navigate = useNavigate();
-  const userId = useUserId();
-  const generation = scopeGeneration();
-  // Asked when a notice comes: moving to another page needs no new
-  // listener.
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const shown = useRef(pathname);
-  useLayoutEffect(() => {
-    shown.current = pathname;
-  }, [pathname]);
-  useEffect(() => {
-    if (!userId) return;
-    const stamp = { userId, generation };
-    return attachRequestNotices(getGateway(), (notice) => {
-      if (!stampHolds(stamp)) return;
-      announceRequest(notice, {
-        client,
-        stamp,
-        pathname: shown.current,
-        serverNow: serverNow(),
-        open: (path) => {
-          if (!stampHolds(stamp)) return;
-          window.focus();
-          void navigate({ to: path });
-        },
-      });
-    });
-  }, [client, userId, generation, navigate]);
-}
+export const useRequestNoticeBridge = () => useNoticeBridge(announceFrame);
