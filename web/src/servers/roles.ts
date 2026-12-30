@@ -262,15 +262,26 @@ export function sameAccess(a: AccessSelection, b: AccessSelection): boolean {
   return sameIds(a.roles, b.roles) && sameIds(a.members, b.members);
 }
 
+type SightServer = FlagServer & Pick<ServerDetail, "members">;
+
+/** Who sees the channels of a server that are not limited: the same members
+ * in each, so one check per member and server object. A changed role, member
+ * or owner comes as a new object (servers/queries.ts), never in place. */
+const whoSeesOpen = new WeakMap<SightServer, readonly Member[]>();
+
 /** The members who see the channel, as the `@…` suggestions and the
  * member list offer them. */
 export function membersWhoSee(
-  server: FlagServer & Pick<ServerDetail, "members">,
+  server: SightServer,
   channel: ChannelAccess,
-): Member[] {
-  return server.members.filter((member) =>
+): readonly Member[] {
+  const known = channel.limited ? undefined : whoSeesOpen.get(server);
+  if (known) return known;
+  const seeing = server.members.filter((member) =>
     seesChannel(member, channel, server),
   );
+  if (!channel.limited) whoSeesOpen.set(server, seeing);
+  return seeing;
 }
 
 /** Why a member sees every channel: as the owner or as an administrator. */
