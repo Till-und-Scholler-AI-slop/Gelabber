@@ -41,30 +41,35 @@ const PAD: f32 = 8.0;
 const LEAST: f32 = 206.0;
 const MOST: f32 = 320.0;
 
-/// The tray's height in a conversation `page_height` high.
-fn full(page_height: f32) -> f32 {
-    (page_height * 0.5).round().clamp(LEAST, MOST)
+/// Between the tray and the page's header.
+const GAP: f32 = 8.0;
+
+/// The tray's height in a conversation `page_height` high that has `room`
+/// for it.
+pub fn full(page_height: f32, room: f32) -> f32 {
+    let wanted = (page_height * 0.5).round().clamp(LEAST, MOST);
+    wanted.min(room - GAP).max(0.0)
 }
 
-/// How much of it there is: it grows in and out with the field.
-pub fn height(ctx: &egui::Context, channel: Uuid, open: bool, page_height: f32) -> f32 {
-    let shown = crate::widgets::motion::presence_in(
+/// How much of it shows, 0 to 1: it grows in and out with the field.
+pub fn shown(ctx: &egui::Context, channel: Uuid, open: bool) -> f32 {
+    crate::widgets::motion::presence_in(
         ctx,
         ("composer-tray", channel),
         open,
         motion::PANEL,
         motion::PANEL_EXIT,
-    );
-    shown * full(page_height)
+    )
 }
 
 impl Place {
-    /// The tray `kind`, `height` of it grown, at the top of `field`.
-    pub fn new(kind: Tray, field: Rect, height: f32, page_height: f32) -> Self {
+    /// The tray `kind`, `full` high, `height` of it grown, at the top of
+    /// `field`.
+    pub fn new(kind: Tray, field: Rect, height: f32, full: f32) -> Self {
         let min = field.min + vec2(1.0, 1.0);
         Self {
             kind,
-            rect: Rect::from_min_size(min, vec2(field.width() - 2.0, full(page_height))),
+            rect: Rect::from_min_size(min, vec2(field.width() - 2.0, full)),
             height,
             field,
             button: Rect::NOTHING,

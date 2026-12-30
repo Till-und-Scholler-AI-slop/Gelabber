@@ -643,11 +643,37 @@ pub fn height(
     input: &ComposerInput,
     width: f32,
 ) -> f32 {
+    bare_height(ctx, state, input, width) + tray_size(ctx, state, input, width).0
+}
+
+/// How much of the tray there is, and how high it is in full: what else is
+/// in the composer and the page's header leave it that much.
+fn tray_size(
+    ctx: &egui::Context,
+    state: &ComposerState,
+    input: &ComposerInput,
+    width: f32,
+) -> (f32, f32) {
+    let shown = tray::shown(ctx, input.channel, state.tray.is_some());
+    if shown <= 0.0 || !input.can_send {
+        return (0.0, 0.0);
+    }
+    let rest = super::header::HEIGHT + bare_height(ctx, state, input, width);
+    let full = tray::full(input.page_height, input.page_height - rest);
+    (shown * full, full)
+}
+
+/// The composer's height without its tray.
+fn bare_height(
+    ctx: &egui::Context,
+    state: &ComposerState,
+    input: &ComposerInput,
+    width: f32,
+) -> f32 {
     if !input.can_send {
         return input.bottom + 43.5;
     }
     let mut field = 2.0 + ROW_PAD + draft_height(ctx, state, input, width);
-    field += tray::height(ctx, input.channel, state.tray.is_some(), input.page_height);
     if dropping(ctx, input) {
         field += 10.0 + 19.5;
     }
@@ -1067,16 +1093,11 @@ pub fn show(
         state.tray = None;
     }
     state.tray_last = state.tray.or(state.tray_last);
-    let grown = tray::height(
-        ui.ctx(),
-        input.channel,
-        state.tray.is_some(),
-        input.page_height,
-    );
+    let (grown, full) = tray_size(ui.ctx(), state, input, pane.width());
     state.tray_place = state
         .tray_last
         .filter(|_| grown > 0.0)
-        .map(|kind| tray::Place::new(kind, field, grown, input.page_height));
+        .map(|kind| tray::Place::new(kind, field, grown, full));
     fy += grown;
     if drop_target {
         let note = Block::single(

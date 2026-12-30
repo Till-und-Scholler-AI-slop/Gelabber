@@ -140,3 +140,17 @@ fn the_smallest_window_shows_four_rows_and_the_last_message() {
     h.run_steps(2);
     assert_eq!(super::emoji::only_emoji(&draft(&h)), Some(1));
 }
+
+/// With a draft of many lines there is less room for the tray: it gets
+/// lower instead of lying over the page's header.
+#[test]
+fn a_long_draft_leaves_the_header_free() {
+    let _config = TempConfig::new("tray-long-draft");
+    let mut h = opened();
+    h.set_size(vec2(480.0, 360.0));
+    h.run_steps(5);
+    typed(&mut h, "eins\nzwei\ndrei\nvier");
+    open_emoji(&mut h);
+    let field = h.get_by_label("Emoji suchen").rect();
+    assert!(field.top() > super::header::HEIGHT + 8.0, "{field:?}");
+}
