@@ -22,7 +22,7 @@ use axum::routing::{get, put};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::avatars::{self, BANNER_MAX_BYTES, ImageKind, MAX_BYTES, PENDING_SECS};
+use crate::avatars::{self, BANNER_MAX_BYTES, ImageKind, MAX_BYTES};
 use crate::error::ApiError;
 use crate::path::Id;
 use crate::state::AppState;
@@ -183,21 +183,7 @@ async fn upload(
     avatars::consume_quota(state, user_id, body.len()).await?;
     let file = Uuid::new_v4();
     let key = image.object_key(server_id, file);
-    // Durable intent first, as for avatars: an upload that never reaches
-    // the server row is removed by the cleanup worker.
-    sqlx::query(
-        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
-         VALUES ($1, now() + $2 * interval '1 second', now() + $2 * interval '1 second')",
-    )
-    .bind(&key)
-    .bind(PENDING_SECS)
-    .execute(&state.db)
-    .await?;
-    state
-        .store
-        .put(&key, content_type, body.to_vec())
-        .await
-        .map_err(avatars::store_internal)?;
+    avatars::put_pending(state, vec![(key.clone(), content_type, body.to_vec())]).await?;
     let new = Some((image.url_for(server_id, file), key.as_str()));
     save(state, image, server_id, user_id, new).await
 }
@@ -265,15 +251,7 @@ async fn stage<'a>(
     let member = membership::load(&mut *tx, server_id, user_id).await?;
     member.require(Permission::ManageServer)?;
     if let Some((_, key)) = new {
-        // `attempts = 0`: see `avatars::save_profile`.
-        let kept = sqlx::query("DELETE FROM storage_cleanup WHERE object_key=$1 AND attempts=0")
-            .bind(key)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        if kept == 0 {
-            return Err(ApiError::Internal("server image upload expired".into()));
-        }
+        avatars::withdraw_pending(&mut tx, &[(*key).to_owned()]).await?;
     }
     let url = new.map(|(url, _)| url.as_str());
     let server = sqlx::query_as::<_, ServerRow>(image.update())

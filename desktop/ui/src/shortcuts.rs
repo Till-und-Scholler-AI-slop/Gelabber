@@ -238,10 +238,16 @@ impl Shortcut {
     /// The keys as the settings and tooltips name them: "Strg+Umschalt+M",
     /// and "⇧⌘M" on a Mac.
     pub fn text(&self) -> String {
-        self.parts().join(System::current().joint())
+        self.text_on(System::current())
     }
 
-    /// Each key on its own, for the shortcut overview's key caps.
+    /// [`Self::text`] as `system` writes it.
+    pub fn text_on(&self, system: System) -> String {
+        let key = shown_key_label(&self.binding.code, &self.label);
+        system.written(self.binding.mods, &key)
+    }
+
+    /// Each key on its own, for the settings' key caps.
     pub fn parts(&self) -> Vec<String> {
         let held = held_names(self.binding.mods);
         let mut out: Vec<String> = held.map(str::to_owned).collect();
@@ -585,16 +591,17 @@ pub fn refusal(action: CallAction, shortcut: &Shortcut) -> Option<Refusal> {
 
 // ------------------------------------------------------------- key names
 
-/// Whose names the held keys go by.
+/// Whose names the keys go by. Every shortcut the app shows is written by
+/// [`System::written`], so one system has one notation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum System {
+pub enum System {
     Mac,
     Windows,
     Linux,
 }
 
 impl System {
-    fn current() -> Self {
+    pub fn current() -> Self {
         if cfg!(target_os = "macos") {
             Self::Mac
         } else if cfg!(windows) {
@@ -630,6 +637,63 @@ impl System {
         let on = [mods.ctrl, mods.alt, mods.shift, mods.meta];
         let names = self.names().into_iter().zip(on);
         names.filter_map(|(name, on)| on.then_some(name))
+    }
+
+    /// `key` with `mods` held: "Strg+Umschalt+M", and "⇧⌘M" on a Mac.
+    pub fn written(self, mods: Mods, key: &str) -> String {
+        let mut parts: Vec<&str> = self.held(mods).collect();
+        parts.push(key);
+        parts.join(self.joint())
+    }
+
+    /// The modifiers of one of the app's own keys: its command key is ⌘ on
+    /// a Mac and Strg elsewhere.
+    pub fn mods(self, held: egui::Modifiers) -> Mods {
+        Mods {
+            ctrl: held.command && self != Self::Mac,
+            alt: held.alt,
+            shift: held.shift,
+            meta: held.command && self == Self::Mac,
+        }
+    }
+
+    /// A key as this system's keyboards print it.
+    pub fn printed(self, key: egui::Key) -> &'static str {
+        use egui::Key;
+        let mac = self == Self::Mac;
+        match key {
+            Key::ArrowUp => "↑",
+            Key::ArrowDown => "↓",
+            Key::ArrowLeft => "←",
+            Key::ArrowRight => "→",
+            Key::Escape => "Esc",
+            Key::Plus => "+",
+            Key::Minus => "-",
+            Key::Slash => "/",
+            Key::Comma => ",",
+            Key::Enter if mac => "↩",
+            Key::Home if mac => "↖",
+            Key::End if mac => "↘",
+            Key::PageUp if mac => "⇞",
+            Key::PageDown if mac => "⇟",
+            Key::Delete if mac => "⌦",
+            Key::Backspace if mac => "⌫",
+            Key::Enter => keys::keys_enter(),
+            Key::Home => keys::keys_home(),
+            Key::End => keys::keys_end(),
+            Key::PageUp => keys::keys_page_up(),
+            Key::PageDown => keys::keys_page_down(),
+            Key::Delete => keys::keys_delete(),
+            Key::Backspace => keys::keys_backspace(),
+            Key::Space => keys::keys_space(),
+            Key::Menu => keys::keys_menu(),
+            other => other.name(),
+        }
+    }
+
+    /// Umschalt alone, for the hints of what it changes.
+    pub fn shift(self) -> &'static str {
+        self.names()[2]
     }
 }
 
@@ -955,7 +1019,7 @@ mod tests {
         assert_eq!(refused(CallAction::Camera, &other, "C"), None);
         assert_eq!(
             Refusal::Fixed(Fixed::Copy).text("Strg+C"),
-            "Strg+C gehört in Gelabber schon zu „Kopieren“."
+            "Strg+C gehört schon zu „Kopieren“."
         );
     }
 
@@ -974,10 +1038,7 @@ mod tests {
             "Z",
         );
         let mods = s.binding.mods;
-        let named = |system: System| {
-            let parts: Vec<_> = system.held(mods).chain(["Z"]).collect();
-            parts.join(system.joint())
-        };
+        let named = |system: System| system.written(mods, "Z");
         assert_eq!(named(System::Linux), "Strg+Umschalt+Super+Z");
         assert_eq!(named(System::Windows), "Strg+Umschalt+Windows+Z");
         assert_eq!(named(System::Mac), "⌃⇧⌘Z");

@@ -450,7 +450,7 @@ impl Client {
         });
     }
 
-    /// A kick; once through, "{name} wurde entfernt" (GEL-126). `reason`
+    /// A kick; once through, "{name} entfernt" (GEL-126). `reason`
     /// goes to the audit log (GEL-140); blank is none.
     pub fn kick(&self, server: Uuid, user: Uuid, reason: String) {
         let http = self.http().clone();
@@ -462,7 +462,7 @@ impl Client {
         });
     }
 
-    /// A ban; once through, "{name} wurde gesperrt" (GEL-126). `reason` as
+    /// A ban; once through, "{name} gesperrt" (GEL-126). `reason` as
     /// in [`Self::kick`]; `delete` deletes the member's recent messages in
     /// the server too (GEL-118).
     pub fn ban(&self, server: Uuid, user: Uuid, reason: String, delete: DeleteMessages) {

@@ -198,7 +198,7 @@ fn the_menu_puts_servers_into_folders() {
     let _config = TempConfig::new("rail-folder-menu");
     let (mut h, rail) = rail_with(&[alone(0), alone(1), alone(2), alone(3)]);
     open_menu(&mut h, Role::Link, "Server 01");
-    choose(&mut h, &["Zu Ordner hinzufügen…", "Neuer Ordner"]);
+    choose(&mut h, &["Zu Ordner hinzufügen …", "Neuer Ordner"]);
     wait_for_label(&mut h, "Zusammen mit Server 01");
     let create = |h: &Harness<'_>| {
         h.get_by_role_and_label(Role::Button, "Ordner erstellen")
@@ -216,7 +216,7 @@ fn the_menu_puts_servers_into_folders() {
     // Behind a closed folder the folder takes the focus.
     click_role(&mut h, Role::Button, "Spiele");
     open_menu(&mut h, Role::Link, "Server 00");
-    h.get_by_role_and_label(Role::MenuItem, "Zu Ordner hinzufügen…")
+    h.get_by_role_and_label(Role::MenuItem, "Zu Ordner hinzufügen …")
         .focus();
     h.run_steps(2);
     // It unfolds in place.

@@ -16,7 +16,7 @@ use crate::screens::settings::settled;
 use crate::text;
 use crate::theme::{Theme, space};
 use crate::username::{USERNAME_MAX, normalise, validate};
-use crate::widgets::{Button, Modal, TextField, modal};
+use crate::widgets::{Button, Modal, TextField, filled, modal};
 
 #[derive(Default)]
 pub struct State {
@@ -65,6 +65,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ready: bool) {
     }
     let (save, keep) = (Cell::new(false), Cell::new(false));
     let saving = s.saving;
+    let named = filled(&[&s.typed]);
     let output = Modal::new("username-prompt", auth::username_prompt_title()).show(
         &ctx,
         |ui| {
@@ -115,7 +116,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ready: bool) {
                     if ui.add(button).clicked() {
                         keep.set(true);
                     }
-                    let button = Button::new(common::save()).primary().pending(saving_label);
+                    let button = Button::new(common::save())
+                        .primary()
+                        .needs(named)
+                        .pending(saving_label);
                     if ui.add(button).clicked() {
                         save.set(true);
                     }

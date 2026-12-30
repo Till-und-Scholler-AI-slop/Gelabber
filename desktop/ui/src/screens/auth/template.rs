@@ -65,7 +65,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
 fn loaded(ui: &mut Ui, app: &mut AppCtx, code: &str, preview: &TemplatePreview) {
     layout::frame(ui, app, "template", |ui, app| {
         layout::heading(ui, texts::template_title());
-        layout::lead(ui, texts::template_lead());
         ui.add_space(space::S4);
         ui.scope(|ui| layout_preview::boxed(ui, &preview.layout));
         ui.add_space(space::S2);

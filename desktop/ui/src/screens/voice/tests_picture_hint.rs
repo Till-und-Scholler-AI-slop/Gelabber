@@ -114,11 +114,8 @@ fn a_failed_encoder_offers_to_stay_in_software() {
 fn a_viewer_learns_whose_side_it_is_on() {
     let (mut h, call) = drawn(watched(), 640.0, Place::Wall);
     for (hint, words) in [
-        (
-            LiveHint::OwnerUpload,
-            "Die Leitung von Jonas bremst das Live",
-        ),
-        (LiveHint::OwnerCpu, "Das Gerät von Jonas kommt nicht mit"),
+        (LiveHint::OwnerUpload, "Leitung von Jonas bremst das Live"),
+        (LiveHint::OwnerCpu, "Gerät von Jonas kommt nicht mit"),
     ] {
         show(&call, JONAS, &[hint]);
         h.run_steps(2);

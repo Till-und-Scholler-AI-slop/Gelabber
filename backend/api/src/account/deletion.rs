@@ -304,11 +304,7 @@ pub async fn mark_deleted(
     .bind(keep_messages)
     .execute(&mut *tx)
     .await?;
-    let sessions: Vec<Vec<u8>> =
-        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-            .bind(user_id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let sessions = session::delete_all(tx, user_id).await?;
     sqlx::query("DELETE FROM account_tokens WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)

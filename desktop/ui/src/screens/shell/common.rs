@@ -558,7 +558,7 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         harness.run_steps(2);
         // The channel header from left to right: its name comes first.
-        for there in ["allgemein", "Nachschlagen"] {
+        for there in ["allgemein", "Suche"] {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
             assert_eq!(focused_label(&harness).as_deref(), Some(there));

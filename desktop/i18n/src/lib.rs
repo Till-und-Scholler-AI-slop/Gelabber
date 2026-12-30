@@ -369,11 +369,11 @@ mod tests {
         let _german = on_this_thread(Locale::De);
         assert_eq!(
             auth::form_rate_limited(1),
-            "Zu viele Versuche. Bitte 1 Sekunde warten."
+            "Zu viele Versuche. Warte 1 Sekunde."
         );
         assert_eq!(
             auth::form_rate_limited(2),
-            "Zu viele Versuche. Bitte 2 Sekunden warten."
+            "Zu viele Versuche. Warte 2 Sekunden."
         );
     }
 

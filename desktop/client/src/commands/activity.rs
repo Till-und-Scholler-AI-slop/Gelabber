@@ -155,7 +155,7 @@ impl Client {
         });
     }
 
-    /// "Anheften" or "Lösen" (GEL-282): the answer puts the DM where the
+    /// "Anpinnen" or "Abpinnen" (GEL-282): the answer puts the DM where the
     /// list's order has it. Op key `dm_pin:<id>` or `dm_unpin:<id>`, whose
     /// failure is a toast.
     pub fn pin_dm(&self, dm: Uuid, pinned: bool) {

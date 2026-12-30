@@ -7,13 +7,14 @@
 use crate::{Locale, get};
 
 crate::strings! {
-    alerts_toasts = "Popup in der App" | "Pop-up in the app";
+    alerts_toasts = "Hinweis in der App" | "Notice in the app";
     in_app_title = "In der App" | "In the app";
     alerts_voice_chat = "Chat-Vorschau im Sprachkanal" | "Chat preview in voice channels";
     /// The desktop app's switch: its window, not a browser tab.
     alerts_desktop_app = "Benachrichtigungen vom System" | "System notifications";
     /// The desktop app's note under that switch: there is no browser
     /// permission to ask for.
+    /// Prevents: looking for "do not disturb" here.
     alerts_desktop_app_note = "„Nicht stören“ stellst du im System ein."
         | "You set “Do not disturb” in your system.";
     /// The desktop app's note under that switch where the system has no
@@ -27,8 +28,8 @@ crate::strings! {
     /// The link to Settings › Sound & video under the message sound (GEL-247).
     /// The desktop app's line under its notification switch where it has a
     /// tray: closed without one, the app ends (GEL-247).
-    alerts_tray_hint = "Kommen nur, solange Gelabber im Hintergrund läuft."
-        | "Only arrive while Gelabber runs in the background.";
+    /// Prevents: expecting it while the window is open.
+    alerts_tray_hint = "Nur, solange Gelabber im Hintergrund läuft." | "Only while Gelabber runs in the background.";
     alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";
     alerts_unread_dot = "Punkt für Ungelesenes" | "Dot for unread messages";
     /// The desktop app's line under that switch: its window, not a tab.
@@ -59,21 +60,22 @@ crate::strings! {
 
     privacy_title = "Meldungen" | "Notifications";
     privacy_hide_content = "Inhalt in Benachrichtigungen verbergen" | "Hide content in notifications";
+    /// Prevents: expecting no notification at all.
     privacy_hide_content_hint = "Zeigt nur „Neue Nachricht von …“."
-        | "Only shows “New message from …”.";
+        | "Only shows “New message from…”.";
     privacy_failed = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
 
     dialog_title = "Mitteilungen" | "Notifications";
     /// Behind the level that holds without a choice.
     level_standard = "Standard" | "Default";
     dialog_gone = "Nicht mehr verfügbar." | "No longer available.";
-    dialog_not_saved = "Nicht gespeichert. Versuch es noch einmal." | "Not saved. Try again.";
+    dialog_not_saved = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
     dialog_mute = "Stummschalten" | "Mute";
     /// The mute field while nothing is muted.
     mute_off = "Aus" | "Off";
     dialog_category_muted = "Die ganze Kategorie ist gerade stumm." | "The whole category is muted right now.";
     dialog_server_muted = "Der ganze Server ist gerade stumm." | "The whole server is muted right now.";
-    voice_call = "Push, wenn ein Anruf beginnt" | "Push when a call begins";
+    voice_call = "Melden, wenn ein Anruf beginnt" | "Notify when a call begins";
     dialog_mark_read = "Als gelesen markieren" | "Mark as read";
     suppress_everyone = "@everyone und @here ignorieren" | "Ignore @everyone and @here";
     /// The server's channels with a setting of their own (GEL-207).

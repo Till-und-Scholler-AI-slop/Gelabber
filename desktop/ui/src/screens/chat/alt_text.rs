@@ -115,6 +115,10 @@ pub fn show(ctx: &egui::Context, dialog: &mut AltDialog) -> AltOutcome {
         AltTarget::Composer(_) => texts::composer_edit_file(),
         AltTarget::Sent { .. } => texts::alt_title(),
     };
+    let named = dialog
+        .typed
+        .as_deref()
+        .is_none_or(|name| crate::widgets::filled(&[name]));
     let output = crate::widgets::Modal::new("alt-text", title)
         .dirty(dirty)
         .show(
@@ -150,7 +154,11 @@ pub fn show(ctx: &egui::Context, dialog: &mut AltDialog) -> AltOutcome {
                         cancel.set(true);
                     }
                     if ui
-                        .add(crate::widgets::Button::new(common::save()).primary())
+                        .add(
+                            crate::widgets::Button::new(common::save())
+                                .primary()
+                                .needs(named),
+                        )
                         .clicked()
                     {
                         save.set(true);

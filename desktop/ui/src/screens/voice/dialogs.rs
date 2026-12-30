@@ -1,7 +1,7 @@
 //! The voice dialogs, drawn once per frame by the shell: "Mikrofon testen"
 //! (voice/MicrophoneTest.tsx), opened from the room and the settings, the
 //! own picture before the camera goes on (GEL-170, [`camera_preview`]),
-//! "Leute holen" (GEL-202, [`super::ring`]), and the questions before a join
+//! "Mitglieder anrufen" (GEL-202, [`super::ring`]), and the questions before a join
 //! (voice/joinChannel.ts): a content notice not confirmed yet (GEL-264),
 //! someone blocked in the channel (GEL-155), leaving a call for or from a
 //! conversation's (GEL-322), and the account in a call on
@@ -235,7 +235,7 @@ fn confirming(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
     }
 }
 
-/// "Eine Person, die du blockiert hast, ist in diesem Kanal.": after
+/// "In diesem Kanal ist jemand, den du blockierst.": after
 /// "Trotzdem beitreten" the join goes on, to its next question if any.
 fn blocked_inside(ctx: &egui::Context, app: &mut AppCtx, account: Uuid, join: Join) {
     let answer = confirm::dialog(
@@ -281,7 +281,7 @@ fn switch_call(ctx: &egui::Context, app: &mut AppCtx, join: Join, name: &str) {
     }
 }
 
-/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher holen"
+/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher wechseln"
 /// joins and the other devices leave, "Zusätzlich beitreten" joins beside
 /// them.
 fn move_call(ctx: &egui::Context, app: &mut AppCtx, join: Join, sentence: &str) {

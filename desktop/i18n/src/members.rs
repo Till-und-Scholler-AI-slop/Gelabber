@@ -45,8 +45,7 @@ crate::strings! {
 
     moderation_kick = "Vom Server entfernen" | "Remove from server";
     moderation_ban = "Sperren" | "Ban";
-    moderation_kick_message = "Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich."
-        | "They can rejoin with a new invite link.";
+    moderation_kick_message = "Kann mit einer Einladung wieder beitreten." | "Can join again with an invite.";
     /// The kick and ban questions' field; the reason shows in the audit
     /// log (GEL-140).
     moderation_reason_label = "Grund (optional)" | "Reason (optional)";
@@ -59,18 +58,18 @@ crate::strings! {
     moderation_delete_week = "Letzte 7 Tage" | "Last 7 days";
     /// A timeout (GEL-113): the menu's entries, the dialog's choices and
     /// its button.
-    moderation_timeout = "Auszeit …" | "Timeout …";
+    moderation_timeout = "Auszeit …" | "Timeout…";
     moderation_timeout_lift = "Auszeit aufheben" | "Lift timeout";
     /// Takes the member's nickname in the server away (GEL-91).
     moderation_nickname_reset = "Spitznamen zurücksetzen" | "Reset nickname";
     /// The owner hands the server to the member (GEL-134).
-    moderation_transfer = "Besitz übertragen" | "Transfer ownership";
+    moderation_transfer = "Server übergeben" | "Transfer server";
     moderation_timeout_give = "Auszeit geben" | "Give timeout";
     moderation_timeout_duration = "Dauer" | "Duration";
-    moderation_timeout_60s = "60 Sekunden" | "60 seconds";
-    moderation_timeout_5m = "5 Minuten" | "5 minutes";
-    moderation_timeout_10m = "10 Minuten" | "10 minutes";
-    moderation_timeout_1h = "1 Stunde" | "1 hour";
+    moderation_timeout_60s = "1 Min." | "1 min";
+    moderation_timeout_5m = "5 Min." | "5 min";
+    moderation_timeout_10m = "10 Min." | "10 min";
+    moderation_timeout_1h = "1 Std." | "1 h";
     moderation_timeout_1d = "1 Tag" | "1 day";
     moderation_timeout_1w = "1 Woche" | "1 week";
 }
@@ -128,20 +127,6 @@ pub fn badge_age(years: u64) -> String {
     match get() {
         Locale::De => format!("{years} {} dabei", plural(years, "Jahr", "Jahre")),
         Locale::En => format!("{years}-year account"),
-    }
-}
-
-/// What it means on a card.
-pub fn badge_age_meaning(years: u64) -> String {
-    match get() {
-        Locale::De => format!(
-            "Das Konto ist mindestens {years} {} alt.",
-            plural(years, "Jahr", "Jahre")
-        ),
-        Locale::En => format!(
-            "The account is at least {years} {} old.",
-            plural(years, "year", "years")
-        ),
     }
 }
 

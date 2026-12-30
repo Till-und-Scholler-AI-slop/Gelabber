@@ -912,8 +912,8 @@ mod tests {
         crate::app::testkit::click(h, entry);
     }
 
-    /// GEL-282: "Anheften" puts a conversation on top with a pin by its
-    /// name; "Lösen" puts it back among the others by its last message.
+    /// GEL-282: "Anpinnen" puts a conversation on top with a pin by its
+    /// name; "Abpinnen" puts it back among the others by its last message.
     #[test]
     fn a_pinned_conversation_leads_the_list() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -946,16 +946,16 @@ mod tests {
             has_row(h, "Jonas") && has_row(h, "Mara")
         });
         let (first, second) = (row(&h, "Jonas"), row(&h, "Mara"));
-        assert!(h.query_by_label("Angeheftet").is_none());
+        assert!(h.query_by_label("Angepinnt").is_none());
 
-        menu(&mut h, "Mara", "Anheften");
+        menu(&mut h, "Mara", "Anpinnen");
         wait_for(&mut h, "Mara on top", |h| row(h, "Mara") == first);
         assert_eq!(row(&h, "Jonas"), second);
-        assert!(first.contains_rect(h.get_by_label("Angeheftet").rect()));
+        assert!(first.contains_rect(h.get_by_label("Angepinnt").rect()));
 
-        menu(&mut h, "Mara", "Lösen");
+        menu(&mut h, "Mara", "Abpinnen");
         wait_for(&mut h, "Jonas on top again", |h| row(h, "Jonas") == first);
-        assert!(h.query_by_label("Angeheftet").is_none());
+        assert!(h.query_by_label("Angepinnt").is_none());
         let seen = api.seen.lock().clone();
         let pins: Vec<_> = seen.iter().filter(|r| r.ends_with("/pin")).collect();
         assert_eq!(
@@ -1132,13 +1132,13 @@ mod tests {
         // Frames arrive in order: Mara's typing is in before Jonas's.
         typing(WITH_MARA, MARA, true);
         typing(WITH_JONAS, JONAS, true);
-        wait_for_label(&mut h, "Jonas tippt…");
-        assert!(h.query_by_label("Mara tippt…").is_none(), "blocked");
+        wait_for_label(&mut h, "Jonas tippt …");
+        assert!(h.query_by_label("Mara tippt …").is_none(), "blocked");
         assert_eq!(h.get_by_label("Jonas").rect(), row);
-        assert!(row.contains_rect(h.get_by_label("Jonas tippt…").rect()));
+        assert!(row.contains_rect(h.get_by_label("Jonas tippt …").rect()));
         typing(WITH_JONAS, JONAS, false);
         wait_for(&mut h, "the dots to go", |h| {
-            h.query_by_label("Jonas tippt…").is_none()
+            h.query_by_label("Jonas tippt …").is_none()
         });
     }
 

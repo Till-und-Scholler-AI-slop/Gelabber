@@ -53,7 +53,11 @@ class Areas(unittest.TestCase):
                 ('.github/workflows/scripts/apt-install.sh', {'desktop', 'desktop-core', 'deploy'}),
                 # The package jobs run in the container these start (GEL-757).
                 ('.github/workflows/scripts/start-build-container.sh', {'desktop', 'deploy'}),
-                ('.github/workflows/scripts/pull-official-images.sh', {'desktop', 'deploy'}),
+                # The Rust tests start their servers with it too, and with these.
+                ('.github/workflows/scripts/pull-official-images.sh', {'backend', 'desktop', 'deploy'}),
+                ('.github/workflows/scripts/start-databases.sh', {'backend', 'deploy'}),
+                ('.github/workflows/scripts/start-minio.sh', {'backend', 'deploy'}),
+                ('.github/workflows/scripts/docker-hub-mirror.sh', {'backend', 'minio', 'deploy'}),
                 # The rust job picks and checks the upgrade test's release with them (GEL-444).
                 ('.github/workflows/scripts/previous_release.sh', {'backend', 'deploy'}),
                 ('.github/workflows/scripts/upgrade-from.sh', {'backend', 'deploy'}),
@@ -322,7 +326,7 @@ class Images(unittest.TestCase):
 
     def test_the_inputs_are_what_the_dockerfile_copies(self):
         # Beyond the COPY lines: the Dockerfile, the context's .dockerignore,
-        # ci.yml's images job, and the check run on the media image.
+        # ci.yml's images job with its script, and the check run on the media image.
         checks = {'media': {'backend/build/check-media-image.py'}}
         for image in changes.IMAGES:
             with self.subTest(image=image['name']):
@@ -334,7 +338,7 @@ class Images(unittest.TestCase):
                     # COPY . . takes the whole context, its .dockerignore with it.
                     ignore = context
                 self.assertEqual(set(image['inputs']),
-                                 outermost(sources | {image['file'], ignore, changes.CI}
+                                 outermost(sources | {image['file'], ignore, changes.CI, changes.MIRROR}
                                            | checks.get(image['name'], set())))
 
     def test_a_downloaded_file_is_no_input(self):
@@ -355,6 +359,7 @@ class Images(unittest.TestCase):
         self.assertEqual(changes.images(['backend/shared/data/emoji-18.0.json']), {'api', 'media'})
         self.assertEqual(changes.images(['backend/build/check-media-image.py']), {'media'})
         self.assertEqual(changes.images(['.github/workflows/ci.yml']), {'api', 'media', 'web'})
+        self.assertEqual(changes.images(['.github/workflows/scripts/docker-hub-mirror.sh']), {'api', 'media', 'web'})
         self.assertEqual(changes.images(['backend/api/README.md', 'deploy/backup.sh']), {'api'})
 
     def test_a_pull_request_builds_no_image_for_sources_alone(self):

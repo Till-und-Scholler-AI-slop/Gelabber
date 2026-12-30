@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::files;
 use super::tests_forums::{Board, HILFE, Harness, first_message, page_of, tag_id, three, wrote};
 use crate::app::testkit::{
-    Dropped, EPOCH, HOME, Reply, click, click_role_now, wait_for, wait_for_label, wait_for_path,
-    wait_until_idle,
+    Dropped, EPOCH, HOME, Reply, click, click_role_now, pressable, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -124,7 +124,9 @@ fn what_is_missing_is_said_at_its_field() {
     let (board, _api, mut harness) = open(board);
     // Said before the first try, too.
     harness.get_by_label(TAG_MISSING);
-    click(&mut harness, POST);
+    // Nothing to press before all of it is there; Enter says why.
+    assert!(!pressable(&harness, POST));
+    harness.key_press(egui::Key::Enter);
     wait_for_painted(&mut harness, TEXT_MISSING);
     assert!(painted(&harness, "Titel: "));
     let refused = harness.get_by_label(TAG_MISSING);
@@ -136,6 +138,10 @@ fn what_is_missing_is_said_at_its_field() {
     for text in [TEXT_MISSING, "Titel: "] {
         assert!(!painted(&harness, text), "{text}");
     }
+    assert!(!pressable(&harness, POST), "the tag is still missing");
+    harness.get_all_by_label("Regeln").last().unwrap().click();
+    harness.run_steps(2);
+    assert!(pressable(&harness, POST));
 }
 
 /// The text stays, and a second try of the same post cannot make two.
@@ -148,7 +154,7 @@ fn a_refused_post_stays_and_is_sent_again_as_the_same_one() {
     write_title(&mut harness, "Frage");
     write_text(&mut harness, "Wie?");
     click(&mut harness, POST);
-    wait_for_label(&mut harness, "Dafür fehlt dir die Berechtigung.");
+    wait_for_label(&mut harness, "Dafür fehlt dir das Recht.");
     let first = sent(&board).expect("the first try");
     board.lock().writes.clear();
 
@@ -332,7 +338,7 @@ fn a_post_waits_for_a_file_that_is_still_read() {
     write_title(&mut harness, "Meine Liste");
     write_text(&mut harness, "Hier ist sie");
     assert!(harness.query_by_label(POST).is_none());
-    let busy = harness.get_by_role_and_label(Role::Button, "Wird geladen…");
+    let busy = harness.get_by_role_and_label(Role::Button, "Wird geladen …");
     assert!(busy.accesskit_node().is_disabled());
     // Enter in the title publishes, too.
     harness
@@ -366,7 +372,7 @@ fn what_the_server_has_against_the_files_is_said() {
         ),
         (
             json!({"attachment_ids": "invalid"}),
-            "Dateiübertragung fehlgeschlagen.",
+            "Datei nicht hochgeladen.",
         ),
         (json!({"attachment_ids.0": "mismatch"}), "liste.txt: "),
     ] {

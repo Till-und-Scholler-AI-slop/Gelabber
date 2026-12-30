@@ -693,7 +693,8 @@ fn microphone(ui: &mut Ui, app: &AppCtx, on: &Running, at: &Layout) {
                 (true, _) => worded(texts::controls_muted()),
                 // Also without room for the others: it says why nothing
                 // is sent.
-                (false, true) => Some(texts::controls_ptt_badge()),
+                (false, true) if at.words => Some(texts::controls_ptt_badge()),
+                (false, true) => Some(texts::controls_ptt_short()),
                 (false, false) => worded(texts::controls_microphone()),
             };
             let (icon, tone) = match muted {

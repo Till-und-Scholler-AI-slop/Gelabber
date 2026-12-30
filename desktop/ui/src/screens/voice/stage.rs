@@ -68,7 +68,7 @@ const SMALL: (f32, f32) = (128.0, 240.0);
 const SMALL_SHARE: f32 = 0.2;
 /// Narrower than this the small pictures stand in the row.
 const NARROW: f32 = 640.0;
-/// "Leute holen" after the last place.
+/// "Mitglieder anrufen" after the last place.
 pub const PLUS: f32 = 44.0;
 /// Overlaid controls hide after this long without a pointer or key.
 pub const CONTROLS_IDLE: f64 = 3.0;
@@ -91,7 +91,7 @@ pub struct Cast {
     pub small: usize,
     /// The people; true where the place holds a camera's picture.
     pub places: Vec<bool>,
-    /// "Leute holen" follows the last place.
+    /// "Mitglieder anrufen" follows the last place.
     pub plus: bool,
     /// "Alle gleich groß": no wall.
     pub even: bool,
@@ -524,7 +524,7 @@ pub struct Alone {
     pub link: Option<Rect>,
 }
 
-/// The place of someone who could come: a circle, the name and "Holen".
+/// The place of someone who could come: a circle, the name and "Anrufen".
 const GUEST: Vec2 = vec2(104.0, 104.0);
 const LINK: f32 = 32.0;
 /// The own place keeps at least this height before the guests get theirs.

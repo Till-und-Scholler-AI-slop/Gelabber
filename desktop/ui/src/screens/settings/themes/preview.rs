@@ -59,7 +59,7 @@ pub(crate) fn escape(ctx: &Context) -> bool {
     ends
 }
 
-/// "Anprobieren" on a theme file in a chat.
+/// "Vorschau" on a theme file in a chat.
 pub(crate) fn try_on_file(ctx: &Context, theme: Stored) {
     show(ctx, Preview::File(Box::new(theme)));
 }

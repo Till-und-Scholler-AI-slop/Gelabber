@@ -28,7 +28,7 @@ use crate::auth::session::CurrentUser;
 use crate::auth::user::User;
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::layouts::StarterLayout;
-use crate::limits::{MINUTE, TEMPLATE_PER_MIN};
+use crate::limits::{self, MINUTE, TEMPLATE_PER_MIN};
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -249,14 +249,7 @@ pub(super) async fn layout(
 }
 
 async fn by_code(state: &AppState, user_id: Uuid, raw: &str) -> Result<Preview, ApiError> {
-    const BUCKET: &str = "template";
-    state
-        .limiter
-        .hit(BUCKET, &user_id.to_string(), TEMPLATE_PER_MIN, MINUTE)
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(BUCKET);
-            ApiError::RateLimited { retry_after }
-        })?;
+    limits::account_hit(state, "template", user_id, TEMPLATE_PER_MIN, MINUTE)?;
     let code = normalise_code(raw).ok_or(ApiError::TemplateInvalid)?;
     let (server_id, snapshot, updated_at): (Uuid, Value, DateTime<Utc>) = sqlx::query_as(
         "SELECT t.server_id, t.snapshot, t.updated_at \

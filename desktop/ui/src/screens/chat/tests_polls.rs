@@ -277,10 +277,8 @@ fn a_refused_vote_goes_back_and_says_why() {
     let mut harness = server.open(&api);
     click_role(&mut harness, Role::Button, "Pizza, 1 Stimme, 50 %");
     wait_for(&mut harness, "the reason", |h| {
-        h.query_by_label_contains(
-            "Deine Stimme wurde nicht gespeichert. Diese Umfrage ist beendet.",
-        )
-        .is_some()
+        h.query_by_label_contains("Stimme nicht gespeichert. Diese Umfrage ist beendet.")
+            .is_some()
     });
     let labels = ["Pizza, 1 Stimme, 50 %", "Pasta, 1 Stimme, 50 %"];
     assert_eq!(pressed(&harness, &labels), [false, true]);
@@ -451,8 +449,7 @@ fn a_poll_is_made_in_the_dialog() {
     server.refuse(403, json!({"error": "forbidden"}));
     click_role(&mut harness, Role::Button, "Erstellen");
     wait_for(&mut harness, "the error", |h| {
-        h.query_by_label("Dafür fehlt dir die Berechtigung.")
-            .is_some()
+        h.query_by_label("Dafür fehlt dir das Recht.").is_some()
     });
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "Erstellen");

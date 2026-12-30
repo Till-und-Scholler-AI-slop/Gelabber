@@ -67,25 +67,21 @@ crate::strings! {
     /// after [`filter_mismatch_standard`] or [`filter_mismatch_none`].
     filter_mismatch_slow = "Dein Gerät ist gerade zu langsam dafür."
         | "Your device is too slow for it right now.";
-    filter_mismatch_failed = "Der Filter ist ausgefallen. Versuche es erneut."
-        | "The filter stopped working. Try again.";
+    filter_mismatch_failed = "Der Filter ist ausgefallen. Versuche es noch einmal." | "The filter failed. Try again.";
     filter_mismatch_unavailable = "Dafür brauchst du die neueste Version."
         | "You need the latest version for it.";
-    filter_mismatch_rate = "Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes."
-        | "This microphone does not run at 48 kHz. Choose another one.";
+    filter_mismatch_rate = "Dieses Mikrofon passt nicht dazu. Wähle ein anderes." | "This microphone doesn’t fit it. Choose another one.";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
-    mic_test_muted_in_call = "Solange der Test läuft, bist du im Anruf stummgeschaltet."
-        | "While the test runs, you are muted in the call.";
+    mic_test_muted_in_call = "Während des Tests bist du im Anruf stumm." | "During the test you are muted in the call.";
     /// The recording before the processing; the web's names the browser.
     mic_test_raw_clip = "Eingang, unbearbeitet"
         | "Input, unprocessed";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
     /// The chosen microphone did not open.
     mic_test_default_device = "Getestet wird das Standardmikrofon." | "Testing the default microphone.";
-    mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
-        | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
+    mic_test_silent = "Dein Mikrofon ist still. Wähle ein anderes." | "Your microphone is silent. Choose another one.";
     quick_audio_settings = "Audioeinstellungen"
         | "Audio settings";
 }
@@ -98,12 +94,12 @@ pub fn filter_mismatch_standard(chosen: &str) -> String {
     }
 }
 
-/// "„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an.": the chosen
+/// "„{chosen}“ läuft nicht. Der Rauschfilter ist aus.": the chosen
 /// filter runs no filter at all.
 pub fn filter_mismatch_none(chosen: &str) -> String {
     match get() {
-        Locale::De => format!("„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an."),
-        Locale::En => format!("“{chosen}” isn’t running: no noise filter is on."),
+        Locale::De => format!("„{chosen}“ läuft nicht. Der Rauschfilter ist aus."),
+        Locale::En => format!("“{chosen}” isn’t running. The noise filter is off."),
     }
 }
 

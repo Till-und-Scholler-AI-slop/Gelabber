@@ -45,7 +45,7 @@ fn watching() -> (H, Call) {
 
 /// The middle of the Live in front.
 fn live(h: &H) -> Pos2 {
-    h.get_by_label("Mira — Live").rect().center()
+    h.get_by_label("Live von Mira").rect().center()
 }
 
 /// One step of a mouse wheel at `at`.
@@ -161,7 +161,11 @@ fn the_focused_live_takes_the_zooms_keys_and_leaves_the_others() {
     key(&mut h, Key::ArrowRight);
     assert_ne!(zoom::held(&h.ctx, MIRAS), before);
     key(&mut h, Key::ArrowLeft);
-    assert!(h.get_by_label("Mira — Live").accesskit_node().is_focused());
+    assert!(
+        h.get_by_label("Live von Mira")
+            .accesskit_node()
+            .is_focused()
+    );
     // With Strg they are the window's: its text size.
     h.key_press_modifiers(Modifiers::CTRL, Key::Plus);
     h.run_steps(2);

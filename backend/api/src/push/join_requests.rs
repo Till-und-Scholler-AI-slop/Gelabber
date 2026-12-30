@@ -11,13 +11,12 @@
 //! And the push of a declined request to who asked ([`declined`], GEL-150), of
 //! the kind for requests.
 
-use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
 use super::{
-    Extras, Kind, MAX_RECIPIENTS, Payload, Push, TTL_SECS, Target, navigate, own_targets, send,
-    settle,
+    Extras, Kind, MAX_RECIPIENTS, Payload, Push, TTL_SECS, Target, Urgency, in_background,
+    navigate, own_targets, send, send_all, settle,
 };
 use crate::{
     error::ApiError,
@@ -29,20 +28,15 @@ use crate::{
 /// Pushes `news` of `server` to `to`, who answer its requests, in the
 /// background.
 pub fn announce(state: &AppState, server: Uuid, to: Vec<Uuid>, news: JoinRequestNotice) {
-    let Some(push) = state.push.clone() else {
-        return;
-    };
-    let Ok(slot) = push.channel_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let state = state.clone();
-    tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, server, to, &news).await {
-            debug!(error = err.code(), "join request push not sent");
-        }
-        drop(slot);
-    });
+    in_background(
+        state,
+        |push| &push.channel_deliveries,
+        |state, push| async move {
+            if let Err(err) = deliver(&state, &push, server, to, &news).await {
+                debug!(error = err.code(), "join request push not sent");
+            }
+        },
+    );
 }
 
 async fn deliver(
@@ -96,7 +90,7 @@ async fn deliver(
     let message = Uuid::new_v4();
     let at = chrono::Utc::now();
     let icon = news.u.as_ref().and_then(|who| who.avatar_url.as_deref());
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let title = match &news.u {
             Some(who) => i18n::wants_to_join(locale, &who.name),
@@ -123,18 +117,9 @@ async fn deliver(
         payload
             .encode_with(link, locale, &extras)
             .ok()
-            .map(|raw| (target, raw))
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "normal", server, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await.len();
+            .map(|raw| (target, raw, Urgency::Normal, server))
+    });
+    let sent = send_all(state, push, TTL_SECS, pushes).await.len();
     debug!(server_id = %server, sent, "join request push delivered");
     Ok(())
 }
@@ -145,22 +130,20 @@ const OWN_REQUESTS: &str = "/join-requests";
 
 /// Pushes each decline to who asked, in the background.
 pub fn declined(state: &AppState, notices: Vec<(Uuid, JoinDecline)>) {
-    let Some(push) = state.push.clone().filter(|_| !notices.is_empty()) else {
+    if notices.is_empty() {
         return;
-    };
-    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let state = state.clone();
-    tokio::spawn(async move {
-        for (user, notice) in &notices {
-            if let Err(err) = deliver_decline(&state, &push, *user, notice).await {
-                debug!(error = err.code(), "decline push not sent");
+    }
+    in_background(
+        state,
+        |push| &push.dm_deliveries,
+        |state, push| async move {
+            for (user, notice) in &notices {
+                if let Err(err) = deliver_decline(&state, &push, *user, notice).await {
+                    debug!(error = err.code(), "decline push not sent");
+                }
             }
-        }
-        drop(slot);
-    });
+        },
+    );
 }
 
 async fn deliver_decline(

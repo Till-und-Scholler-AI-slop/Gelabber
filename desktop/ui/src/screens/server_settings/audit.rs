@@ -806,7 +806,7 @@ fn change_lines(
     known.chain(unknown).collect()
 }
 
-/// "Farbe: #ff0000 → #00ff00", "Berechtigungen: +Kanäle verwalten,
+/// "Farbe: #ff0000 → #00ff00", "Rechte: +Kanäle verwalten,
 /// −Mitglieder moderieren".
 fn change_line(
     label: &str,
@@ -1044,7 +1044,7 @@ mod tests {
             "action": "server.listing",
             "changes": {"topic": {"old": "other", "new": "music"}}
         }));
-        assert_eq!(lines(&e).1, ["Thema: Sonstiges → Musik"]);
+        assert_eq!(lines(&e).1, ["Kategorie: Sonstiges → Musik"]);
     }
 
     /// The server's own emoji (GEL-349).
@@ -1103,7 +1103,7 @@ mod tests {
                 vec![
                     "Name: Mod \u{2192} Mods".into(),
                     "Farbe: #ff0000 \u{2192} keine".into(),
-                    "Berechtigungen: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
+                    "Rechte: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
                     "Getrennt anzeigen: an".into(),
                     "zeta: 1 \u{2192} 2".into(),
                 ],
@@ -1155,10 +1155,7 @@ mod tests {
         }));
         assert_eq!(
             describe(&e, None, &[]).changes,
-            [
-                "Benutzerlimit: 5",
-                "Audioqualität: Standard, 128 kbit/s \u{2192} Musik, 256 kbit/s"
-            ]
+            ["Benutzerlimit: 5", "Audioqualität: Standard \u{2192} Musik"]
         );
     }
 
@@ -1176,8 +1173,8 @@ mod tests {
         assert_eq!(
             describe(&e, None, &[]).changes,
             [
-                "AFK-Kanal: Pause",
-                "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
+                "Kanal für Abwesende: Pause",
+                "Abwesend nach: 15 Min. \u{2192} 30 Min."
             ]
         );
     }
@@ -1245,7 +1242,7 @@ mod tests {
             "action": "channel.update",
             "changes": {"channel_topic": {"old": null, "new": null}}
         }));
-        assert_eq!(describe(&e, None, &[]).changes, ["Thema geändert"]);
+        assert_eq!(describe(&e, None, &[]).changes, ["Kanalthema geändert"]);
     }
 
     /// GEL-264: a channel's content warning by its label, an 18+ server as
@@ -1547,8 +1544,8 @@ mod tests {
         assert_eq!(
             lines(&e).1,
             [
-                "Wartezeit für neue Mitglieder: 1 Stunde",
-                "Mindestalter des Kontos: 7 Tage → 3",
+                "Wartezeit für neue Mitglieder: 1 Std.",
+                "Mindestalter des Kontos: 1 Woche → 3",
             ]
         );
     }

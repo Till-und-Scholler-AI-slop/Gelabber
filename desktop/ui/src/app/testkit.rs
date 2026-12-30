@@ -1325,6 +1325,16 @@ pub fn click_last(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Ro
     });
 }
 
+/// Whether the last button `label`, a dialog's over the page's, can be
+/// pressed (GEL-918: not before its required fields are filled).
+pub fn pressable(harness: &Harness<'_, Launcher>, label: &str) -> bool {
+    let button = harness
+        .query_all_by_label(label)
+        .rfind(|n| n.accesskit_node().role() == egui::accesskit::Role::Button);
+    let button = button.unwrap_or_else(|| panic!("no button {label:?}"));
+    !button.accesskit_node().is_disabled()
+}
+
 /// Clicks the one "Speichern" of a server's settings that has something to
 /// save: each form there has its own.
 pub fn click_save(harness: &mut Harness<'_, Launcher>) {

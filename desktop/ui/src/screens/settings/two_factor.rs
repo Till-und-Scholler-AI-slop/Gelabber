@@ -21,7 +21,7 @@ use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, ButtonVariant, Modal, TextField, copy_button};
+use crate::widgets::{Button, ButtonVariant, Modal, TextField, copy_button, filled};
 
 /// The gap of a dialog's column.
 const GAP: f32 = 20.0;
@@ -63,6 +63,11 @@ impl StepUpCode {
 
     pub fn is_dirty(&self) -> bool {
         !self.value.is_empty()
+    }
+
+    /// Whether no code is asked, or one is typed.
+    pub fn there(&self) -> bool {
+        !self.asked || filled(&[&self.value])
     }
 
     /// The error of a field left empty.
@@ -228,15 +233,20 @@ pub(super) fn lead(ui: &mut Ui, lead: &str) {
     ui.add_space(GAP);
 }
 
-/// A dialog's actions, its submit waiting out a rate limit.
+/// A dialog's actions, its submit waiting for what it needs (`ready`) and
+/// waiting out a rate limit.
 pub(super) fn actions(
     ui: &mut Ui,
     label: &str,
+    ready: bool,
     pending: Option<&str>,
     errors: &FormErrors,
 ) -> (bool, bool) {
     match errors.cooldown() {
-        0 => dialog_actions(ui, Button::new(label).primary().pending(pending)),
+        0 => {
+            let submit = Button::new(label).primary().needs(ready);
+            dialog_actions(ui, submit.pending(pending))
+        }
         seconds => {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
@@ -326,6 +336,7 @@ fn confirm_dialog(
                 let (cancel, clicked) = actions(
                     ui,
                     texts::security_two_factor_set_up_next(),
+                    !has_password || filled(&[&s.current]),
                     pending.then_some(texts::security_two_factor_set_up_loading()),
                     &s.errors,
                 );
@@ -410,7 +421,7 @@ impl<T: Send + 'static> CodeForm<T> {
         );
         dialog_error(ui, &self.errors);
         let pending = self.request.is_some().then_some(submitting);
-        let (cancel, clicked) = actions(ui, submit, pending, &self.errors);
+        let (cancel, clicked) = actions(ui, submit, filled(&[&self.code]), pending, &self.errors);
         (cancel, clicked || submitted)
     }
 
@@ -684,7 +695,7 @@ fn new_codes_dialog(
     Next::Stay
 }
 
-/// "Abschalten", with a code.
+/// "Ausschalten", with a code.
 fn turn_off_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -766,6 +777,7 @@ mod tests {
     /// The account as the stand-in keeps it.
     #[derive(Clone)]
     struct Account {
+        password: bool,
         available: bool,
         on: bool,
         left: u32,
@@ -773,7 +785,7 @@ mod tests {
 
     fn methods(account: &Account) -> Reply {
         Reply::json(json!({
-            "password": true, "providers": [],
+            "password": account.password, "providers": [],
             "two_factor": {
                 "available": account.available,
                 "since": account.on.then_some("2026-12-17T10:00:00Z"),
@@ -810,7 +822,9 @@ mod tests {
                 ("GET", "/auth/methods") => return Some(methods(&account)),
                 // Owning no server, she may delete the account.
                 ("GET", "/servers") => return Some(Reply::json(json!([]))),
-                ("POST", "/auth/totp/setup") if body["current_password"] != "parity-pass-123" => {
+                ("POST", "/auth/totp/setup")
+                    if account.password && body["current_password"] != "parity-pass-123" =>
+                {
                     refused(json!({"current_password": "wrong"}))
                 }
                 ("POST", "/auth/totp/setup") => Reply::json(json!({
@@ -868,11 +882,13 @@ mod tests {
     }
 
     const ON: Account = Account {
+        password: true,
         available: true,
         on: true,
         left: 3,
     };
     const OFF: Account = Account {
+        password: true,
         available: true,
         on: false,
         left: 0,
@@ -922,6 +938,24 @@ mod tests {
         click(&mut h, "Fertig");
         wait_for_text(&mut h, "Noch 10 Wiederherstellungscodes");
         assert!(h.query_by_label("Änderungen verwerfen?").is_none());
+    }
+
+    /// An account that signs in through a provider only has no password to
+    /// ask for: the first step needs nothing.
+    #[test]
+    fn setting_up_without_a_password_asks_for_none() {
+        let _config = TempConfig::new("two-factor-no-password");
+        let (api, bodies) = server(Account {
+            password: false,
+            ..OFF
+        });
+        let mut h = security(&api);
+        click_role(&mut h, Role::Button, "Einrichten");
+        wait_for_label(&mut h, "Weiter");
+        assert!(h.query_by_label("Aktuelles Passwort").is_none());
+        click(&mut h, "Weiter");
+        wait_for_label(&mut h, "JBSW Y3DP EHPK 3PXP");
+        assert!(bodies.lock()[0].1["current_password"].is_null());
     }
 
     /// The saved file names the account and holds every code.
@@ -974,14 +1008,14 @@ mod tests {
         let (api, _) = server(ON);
         let mut h = security(&api);
         wait_for_text(&mut h, "Noch 3 Wiederherstellungscodes");
-        click_role(&mut h, Role::Button, "Abschalten");
+        click_role(&mut h, Role::Button, "Ausschalten");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Code aus der Authenticator-App", "000000");
-        click_last_button(&mut h, "Abschalten");
+        click_last_button(&mut h, "Ausschalten");
         wait_for_painted(&mut h, "Der Code stimmt nicht.");
         type_over(&mut h, "Code aus der Authenticator-App", "123456");
-        click_last_button(&mut h, "Abschalten");
-        wait_for_text(&mut h, "Abgeschaltet.");
+        click_last_button(&mut h, "Ausschalten");
+        wait_for_text(&mut h, "Ausgeschaltet.");
         wait_for_label(&mut h, "Einrichten");
     }
 
@@ -1001,7 +1035,7 @@ mod tests {
             ..ON
         });
         let mut h = security(&api);
-        wait_for_label(&mut h, "Abschalten");
+        wait_for_label(&mut h, "Ausschalten");
     }
 
     /// A new password and deleting the account send the code; a server that
@@ -1032,15 +1066,10 @@ mod tests {
         click_role(&mut h, Role::Button, "Löschen");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Passwort", "parity-pass-123");
-        click_last_button(&mut h, "Löschen");
-        wait_for_painted(&mut h, "Code: Angabe fehlt.");
-        assert!(bodies.lock().is_empty(), "nothing was sent without it");
+        assert!(!crate::app::testkit::pressable(&h, "Löschen"));
         type_into(&mut h, "Code aus der Authenticator-App", "123456");
         click_last_button(&mut h, "Löschen");
-        wait_for_painted(
-            &mut h,
-            "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
-        );
+        wait_for_painted(&mut h, "Code schon benutzt. Warte auf den nächsten.");
         assert_eq!(
             *bodies.lock(),
             vec![(

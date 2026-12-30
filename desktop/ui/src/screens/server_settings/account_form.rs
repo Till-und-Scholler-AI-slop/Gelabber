@@ -14,7 +14,8 @@ use crate::text;
 use crate::theme::{Theme, space};
 use crate::widgets::crop::CropTarget;
 use crate::widgets::{
-    Avatar, AvatarSize, Button, ButtonVariant, FormError, Modal, TextField, copy_button, modal,
+    Avatar, AvatarSize, Button, ButtonVariant, FormError, Modal, TextField, copy_button, filled,
+    modal,
 };
 
 /// A new picture for the server, or none.
@@ -151,7 +152,10 @@ impl Form {
                     .reference(self.errors.reference.as_deref()),
             );
         }
-        let submit = Button::new(submit).primary().pending(waiting);
+        let submit = Button::new(submit)
+            .primary()
+            .needs(filled(&[&self.name]))
+            .pending(waiting);
         let pressed = modal::buttons(ui, submit, None);
         (
             pressed.main.clicked(),

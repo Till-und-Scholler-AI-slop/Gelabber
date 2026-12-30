@@ -1991,10 +1991,7 @@ pub(crate) mod tests {
             .block_on(http.get::<serde_json::Value>("/users/me"))
             .unwrap_err();
         assert_eq!(error.code(), "update_required");
-        assert_eq!(
-            error.text(),
-            "Diese Version ist zu alt. Lade die neue herunter."
-        );
+        assert_eq!(error.text(), "Gelabber ist zu alt. Lade die neue Version.");
         assert_eq!(refusals.load(Ordering::SeqCst), 2);
         // Other refusals leave it alone.
         let (other, _) = serve(|_| {
@@ -2294,7 +2291,7 @@ pub(crate) mod tests {
         for (code, text) in [
             (
                 "invitation_required",
-                "Zum Registrieren brauchst du eine Einladung.",
+                "Ohne Einladung kannst du kein Konto anlegen.",
             ),
             (
                 "invitation_invalid",

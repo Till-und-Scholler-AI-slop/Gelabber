@@ -23,7 +23,7 @@ pub fn title(count: usize) -> String {
     }
 }
 
-/// The count's name: "{n} schauen zu – Liste anzeigen".
+/// The count's name: "{n} schauen zu. Liste anzeigen".
 pub fn count_label(count: usize) -> String {
     if count == 0 {
         texts::watchers_count_label_none().to_owned()

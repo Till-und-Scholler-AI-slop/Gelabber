@@ -215,20 +215,20 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
     let _config = TempConfig::new("bookmarks-remind");
     let (server, _api, mut harness) = Server::new(Vec::new()).open();
     open_menu(&mut harness);
-    open_group(&mut harness, "Mehr", "Erinnern…");
-    click(&mut harness, "Erinnern…");
-    for preset in ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"] {
+    open_group(&mut harness, "Mehr", "Erinnern …");
+    click(&mut harness, "Erinnern …");
+    for preset in ["In 30 Min.", "In 1 Std.", "Morgen um 09:00"] {
         wait_for_label(&mut harness, preset);
     }
-    click(&mut harness, "In 3 Stunden");
+    click(&mut harness, "In 3 Std.");
     wait_for_text(&mut harness, "Erinnerung: ");
     let ahead = server.reminder().expect("a reminder") - Utc::now();
     assert!((170..=180).contains(&ahead.num_minutes()), "{ahead}");
     assert_eq!(marks(&harness), 1);
 
     open_menu(&mut harness);
-    open_group(&mut harness, "Mehr", "Erinnerung ändern…");
-    click(&mut harness, "Erinnerung ändern…");
+    open_group(&mut harness, "Mehr", "Erinnerung ändern …");
+    click(&mut harness, "Erinnerung ändern …");
     click(&mut harness, "Morgen um 09:00");
     wait_for(&mut harness, "tomorrow at nine", |_| {
         let at = server.reminder().expect("a reminder");
@@ -248,9 +248,9 @@ fn a_full_list_says_to_remove_some_first() {
     };
     let (_server, _api, mut harness) = full.open();
     open_menu(&mut harness);
-    open_group(&mut harness, "Mehr", "Erinnern…");
-    click(&mut harness, "Erinnern…");
-    click(&mut harness, "In 1 Stunde");
+    open_group(&mut harness, "Mehr", "Erinnern …");
+    click(&mut harness, "Erinnern …");
+    click(&mut harness, "In 1 Std.");
     wait_for(&mut harness, "the reason in the dialog", |h| {
         let time = h.query_by_role_and_label(Role::TextInput, "Uhrzeit");
         time.is_some_and(|f| f.accesskit_node().description().as_deref() == Some(FULL))
@@ -322,7 +322,7 @@ fn a_message_out_of_reach_can_only_be_removed() {
     let gone = "Nachricht nicht mehr verfügbar";
     testing::point(&mut harness, gone);
     assert!(testing::rows(&harness).is_empty(), "it leads nowhere");
-    for action in ["Erledigt", "Erinnerung ändern…"] {
+    for action in ["Erledigt", "Erinnerung ändern …"] {
         assert!(harness.query_by_label(action).is_none(), "{action}");
     }
     testing::act(&mut harness, gone, "Entfernen");

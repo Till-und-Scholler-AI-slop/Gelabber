@@ -266,19 +266,26 @@ holds no longer depends on subscriptions (§6.1).
 | 1' | `{"op":"gap","s":S,"c":C,"ep":E}` | resume impossible (see §2.3) — instead of 1 |
 | 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E,"v":VERSION}` | always (`c` omitted for server topic; `v`, the server's version, from v0.15) |
 | 3 | buffered live `e` frames that arrived during catch-up with `n > HEAD` (dups dropped); or `{"op":"resync"}` if any of them carries another epoch | |
-| 4 | `{"op":"p","s":S,"snap":[{"u":U,"st":"o"},…]}` | always — presence snapshot of S |
-| 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…],"calls":[{"c":C,"since":<ms>},…]}` | always — voice occupancy snapshot of S, without seats in channels the user does not see (limited ones, or all of them without `view_channels`) |
+| 4 | `{"op":"p","s":S,"snap":[{"u":U,"st":"o"},…]}` | presence snapshot of S: with the first `ok` of a topic of S (below); before v0.34 always |
+| 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…],"calls":[{"c":C,"since":<ms>},…]}` | with step 4, and with a later subscribe only when the list differs from the last one this socket got; before v0.34 always — voice occupancy snapshot of S, without seats in channels the user does not see (limited ones, or all of them without `view_channels`) |
 
-Note: subscribing both `{s}` and `{s,c}` of the same server yields steps 4–5 twice; that is expected.
+Steps 4–5 come once per server and socket from v0.34 (GEL-998): the `p` and
+`sig` frames of S that follow keep both lists current for every topic of S.
+They come again with the next subscribe after a `resync`, after the last topic
+of S was unsubscribed, and after the server took S away (an `err` without `c`).
+A client keeps them per server, not per topic, and waits for `ok`, not for
+them. Servers before v0.34 send them with every subscribe.
 
 A client that sends many subscribes at once gets live frames between their
 answers from v0.34 (GEL-848), and not only after the last one: waiting client
 frames and queued live frames take turns. The sequence above stays in one
-piece, so live events of a new topic never come before its `ok`. A `resync`
+piece, so live events of a new topic never come before its `ok`. Subscribes
+of one server that have all arrived (at most 16) share one access check from
+v0.34 (GEL-999); each still gets its own answer or `err`, in order. A `resync`
 still waits for the answers of the subscribes sent before it, except those
 the frame budget holds back.
 
-For a DM subscribe (`s == c == dmId`) steps 4–5 are still sent, keyed by the
+For a DM subscribe (`s == c == dmId`) steps 4–5 are sent too, keyed by the
 DM id: `{"op":"p","s":dmId,"snap":[…]}` and `{"op":"sig","t":"r","s":dmId,"snap":[]}`
 (`conn.rs:418,460-464`; `mark_dm` instead of `bind_server`).
 
@@ -1324,7 +1331,7 @@ Voice connection states exposed to UI (`web/src/voice/voiceStore.ts:16-21`):
    - media: voice server `{s}` + voice channel `{s,c}` while joined.
    - Mounts `useLiveBridge` (presence/typing/sig → stores, 400 ms typing prune) and `useRealtimeBridge` (events, kick/ban, recovery).
    - `useReadBridge` (`rd`), `useNotificationSettingsBridge` (`ns`) and `useDisplaySettingsBridge` (`ds`).
-6. Socket opens → subscribes (§1.4) → per topic: replay/gap, `ok`, presence snapshot, voice snapshot → `ready` listeners → recovery round after 0–1000 ms random wait refetches visible histories and lists.
+6. Socket opens → subscribes (§1.4) → per topic: replay/gap, `ok`, and with the first topic of each server its presence and voice snapshots (§2.2) → `ready` listeners → recovery round after 0–1000 ms random wait refetches visible histories and lists.
 7. Voice module (`ensureBound`, `session.ts:194-215`) registers `onSig`, `onErr`, `onReady` once.
 
 ---

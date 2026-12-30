@@ -84,7 +84,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, patch};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -750,7 +750,7 @@ async fn check_draft(
             "SELECT id FROM attachments WHERE id = ANY($1) AND content_type = ANY($2)",
         )
         .bind(&attachment_ids)
-        .bind(attachments::PICTURE_TYPES)
+        .bind(&attachments::validate::IMAGE_TYPES[..])
         .fetch_all(&state.db)
         .await?;
         if descriptions.iter().any(|(id, _)| !pictures.contains(id)) {
@@ -2025,12 +2025,22 @@ pub(crate) async fn write_line(
     .bind(sqlx::types::Json(line))
     .fetch_one(&mut *db)
     .await?;
+    let mut message = stored(db, id, None).await?;
+    persist_event(db, server, EventKind::C, &mut message, None).await
+}
+
+/// Message `id` as `viewer` reads it, or everyone, without its attachments.
+async fn stored(
+    tx: &mut PgConnection,
+    id: Uuid,
+    viewer: Option<Uuid>,
+) -> Result<Message, ApiError> {
     let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
         .bind(id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *db)
+        .bind(viewer)
+        .fetch_one(&mut *tx)
         .await?;
-    persist_event(db, server, EventKind::C, &mut Message::from(row), None).await
+    Ok(Message::from(row))
 }
 
 /// GEL-21: puts what everyone reads on `message` (text, edit time, alt
@@ -2156,12 +2166,7 @@ async fn suppress_previews(
     }
     if removed {
         // Read again under the lock: an edit may have landed since `current`.
-        let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-            .bind(message_id)
-            .bind(None::<Uuid>)
-            .fetch_one(&mut *tx)
-            .await?;
-        let mut message = Message::from(row);
+        let mut message = stored(&mut tx, message_id, None).await?;
         message.attachments = attachments::for_message(&mut *tx, message_id).await?;
         persist_event(
             &mut tx,
@@ -2225,12 +2230,7 @@ pub(crate) async fn attach_previews(
         .execute(&mut *tx)
         .await?;
     }
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(job.message_id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *tx)
-        .await?;
-    let mut message = Message::from(row);
+    let mut message = stored(&mut tx, job.message_id, None).await?;
     message.attachments = attachments::for_message(&mut *tx, job.message_id).await?;
     persist_event(&mut tx, job.server_id, EventKind::E, &mut message, None).await?;
     tx.commit().await?;

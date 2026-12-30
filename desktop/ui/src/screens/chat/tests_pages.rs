@@ -1457,8 +1457,8 @@ fn a_click_on_a_search_hit_text_opens_it() {
         _ => workspace(method, path),
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_label(&mut harness, "Nachschlagen");
-    click(&mut harness, "Nachschlagen");
+    wait_for_label(&mut harness, "Suche");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the search field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()
@@ -1726,7 +1726,7 @@ fn the_conversation_speaks_english() {
     let allgemein = crate::app::testkit::ALLGEMEIN;
     let mut harness = launcher(&api, &format!("/s/{home}/c/{allgemein}"));
     wait_for_label(&mut harness, "Message #allgemein");
-    harness.get_by_label("Look up");
+    harness.get_by_label("Search");
     assert!(harness.query_by_label("Nachricht an #allgemein").is_none());
     harness.run_steps(4);
     click(&mut harness, "Insert emoji");

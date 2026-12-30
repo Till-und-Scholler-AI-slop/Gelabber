@@ -9,7 +9,6 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -337,24 +336,16 @@ fn busiest(
 
 /// Starts the worker once per process: every [`SWEEP_EVERY`] a [`sweep`].
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.server_stats else {
-        return;
-    };
-    if state.stats_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.server_stats,
+        &state.stats_worker_started,
+        |state| async move {
             match sweep(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::ServerStats),
                 Err(error) => warn!(error = error.code(), "server statistics sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// Writes the voice time this process waits with and deletes old weeks.

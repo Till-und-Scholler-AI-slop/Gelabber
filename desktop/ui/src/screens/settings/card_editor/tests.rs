@@ -193,7 +193,7 @@ fn an_animated_picture_outside_the_limits_offers_its_first_frame() {
     let file = config.dir.join("wide.gif");
     std::fs::write(&file, crate::images::tests::animated_gif(600, 400, 2)).expect("gif");
     drop_picture(&mut harness, file);
-    wait_for_text(&mut harness, "512 × 512 Pixel, 2 MB und 200 Einzelbilder");
+    wait_for_text(&mut harness, "512 × 512 Pixel, 2 MB, 200 Bilder");
     assert!(!crop_open(&harness));
     click(&mut harness, "Erstes Bild verwenden");
     wait_for(&mut harness, "the crop dialog", crop_open);
@@ -429,11 +429,8 @@ fn the_card_shows_the_own_badges() {
         let mut harness = launcher(&api, "/settings/profile");
         harness.set_size(egui::vec2(1280.0, 2400.0));
         wait_for(&mut harness, "the age", |h| {
-            h.query_by_role_and_label(
-                Role::Image,
-                "2 Jahre dabei: Das Konto ist mindestens 2 Jahre alt.",
-            )
-            .is_some()
+            h.query_by_role_and_label(Role::Image, "2 Jahre dabei")
+                .is_some()
         });
         wait_until_idle(&mut harness);
         assert_eq!(
@@ -1047,7 +1044,7 @@ fn a_refused_username_is_said_at_the_field() {
         (
             409,
             limit,
-            "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert. Wieder möglich in 3 Tagen.",
+            "Nur zweimal in 7 Tagen änderbar. Wieder möglich in 3 Tagen.",
         ),
     ] {
         let _config = TempConfig::new("profile-username-refused");

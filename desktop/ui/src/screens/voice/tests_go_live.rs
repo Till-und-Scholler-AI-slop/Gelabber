@@ -419,7 +419,7 @@ fn the_right_to_go_live_given_back_needs_a_new_seat() {
 
     may.store(false, Ordering::SeqCst);
     client.refresh_server(id(HOME));
-    wait_for_label(&mut h, "In diesem Server darfst du nicht live gehen.");
+    wait_for_label(&mut h, "Auf diesem Server darfst du nicht live gehen.");
     assert!(h.query_by_label(REJOIN).is_none(), "nothing to gain by it");
 
     may.store(true, Ordering::SeqCst);

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -521,6 +521,34 @@ impl AppState {
     /// once at boot, before the listener accepts traffic.
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
         crate::migrations::run(&self.db).await
+    }
+
+    /// Starts a background worker once per process: `pass` runs `every`
+    /// after the start and then after each pass, until the pool closes.
+    pub(crate) fn start_worker<F>(
+        &self,
+        every: Option<Duration>,
+        started: &AtomicBool,
+        pass: impl Fn(Self) -> F + Send + 'static,
+    ) where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let Some(every) = every else {
+            return;
+        };
+        if started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let state = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                if state.db.is_closed() {
+                    break;
+                }
+                pass(state.clone()).await;
+            }
+        });
     }
 
     /// Ticket ICE list. Static username/password unless `TURN_AUTH_SECRET`

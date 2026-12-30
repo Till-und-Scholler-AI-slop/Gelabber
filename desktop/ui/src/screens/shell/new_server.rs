@@ -13,7 +13,7 @@ use crate::icons::Icon;
 use crate::rules;
 use crate::task::Pending;
 use crate::theme::space;
-use crate::widgets::{Button, Modal, TextField, float, modal};
+use crate::widgets::{Button, Modal, TextField, filled, float, modal};
 
 /// Characters of a server's name.
 const NAME_MAX: usize = 100;
@@ -265,6 +265,7 @@ pub(super) fn dialog(ui: &mut Ui, app: &mut AppCtx, form: &mut Form) -> bool {
                 }
                 let main = Button::new(servers::form_create())
                     .primary()
+                    .needs(filled(&[&form.name]))
                     .pending(pending.then_some(servers::form_creating()));
                 let back = (!from_link).then(|| Button::new(common::back()).ghost());
                 let pressed = modal::buttons(ui, main, back);

@@ -45,17 +45,16 @@ use crate::auth::passkeys::{self, Leaving, Passkeys};
 use crate::auth::session::{self, CurrentSession, CurrentUser};
 use crate::auth::two_factor::{self, TwoFactor};
 use crate::auth::{
-    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor, send_mail,
-    transport_allowed, user, validate,
+    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor,
+    check_password, notify_owner, transport_allowed, user, validate,
 };
 use crate::config::OidcProvider;
 use crate::cookies::{self, SESSION_COOKIE, SetCookie};
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::Locale;
 use crate::json::Body;
-use crate::limits::{self, Guesser, MailBudget};
+use crate::limits;
 use crate::operator::admission;
-use crate::password;
 use crate::servers::invite;
 use crate::state::AppState;
 use crate::token;
@@ -327,28 +326,10 @@ async fn link_allowed(
     if connected {
         return Err(ApiError::IdentityTaken);
     }
-    let stored = user::password_hash_by_id(&state.db, current.user.id).await?;
-    if stored.is_none() {
+    let Some(stored) = user::password_hash_by_id(&state.db, current.user.id).await? else {
         return Ok(());
-    }
-    if current_password.is_empty() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "current_password",
-            "required",
-        )])));
-    }
-    let key = validate::canonical(&current.user.email);
-    let guess = limits::login_attempt(state, &key, Guesser::Session)?;
-    let ok = current_password.chars().count() <= validate::PASSWORD_MAX
-        && password::verify(current_password, stored).await?;
-    if !ok {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "current_password",
-            "wrong",
-        )])));
-    }
-    limits::login_succeeded(state, guess);
-    Ok(())
+    };
+    check_password(state, current, stored, current_password, "current_password").await
 }
 
 /// The browser variant must run at `APP_PUBLIC_URL`: the provider sends the
@@ -1152,23 +1133,9 @@ fn outcome_of(resolved: SignIn) -> &'static str {
     }
 }
 
-/// Tells the account's owner that a provider can now sign in to it, when
-/// account mail is on and the address has mail left this hour.
+/// Tells the account's owner that a provider can now sign in to it.
 fn notify_connected(state: &AppState, account: &user::User, provider: &OidcProvider) {
-    let Some(mailer) = state.mail.as_ref() else {
-        return;
-    };
-    let email = validate::canonical(&account.email);
-    if limits::mail_allowed(state, MailBudget::Registration, &email) {
-        send_mail(
-            state,
-            mailer,
-            MailBudget::Registration,
-            account.id,
-            &email,
-            Outgoing::ProviderConnected(provider.name),
-        );
-    }
+    notify_owner(state, account, Outgoing::ProviderConnected(provider.name));
 }
 
 /// The `oidc_error` code a web callback reports for `err`; `None` for an

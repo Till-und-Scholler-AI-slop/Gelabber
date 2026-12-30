@@ -1288,7 +1288,7 @@ mod tests {
         crate::app::testkit::eventually("the choice", || slot.lock().is_some());
         assert_eq!(slot.lock().take(), Some(None));
         let _ = std::fs::remove_dir_all(&dir);
-        let said = Notice::Failed("Diese Datei lässt sich nicht öffnen.".into());
+        let said = Notice::Failed("Datei nicht geöffnet.".into());
         assert_eq!(take_notices(&ctx), [said]);
     }
 

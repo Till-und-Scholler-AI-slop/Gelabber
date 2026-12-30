@@ -60,7 +60,7 @@ fn a_ban_shows_in_the_ban_list() {
     click_role(&mut harness, A11y::Button, "Sperren");
     wait_for_label(&mut harness, "Jonas sperren?");
     controls::answer_for_test(&harness.ctx, &format!("ban:{JONAS}"), true);
-    wait_for_label(&mut harness, "Jonas wurde gesperrt");
+    wait_for_label(&mut harness, "Jonas gesperrt");
     click_role(&mut harness, A11y::Link, "Gesperrt");
     wait_for_label(
         &mut harness,
@@ -114,9 +114,9 @@ fn a_kick_is_announced() {
     );
     wait_for_label(&mut harness, "Jonas vom Server entfernen?");
     controls::answer_for_test(&harness.ctx, &format!("kick:{JONAS}"), true);
-    wait_for_label(&mut harness, "Jonas wurde entfernt");
+    wait_for_label(&mut harness, "Jonas entfernt");
     let live = harness
-        .query_by_label("Jonas wurde entfernt")
+        .query_by_label("Jonas entfernt")
         .unwrap()
         .accesskit_node()
         .live();
@@ -279,7 +279,7 @@ fn a_timeout_is_given_and_lifted_from_the_menu() {
     assert!(harness.query_by_label("Auszeit aufheben").is_none());
     click_role(&mut harness, A11y::Button, "Auszeit …");
     wait_for_label(&mut harness, "Auszeit für Jonas");
-    click_role(&mut harness, A11y::RadioButton, "1 Stunde");
+    click_role(&mut harness, A11y::RadioButton, "1 Std.");
     click_role(&mut harness, A11y::Button, "Auszeit geben");
     wait_for(&mut harness, "the timeout", |_| !sent.lock().is_empty());
     assert_eq!(sent.lock()[0].0, "PUT");

@@ -65,7 +65,7 @@ fn the_setting_shows_the_details_on_this_device() {
 
     prefs::update(&h.ctx, |p| p.picture_stats = true);
     h.run_steps(4);
-    let words = "Technische Angaben: 1280×720 · 30 fps · VP9 · 2,4 Mbit/s";
+    let words = "Technische Angaben: 1280×720, 30 fps, VP9, 2,4 Mbit/s";
     assert_eq!(line(&h).as_deref(), Some(words));
     assert!(call.pictures_watched());
 
@@ -93,7 +93,7 @@ fn a_watched_live_has_the_details_too() {
     };
     measure(&call, VideoKey::live(JONAS), unrated);
     h.run_steps(2);
-    let words = "Technische Angaben: 1280×720 · 30 fps";
+    let words = "Technische Angaben: 1280×720, 30 fps";
     assert_eq!(line(&h).as_deref(), Some(words));
 }
 
@@ -196,7 +196,7 @@ fn the_own_lives_quality_says_what_is_sent() {
     measure(&call, key, figures(None));
     says(&mut h, "Das gesendete Bild wird gemessen …");
     measure(&call, key, figures(Some(2_430_000.0)));
-    says(&mut h, "Sendet 1280×720 · 30 fps");
+    says(&mut h, "Sendet 1280×720, 30 fps");
     measure(&call, key, figures(Some(0.0)));
     says(&mut h, "Sendet gerade kein Bild");
     let mut now = call.state();
@@ -207,5 +207,5 @@ fn the_own_lives_quality_says_what_is_sent() {
     let (mut h, call) = live_quality(Some((key, 0)));
     says(&mut h, "Niemand empfängt das Live");
     measure(&call, key, figures(Some(2_430_000.0)));
-    says(&mut h, "Sendet 1280×720 · 30 fps · niemand empfängt es");
+    says(&mut h, "Sendet 1280×720, 30 fps, niemand empfängt es");
 }

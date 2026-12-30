@@ -1481,7 +1481,7 @@ pub mod layout {
     pub const DOCK_HEIGHT: f32 = 56.0;
 
     /// Row heights and gaps of the server rail, the channel list and the
-    /// member list in one step of "Dichte" (GEL-236; `html[data-density]`).
+    /// member list in one step of "Abstände" (GEL-236; `html[data-density]`).
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct ListSizes {
         /// `--lr-rail-gap`: between two tiles of the rail.

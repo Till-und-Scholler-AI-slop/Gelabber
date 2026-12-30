@@ -929,7 +929,7 @@ mod tests {
     fn a_file_on_its_way_holds_the_place_of_its_lines() {
         // Out of view, so that it stays on its way.
         let mut harness = page_at("log.txt", Some(&lines(1, 120)), pos2(10.0, 700.0));
-        harness.get_by_label("Vorschau wird geladen…");
+        harness.get_by_label("Vorschau wird geladen …");
         let link = |h: &Harness<'_, Page>| {
             let link = h.get_by_role_and_label(Role::Link, "Herunterladen");
             link.rect().top() - h.state().at.y

@@ -209,7 +209,7 @@ fn picked_by_members(
     }
 }
 
-/// GEL-82: "Einfarbig" or "Verlauf" and the gradient's second colour,
+/// GEL-82: "Einfarbig" or "Farbverlauf" and the gradient's second colour,
 /// for a role with a colour; then "Rollensymbol", one standard emoji.
 fn gradient_and_icon(
     ui: &mut Ui,

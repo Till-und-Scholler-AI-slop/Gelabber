@@ -22,7 +22,6 @@
 //! cooldown, goes with the history.
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -601,27 +600,16 @@ async fn tell(state: &AppState, server_id: Uuid, news: Option<JoinRequestNotice>
 
 /// Starts the worker once per process: every [`SWEEP_EVERY`] a [`sweep`].
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.join_requests else {
-        return;
-    };
-    if state
-        .join_request_worker_started
-        .swap(true, Ordering::AcqRel)
-    {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.join_requests,
+        &state.join_request_worker_started,
+        |state| async move {
             match sweep(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::JoinRequests),
                 Err(error) => warn!(error = error.code(), "join request sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// Deletes what was decided more than [`HISTORY_DAYS`] ago, long after the
