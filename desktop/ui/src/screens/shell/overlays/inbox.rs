@@ -382,9 +382,7 @@ fn tabs(ui: &mut Ui, app: &AppCtx, view: InboxView, act: &mut Option<Act>) {
             (unread, shell::inbox_tab_unread()),
         ] {
             let on = std::mem::discriminant(&value) == std::mem::discriminant(&view);
-            let button = Button::new(label).small();
-            let button = if on { button.primary() } else { button.ghost() };
-            if ui.add(button).clicked() && !on {
+            if ui.add(Button::new(label).small().choice(on)).clicked() && !on {
                 *act = Some(Act::Tab(value));
             }
         }
@@ -901,6 +899,35 @@ mod tests {
         wait_for(&mut h, "the mentions read anew", |_| {
             mention_requests(&api) > before
         });
+    }
+
+    /// The tab one is on is filled as a chosen row is, never in the accent
+    /// of a button to press.
+    #[test]
+    fn the_chosen_tab_is_filled_like_a_chosen_row() {
+        let _config = TempConfig::new("inbox-tab-fill");
+        let api = api();
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "Posteingang");
+        click_role(&mut h, Role::Button, "Posteingang");
+        wait_for_label(&mut h, "Erwähnungen");
+        h.run_steps(4);
+        let tab = h.get_by_role_and_label(Role::Button, "Erwähnungen").rect();
+        let fills: Vec<egui::Color32> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if (r.rect.center() - tab.center()).length() < 1.0 => {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .collect();
+        // The colours of what floats, as a menu draws its rows.
+        let c = crate::theme::on_page(&h.ctx, || Theme::of(&h.ctx).c);
+        assert!(fills.contains(&c.selected), "{fills:?}");
+        assert!(!fills.contains(&c.accent), "{fills:?}");
     }
 
     /// A mention opens its conversation at the message, which the chat
