@@ -7,6 +7,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o switch_test tests/audio_device_switch_test.cc && ./switch_test
 #include "audio_device_switch.h"
+#include "expect.h"
 
 #include <cstdio>
 #include <set>
@@ -19,16 +20,6 @@ using gelabber::SwitchResult;
 
 namespace
 {
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
-
 	// One side of a device module as libwebrtc's behave: a device is
 	// selected only while the side is not initialized, a refused selection
 	// leaves none selected (Core Audio releases the endpoint first), and

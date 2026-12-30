@@ -7,6 +7,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o echo_test tests/system_echo_test.cc && ./echo_test
 #include "system_echo.h"
+#include "expect.h"
 
 #include <cmath>
 #include <cstdio>
@@ -20,16 +21,6 @@ using gelabber::SystemEcho;
 
 namespace
 {
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
-
 	struct Device
 	{
 		std::vector<std::string> opened;

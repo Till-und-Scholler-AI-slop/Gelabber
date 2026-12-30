@@ -6,13 +6,10 @@
 
 mod common;
 
-use common::{Server, blocking};
+use common::{Server, at_server, blocking, consume};
 use gelabber_media_core::{
-    Audio, Device, Direction, Engine, Source, Transport, VideoFrame, VideoSink, VideoSinkLimits,
+    Audio, Direction, Engine, Source, VideoFrame, VideoSink, VideoSinkLimits,
 };
-use mediasoup::prelude::*;
-// Trait methods (id, produce, consume); the name is taken by the native transport.
-use mediasoup::prelude::Transport as _;
 use serde_json::json;
 use std::{
     sync::{
@@ -373,14 +370,9 @@ async fn a_consumer_sink_keeps_the_same_limits() {
 /// The call of the test above, dropped on return.
 async fn consumer_sink_limits(server: &Server) {
     let engine = Engine::new(Audio::Dummy).unwrap();
-    let device = Device::new(&engine).unwrap();
-    let caps = serde_json::to_value(server.router.rtp_capabilities()).unwrap();
-    device.load(&caps).unwrap();
+    let device = server.device(&engine);
 
-    let producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(send.clone(), server_send, send_events, producers.clone());
+    let (send, _, producers) = server.connect(&device, Direction::Send).await;
     // Audio first: the harness, unlike the gateway, passes an empty CNAME
     // on, which mediasoup refuses for a transport's first producer.
     let mic = Source::microphone(&engine, &json!({})).unwrap();
@@ -396,38 +388,11 @@ async fn consumer_sink_limits(server: &Server) {
         })
         .await
     };
-    let server_producer = producers
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|producer| producer.id().to_string() == video.id())
-        .cloned()
-        .unwrap();
+    let server_producer = at_server(&producers, video.id());
 
-    let (server_recv, recv_params) = server.transport().await;
-    let (recv, recv_events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
-    server.serve(
-        recv.clone(),
-        server_recv.clone(),
-        recv_events,
-        Arc::new(Mutex::new(Vec::new())),
-    );
-    let client_caps: RtpCapabilities =
-        serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
-    let mut options = ConsumerOptions::new(server_producer.id(), client_caps);
-    options.paused = true;
-    let server_consumer = server_recv.consume(options).await.unwrap();
-    let announcement = json!({
-        "id": server_consumer.id(),
-        "producerId": server_producer.id(),
-        "kind": "video",
-        "rtpParameters": server_consumer.rtp_parameters(),
-    });
-    let mut consumer = {
-        let recv = recv.clone();
-        blocking(move || recv.consume(&announcement)).await.unwrap()
-    };
-    server_consumer.resume().await.unwrap();
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
+    let (_server_consumer, mut consumer) =
+        consume(&device, &server_recv, &recv, &server_producer).await;
 
     let start = Instant::now();
     while consumer.stats().unwrap()["framesReceived"]
