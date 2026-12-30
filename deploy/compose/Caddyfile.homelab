@@ -78,7 +78,7 @@
 		method GET
 		path /api/*
 		not path /api/attachments/* /api/avatars/* /api/banners/* /api/server-* /api/previews/*
-		not path */image */live-preview/* */public/banner /api/me/export/download
+		not path */image */live-preview/* */public/banner */public/picture /api/me/export/download
 		not path /api/gifs /api/gifs/* /api/auth/*
 	}
 	handle @reads {

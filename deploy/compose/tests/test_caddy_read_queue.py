@@ -157,6 +157,8 @@ class ReadQueueTest(unittest.TestCase):
                     ("GET", "/api/avatars/1/a.webp"),
                     ("GET", "/api/server-icons/1/a.webp"),
                     ("GET", "/api/channels/1/live-preview/1"),
+                    ("GET", "/api/invites/abc/public/banner"),
+                    ("GET", "/api/invites/abc/public/picture"),
                     ("GET", "/api/me/export/download"),
                     ("GET", "/api/gifs/search?q=a"),
                     ("GET", "/api/auth/session"),
