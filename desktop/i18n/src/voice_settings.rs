@@ -7,18 +7,12 @@ use crate::{Locale, get};
 crate::strings! {
     input_microphone = "Mikrofon"
         | "Microphone";
-    input_test_microphone = "Mikrofon testen"
-        | "Test microphone";
-    input_gain = "Mikrofonverstärkung"
-        | "Microphone gain";
     output_speaker = "Lautsprecher"
         | "Speaker";
     output_calls = "Anrufe"
         | "Calls";
     output_live_sound = "Live-Ton"
         | "Live audio";
-    output_mute_live_sound = "Live-Ton stummschalten"
-        | "Mute Live audio";
     call_sounds_presence = "Kommen und Gehen" | "Joining and leaving";
     call_sounds_controls = "Eigene Schalter" | "Your own controls";
     call_sounds_other_mute = "Andere schalten stumm" | "Others mute";
@@ -27,16 +21,10 @@ crate::strings! {
     call_sounds_ptt = "Push-to-Talk" | "Push to talk";
     camera_title = "Kamera"
         | "Camera";
-    ptt_mode_label = "Sprachübertragung"
-        | "Voice transmission";
     ptt_activity = "Sprachaktivierung"
         | "Voice activity";
     ptt_ptt = "Push-to-Talk"
         | "Push to talk";
-    ptt_key = "Taste"
-        | "Key";
-    ptt_release_delay = "Nachlaufzeit"
-        | "Release delay";
     mic_test_title = "Mikrofon testen"
         | "Test microphone";
     mic_test_stopped = "Test beendet."
@@ -65,22 +53,12 @@ crate::strings! {
         | "Delete recordings";
     quick_call_settings = "Anrufeinstellungen"
         | "Call settings";
-    quick_unmute_live_sound = "Live-Ton wieder einschalten"
-        | "Unmute Live audio";
-    quick_deafened = "Taubgeschaltet."
-        | "Deafened.";
     quick_no_key = "Ohne Taste bleibst du stumm."
         | "Without a key you stay muted.";
     quick_ptt_only = "Dieser Server erlaubt nur Push-to-Talk."
         | "This server only allows push-to-talk.";
-    quick_all_settings = "Alle Audioeinstellungen"
-        | "All audio settings";
     quick_noise_filter = "Rauschfilter"
         | "Noise filter";
-    quick_filter_hint_strong = "Filtert auch Tippen und Klicken."
-        | "Also filters typing and clicking.";
-    quick_filter_hint_original = "Für Musik, in Stereo."
-        | "For music, in stereo.";
     quick_no_signal = "Kein Signal von diesem Gerät."
         | "No signal from this device.";
     quick_no_other_mic = "Kein weiteres Mikrofon gefunden."
@@ -108,6 +86,8 @@ crate::strings! {
     mic_test_default_device = "Getestet wird das Standardmikrofon." | "Testing the default microphone.";
     mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
         | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
+    quick_audio_settings = "Audioeinstellungen"
+        | "Audio settings";
 }
 
 /// "Statt „{chosen}“ läuft „Standard“.": Strong chosen, Standard runs.

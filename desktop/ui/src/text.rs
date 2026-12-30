@@ -680,20 +680,7 @@ mod tests {
 
     /// Files that still set sizes, radii or capitals of their own. Whoever
     /// moves one of them to the scale takes it off; nothing is added.
-    const NOT_YET: &[&str] = &[
-        "platform/update.rs",
-        "screens/shell/channel_sidebar.rs",
-        "screens/shell/events.rs",
-        "screens/shell/members.rs",
-        "screens/shell/overlays/message_toasts.rs",
-        "screens/shell/overlays/shortcut_sheet.rs",
-        "screens/shell/overview.rs",
-        "screens/shell/rail.rs",
-        "screens/shell/user_panel.rs",
-        "screens/voice/call_bar.rs",
-        "screens/voice/diagnostics.rs",
-        "screens/voice/volume.rs",
-    ];
+    const NOT_YET: &[&str] = &[];
 
     /// Sizes and weights come from the scale above, radii from the theme,
     /// and only "LIVE" is set in capitals.

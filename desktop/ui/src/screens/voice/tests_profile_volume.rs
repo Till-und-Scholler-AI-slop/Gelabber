@@ -21,14 +21,14 @@ use crate::setup::Launcher;
 
 const PLACE: &str = "In Wohnzimmer";
 const PLACE_LIVE: &str = "Live in Wohnzimmer";
-const MUTE: &str = "Lokal stummschalten";
+const MUTE: &str = "Jonas: für dich stumm";
 
 fn api() -> FakeApi {
     home_with(true, Arc::new(AtomicBool::new(true)), |_, _| None)
 }
 
 fn slider(h: &Harness<'_, Launcher>) -> Option<egui::Rect> {
-    h.query_by_role_and_label(Role::Slider, "Lautstärke")
+    h.query_by_role_and_label(Role::Slider, "Jonas: Lautstärke")
         .map(|n| n.rect())
 }
 
@@ -55,14 +55,13 @@ fn the_profile_of_someone_in_the_own_call_has_their_volume() {
     let track = slider(&h).expect("the volume slider");
     assert!(track.top() > place.bottom(), "under the channel's line");
     let mute = h.get_by_role_and_label(Role::Button, MUTE).rect();
-    assert!(mute.right() < track.left(), "one line: {track:?}");
+    assert!(track.right() < mute.left(), "one line: {track:?} {mute:?}");
     assert_eq!(focused_label(&h).as_deref(), Some("Nachricht"));
 
-    // The whole profile has it at length, with the way back to 100 %.
+    // The whole profile has it too.
     whole(&mut h);
-    h.get_by_role_and_label(Role::Button, "Zurücksetzen");
     click_now(&mut h, MUTE, |h| {
-        h.query_by_role_and_label(Role::CheckBox, MUTE)
+        h.query_by_role_and_label(Role::Button, MUTE)
             .map(|n| n.accesskit_node().locate().0)
     });
     wait_for(&mut h, "Jonas muted on this client", |h| {

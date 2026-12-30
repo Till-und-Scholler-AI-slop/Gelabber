@@ -17,6 +17,8 @@ use egui::{Context, Id, Rect, pos2};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::theme::motion::{PANEL, PANEL_EXIT};
+
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 224.0;
 pub const MEMBERS_WIDTH: f32 = 248.0;
@@ -44,7 +46,7 @@ pub const KEY_STEP: f32 = 16.0;
 pub const HEADER_LEAD: f32 = 32.0;
 /// The room the folded channel list's user panel takes at the rail's foot
 /// (`.is-nav-collapsed .server-rail` padding).
-pub const RAIL_PANEL_HEIGHT: f32 = 112.0;
+pub const RAIL_PANEL_HEIGHT: f32 = 60.0;
 
 /// The chat beside a voice channel's stage (GEL-211,
 /// components/voiceChatState.ts): its narrowest, default and widest width.
@@ -379,18 +381,14 @@ pub fn right_drawn(ctx: &Context, page: impl std::hash::Hash, target: f32) -> f3
     let seconds = if ctx.input(|i| i.pointer.any_down()) {
         0.0
     } else if target < drawn.width {
-        RIGHT_OUT
+        PANEL_EXIT
     } else {
-        RIGHT_IN
+        PANEL
     };
     drawn.width = crate::widgets::motion::settle(ctx, id.with(drawn.turn), target, seconds);
     ctx.data_mut(|d| d.insert_temp(id, drawn));
     drawn.width
 }
-
-/// It comes with the chat giving way in the same beat, and goes faster.
-const RIGHT_IN: f32 = 0.200;
-const RIGHT_OUT: f32 = 0.140;
 
 /// The channel list folds away for what stands right of a page that would
 /// otherwise get too narrow.
@@ -434,6 +432,11 @@ fn set_drawer(ctx: &Context, drawer: Option<Drawer>) {
 /// what was open for now closes.
 pub fn close_drawer(ctx: &Context) {
     set_drawer(ctx, None);
+}
+
+/// Whether a narrow window has a side column open for now.
+pub fn drawer_open(ctx: &Context) -> bool {
+    drawer(ctx).is_some()
 }
 
 /// Closes a drawer whose column the window now has room for, so a window
@@ -532,8 +535,6 @@ pub struct Columns {
     /// The channel list lies over the page, opened for now in a narrow
     /// window: the page keeps its folded width under it.
     pub over: bool,
-    /// A view of its own has the page's place: it stays, unseen.
-    pub covered: bool,
 }
 
 impl Columns {
@@ -557,7 +558,6 @@ pub fn columns(ctx: &Context, screen: Rect, right: Option<Right>) -> Columns {
         members,
         sidebar_open: sidebar,
         over: !s.collapsed && channels_narrow(screen.width()),
-        covered: false,
     }
 }
 
@@ -787,7 +787,6 @@ mod tests {
             members,
             sidebar_open: sidebar,
             over: false,
-            covered: false,
         };
         let page = page_rect(screen, columns, members);
         assert_eq!(page.left(), RAIL_WIDTH + WIDTH_MIN);

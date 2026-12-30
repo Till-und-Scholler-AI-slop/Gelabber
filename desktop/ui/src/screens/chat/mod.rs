@@ -1060,8 +1060,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let h = crate::screens::voice::hint::strip(ui, app, server, under);
         if h > 0.0 {
             // A new message's toast starts under it (GEL-513).
-            let strip = Rect::from_min_size(under.min, vec2(page.width(), h));
-            crate::screens::shell::top_notices::report(ui.ctx(), "gelabber-live-hint", strip);
+            crate::notices::start_under(ui.ctx(), top + h);
         }
         top += h;
     }
@@ -1191,12 +1190,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         schedule::Line::of(client, channel)
     };
     let composer_h = composer_h + scheduled.height();
-    // `.lr-toast-space` between the typing bar and the composer.
-    let toasts = crate::toasts::space(ui.ctx());
     let below = if conv.list_of_posts().is_some() {
         0.0
     } else {
-        toasts + toasts.min(12.0) + TYPING_BAR
+        TYPING_BAR
     };
     // A window too low for the list leaves it none high, not less.
     let list_rect = Rect::from_min_max(

@@ -4494,7 +4494,7 @@ describe("source and transport continuity", () => {
     expect(useVoice.getState().status).toBe("idle");
     expect(useVoice.getState().lostCall?.cause).toBe("seatConflict");
     expect(messages(env.errors)).toEqual([
-      "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert.",
+      "Verbindung getrennt. Tritt noch einmal bei.",
     ]);
     await vi.advanceTimersByTimeAsync(QUIET_MS);
     expect(env.peers).toHaveLength(4);
@@ -4519,7 +4519,7 @@ describe("source and transport continuity", () => {
     expect(await failEachSeat(env)).toBe(8);
     expect(useVoice.getState().lostCall?.cause).toBe("networkBlocked");
     expect(messages(env.errors)).toEqual([
-      "Die Verbindung wird wahrscheinlich auf deiner Seite blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist.",
+      "Verbindung blockiert. Prüfe Firewall und VPN.",
     ]);
   });
 
@@ -4532,7 +4532,7 @@ describe("source and transport continuity", () => {
     expect(Date.now() - lost).toBeGreaterThanOrEqual(LOST_SEAT_BUDGET_MS);
     expect(useVoice.getState().lostCall?.cause).toBe("connectionLost");
     expect(messages(env.errors)).toEqual([
-      "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
+      "Verbindung verloren. Tritt noch einmal bei.",
     ]);
   });
 
@@ -4549,7 +4549,7 @@ describe("source and transport continuity", () => {
     expect(useVoice.getState().status).toBe("idle");
     expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
     expect(messages(env.errors)).toEqual([
-      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+      "Der Sprachserver antwortet nicht. Versuche es später.",
     ]);
   });
 
@@ -4560,7 +4560,7 @@ describe("source and transport continuity", () => {
     expect(useVoice.getState().status).toBe("idle");
     expect(useVoice.getState().lostCall?.cause).toBe("serverDown");
     expect(messages(env.errors)).toEqual([
-      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+      "Der Sprachserver antwortet nicht. Versuche es später.",
     ]);
   });
 
@@ -5045,7 +5045,7 @@ describe("authoritative mediasoup session lifecycle", () => {
       cause: "connectionLost",
     });
     expect(messages(env.errors)).toContain(
-      "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.",
+      "Verbindung verloren. Tritt noch einmal bei.",
     );
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Voice" });
     expect(useVoice.getState().lostCall).toBeNull();

@@ -259,14 +259,12 @@ pub fn set_save_bar(ctx: &egui::Context, bar: Rect) {
 }
 
 /// Where the room ends this pass: above the typing line the page published
-/// ([`set_floor`]); else above the composer or the bottom of the page, and
-/// above the toasts there.
+/// ([`set_floor`]); else above the composer or the bottom of the page.
 fn floor(ctx: &egui::Context, page: Rect) -> f32 {
     if let Some(page) = page_floor(ctx) {
         return page.typing_top;
     }
-    let floor = crate::toasts::composer(ctx).map_or(page.bottom(), |c| c.top());
-    crate::toasts::stack_top(ctx).map_or(floor, |top| floor.min(top))
+    crate::toasts::composer(ctx).map_or(page.bottom(), |c| c.top())
 }
 
 /// The view in `corner` of `room`: its picture 16:9 under the bar. A room
@@ -581,7 +579,7 @@ pub(super) fn draw(
         under_message_toasts(
             room_rect(page, floor(&ctx, page)),
             at,
-            crate::screens::shell::overlays::message_toasts::bottom(&ctx),
+            crate::notices::bottom(&ctx),
         ),
         at,
         claimed(&ctx, "chat-preview"),

@@ -8,12 +8,6 @@ use crate::{Locale, get, plural};
 crate::strings! {
     user_volume_volume = "Lautstärke"
         | "Volume";
-    user_volume_mute_locally = "Lokal stummschalten"
-        | "Mute for me";
-    user_volume_reset = "Zurücksetzen"
-        | "Reset";
-    user_volume_hint = "Nur für dich hörbar. Live-Ton bleibt unverändert."
-        | "Only you hear this. Live audio stays as it is.";
     controls_mute = "Stummschalten"
         | "Mute";
     controls_unmute = "Stummschaltung aufheben"
@@ -53,8 +47,8 @@ crate::strings! {
         | "Muted while the microphone test runs";
     camera_preview_title = "Kamera einschalten"
         | "Turn camera on";
-    camera_preview_hint = "Nur du siehst dieses Bild. Die anderen sehen es, sobald du die Kamera einschaltest."
-        | "Only you can see this picture. The others see it once you turn the camera on.";
+    camera_preview_hint = "Nur du siehst dieses Bild."
+        | "Only you see this picture.";
     camera_preview_picture = "Vorschau deiner Kamera"
         | "Preview of your camera";
     camera_preview_starting = "Die Kamera startet …"
@@ -67,8 +61,6 @@ crate::strings! {
         | "No microphone";
     mic_not_found = "Mikrofon nicht gefunden oder belegt."
         | "Microphone not found or in use.";
-    mic_choose = "Mikrofon wählen"
-        | "Choose microphone";
     live_badge = "Live"
         | "Live";
     live_go_live = "Live gehen"
@@ -77,20 +69,14 @@ crate::strings! {
         | "End Live";
     live_switch_source = "Quelle wechseln"
         | "Switch source";
-    live_hint = "Sehen alle im Sprachkanal"
-        | "Everyone in the voice channel sees it";
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
         | "You can’t go live on this server.";
-    live_rejoin_needed = "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt."
-        | "Your permission to go live applies once you rejoin.";
+    live_rejoin_needed = "Tritt neu bei, um live zu gehen."
+        | "Rejoin to go live.";
     live_rejoin = "Neu beitreten"
         | "Rejoin";
-    live_rejoin_hint = "Der Ton setzt dabei kurz aus."
-        | "The sound cuts out for a moment.";
     live_rejoining = "Du trittst gerade neu bei …"
         | "Rejoining…";
-    live_end_short = "Beenden"
-        | "End";
     live_to_own = "Zum Live"
         | "Go to your Live";
     hint_close = "Ausblenden"
@@ -99,10 +85,6 @@ crate::strings! {
         | "Share sound";
     live_keep_sharp = "Text scharf halten"
         | "Keep text sharp";
-    live_keep_sharp_on = "Bei schwacher Verbindung sinkt zuerst die Bildrate. Gut für Office und Terminal."
-        | "On a weak connection the frame rate drops first. Good for office work and terminals.";
-    live_keep_sharp_off = "Bei schwacher Verbindung sinkt zuerst die Auflösung. Gut für Spiele und Videos."
-        | "On a weak connection the resolution drops first. Good for games and videos.";
     live_nobody_receives = "Niemand empfängt das Live"
         | "Nobody receives the Live";
     live_sending_nothing = "Sendet gerade kein Bild"
@@ -111,48 +93,34 @@ crate::strings! {
         | "Measuring the picture being sent…";
     live_preview = "Vorschaubild zeigen"
         | "Show a preview image";
-    live_preview_hint = "Mitglieder des Servers, die dem Kanal beitreten dürfen, sehen ein Bild deines Bildschirms, jede Minute ein neues."
-        | "Members of the server who may join the channel see a picture of your screen, a new one every minute.";
+    live_preview_hint = "Mitglieder sehen jede Minute ein Bild deines Bildschirms."
+        | "Members see a picture of your screen every minute.";
     live_preview_visible = "Vorschau sichtbar für Mitglieder"
         | "Preview visible to members";
-    live_sound_volume = "Lautstärke"
-        | "Volume";
     live_sound_volume_one = "Lautstärke dieses Lives"
         | "Volume of this Live";
     live_sound_off = "Ton aus"
         | "Sound off";
     live_sound_on = "Ton wieder einschalten"
         | "Turn the sound back on";
-    live_sound_all_muted = "Der Live-Ton ist für alle Lives stummgeschaltet."
-        | "Live audio is muted for all Lives.";
     live_sound_all_on = "Live-Ton für alle Lives wieder einschalten"
         | "Unmute Live audio for all Lives";
-    view_quality = "Bildqualität"
-        | "Picture quality";
-    view_auto = "Wie gesendet"
-        | "As sent";
-    view_auto_hint = "Wie beim Senden eingestellt."
-        | "As the sender set it.";
+    view_quality = "Bei schlechter Verbindung"
+        | "On a bad connection";
+    view_auto = "Automatisch"
+        | "Automatic";
     view_sharp = "Text scharf"
         | "Sharp text";
-    view_sharp_hint = "Bei schwacher Verbindung sinkt zuerst die Bildrate."
-        | "On a weak connection the frame rate drops first.";
     view_smooth = "Flüssig"
         | "Smooth";
-    view_smooth_hint = "Bei schwacher Verbindung sinkt zuerst die Auflösung."
-        | "On a weak connection the resolution drops first.";
     stats_label = "Technische Angaben"
         | "Technical details";
-    stats_hint = "Auflösung, Bildrate, Codec und Bitrate auf allen großen Bildern."
-        | "Resolution, frame rate, codec and bitrate on every large picture.";
     stats_measuring = "Wird gemessen …"
         | "Measuring…";
     dock_dismiss_notice = "Hinweis schließen"
         | "Dismiss notice";
     call_voice_channel = "Sprachkanal"
         | "Voice channel";
-    call_connected = "Verbunden"
-        | "Connected";
     call_connecting = "Verbinde …"
         | "Connecting…";
     call_reconnecting = "Verbindung wird wiederhergestellt …"
@@ -174,15 +142,11 @@ crate::strings! {
         | "Someone you blocked is in this channel.";
     call_blocked_inside_call = "Eine Person, die du blockiert hast, ist in diesem Anruf."
         | "Someone you blocked is in this call.";
-    call_blocked_inside_hint = "Ihr werdet euch gegenseitig hören."
-        | "You will hear each other.";
     call_join_anyway = "Trotzdem beitreten"
         | "Join anyway";
     /// On the device the call was taken from (GEL-304).
     call_moved_away = "Der Anruf läuft jetzt auf einem anderen Gerät."
         | "The call is now on another device.";
-    quality_measuring = "Verbindung: wird gemessen …"
-        | "Connection: measuring…";
     quality_sending = "Du sendest"
         | "You send";
     quality_receiving = "Du empfängst"
@@ -193,10 +157,8 @@ crate::strings! {
         | "All details";
     people_someone = "Jemand"
         | "Someone";
-    notice_sound_ended = "Der Live-Ton wurde beendet. Das Video läuft weiter."
-        | "The Live audio has ended. The video keeps going.";
-    notice_mic_silent = "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes."
-        | "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.";
+    notice_sound_ended = "Live-Ton beendet. Das Bild läuft weiter."
+        | "Live audio ended. The picture goes on.";
     notice_choose_mic = "Mikrofon wählen"
         | "Choose microphone";
     notice_mic_back = "Mikrofon sendet wieder"
@@ -211,8 +173,6 @@ crate::strings! {
         | "Joined muted";
     people_member = "Mitglied"
         | "Member";
-    room_sound_ended = "Live-Ton beendet · Video läuft weiter"
-        | "Live audio ended · Video keeps going";
     room_sound_sharing = "Ton wird mitgesendet"
         | "Sharing sound";
     room_camera_on = "Kamera an"
@@ -225,8 +185,8 @@ crate::strings! {
         | "Room";
     room_seats = "Plätze im Raum"
         | "Seats in the room";
-    room_seat_limited = "Du hast gerade zu oft den Platz gewechselt. Warte einen Moment."
-        | "You changed seats too often just now. Wait a moment.";
+    room_seat_limited = "Zu oft gewechselt. Warte kurz."
+        | "Switched too often. Wait a moment.";
     room_seat_refused = "Der Platz wurde nicht gewechselt."
         | "Your seat was not changed.";
     room_camera_hidden = "Kamera ausgeblendet"
@@ -235,8 +195,8 @@ crate::strings! {
         | "Hide own picture";
     room_only_with_picture = "Nur Personen mit Bild"
         | "Only people with a picture";
-    room_own_camera_on_hint = "Deine Kamera sendet. Nur du siehst dein Bild hier nicht."
-        | "Your camera is sending. Only you don’t see your picture here.";
+    room_own_camera_on_hint = "Nur du siehst dein Bild nicht."
+        | "Only you don’t see your picture.";
     room_join_watch = "Beitreten und zuschauen"
         | "Join and watch";
     room_copy_link = "Link kopieren"
@@ -296,18 +256,18 @@ crate::strings! {
         | "Member";
     ring_search_placeholder = "Mitglied suchen"
         | "Search for a member";
-    ring_none = "Es gibt niemanden, der noch beitreten kann."
-        | "There is nobody else who can join.";
-    ring_failed = "Die Mitglieder konnten nicht geladen werden."
-        | "The members could not be loaded.";
+    ring_none = "Niemand mehr zum Holen da."
+        | "Nobody left to call over.";
+    ring_failed = "Mitglieder nicht geladen."
+        | "Members not loaded.";
     ring_asked = "Angefragt"
         | "Asked";
     ring_invite = "Per Link einladen"
         | "Invite by link";
     ring_join = "Beitreten"
         | "Join";
-    ring_later = "Später"
-        | "Later";
+    ring_later = "Nicht jetzt"
+        | "Not now";
     participant_deafened = "Taub"
         | "Deafened";
     participant_muted = "Stumm"
@@ -344,8 +304,8 @@ crate::strings! {
     tile_unmute_live_sound = "Live-Ton wieder einschalten"
         | "Unmute Live audio";
     /// Why a Live stutters, on its picture (GEL-226), and what helps.
-    slow_encoder = "Die Videokodierung deiner Hardware ist ausgefallen"
-        | "Your hardware’s video encoding has failed";
+    slow_encoder = "Videokodierung ausgefallen"
+        | "Video encoding failed";
     slow_cpu = "Dein Gerät kommt nicht mit"
         | "Your device can’t keep up";
     slow_upload = "Deine Leitung bremst das Live"
@@ -362,10 +322,10 @@ crate::strings! {
         | "Live audio volume";
 
     // The desktop app's own.
-    window_failed = "Das Videofenster konnte nicht geöffnet werden."
-        | "The video window could not be opened.";
-    room_sound_not_captured = "Live-Ton nicht aufgenommen · Video läuft weiter"
-        | "Live audio not captured · Video keeps going";
+    window_failed = "Videofenster nicht geöffnet."
+        | "Video window not opened.";
+    room_sound_not_captured = "Ohne Ton"
+        | "No sound";
     tile_in_window = "Läuft im eigenen Fenster." | "Playing in its own window.";
     tile_close_window = "Fenster schließen" | "Close window";
     tile_own_window = "Eigenes Fenster" | "Own window";
@@ -387,19 +347,12 @@ crate::strings! {
     // `gnome-session-inhibit --list`).
     screen_awake_reason = "Ein Live oder eine Kamera wird angesehen."
         | "A Live or a camera is being watched.";
-    notice_sound_failed = "Der Live-Ton konnte nicht aufgenommen werden. Das Video läuft weiter."
-        | "The Live audio could not be captured. The video keeps going.";
-    notice_sound_all_apps = "Dein Stream sendet den Ton aller Anwendungen außer Gelabber."
-        | "Your stream sends the sound of every application except Gelabber.";
-    mic_blocked_system = "Kein Zugriff auf das Mikrofon. Erlaube ihn in den Systemeinstellungen."
-        | "No access to the microphone. Allow it in your system settings.";
-    // Under "Ton von: …" in the Live menus (GEL-230).
-    live_sound_of_window = "Die Anwendung des geteilten Fensters."
-        | "The application of the shared window.";
-    live_sound_source_unnamed = "Das System nennt keine Anwendung zu dieser Quelle. Es gilt deine gespeicherte Auswahl."
-        | "The system names no application for this source. Your saved choice applies.";
-    live_sound_window_decides = "Teilst du ein Fenster, gilt dessen Anwendung, wenn Gelabber sie erkennt."
-        | "If you share a window, its application applies when Gelabber recognizes it.";
+    notice_sound_failed = "Kein Live-Ton. Das Bild läuft weiter."
+        | "No Live audio. The picture goes on.";
+    notice_sound_all_apps = "Dein Live sendet den Ton aller anderen Programme."
+        | "Your Live sends the sound of all other programs.";
+    mic_blocked_system = "Erlaube Gelabber das Mikrofon in den Systemeinstellungen."
+        | "Allow Gelabber the microphone in the system settings.";
     members_show = "Mitgliederliste einblenden" | "Show member list";
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
     // The chat of the voice channel (GEL-211, web `chat.*`; its title
@@ -414,8 +367,6 @@ crate::strings! {
         | "Nobody’s watching";
     watchers_count_label_none = "Niemand schaut zu – Liste anzeigen"
         | "Nobody’s watching – show list";
-    watchers_not_watching = "Im Kanal, schaut nicht zu"
-        | "In the channel, not watching";
     /// The participant menu's moderation (GEL-145), for a moderator who
     /// ranks above the person.
     participant_disconnect = "Trennen"
@@ -450,6 +401,22 @@ crate::strings! {
         | "Mute not changed.";
     error_deafen_not_changed = "Taubschaltung nicht geändert."
         | "Deafen not changed.";
+    controls_microphone = "Mikrofon"
+        | "Microphone";
+    controls_more = "Mehr"
+        | "More";
+    mic_open_settings = "Systemeinstellungen öffnen"
+        | "Open system settings";
+    notice_nobody_hears = "Niemand hört dich"
+        | "Nobody hears you";
+    live_settings = "Live-Einstellungen"
+        | "Live settings";
+    mixer_all = "Alle"
+        | "Everyone";
+    mixer_muted = "stumm für dich"
+        | "muted for you";
+    participant_moderate = "Moderieren"
+        | "Moderate";
 }
 
 /// A moderator disconnected the user from `channel` (GEL-145).
@@ -681,14 +648,6 @@ pub fn quality_show_details(summary: &str) -> String {
     }
 }
 
-/// "Im Anruf: {names}".
-pub fn people_label(names: &str) -> String {
-    match get() {
-        Locale::De => format!("Im Anruf: {names}"),
-        Locale::En => format!("In the call: {names}"),
-    }
-}
-
 /// "{name} (du)".
 pub fn people_you(name: &str) -> String {
     match get() {
@@ -784,19 +743,15 @@ pub fn call_status_clear() -> &'static str {
 
 pub fn call_status_hint() -> &'static str {
     match get() {
-        Locale::De => {
-            "Alle, die den Kanal sehen, lesen ihn unter dem Kanalnamen. Wenn niemand mehr im Kanal ist, verschwindet er."
-        }
-        Locale::En => {
-            "Everyone who sees the channel reads it under the channel’s name. It goes when nobody is in the channel any more."
-        }
+        Locale::De => "Steht unter dem Kanalnamen, bis alle weg sind.",
+        Locale::En => "Shows under the channel’s name until everyone has left.",
     }
 }
 
 pub fn call_status_limited() -> &'static str {
     match get() {
-        Locale::De => "Der Kanalstatus wurde gerade zu oft geändert. Warte einen Moment.",
-        Locale::En => "The channel status was changed too often just now. Wait a moment.",
+        Locale::De => "Zu oft geändert. Warte kurz.",
+        Locale::En => "Changed too often. Wait a moment.",
     }
 }
 
@@ -925,12 +880,8 @@ pub fn room_sound_silent(app: &str) -> String {
 /// "Der Live-Ton konnte nicht aufgenommen werden ({reason}). …"
 pub fn notice_sound_failed_because(reason: &str) -> String {
     match get() {
-        Locale::De => format!(
-            "Der Live-Ton konnte nicht aufgenommen werden ({reason}). Das Video läuft weiter."
-        ),
-        Locale::En => {
-            format!("The Live audio could not be captured ({reason}). The video keeps going.")
-        }
+        Locale::De => format!("Kein Live-Ton ({reason}). Das Bild läuft weiter."),
+        Locale::En => format!("No Live audio ({reason}). The picture goes on."),
     }
 }
 
@@ -939,15 +890,6 @@ pub fn notice_sound_silent(name: &str) -> String {
     match get() {
         Locale::De => format!("Kein Ton von „{name}“."),
         Locale::En => format!("No sound from “{name}”."),
-    }
-}
-
-/// "Ton von: {app}": whose sound the Live sends, "Alle Anwendungen außer
-/// Gelabber" included.
-pub fn live_sound_from(app: &str) -> String {
-    match get() {
-        Locale::De => format!("Ton von: {app}"),
-        Locale::En => format!("Sound from: {app}"),
     }
 }
 
@@ -1009,14 +951,6 @@ pub fn watchers_subtitle(name: &str, channel: &str) -> String {
     }
 }
 
-/// "Du bist live · {watchers}": the own Live button's tooltip.
-pub fn live_you_are_live_watchers(watchers: &str) -> String {
-    match get() {
-        Locale::De => format!("Du bist live · {watchers}"),
-        Locale::En => format!("You’re live · {watchers}"),
-    }
-}
-
 /// "Chat öffnen: {author}: {preview}": the preview over the stage.
 pub fn chat_preview_label(author: &str, preview: &str) -> String {
     match get() {
@@ -1043,5 +977,29 @@ pub fn controls_speak_only_roles(roles: &[String]) -> String {
         (Locale::De, false) => format!("Nur {names} können hier sprechen."),
         (Locale::En, true) => "Only administrators can speak here.".to_owned(),
         (Locale::En, false) => format!("Only {names} can speak here."),
+    }
+}
+
+/// "{name}: Lautstärke", the name of a slider of the mixer.
+pub fn mixer_volume(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}: Lautstärke"),
+        Locale::En => format!("{name}: volume"),
+    }
+}
+
+/// "{name}: für dich stumm", the switch at the end of the slider.
+pub fn mixer_mute(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}: für dich stumm"),
+        Locale::En => format!("{name}: muted for you"),
+    }
+}
+
+/// "Live {name}": someone's Live in the mixer.
+pub fn mixer_live(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Live {name}"),
+        Locale::En => format!("Live {name}"),
     }
 }

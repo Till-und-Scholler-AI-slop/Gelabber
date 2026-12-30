@@ -56,12 +56,14 @@ fn with_mutes(method: &str, path: &str) -> Option<Reply> {
 /// Picks the server menu's `entry`; whether it was ticked before.
 fn choose(h: &mut Harness<'_>, entry: &str) -> bool {
     click_role(h, Role::DisclosureTriangle, "Wohnzimmer");
-    wait_for(h, "the server menu", |h| {
-        h.query_by_role_and_label(Role::CheckBox, entry).is_some()
+    crate::app::testkit::choose(h, &["Ansicht"]);
+    wait_for(h, "the view's entries", |h| {
+        h.query_by_role_and_label(Role::MenuItemCheckBox, entry)
+            .is_some()
     });
-    let node = h.get_by_role_and_label(Role::CheckBox, entry);
+    let node = h.get_by_role_and_label(Role::MenuItemCheckBox, entry);
     let ticked = node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
-    click_role(h, Role::CheckBox, entry);
+    click_role(h, Role::MenuItemCheckBox, entry);
     ticked
 }
 
@@ -96,17 +98,18 @@ fn channels_are_pinned_moved_and_unpinned_from_their_menu() {
     let (api, _) = listed_server(member_workspace);
     let mut h = open(&api);
     open_menu(&mut h, "planung");
-    pick(&mut h, "Kanal anheften");
+    pick(&mut h, "Anheften");
     let pinned = "planung regeln [Texte] allgemein musik [Lounge] kino [Leitung]";
     wait_for(&mut h, "the pinned channel", |h| shown(h) == pinned);
     assert!(says(&h, "Position 1 von 1 in Angeheftet"));
     wait_until_idle(&mut h);
     assert_eq!(focused_label(&h).as_deref(), Some("planung"));
     open_menu(&mut h, "musik");
-    pick(&mut h, "Kanal anheften");
+    pick(&mut h, "Anheften");
     let pinned = "planung musik regeln [Texte] allgemein [Lounge] kino [Leitung]";
     wait_for(&mut h, "both pinned channels", |h| shown(h) == pinned);
     open_menu(&mut h, "musik");
+    pick(&mut h, "Verschieben");
     let down = h.get_by_role_and_label(Role::MenuItem, "Nach unten");
     assert!(down.accesskit_node().is_disabled());
     pick(&mut h, "Nach oben");
@@ -136,7 +139,7 @@ fn the_keys_move_pinned_channels_among_themselves() {
     let mut h = open(&api);
     for name in ["allgemein", "kino"] {
         open_menu(&mut h, name);
-        pick(&mut h, "Kanal anheften");
+        pick(&mut h, "Anheften");
         h.run_steps(3);
     }
     let pinned = "allgemein kino regeln [Texte] musik [Lounge] [Leitung] planung";
@@ -167,7 +170,7 @@ fn a_pinned_channel_is_dragged_inside_its_part_only() {
     let mut h = open(&api);
     for name in ["allgemein", "musik"] {
         open_menu(&mut h, name);
-        pick(&mut h, "Kanal anheften");
+        pick(&mut h, "Anheften");
         h.run_steps(3);
     }
     let pinned = "allgemein musik regeln [Texte] [Lounge] kino [Leitung] planung";
@@ -182,7 +185,7 @@ fn a_pinned_channel_is_dragged_inside_its_part_only() {
         let bottom = row(&h, onto).expect("a row").bottom();
         let at = carry(&mut h, name, bottom - 4.0);
         hold(&mut h, at, false);
-        h.run_steps(3);
+        wait_until_idle(&mut h);
         assert_eq!(shown(&h), after, "{name} onto {onto}");
     }
     wait_until_idle(&mut h);

@@ -28,7 +28,6 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     // Message text selects across blocks; what it copies follows the browser.
     crate::selection::install(ctx);
     crate::widgets::motion::install(ctx);
-    crate::screens::shell::top_notices::install(ctx);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (

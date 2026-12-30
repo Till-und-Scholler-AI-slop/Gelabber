@@ -72,13 +72,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) {
     let screen = ui.ctx().content_rect();
     let signed_in = app.client.with_state(|s| s.me().is_some());
     let space = if signed_in {
-        shell::bar_height(ui, app, screen, None)
+        shell::bar_height(ui.ctx(), app)
     } else {
         0.0
     };
     set_media_space(ui.ctx(), space);
     if page(ui, app, state) && signed_in {
-        shell::call_bar(ui, app, screen, None);
+        shell::call_bar(ui, app, screen, screen.left(), screen.left());
     }
 }
 

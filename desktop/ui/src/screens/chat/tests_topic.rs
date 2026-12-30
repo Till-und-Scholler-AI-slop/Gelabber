@@ -246,6 +246,12 @@ fn the_dialog_refuses_a_topic_that_is_too_long() {
     assert!(held.lock().sent.is_empty());
 }
 
+/// Whether a suggestion names its category, as the channel list does.
+fn suggests(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
+    let texts = crate::app::testkit::painted_texts(h);
+    texts.iter().filter(|(text, _)| text == "Plaudern").count() > 1
+}
+
 /// Esc closes the suggestions first, and the dialog after them.
 #[test]
 fn escape_closes_the_suggestions_before_the_dialog() {
@@ -253,9 +259,9 @@ fn escape_closes_the_suggestions_before_the_dialog() {
     let (mut h, _api, _) = opened(Value::Null, WIDE);
     open_dialog(&mut h);
     write(&mut h, "#spi");
-    wait_for_painted(&mut h, "Plaudern");
+    wait_for(&mut h, "the suggestions", suggests);
     h.key_press(Key::Escape);
-    wait_for(&mut h, "the list to close", |h| !painted(h, "Plaudern"));
+    wait_for(&mut h, "the list to close", |h| !suggests(h));
     assert_eq!(field(&h).accesskit_node().value().as_deref(), Some("#spi"));
     h.key_press(Key::Escape);
     wait_for_label(&mut h, "Änderungen verwerfen?");
@@ -268,7 +274,7 @@ fn a_suggestion_is_picked_with_the_pointer() {
     let (mut h, _api, _) = opened(Value::Null, WIDE);
     open_dialog(&mut h);
     write(&mut h, "#m");
-    wait_for_painted(&mut h, "Plaudern");
+    wait_for(&mut h, "the suggestions", suggests);
     h.run_steps(3);
     let first = h
         .ctx

@@ -42,7 +42,7 @@ fn now(ctx: &egui::Context) -> Option<Fullscreen> {
     ctx.data(|d| d.get_temp(fullscreen_id()))
 }
 
-pub(super) fn is_open(ctx: &egui::Context) -> bool {
+pub(crate) fn is_open(ctx: &egui::Context) -> bool {
     now(ctx).is_some()
 }
 
@@ -479,7 +479,7 @@ fn strip(ui: &mut Ui, app: &mut AppCtx, room: &Room, pic: Option<&Picture>, scre
         if more.clicked() {
             tile::toggle_picture_menu(ui.ctx(), pic.id, true);
         }
-        if let Some(act) = tile::picture_menu(ui, app.call, pic, more.rect, true) {
+        if let Some(act) = tile::picture_menu(ui, pic, more.rect, true) {
             tile::act(ui.ctx(), app.call, pic, act);
         }
     }

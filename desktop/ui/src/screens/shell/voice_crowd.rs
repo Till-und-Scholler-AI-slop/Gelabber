@@ -12,7 +12,7 @@ use super::common::{self, line, paint_mid};
 use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::voice::look::{speaking as ring_of, speaking_ring};
+use crate::screens::voice::look::{Voice, speaking as ring_of, speaking_ring};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 
@@ -135,12 +135,9 @@ pub(super) fn row(
         .accesskit_node_builder(id, |node| node.set_expanded(crowd.open));
 
     let painter = ui.painter().clone();
-    let under = if response.hovered() {
-        common::fill(&painter, row, theme.radius.sm, c.hover);
-        c.hover
-    } else {
-        c.panel
-    };
+    let fill = crate::widgets::row_fill(&response, false);
+    common::fill(&painter, row, theme.radius.sm, fill);
+    let under = c.panel.blend(fill);
     common::focus_visible(ui, &response, row, theme.radius.sm);
     if crowd.open {
         let count = line(
@@ -157,14 +154,14 @@ pub(super) fn row(
     }
 
     // Who speaks lies on top, so no neighbour hides a ring.
-    let ringed: Vec<f32> = seats
+    let ringed: Vec<Voice> = seats
         .iter()
         .zip(&speaks)
-        .map(|(seat, speaks)| ring_of(ui, seat.user, *speaks))
+        .map(|(seat, speaks)| ring_of(ui, seat.user, Some(seat.user), *speaks))
         .collect();
     for front in [false, true] {
         for (i, seat) in seats[..shown].iter().enumerate() {
-            if (ringed[i] > 0.0) != front {
+            if (ringed[i].share > 0.0) != front {
                 continue;
             }
             let rect = face(i);
@@ -183,8 +180,9 @@ pub(super) fn row(
             );
         }
         let hidden = &ringed[shown..];
-        let loudest = hidden.iter().copied().fold(0.0, f32::max);
-        if !hidden.is_empty() && (loudest > 0.0) == front {
+        let loudest = hidden.iter().copied();
+        let loudest = loudest.fold(Voice::SILENT, |a, b| if b.share > a.share { b } else { a });
+        if !hidden.is_empty() && (loudest.share > 0.0) == front {
             let style = text::TIME.weight(600.0);
             let more = Block::single(ui, &format!("+{}", hidden.len()), style, c.muted);
             let mut pill = face(shown);
@@ -203,8 +201,8 @@ pub(super) fn row(
 
 /// What sets `rect` apart from its neighbours: the speaking ring, or a gap
 /// in the row's fill.
-fn ring(ui: &Ui, rect: Rect, speaking: f32, under: egui::Color32) {
-    if speaking > 0.0 {
+fn ring(ui: &Ui, rect: Rect, speaking: Voice, under: egui::Color32) {
+    if speaking.share > 0.0 {
         speaking_ring(ui, ui.painter(), rect, true, speaking);
     } else {
         let rect = rect.expand(2.0);
@@ -412,7 +410,10 @@ mod tests {
         seated(&api, 2, &[]);
         wait_for(&mut h, "2 names", |h| named(h) == 2);
         click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-        click_role(&mut h, Role::CheckBox, "Teilnehmer nur als Avatare");
+        crate::app::testkit::choose(&mut h, &["Ansicht", "Leute nur als Gesichter"]);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
         wait_for(&mut h, "the row of avatars", |h| {
             button(h, "2 Personen: Ada, Bob")
         });

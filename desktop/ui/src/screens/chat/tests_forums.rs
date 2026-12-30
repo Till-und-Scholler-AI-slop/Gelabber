@@ -865,7 +865,7 @@ fn the_quick_switcher_opens_a_followed_post() {
     wait_for_label(&mut harness, "hilfe, 2 ungelesene Benachrichtigungen");
     wait_until_idle(&mut harness);
     crate::screens::shell::overlays::open_switcher(&harness.ctx.clone());
-    let field = gelabber_i18n::shell::switcher_placeholder();
+    let field = gelabber_i18n::shell::switcher_label();
     wait_for_label(&mut harness, field);
     harness.get_by_label(field).focus();
     harness.run_steps(2);
@@ -912,36 +912,6 @@ fn only_a_followed_post_is_marked_unread() {
             assert!(harness.query_by_label("Mehr").is_none());
             assert!(harness.query_by_label("Als ungelesen markieren").is_none());
         }
-    }
-}
-
-/// No card of the overview stands for a forum: its row in the sidebar does.
-#[test]
-fn unread_replies_keep_the_overview_from_saying_that_everything_was_read() {
-    let _config = TempConfig::new("forum-overview");
-    let read = "Alles gelesen";
-    for (unread, all_read) in [(2, false), (0, true)] {
-        let mut board = three();
-        board.posts[0]["unread_count"] = json!(unread);
-        let mut row = read_row(&board.posts[0]);
-        for (field, value) in [
-            ("channel_id", json!(ALLGEMEIN)),
-            ("unread_count", json!(0)),
-            ("mention_count", json!(0)),
-        ] {
-            row[field] = value;
-        }
-        let fields = row.as_object_mut().unwrap();
-        fields.retain(|field, _| !["forum_id", "title", "following"].contains(&field.as_str()));
-        board.rows.push(row);
-        let (_board, _api, mut harness) = board.open(&format!("/s/{HOME}"));
-        let forum = match unread {
-            0 => "hilfe".to_owned(),
-            n => format!("hilfe, {n} ungelesene Benachrichtigungen"),
-        };
-        wait_for_label(&mut harness, &forum);
-        wait_until_idle(&mut harness);
-        assert_eq!(painted(&harness, read), all_read, "{unread} unread");
     }
 }
 

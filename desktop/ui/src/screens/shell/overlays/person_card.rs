@@ -20,7 +20,7 @@ use crate::screens::settings::card::safe_color;
 use crate::screens::shell::person_menu::{self, Act, Entry as Listed, Person, Surface};
 use crate::screens::shell::{common, friends, member_messages};
 use crate::screens::voice::entry::{self, Entry};
-use crate::screens::voice::{hint, live_preview, volume};
+use crate::screens::voice::{hint, live_preview, mixer};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
 use crate::widgets::{
@@ -97,7 +97,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, card: &mut PersonCard) -> bool {
         head(ui, app, &facts);
         let went = doing(ui, app, who, &facts);
         if facts.volume {
-            volume::line(ui, app.call, who.user);
+            mixer::person(ui, app.call, who.user, &facts.person.name, None);
         }
         bar(ui, app, &mut card.bar, who, &facts, Place::Card) || went
     });

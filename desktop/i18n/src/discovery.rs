@@ -29,9 +29,6 @@ crate::strings! {
     topic_study = "Lernen" | "Study";
     topic_community = "Community" | "Community";
     topic_other = "Sonstiges" | "Other";
-    /// What members see of their own server (GEL-168).
-    listed_open = "In Entdecken, Beitritt offen" | "In Discover, open to join";
-    listed_request = "In Entdecken, Beitritt auf Anfrage" | "In Discover, join by request";
     /// The listing behind a server tag (GEL-98).
     card_title = "Server im Verzeichnis" | "Server in the directory";
     card_unavailable = "Dieser Server ist nicht verfügbar." | "This server is not available.";
@@ -80,7 +77,6 @@ crate::strings! {
     report_to_operator = "Betreiber von Gelabber" | "The operator of Gelabber";
     flag_sent = "Danke, die Moderation sieht es sich an."
         | "Thanks, the moderators will look at it.";
-    notices_title = "Hinweise" | "Notices";
     notices_dismiss = "Ausblenden" | "Dismiss";
     /// The account's own request to join was declined (GEL-150).
     decline_notice_title = "Deine Beitrittsanfrage wurde nicht angenommen"

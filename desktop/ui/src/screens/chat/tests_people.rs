@@ -12,11 +12,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_role, launcher, wait_for, wait_for_label,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, choose, click_role, launcher, wait_for, wait_for_label,
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::shell::overlays::person_card::testing::{choose, entries, more, whole};
+use crate::screens::shell::overlays::person_card::testing::{self, entries, more, whole};
 use crate::setup::Launcher;
 
 const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
@@ -161,8 +161,7 @@ fn a_right_click_on_the_author_opens_the_person_menu() {
             "Nachricht",
             "Erwähnen",
             "Freund hinzufügen",
-            "Blockieren",
-            "Melden"
+            "Mehr"
         ]
     );
     harness.key_press(egui::Key::Escape);
@@ -209,7 +208,7 @@ fn a_bot_is_labelled_and_takes_no_messages() {
         .get_by_role_and_label(Role::Link, "Jonas, Bot")
         .click_secondary();
     wait_for_label(&mut harness, "Erwähnen");
-    assert_eq!(menu_items(&harness), ["Profil", "Erwähnen", "Blockieren"]);
+    assert_eq!(menu_items(&harness), ["Profil", "Erwähnen", "Mehr"]);
     harness.key_press(egui::Key::Escape);
     wait_for(&mut harness, "the menu to close", |h| {
         h.query_by_label("Erwähnen").is_none()
@@ -301,7 +300,7 @@ fn the_profile_ends_a_friendship_after_asking() {
         offered.iter().any(|e| e == "Spitzname festlegen"),
         "{offered:?}"
     );
-    choose(&mut harness, "Freund entfernen");
+    testing::choose(&mut harness, "Freund entfernen");
     wait_for_label(&mut harness, "Jonas aus deinen Freunden entfernen?");
     assert!(sent_to(&sent, &format!("DELETE /friends/{JONAS}")).is_none());
     click_role(&mut harness, Role::Button, "Entfernen");
@@ -355,7 +354,7 @@ fn an_open_profile_offers_a_request_once_the_friendship_ends() {
     harness.get_by_role_and_label(Role::Link, "Jonas").click();
     wait_for_card(&mut harness, "Jonas");
     whole(&mut harness);
-    choose(&mut harness, "Freund entfernen");
+    testing::choose(&mut harness, "Freund entfernen");
     wait_for_label(&mut harness, "Jonas aus deinen Freunden entfernen?");
     click_role(&mut harness, Role::Button, "Entfernen");
     let question = "Jonas aus deinen Freunden entfernen?";
@@ -392,7 +391,8 @@ fn a_nickname_names_the_author_and_a_mention_keeps_the_account_name() {
     harness
         .get_by_role_and_label(Role::Link, "Jojo")
         .click_secondary();
-    wait_for_label(&mut harness, "Erwähnen");
+    choose(&mut harness, &["Mehr"]);
+    wait_for_label(&mut harness, "Spitzname festlegen");
     let items = menu_items(&harness);
     for item in [
         "Freund entfernen",
@@ -428,6 +428,7 @@ fn a_nickname_is_set_from_the_person_menu() {
     harness
         .get_by_role_and_label(Role::Link, "Jonas")
         .click_secondary();
+    choose(&mut harness, &["Mehr"]);
     wait_for_label(&mut harness, "Spitzname festlegen");
     assert!(harness.query_by_label("Spitzname entfernen").is_none());
     click_role(&mut harness, Role::MenuItem, "Spitzname festlegen");

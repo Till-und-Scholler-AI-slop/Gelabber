@@ -27,7 +27,7 @@ use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_stored_avatar;
 use crate::screens::shell::common;
 use crate::screens::voice::summary::name_list_dative;
-use crate::screens::voice::{session, volume};
+use crate::screens::voice::{mixer, session};
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::{Button, IconButton, Presence, edge_v, hairline_h};
@@ -662,10 +662,8 @@ fn body(ui: &mut Ui, app: &mut AppCtx, who: Who, facts: &Facts, whole: &mut Whol
         app.client.load_profile(who.user, who.server);
     }
     if facts.volume {
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            volume::control(ui, app.call, who.user);
-        });
+        let words = gelabber_i18n::voice::user_volume_volume();
+        mixer::person(ui, app.call, who.user, &facts.person.name, Some(words));
     }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 12.0;

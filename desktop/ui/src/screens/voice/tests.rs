@@ -198,12 +198,12 @@ fn who_watches_each_live() {
     );
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
     assert_eq!(room.watchers.len(), 2, "one entry per Live");
-    assert_eq!(room.watchers[&LENA], (vec![JONAS], vec![MIRA]));
-    assert_eq!(room.watchers[&MIRA], (vec![JONAS], vec![LENA]));
+    assert_eq!(room.watchers[&LENA], vec![JONAS]);
+    assert_eq!(room.watchers[&MIRA], vec![JONAS]);
     // The own watch comes from the call, before the gateway's echo.
     call.participants[2].watching = true;
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
-    assert_eq!(room.watchers[&MIRA], (vec![JONAS, LENA], vec![]));
+    assert_eq!(room.watchers[&MIRA], vec![JONAS, LENA]);
     // And only from the call: a set naming Lena does not count.
     call.participants[2].watching = false;
     s.watches
@@ -213,11 +213,11 @@ fn who_watches_each_live() {
         .unwrap()
         .insert(LENA, vec![MIRA]);
     let room = session::build(&s, &call, SERVER, SOFA).expect("room");
-    assert_eq!(room.watchers[&MIRA], (vec![JONAS], vec![LENA]));
+    assert_eq!(room.watchers[&MIRA], vec![JONAS]);
     // Outside the call: the roster's Live, without Lena.
     let outside = session::build(&s, &CallState::default(), SERVER, SOFA).expect("room");
     assert_eq!(outside.watchers.len(), 1);
-    assert_eq!(outside.watchers[&MIRA], (vec![JONAS], vec![]));
+    assert_eq!(outside.watchers[&MIRA], vec![JONAS]);
 }
 
 /// GEL-145: the owner with `moderate_members` may moderate the others in
@@ -355,6 +355,8 @@ mod no_audio;
 
 // Before others hear and see one: the microphone test and the camera's
 // preview (GEL-170).
+#[path = "tests_bar.rs"]
+mod bar;
 #[path = "tests_before_air.rs"]
 mod before_air;
 

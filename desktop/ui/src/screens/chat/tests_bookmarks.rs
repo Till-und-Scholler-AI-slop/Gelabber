@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::small_row::testing;
 use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, wait_for, wait_for_label,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, wait_for, wait_for_label,
     wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -176,9 +176,20 @@ fn marks(harness: &egui_kittest::Harness<'_, Launcher>) -> usize {
         .count()
 }
 
-fn open_list(harness: &mut Harness, button: &str) {
-    click_last(harness, Role::Button, button);
+/// The list is a tab of the inbox.
+fn open_list(harness: &mut Harness) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
+    wait_for_label(harness, "Erwähnungen");
+    click_role(harness, Role::Tab, TITLE);
     wait_until_idle(harness);
+}
+
+/// A reminder that is due shows at the account.
+fn wait_for_due(harness: &mut Harness) {
+    wait_for(harness, "the reminder at the account", |h| {
+        let account = h.query_by_label("Lena, Gespeichert, 1 Erinnerung fällig");
+        account.is_some()
+    });
 }
 
 #[test]
@@ -251,13 +262,14 @@ fn a_full_list_says_to_remove_some_first() {
     assert_eq!(marks(&harness), 0);
 }
 
-/// The panel's button names the reminder that is due; "Erledigt" ends it
+/// The account names the reminder that is due; "Erledigt" ends it
 /// and keeps the bookmark, "Entfernen" takes it out.
 #[test]
 fn the_list_ends_a_due_reminder_and_removes_a_bookmark() {
     let _config = TempConfig::new("bookmarks-list");
     let (server, _api, mut harness) = Server::new(vec![due(1), kept(2)]).open();
-    open_list(&mut harness, "Gespeichert, 1 Erinnerung fällig");
+    wait_for_due(&mut harness);
+    open_list(&mut harness);
     wait_for_text(&mut harness, "Fällig seit: ");
     assert_eq!(
         testing::rows(&harness),
@@ -282,7 +294,7 @@ fn the_list_ends_a_due_reminder_and_removes_a_bookmark() {
 fn the_list_jumps_to_the_message() {
     let _config = TempConfig::new("bookmarks-jump");
     let (_server, _api, mut harness) = Server::new(vec![kept(1)]).open();
-    open_list(&mut harness, TITLE);
+    open_list(&mut harness);
     testing::press(&mut harness, "Zuhause: Lest");
     wait_for(&mut harness, "the list to close", |h| {
         testing::rows(h).is_empty()
@@ -305,7 +317,8 @@ fn a_message_out_of_reach_can_only_be_removed() {
         ..due(9)
     };
     let (_server, _api, mut harness) = Server::new(vec![gone]).open();
-    open_list(&mut harness, "Gespeichert, 1 Erinnerung fällig");
+    wait_for_due(&mut harness);
+    open_list(&mut harness);
     let gone = "Nachricht nicht mehr verfügbar";
     testing::point(&mut harness, gone);
     assert!(testing::rows(&harness).is_empty(), "it leads nowhere");
@@ -324,7 +337,7 @@ fn a_bookmark_of_another_device_shows_here() {
     *server.kept.lock() = vec![due(1)];
     api.gateway.push(json!({"op": "bm"}));
     wait_for(&mut harness, "the mark", |h| marks(h) == 1);
-    wait_for_label(&mut harness, "Gespeichert, 1 Erinnerung fällig");
+    wait_for_due(&mut harness);
 }
 
 #[test]
