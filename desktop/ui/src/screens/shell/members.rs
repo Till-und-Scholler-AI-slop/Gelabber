@@ -5,9 +5,13 @@
 //! (GEL-98), the owner's crown, status line, voice line and voice state icons. In a limited
 //! channel only who sees it, under "Zugriff: {summary}" (GEL-99).
 
-use egui::{Id, PointerButton, Rect, Sense, Ui, Vec2, pos2};
-use gelabber_client::store::MemberHeading;
-use gelabber_client::{NameStyle, PresenceStatus};
+use std::ops::Range;
+use std::sync::Arc;
+
+use egui::{Id, PointerButton, Rangef, Rect, Sense, Ui, Vec2, pos2};
+use gelabber_client::models::Timestamp;
+use gelabber_client::store::{MemberHeading, State};
+use gelabber_client::{NameStyle, PresenceStatus, ServerDetail};
 use gelabber_i18n::{members, roles};
 use uuid::Uuid;
 
@@ -52,28 +56,111 @@ struct Entry {
 }
 
 impl Entry {
-    /// The line under the name and status: "Live in …" or the voice
-    /// channel's name (MemberPanel's `<small>`).
-    fn voice_line(&self) -> Option<String> {
-        let channel = self.voice.as_ref().map(|(n, _, _)| n.as_str());
-        if self.live {
-            return Some(match channel {
-                Some(n) => members::row_live_in(if n.is_empty() {
-                    members::row_a_voice_channel()
-                } else {
-                    n
-                }),
-                None => members::row_live().to_owned(),
-            });
-        }
-        channel.map(|n| {
-            if n.is_empty() {
-                members::row_in_voice().to_owned()
-            } else {
-                n.to_owned()
-            }
+    /// The row as the state has it; `None` when the member is gone.
+    fn of(ui: &Ui, s: &State, server: Uuid, row: &Row, seat: Seat, now: Timestamp) -> Option<Self> {
+        let detail = s.detail(server)?;
+        let listed = &s.raw_detail(server)?.members;
+        let m = listed
+            .get(row.member)
+            .filter(|m| m.user_id == row.user)
+            .or_else(|| listed.iter().find(|m| m.user_id == row.user))?;
+        let presence = row.presence;
+        let own = s.me().filter(|u| u.id == m.user_id);
+        let (voice, live) = in_voice(s, detail, m.user_id, own.is_some().then_some(seat));
+        // My own row has my name and picture as I last set
+        // them.
+        let name = own.map_or_else(|| m.name.clone(), |u| u.name.clone());
+        let avatar = own.map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone());
+        let shown = match own {
+            Some(_) => s.shown(Some(server), m.user_id, &name, avatar.as_deref()),
+            None => s.shown_member(m),
+        };
+        let style = match own {
+            Some(u) => NameStyle::member(
+                &gelabber_client::Member {
+                    // The tag comes with the member row.
+                    style: gelabber_client::PersonStyle {
+                        tag: m.style.tag.clone(),
+                        ..u.style.clone()
+                    },
+                    ..m.clone()
+                },
+                detail,
+            ),
+            None => NameStyle::member(m, detail),
+        };
+        Some(Self {
+            id: m.user_id,
+            presence,
+            style,
+            owner: m.user_id == detail.server.owner_id || m.role == gelabber_client::Role::Owner,
+            shown: shown.name.to_owned(),
+            avatar: shown.avatar_url.map(str::to_owned),
+            frame: match own {
+                Some(u) => {
+                    AvatarFrame::of(u.avatar_decoration.as_deref(), u.accent_color.as_deref())
+                }
+                None => AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref()),
+            },
+            name,
+            username: own.map_or_else(|| m.username.clone(), |u| u.username.clone()),
+            status: own.map_or_else(
+                || {
+                    gelabber_client::status_line(
+                        m.status_emoji.as_deref(),
+                        m.status_text.as_deref(),
+                    )
+                },
+                |u| u.status_at(now),
+            ),
+            voice,
+            live,
+            timeout: crate::timeout::active(ui.ctx(), m.timeout_until, now),
+            deactivated: m.deactivated,
+            bot: m.bot,
         })
     }
+
+    /// What a screen reader says of the row.
+    fn label(&self) -> String {
+        let mut label = if self.owner {
+            members::row_owner_profile_label(&self.shown)
+        } else {
+            members::row_profile_label(&self.shown)
+        };
+        if self.bot {
+            label = bot_label::spoken(&label, true).into_owned();
+        }
+        if let Some(tag) = &self.style.tag {
+            label = format!("{label}, {}", members::tag_label(&tag.text));
+        }
+        if self.deactivated {
+            label = format!("{label}, {}", members::deactivated());
+        }
+        label
+    }
+}
+
+/// The line under the name and status: "Live in …" or the voice channel's
+/// name (MemberPanel's `<small>`).
+fn voice_line(channel: Option<&str>, live: bool) -> Option<String> {
+    if live {
+        return Some(match channel {
+            Some(n) => members::row_live_in(if n.is_empty() {
+                members::row_a_voice_channel()
+            } else {
+                n
+            }),
+            None => members::row_live().to_owned(),
+        });
+    }
+    channel.map(|n| {
+        if n.is_empty() {
+            members::row_in_voice().to_owned()
+        } else {
+            n.to_owned()
+        }
+    })
 }
 
 /// The row's text column at its width: the voice line wraps there
@@ -86,12 +173,10 @@ struct RowText {
 }
 
 impl RowText {
-    fn new(ui: &Ui, e: &Entry, width: f32, color: egui::Color32) -> Self {
-        let voice = e
-            .voice_line()
-            .map(|line| Block::wrapped(ui, &line, text::META, color, width));
+    fn new(ui: &Ui, status: bool, voice: Option<String>, width: f32, color: egui::Color32) -> Self {
+        let voice = voice.map(|line| Block::wrapped(ui, &line, text::META, color, width));
         let mut lines_h = text::BODY.line_px();
-        if e.status.is_some() {
+        if status {
             lines_h += 2.0 + text::META.line_px();
         }
         if let Some(voice) = &voice {
@@ -104,6 +189,234 @@ impl RowText {
     fn row_h(&self, sizes: ListSizes) -> f32 {
         f32::max(self.lines_h + 2.0 * sizes.member_pad, sizes.member)
     }
+}
+
+/// What the list's order and heights follow from; the same means the same
+/// [`Rows`]. Every write to the store changes `revision`.
+#[derive(PartialEq)]
+struct Seen {
+    revision: u64,
+    server: Uuid,
+    channel: Option<Uuid>,
+    seat: Seat,
+    /// My status ends by the clock.
+    status: Option<String>,
+    width: f32,
+    sizes: ListSizes,
+    pixels_per_point: f32,
+    locale: gelabber_i18n::Locale,
+}
+
+/// Where I am in the server's voice, muted, deafened.
+type Seat = Option<(Uuid, bool, bool)>;
+
+/// The groups and where each member's row stands. Kept between frames: only
+/// the rows in view are built from it, so a frame costs the same in a server
+/// of ten thousand as in one of ten.
+struct Rows {
+    seen: Seen,
+    count: usize,
+    /// "Zugriff: {summary}" of a limited channel.
+    header: Option<String>,
+    groups: Vec<GroupRows>,
+    rows: Vec<Row>,
+    /// Under the last row.
+    end: f32,
+}
+
+struct GroupRows {
+    label: String,
+    y: f32,
+    /// Its rows in [`Rows::rows`].
+    rows: Range<usize>,
+}
+
+/// `y` counts from under the header.
+struct Row {
+    user: Uuid,
+    /// Its place in the server's members.
+    member: usize,
+    presence: PresenceStatus,
+    y: f32,
+    h: f32,
+}
+
+impl Rows {
+    /// The rows of the last frame, made anew when something they follow
+    /// from changed.
+    fn of(ui: &Ui, s: &State, seen: Seen) -> Option<Arc<Self>> {
+        let id = Id::unique("member-rows");
+        let kept = ui.data(|d| d.get_temp::<Arc<Self>>(id));
+        if let Some(rows) = kept.filter(|rows| rows.seen == seen) {
+            return Some(rows);
+        }
+        let rows = Arc::new(Self::new(ui, s, seen)?);
+        ui.data_mut(|d| d.insert_temp(id, rows.clone()));
+        Some(rows)
+    }
+
+    fn new(ui: &Ui, s: &State, seen: Seen) -> Option<Self> {
+        let server = seen.server;
+        let detail = s.detail(server)?;
+        let listed = &s.raw_detail(server)?.members;
+        let me = s.me().map(|me| me.id);
+        // On a channel only who sees it (GEL-103: not who lacks
+        // `view_channels`), and a limited one says what it is limited to.
+        let shown = (seen.channel).and_then(|id| detail.channels.iter().find(|c| c.id == id));
+        let access = shown.and_then(|c| List::See.of(c));
+        let header = access.as_ref().map(|_| {
+            let summary =
+                super::access::summary(List::See, &access, &detail.roles, &detail.members);
+            gelabber_i18n::servers::channel_access_header(&summary)
+        });
+        let (mut groups, mut rows) = (Vec::new(), Vec::new());
+        let mut y = 14.0;
+        for mut group in s.member_groups(server) {
+            if shown.is_some() {
+                group
+                    .members
+                    .retain(|(m, _)| super::access::sees(detail, m, &access));
+            }
+            if group.members.is_empty() {
+                continue;
+            }
+            y += if groups.is_empty() {
+                8.0
+            } else {
+                seen.sizes.group_gap
+            };
+            let (top, first) = (y, rows.len());
+            y += text::GROUP.line_px() + 6.0;
+            for (m, presence) in group.members {
+                let own = me == Some(m.user_id);
+                let status = if own {
+                    seen.status.is_some()
+                } else {
+                    gelabber_client::status_line(
+                        m.status_emoji.as_deref(),
+                        m.status_text.as_deref(),
+                    )
+                    .is_some()
+                };
+                let (voice, live) = in_voice(s, detail, m.user_id, own.then_some(seen.seat));
+                let voice = voice_line(voice.as_ref().map(|(name, _, _)| name.as_str()), live);
+                let color = egui::Color32::PLACEHOLDER;
+                let h = RowText::new(ui, status, voice, text_width(seen.width), color)
+                    .row_h(seen.sizes);
+                rows.push(Row {
+                    user: m.user_id,
+                    member: listed.element_offset(m)?,
+                    presence,
+                    y,
+                    h,
+                });
+                y += h + seen.sizes.row_gap;
+            }
+            groups.push(GroupRows {
+                label: heading(group.heading),
+                y: top,
+                rows: first..rows.len(),
+            });
+        }
+        let count = if access.is_some() {
+            rows.len()
+        } else {
+            detail.members.len()
+        };
+        Some(Self {
+            seen,
+            count,
+            header,
+            groups,
+            rows,
+            end: y,
+        })
+    }
+
+    /// The rows that touch `view`, top to bottom. While a screen reader
+    /// follows the window it is all of them, and for the keyboard always the
+    /// first, the last, and the focused one with its neighbours: Tab goes on
+    /// from there and comes in at either end, wherever the list is scrolled.
+    fn needed(&self, ctx: &egui::Context, view: Rangef) -> Vec<usize> {
+        if ctx.has_accesskit_node(egui::accesskit_root_id()) {
+            return (0..self.rows.len()).collect();
+        }
+        let first = self.rows.partition_point(|r| r.y + r.h < view.min);
+        let end = self.rows.partition_point(|r| r.y <= view.max);
+        let mut needed: Vec<usize> = (first..end).collect();
+        needed.extend([0, self.rows.len().saturating_sub(1)]);
+        if let Some(at) = self.focused(ctx) {
+            needed.extend([at.saturating_sub(1), at, at + 1]);
+        }
+        needed.retain(|at| *at < self.rows.len());
+        needed.sort_unstable();
+        needed.dedup();
+        needed
+    }
+
+    /// The row that has the focus.
+    fn focused(&self, ctx: &egui::Context) -> Option<usize> {
+        let focus = ctx.memory(|m| m.focused())?;
+        let kept = Id::unique("member-rows-focus");
+        let user = match ctx.data(|d| d.get_temp::<(Id, Option<Uuid>)>(kept)) {
+            Some((id, user)) if id == focus => user,
+            _ => {
+                let mut rows = self.rows.iter();
+                let user = rows
+                    .find(|r| row_id(self.seen.server, r.user) == focus)
+                    .map(|r| r.user);
+                ctx.data_mut(|d| d.insert_temp(kept, (focus, user)));
+                user
+            }
+        }?;
+        self.rows.iter().position(|r| r.user == user)
+    }
+}
+
+fn row_id(server: Uuid, user: Uuid) -> Id {
+    Id::unique(("member-row", server, user))
+}
+
+fn heading(heading: MemberHeading) -> String {
+    match heading {
+        MemberHeading::Role(role) => role.name.clone(),
+        MemberHeading::Bots => members::bots().to_owned(),
+        MemberHeading::Presence(PresenceStatus::Idle) => members::card_away().to_owned(),
+        MemberHeading::Presence(PresenceStatus::Offline) => {
+            gelabber_i18n::common::offline().to_owned()
+        }
+        // Do not disturb is grouped with Online (`presenceGroup`).
+        MemberHeading::Presence(PresenceStatus::Online | PresenceStatus::Dnd) => {
+            gelabber_i18n::common::online().to_owned()
+        }
+    }
+}
+
+/// The voice channel's name, muted and deafened of `user`, and whether they
+/// are live. `own`: my seat, for my own row.
+fn in_voice(
+    s: &State,
+    detail: &ServerDetail,
+    user: Uuid,
+    own: Option<Seat>,
+) -> (Option<(String, bool, bool)>, bool) {
+    let server = detail.server.id;
+    let seat = own.unwrap_or_else(|| {
+        s.voice
+            .get(&server)
+            .and_then(|r| r.get(&user))
+            .map(|o| (o.channel_id, o.muted, o.deafened))
+    });
+    let voice = seat.map(|(channel, muted, deafened)| {
+        let channel = detail.channels.iter().find(|c| c.id == channel);
+        let name = channel.map(|c| c.name().to_owned()).unwrap_or_default();
+        (name, muted, deafened)
+    });
+    let live = s
+        .live
+        .get(&server)
+        .is_some_and(|l| l.values().any(|users| users.contains(&user)));
+    (voice, live)
 }
 
 /// The voice state's column at a row's right end, with the room beside it.
@@ -123,145 +436,26 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let painter = ui.painter().clone();
     crate::gradient::paint_sidebar(&painter, rect);
     edge_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
-    let own_seat = crate::screens::voice::session::own_seat(app, server);
+    let list = Rect::from_min_max(pos2(rect.left() + 1.0, rect.top() + 52.0), rect.max);
+    let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
+    let seat = crate::screens::voice::session::own_seat(app, server);
     let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
-        let detail = s.detail(server)?;
         let me = s.me();
-        let names = |channel: Uuid| {
-            detail
-                .channels
-                .iter()
-                .find(|c| c.id == channel)
-                .map(|c| c.name().to_owned())
+        let seen = Seen {
+            revision: s.revision(),
+            server,
+            channel,
+            seat,
+            status: me.and_then(|me| me.status_at(now)),
+            width: list.width(),
+            sizes,
+            pixels_per_point: ui.pixels_per_point(),
+            locale: gelabber_i18n::get(),
         };
-        // On a channel only who sees it (GEL-103: not who lacks
-        // `view_channels`), and a limited one says what it is limited to.
-        let shown = channel.and_then(|id| detail.channels.iter().find(|c| c.id == id));
-        let access = shown.and_then(|c| List::See.of(c));
-        let header = access.as_ref().map(|_| {
-            let summary =
-                super::access::summary(List::See, &access, &detail.roles, &detail.members);
-            gelabber_i18n::servers::channel_access_header(&summary)
-        });
-        let groups: Vec<(String, Vec<Entry>)> = s
-            .member_groups(server)
-            .into_iter()
-            .map(|mut group| {
-                if shown.is_some() {
-                    group
-                        .members
-                        .retain(|(m, _)| super::access::sees(detail, m, &access));
-                }
-                group
-            })
-            .filter(|group| !group.members.is_empty())
-            .map(|group| {
-                let label = match group.heading {
-                    MemberHeading::Role(role) => role.name.clone(),
-                    MemberHeading::Bots => members::bots().to_owned(),
-                    MemberHeading::Presence(PresenceStatus::Idle) => {
-                        members::card_away().to_owned()
-                    }
-                    MemberHeading::Presence(PresenceStatus::Offline) => {
-                        gelabber_i18n::common::offline().to_owned()
-                    }
-                    // Do not disturb is grouped with Online (`presenceGroup`).
-                    MemberHeading::Presence(PresenceStatus::Online | PresenceStatus::Dnd) => {
-                        gelabber_i18n::common::online().to_owned()
-                    }
-                };
-                let entries = group
-                    .members
-                    .into_iter()
-                    .map(|(m, presence)| {
-                        let own = me.filter(|u| u.id == m.user_id);
-                        let occupant = if own.is_some() {
-                            own_seat
-                        } else {
-                            s.voice
-                                .get(&server)
-                                .and_then(|r| r.get(&m.user_id))
-                                .map(|o| (o.channel_id, o.muted, o.deafened))
-                        };
-                        let live = s
-                            .live
-                            .get(&server)
-                            .is_some_and(|l| l.values().any(|users| users.contains(&m.user_id)));
-                        // My own row has my name and picture as I last set
-                        // them.
-                        let name = own.map_or_else(|| m.name.clone(), |u| u.name.clone());
-                        let avatar =
-                            own.map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone());
-                        let shown = match own {
-                            Some(_) => s.shown(Some(server), m.user_id, &name, avatar.as_deref()),
-                            None => s.shown_member(m),
-                        };
-                        let style = match own {
-                            Some(u) => NameStyle::member(
-                                &gelabber_client::Member {
-                                    // The tag comes with the member row.
-                                    style: gelabber_client::PersonStyle {
-                                        tag: m.style.tag.clone(),
-                                        ..u.style.clone()
-                                    },
-                                    ..m.clone()
-                                },
-                                detail,
-                            ),
-                            None => NameStyle::member(m, detail),
-                        };
-                        Entry {
-                            id: m.user_id,
-                            presence,
-                            style,
-                            owner: m.user_id == detail.server.owner_id
-                                || m.role == gelabber_client::Role::Owner,
-                            shown: shown.name.to_owned(),
-                            avatar: shown.avatar_url.map(str::to_owned),
-                            frame: match own {
-                                Some(u) => AvatarFrame::of(
-                                    u.avatar_decoration.as_deref(),
-                                    u.accent_color.as_deref(),
-                                ),
-                                None => AvatarFrame::of(
-                                    m.avatar_decoration.as_deref(),
-                                    m.accent_color.as_deref(),
-                                ),
-                            },
-                            name,
-                            username: own
-                                .map_or_else(|| m.username.clone(), |u| u.username.clone()),
-                            status: own.map_or_else(
-                                || {
-                                    gelabber_client::status_line(
-                                        m.status_emoji.as_deref(),
-                                        m.status_text.as_deref(),
-                                    )
-                                },
-                                |u| u.status_at(now),
-                            ),
-                            voice: occupant.map(|(ch, muted, deaf)| {
-                                (names(ch).unwrap_or_default(), muted, deaf)
-                            }),
-                            live,
-                            timeout: crate::timeout::active(ui.ctx(), m.timeout_until, now),
-                            deactivated: m.deactivated,
-                            bot: m.bot,
-                        }
-                    })
-                    .collect();
-                (label, entries)
-            })
-            .collect();
-        let count = if access.is_some() {
-            groups.iter().map(|(_, entries)| entries.len()).sum()
-        } else {
-            detail.members.len()
-        };
-        Some((count, groups, me.map(|m| m.id), header))
+        Some((Rows::of(ui, s, seen)?, me.map(|me| me.id)))
     });
-    let Some((count, groups, me, header)) = data else {
+    let Some((rows, me)) = data else {
         return;
     };
 
@@ -274,7 +468,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         1.0 + 16.0
     };
     paint_mid(&painter, &title, rect.left() + lead, rect.top() + 25.5);
-    let n = Block::single(ui, &count.to_string(), text::META, c.muted);
+    let n = Block::single(ui, &rows.count.to_string(), text::META, c.muted);
     // Beside the call one is in, more people come in from here.
     let call = channel.map(|channel| (server, channel));
     let inside = call.is_some() && app.call.with_state(voice::session::joined) == call;
@@ -295,40 +489,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         rect.top() + 51.0,
     );
 
-    let list = Rect::from_min_max(pos2(rect.left() + 1.0, rect.top() + 52.0), rect.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
-    let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
-    let texts: Vec<Vec<RowText>> = groups
-        .iter()
-        .map(|(_, entries)| {
-            entries
-                .iter()
-                .map(|e| RowText::new(&child, e, text_width(list.width()), c.muted))
-                .collect()
-        })
-        .collect();
     // "Zugriff: {summary}" with the lock, wrapped, 14 above the groups.
-    let header = header.map(|h| {
+    let header = rows.header.as_ref().map(|h| {
         let w = list.width() - 2.0 * 10.0 - 6.0 - 14.0 - 6.0;
-        let block = Block::wrapped(&child, &h, text::META, c.muted, w);
+        let block = Block::wrapped(&child, h, text::META, c.muted, w);
         (h, block)
     });
     let header_h = header.as_ref().map_or(0.0, |(_, b)| 14.0 + b.height());
-    let content_h: f32 = header_h
-        + 14.0
-        + texts
-            .iter()
-            .map(|t| {
-                8.0 + text::GROUP.line_px()
-                    + 6.0
-                    + t.iter()
-                        .map(|x| x.row_h(sizes) + sizes.row_gap)
-                        .sum::<f32>()
-            })
-            .sum::<f32>()
-        + (2.0 + sizes.group_gap) * groups.len().saturating_sub(1) as f32
-        + 16.0;
+    let content_h = header_h + rows.end + 10.0 * rows.groups.len().saturating_sub(1) as f32 + 16.0;
     egui::ScrollArea::vertical()
         .id_salt(("members-scroll", server))
         .max_height(list.height())
@@ -338,8 +508,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 ui.allocate_exact_size(Vec2::new(list.width(), content_h), egui::Sense::hover());
             let left = area.left() + 10.0;
             let right = area.right() - 10.0;
-            let mut y = area.top() + 14.0;
             if let Some((h, block)) = &header {
+                let y = area.top() + 14.0;
                 let at = Rect::from_min_size(
                     pos2(left + 6.0, y),
                     Vec2::new(right - left - 6.0, block.height()),
@@ -359,14 +529,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     egui::Sense::hover(),
                 );
                 crate::widgets::announce(&mark, egui::Role::Label, h);
-                y += block.height() + 14.0;
             }
-            for (gi, (label, entries)) in groups.iter().enumerate() {
-                y += if gi == 0 { 8.0 } else { sizes.group_gap };
-                let n = entries.len().to_string();
+            let top = area.top() + header_h;
+            let view = ui.clip_rect().y_range();
+            let needed = rows.needed(ui.ctx(), Rangef::new(view.min - top, view.max - top));
+            let entries = app.client.with_state(|s| {
+                let entry = |at: &usize| Entry::of(ui, s, server, &rows.rows[*at], seat, now);
+                needed.iter().map(entry).collect::<Vec<_>>()
+            });
+            let mut needed = needed.into_iter().zip(entries).peekable();
+            for (gi, group) in rows.groups.iter().enumerate() {
+                let y = top + group.y;
+                let n = group.rows.len().to_string();
                 let n = Block::single(ui, &n, text::META, c.muted);
                 let room = right - left - 6.0 - 6.0 - n.width() - 6.0;
-                let heading = line(ui, label, text::GROUP, c.muted, room);
+                let heading = line(ui, &group.label, text::GROUP, c.muted, room);
                 heading.paint(ui.painter(), pos2(left + 6.0, y));
                 n.paint(ui.painter(), pos2(left + 6.0 + heading.width() + 6.0, y));
                 let at = Rect::from_min_size(
@@ -375,31 +552,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 );
                 let mark =
                     ui.interact(at, Id::unique(("member-group", server, gi)), Sense::hover());
-                let said = format!("{label}, {}", entries.len());
+                let said = format!("{}, {}", group.label, group.rows.len());
                 crate::widgets::announce(&mark, egui::Role::Label, &said);
-                y += text::GROUP.line_px() + 6.0;
-                for (e, text) in entries.iter().zip(&texts[gi]) {
-                    let offline = e.presence == PresenceStatus::Offline && !e.bot;
-                    let mut label = if e.owner {
-                        members::row_owner_profile_label(&e.shown)
-                    } else {
-                        members::row_profile_label(&e.shown)
+                while let Some((at, e)) = needed.next_if(|(at, _)| *at < group.rows.end) {
+                    // Gone since the rows were made: the next frame has none.
+                    let Some(e) = e else {
+                        continue;
                     };
-                    if e.bot {
-                        label = bot_label::spoken(&label, true).into_owned();
-                    }
-                    if let Some(tag) = &e.style.tag {
-                        label = format!("{label}, {}", members::tag_label(&tag.text));
-                    }
-                    if e.deactivated {
-                        label = format!("{label}, {}", members::deactivated());
-                    }
-                    let h = text.row_h(sizes);
-                    let row = Rect::from_min_size(pos2(left, y), Vec2::new(right - left, h));
-                    y += h + sizes.row_gap;
-                    let response = common::click(ui, row, Id::unique(("member-row", server, e.id)));
+                    let place = &rows.rows[at];
+                    let offline = e.presence == PresenceStatus::Offline && !e.bot;
+                    let row = Rect::from_min_size(
+                        pos2(left, top + place.y),
+                        Vec2::new(right - left, place.h),
+                    );
+                    let response = common::click(ui, row, row_id(server, e.id));
                     response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, e.label())
                     });
                     if response.clicked() {
                         super::overlays::open_member(ui.ctx(), server, e.id);
@@ -415,11 +583,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         let owner = super::row_menu::Owner::Person(Box::new(person));
                         super::row_menu::open(ui.ctx(), owner, row, Some(response.id));
                     }
-                    // A row out of view keeps its place in the Tab order and
-                    // its focus, but is neither laid out nor painted.
+                    // A row out of view, there for the keyboard or a screen
+                    // reader, is neither laid out nor painted.
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
+                    let voice = e.voice.as_ref().map(|(name, _, _)| name.as_str());
+                    let text = RowText::new(
+                        ui,
+                        e.status.is_some(),
+                        voice_line(voice, e.live),
+                        text_width(list.width()),
+                        c.muted,
+                    );
                     let response = response.on_hover_text(format!("{}, @{}", e.shown, e.username));
                     let fill = row_fill_held(
                         &response,
@@ -586,7 +762,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use super::{Entry, RowText, text, text_width};
+    use super::{RowText, text, text_width, voice_line};
     use crate::theme::layout::COMFORTABLE;
 
     /// GEL-269: pointing at a row shows the member's username.
@@ -900,24 +1076,168 @@ mod tests {
         );
     }
 
-    fn in_voice(live: bool) -> Entry {
-        Entry {
-            id: uuid::Uuid::nil(),
-            presence: gelabber_client::PresenceStatus::Online,
-            style: Default::default(),
-            owner: false,
-            name: "Rafi".into(),
-            shown: "Rafi".into(),
-            username: "rafi".into(),
-            avatar: None,
-            frame: None,
-            status: Some("Viben".into()),
-            voice: Some(("Lernen 1 a bubensahne".into(), false, false)),
-            live,
-            timeout: None,
-            deactivated: false,
-            bot: false,
+    /// The app on the server's overview with 80 more members, drawn frame by
+    /// frame without a screen reader, which the test harness always is.
+    struct Long {
+        api: crate::app::testkit::FakeApi,
+        ctx: egui::Context,
+        app: crate::app::GelabberApp,
+        time: f64,
+    }
+
+    impl Long {
+        const MORE: u32 = 80;
+
+        fn open() -> Self {
+            use crate::app::testkit::{FakeApi, HOME, add_members, eventually, workspace};
+            let api = FakeApi::with_gateway(true, |method, path, _| {
+                let mut reply = workspace(method, path)?;
+                if path == format!("/servers/{HOME}") {
+                    let names: Vec<_> = (0..Self::MORE).map(|n| format!("Person {n:02}")).collect();
+                    let people = (0..)
+                        .map(Self::person)
+                        .zip(names.iter().map(String::as_str));
+                    add_members(&mut reply.body, people);
+                }
+                Some(reply)
+            });
+            let ctx = egui::Context::default();
+            let client = gelabber_client::Client::new(&api.origin).unwrap();
+            let route = Some(format!("/s/{HOME}"));
+            let app = crate::app::GelabberApp::with_context(&ctx, client.clone(), route);
+            client.restore_session();
+            let mut long = Self {
+                api,
+                ctx,
+                app,
+                time: 0.0,
+            };
+            eventually("the member list", || {
+                long.frame(vec![]);
+                !long.built().is_empty()
+            });
+            long.settle();
+            long
         }
+
+        fn person(n: u32) -> uuid::Uuid {
+            uuid::Uuid::from_u128(0x5000 + u128::from(n))
+        }
+
+        fn row(n: u32) -> egui::Id {
+            super::row_id(crate::app::testkit::HOME.parse().unwrap(), Self::person(n))
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 1.0 / 60.0;
+            let size = egui::vec2(1280.0, 800.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                time: Some(self.time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut window = eframe::Frame::_new_kittest();
+            let app = &mut self.app;
+            let mut out = (self.ctx).run_ui(input, |ui| eframe::App::ui(app, ui, &mut window));
+            out.textures_delta.clear();
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..40 {
+                self.frame(vec![]);
+            }
+        }
+
+        fn tab(&mut self, back: bool) {
+            let modifiers = if back {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            self.frame(vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]);
+            self.frame(vec![]);
+        }
+
+        fn focused(&self) -> Option<egui::Id> {
+            self.ctx.memory(|m| m.focused())
+        }
+
+        /// Who has a row in the last frame.
+        fn built(&self) -> Vec<u32> {
+            (0..Self::MORE)
+                .filter(|n| self.ctx.read_response(Self::row(*n)).is_some())
+                .collect()
+        }
+    }
+
+    /// A frame builds the rows in view, not one for everyone on the server:
+    /// that took most of the time of a redraw on a big one (GEL-1046).
+    #[test]
+    fn a_frame_builds_only_the_rows_in_view() {
+        let _config = crate::platform::paths::testing::TempConfig::new("members-in-view");
+        let mut long = Long::open();
+        let built = long.built();
+        assert!(built.contains(&0), "{built:?}");
+        assert!(built.len() < 30, "{built:?}");
+        // A screen reader still gets everyone.
+        long.ctx.enable_accesskit();
+        long.settle();
+        assert_eq!(long.built().len(), Long::MORE as usize);
+    }
+
+    /// Tab walks the whole list, also through what is not in view, and comes
+    /// back in at its end.
+    #[test]
+    fn tab_reaches_every_member() {
+        let _config = crate::platform::paths::testing::TempConfig::new("members-tab");
+        let mut long = Long::open();
+        long.ctx.memory_mut(|m| m.request_focus(Long::row(0)));
+        long.settle();
+        for n in 1..Long::MORE {
+            long.tab(false);
+            assert_eq!(long.focused(), Some(Long::row(n)), "Person {n}");
+        }
+        long.tab(false);
+        assert_ne!(long.focused(), Some(Long::row(Long::MORE - 1)));
+        long.tab(true);
+        assert_eq!(long.focused(), Some(Long::row(Long::MORE - 1)));
+        // Its row is not in view and keeps the focus all the same.
+        long.settle();
+        assert_eq!(long.focused(), Some(Long::row(Long::MORE - 1)));
+        long.tab(true);
+        assert_eq!(long.focused(), Some(Long::row(Long::MORE - 2)));
+    }
+
+    /// The kept order follows the store: someone who comes online moves
+    /// up.
+    #[test]
+    fn a_change_reaches_the_kept_list() {
+        use crate::app::testkit::{EPOCH, HOME, LENA, eventually};
+        let _config = crate::platform::paths::testing::TempConfig::new("members-change");
+        let mut long = Long::open();
+        assert!(!long.built().contains(&60));
+        let y = |long: &Long, n| long.ctx.read_response(Long::row(n)).map(|r| r.rect.top());
+        let first = y(&long, 0).expect("in view");
+        long.api.gateway.push(serde_json::json!({
+            "op": "p", "s": HOME, "ep": EPOCH, "snap": [
+                {"u": LENA, "st": "o"}, {"u": Long::person(60), "st": "o"}
+            ]
+        }));
+        eventually("the one online on top", || {
+            long.frame(vec![]);
+            y(&long, 60).is_some_and(|y| y < first + 1.0)
+        });
+        // egui answers with a widget's place in the frame before.
+        long.frame(vec![]);
+        assert!(y(&long, 0).expect("in view") > first);
     }
 
     /// GEL-63: in a narrow member list a long voice line wraps, and its
@@ -934,7 +1254,8 @@ mod tests {
                 for list_w in [200.0, 360.0] {
                     let text = RowText::new(
                         ui,
-                        &in_voice(live),
+                        true,
+                        voice_line(Some("Lernen 1 a bubensahne"), live),
                         text_width(list_w),
                         ui.visuals().text_color(),
                     );

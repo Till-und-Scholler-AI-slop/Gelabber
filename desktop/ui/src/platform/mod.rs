@@ -329,6 +329,26 @@ fn is_user_input(event: &egui::Event) -> bool {
     )
 }
 
+/// How often [`Platform::tick`] runs at most.
+const TICK: Duration = Duration::from_millis(500);
+
+/// How long the tick keeps coming by itself after the person did something
+/// or a call ended: what that started is over by then.
+const AWAKE: Duration = Duration::from_secs(5);
+
+/// The longest an idle app goes without a pass: the look for updates, and
+/// the clocks after the computer slept or its time was set.
+const ASLEEP: Duration = Duration::from_secs(60);
+
+/// How long until the next full hour, when every line that names a day or
+/// greets by the hour may change.
+fn next_hour(now: chrono::DateTime<chrono::Local>) -> Duration {
+    use chrono::Timelike;
+    let into = u64::from(now.minute() * 60 + now.second().min(59)) * 1000;
+    let into = into + u64::from(now.nanosecond() / 1_000_000).min(999);
+    Duration::from_millis(3_600_000 - into)
+}
+
 type Wake = Arc<Mutex<Option<Context>>>;
 
 fn waker(slot: &Wake) -> Arc<dyn Fn() + Send + Sync> {
@@ -365,6 +385,10 @@ pub struct Platform {
     input_pass: Option<u64>,
     /// Its own clock: logic-only passes (hidden, not composited) keep egui's still.
     next_tick: Option<Instant>,
+    /// When the pass [`Self::next_pass`] asked for is due.
+    planned: Option<Instant>,
+    /// Until then the tick comes back by itself ([`Self::next_pass`]).
+    awake_until: Instant,
     stored: state::Stored,
     saved: state::Stored,
     restored_for: Option<Uuid>,
@@ -415,6 +439,8 @@ impl Platform {
             front: None,
             input_pass: None,
             next_tick: None,
+            planned: None,
+            awake_until: Instant::now() + update::FIRST_CHECK + AWAKE,
             saved: stored.clone(),
             stored,
             restored_for: None,
@@ -533,6 +559,7 @@ impl Platform {
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
         self.background = None;
+        self.stay_awake();
         inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -712,6 +739,7 @@ impl Platform {
         client.set_closed_voice_chat(stage);
         if self.front != Some(in_front) {
             self.front = Some(in_front);
+            self.stay_awake();
             client.set_focused(in_front);
         }
         // While hidden, logic-only passes see the last shown frame's events
@@ -721,6 +749,7 @@ impl Platform {
             self.input_pass = Some(pass);
             if ctx.input(|i| i.events.iter().any(is_user_input)) {
                 client.activity();
+                self.stay_awake();
             }
         }
         let p = prefs::get(ctx);
@@ -794,8 +823,10 @@ impl Platform {
         if !in_front || joined.is_none() {
             crate::screens::voice::call_bar::release_window(ctx, &call);
         }
-        if self.next_tick.is_none_or(|next| now >= next) {
-            self.next_tick = Some(now + Duration::from_millis(500));
+        // egui runs a pass up to a frame before its time.
+        let news = self.planned.is_none_or(|at| now + TICK / 10 < at);
+        if !news || self.next_tick.is_none_or(|next| now >= next) {
+            self.next_tick = Some(now + TICK);
             self.follow_call(Some(&mut *app));
             let route = app.nav().route().clone();
             self.tick(ctx, &client, &route, in_front);
@@ -804,16 +835,50 @@ impl Platform {
         if self.updates.tick(&client, now) {
             self.quit(ctx);
         }
-        if !self.hidden {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        } else {
-            // Hidden: the logic pass still runs for tray clicks and events.
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
+        let next = self.next_pass(ctx, app, news);
+        self.planned = Some(now + next);
+        ctx.request_repaint_after(next);
     }
 
-    /// Twice a second: the sign-in, the tray's dot, the window title, what
-    /// is remembered.
+    fn stay_awake(&mut self) {
+        self.awake_until = self.awake_until.max(Instant::now() + AWAKE);
+    }
+
+    /// How long until a pass that nothing else asks for. An idle app sleeps:
+    /// what changes wakes it, and what a page counts asks for its own frame.
+    /// A pass for `news` is followed by a tick, as the page drawn after it may
+    /// have moved on.
+    fn next_pass(&mut self, ctx: &Context, app: &GelabberApp, news: bool) -> Duration {
+        let client = app.client();
+        if app.call().with_state(gelabber_call::in_call) {
+            self.stay_awake();
+        }
+        let attended = Instant::now() < self.awake_until;
+        let awake = attended || app.busy() || client.with_state(|s| s.me().is_none());
+        // A caret nobody types at stands still, as in GTK and on Windows: its
+        // blinking draws the whole window twice a second.
+        if ctx.global_style().visuals.text_cursor.blink != attended {
+            ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = attended);
+        }
+        if awake && self.hidden {
+            return Duration::from_secs(1);
+        }
+        if awake || news {
+            return TICK;
+        }
+        // Ends are read against this device's clock and the server's.
+        let ends = [chrono::Utc::now(), client.http().server_now()].map(|now| {
+            let end = client.with_state(|s| s.next_end(now));
+            end.and_then(|end| (end - now).to_std().ok())
+        });
+        ends.into_iter()
+            .chain([client.next_refresh()])
+            .flatten()
+            .chain([next_hour(chrono::Local::now())])
+            .fold(ASLEEP, Duration::min)
+    }
+
+    /// The sign-in, the tray's dot, the window title, what is remembered.
     fn tick(&mut self, ctx: &Context, client: &Client, route: &Route, in_front: bool) {
         if let Some(keeper) = self.keeper.lock().as_mut() {
             keeper.tick(client);
@@ -1654,6 +1719,58 @@ mod tests {
         assert_eq!(title(true), "• Einstellungen – Gelabber");
         assert_eq!(title(false), "Einstellungen – Gelabber");
         assert_eq!(title(true), "• Einstellungen – Gelabber");
+    }
+
+    /// An idle app sleeps until something changes or ends: a pass nobody
+    /// asked for is followed by one more, then by none before the mute ends.
+    #[test]
+    fn an_idle_app_wakes_only_for_news_and_for_what_ends() {
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-idle");
+        let ends = chrono::Utc::now() + chrono::Duration::seconds(40);
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": null, "read_at": null, "read_order": 0,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "suppress_everyone": false, "content_hidden": false,
+                "unread_count": 3, "mention_count": 0, "level": "all",
+                "muted": true, "muted_until": ends
+            }]))),
+            _ => workspace(method, path),
+        });
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        client.restore_session();
+        eventually("the unread messages", || {
+            client.with_state(|s| s.me().is_some() && !s.read.is_empty())
+        });
+        eventually("all answers", || !app.busy());
+        let mut pass = |platform: &mut Platform| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(&mut app));
+            });
+            out.textures_delta.clear();
+            platform.planned.unwrap() - Instant::now()
+        };
+        pass(&mut platform);
+        platform.awake_until = Instant::now();
+        assert!(pass(&mut platform) <= TICK, "the page may have moved on");
+        platform.planned = Some(Instant::now());
+        let asleep = pass(&mut platform);
+        let hour = next_hour(chrono::Local::now());
+        let left = (ends - chrono::Utc::now()).to_std().unwrap();
+        let second = Duration::from_secs(1);
+        assert!(asleep <= left + second, "it wakes when the mute ends");
+        let first = client.next_refresh().map_or(left, |read| read.min(left));
+        assert!(asleep + second >= first.min(hour), "and not before");
+        let blinks = || ctx.global_style().visuals.text_cursor.blink;
+        assert!(!blinks(), "a caret would draw the window twice a second");
+        platform.stay_awake();
+        assert!(pass(&mut platform) <= TICK);
+        assert!(blinks());
     }
 
     /// GEL-510: each pass tells the client which voice channel on the page

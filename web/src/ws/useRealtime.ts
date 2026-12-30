@@ -226,8 +226,17 @@ export function attachRealtimeRecovery(
   let queued = false;
   let force = false;
   let running: Promise<void> | null = null;
-  /** The running round is still in its spread wait and has read nothing. */
+  /** The running round still waits, for the answers to the subscribes or in
+   * its spread, and has read nothing. */
   let spreading = false;
+  let offCaughtUp: (() => void) | undefined;
+  const caughtUp = () =>
+    new Promise<void>((done) => {
+      offCaughtUp = gateway.onCaughtUp(() => {
+        offCaughtUp?.();
+        done();
+      });
+    });
   let attempt = 0;
   let rediscover = gateway.pendingResync !== undefined;
   let discoveryVersion = 0;
@@ -312,15 +321,17 @@ export function attachRealtimeRecovery(
         // second; a random wait spreads their refetches over another one.
         // Gap notices, resyncs and DM announcements that arrive meanwhile
         // join this round instead of starting a second one.
-        if (restart && readySpreadMs > 0) {
+        // The reads come after the answers to the subscribes, not beside
+        // them (GEL-1026).
+        const waits = gateway.catchingUp;
+        if (restart && (waits || readySpreadMs > 0)) {
           spreading = true;
-          try {
+          if (waits) await caughtUp();
+          if (readySpreadMs > 0)
             await new Promise((done) =>
               setTimeout(done, Math.random() * readySpreadMs),
             );
-          } finally {
-            spreading = false;
-          }
+          spreading = false;
           if (!alive() || attempt !== version) return;
         }
         snapshot();
@@ -559,6 +570,7 @@ export function attachRealtimeRecovery(
     schedule();
   return () => {
     active = false;
+    offCaughtUp?.();
     offGap();
     offFresh();
     offReady();

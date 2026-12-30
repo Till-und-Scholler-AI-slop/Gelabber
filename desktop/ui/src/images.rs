@@ -284,7 +284,11 @@ impl Images {
                     failures,
                     never,
                 } => {
-                    if never.is_some() || at.elapsed() < retry_after(*failures) {
+                    let left = retry_after(*failures).saturating_sub(at.elapsed());
+                    if never.is_some() || !left.is_zero() {
+                        if never.is_none() {
+                            ctx.request_repaint_after(left);
+                        }
                         return (ImageState::Failed, entry.size);
                     }
                     *failures
@@ -1449,7 +1453,15 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let failed = |s: &ImageState| matches!(s, ImageState::Failed);
         run_until(&ctx, 2048, |ctx| images.get(ctx, "/gone.png"), failed);
-        assert!(matches!(images.get(&ctx, "/gone.png"), ImageState::Failed));
+        // An idle app draws nothing by itself: the picture asks for the frame.
+        let mut wait = Duration::MAX;
+        for _ in 0..5 {
+            let out = ctx.run_ui(Default::default(), |ui| {
+                assert!(failed(&images.get(ui.ctx(), "/gone.png")));
+            });
+            wait = out.viewport_output[&ViewportId::ROOT].repaint_delay;
+        }
+        assert!(wait <= RETRY_FIRST, "{wait:?}");
         // Once its wait is over, the next draw asks again.
         if let Some(Entry {
             kind: Kind::Failed { at, .. },

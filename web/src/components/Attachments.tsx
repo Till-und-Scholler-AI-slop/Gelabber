@@ -21,6 +21,8 @@ import {
 import { CodeText } from "../messages/CodeText.tsx";
 import { codeTokens } from "../messages/codeTokens.ts";
 import { useAutoplay } from "../messages/displaySettings.ts";
+import { useAwaitsThumbnail } from "../messages/freshPictures.ts";
+import { localCopy, releaseCopy } from "../messages/pending.ts";
 import { useAttachmentText, useEditAltText } from "../messages/queries.ts";
 import { isPendingId } from "../servers/pendingId.ts";
 import { takeStamp } from "../auth/scope.ts";
@@ -248,6 +250,29 @@ function OtherFile({ attachment }: { attachment: Attachment }) {
   return <AttachmentFile attachment={attachment} />;
 }
 
+/** How near the screen a video loads its first picture (GEL-1023). Those
+ *  further away would take the connection from the ones on it. */
+const VIDEO_MARGIN = 300;
+
+/** A video's `preload`: nothing until it was near the screen. */
+function useVideoPreload(video: RefObject<HTMLVideoElement | null>) {
+  return useSeen(video, VIDEO_MARGIN) ? "metadata" : "none";
+}
+
+/** A covered video's blurred first picture. */
+function CoveredVideo({ src }: { src: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  return (
+    <video
+      ref={video}
+      src={src}
+      preload={useVideoPreload(video)}
+      playsInline
+      muted
+    />
+  );
+}
+
 /** A spoiler not yet revealed (GEL-112): a video's blurred first picture, any
  *  other file a row without its name. */
 function CoveredFile({
@@ -268,12 +293,7 @@ function CoveredFile({
   )
     return (
       <SpoilerCover className="lr-attachment-media" onReveal={onReveal}>
-        <video
-          src={attachmentUrl(attachment.id)}
-          preload="metadata"
-          playsInline
-          muted
-        />
+        <CoveredVideo src={attachmentUrl(attachment.id)} />
       </SpoilerCover>
     );
   return (
@@ -474,7 +494,9 @@ function AttachmentImage({
   const thumbed =
     attachment.thumbnail === true &&
     (atRest || (!attachment.preview_url && !playsInline));
-  const src = thumbed ? thumbnailUrl(attachment.id, 400) : original;
+  const copy = localCopy(attachment.id);
+  const awaited = useAwaitsThumbnail(attachment) && !copy;
+  const src = thumbed ? thumbnailUrl(attachment.id, 400) : (copy ?? original);
   // The thumbnails are measured on the long edge, so each one's width
   // is the picture's share of it; and boxes are drawn with cover, so the
   // width the picture is drawn at is the box's, or more for a picture
@@ -517,36 +539,38 @@ function AttachmentImage({
     ...sized,
     ...(colour ? { backgroundColor: colour } : {}),
   };
-  const picture = withoutStill ? null : (
-    <img
-      key={attempt}
-      src={src}
-      srcSet={srcSet}
-      sizes={sizes}
-      alt={onReveal ? "" : (attachment.description ?? attachment.filename)}
-      decoding="async"
-      loading="lazy"
-      onLoad={(event) => {
-        if (knownImageSize(attachment)) return;
-        const { naturalWidth: width, naturalHeight: height } =
-          event.currentTarget;
-        if (width <= 0 || height <= 0) return;
-        rememberImageSize(attachment, { width, height });
-        setNatural((known) =>
-          known?.width === width && known.height === height
-            ? known
-            : { width, height },
-        );
-      }}
-      // A picture that cannot load (storage unreachable, link expired,
-      // file gone) says so instead of leaving an empty box (#348), after
-      // one more try of its own.
-      onError={() => {
-        if (attempt === 0) setAttempt(1);
-        else setFailed(true);
-      }}
-    />
-  );
+  const picture =
+    withoutStill || awaited ? null : (
+      <img
+        key={attempt}
+        src={src}
+        srcSet={srcSet}
+        sizes={sizes}
+        alt={onReveal ? "" : (attachment.description ?? attachment.filename)}
+        decoding="async"
+        loading="lazy"
+        onLoad={(event) => {
+          if (thumbed) releaseCopy(attachment.id);
+          if (knownImageSize(attachment)) return;
+          const { naturalWidth: width, naturalHeight: height } =
+            event.currentTarget;
+          if (width <= 0 || height <= 0) return;
+          rememberImageSize(attachment, { width, height });
+          setNatural((known) =>
+            known?.width === width && known.height === height
+              ? known
+              : { width, height },
+          );
+        }}
+        // A picture that cannot load (storage unreachable, link expired,
+        // file gone) says so instead of leaving an empty box (#348), after
+        // one more try of its own.
+        onError={() => {
+          if (attempt === 0) setAttempt(1);
+          else setFailed(true);
+        }}
+      />
+    );
   const overlays = (
     <>
       {more && moreCount > 0 ? (
@@ -864,6 +888,7 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
   );
   const lastReload = useRef(-Infinity);
   const video = useRef<HTMLVideoElement>(null);
+  const preload = useVideoPreload(video);
   const download = useDownload();
   const onError = (event: SyntheticEvent<HTMLMediaElement>) => {
     const now = Date.now();
@@ -882,7 +907,7 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
           ref={video}
           src={src}
           controls
-          preload="metadata"
+          preload={preload}
           playsInline
           onError={onError}
           aria-label={attachment.filename}

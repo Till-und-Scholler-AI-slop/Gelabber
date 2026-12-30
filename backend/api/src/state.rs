@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
+use crate::attachments::thumbs::Thumbnails;
 use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
 use crate::gateway::{ConnTable, EventLog, Gateway};
@@ -68,6 +69,7 @@ pub struct AppState {
     pub media_ticket_ttl: Duration,
     /// MinIO (or in-memory in tests) for attachment bytes.
     pub store: ObjectStore,
+    pub(crate) thumbnails: Arc<Thumbnails>,
     pub(crate) storage_worker_started: Arc<AtomicBool>,
     pub(crate) media_worker_started: Arc<AtomicBool>,
     pub limits: Limits,
@@ -104,6 +106,8 @@ pub struct AppState {
     /// Wakes the purge of deleted accounts (`account::deletion`).
     pub(crate) account_purge: Arc<tokio::sync::Notify>,
     pub(crate) purge_worker_started: Arc<AtomicBool>,
+    /// Wakes the picture worker (`attachments::media`).
+    pub(crate) pictures_due: Arc<tokio::sync::Notify>,
     /// `API_EXPORT_RETENTION_HOURS`.
     pub export_retention: Duration,
     /// `API_EXPORT_MAX_BYTES`.
@@ -175,7 +179,7 @@ pub struct Workers {
     pub delivery: Option<Duration>,
     /// Object deletion and upload expiry (`attachments::cleanup`).
     pub storage_cleanup: Option<Duration>,
-    /// Picture metadata and thumbnails (`attachments::media`).
+    /// Picture metadata and thumbnails (`attachments::media`), between wakes.
     pub pictures: Option<Duration>,
     /// Purge of deleted accounts (`account::deletion`), between wakes.
     pub account_purge: Option<Duration>,
@@ -462,6 +466,7 @@ impl AppState {
             turn_cred_ttl: config.turn_cred_ttl,
             media_ticket_ttl: config.media_ticket_ttl,
             store,
+            thumbnails: Arc::default(),
             storage_worker_started: Arc::new(AtomicBool::new(false)),
             media_worker_started: Arc::new(AtomicBool::new(false)),
             limits: config.limits,
@@ -485,6 +490,7 @@ impl AppState {
             directory: config.directory,
             account_purge: Arc::new(tokio::sync::Notify::new()),
             purge_worker_started: Arc::new(AtomicBool::new(false)),
+            pictures_due: Arc::new(tokio::sync::Notify::new()),
             export_retention: config.export_retention,
             export_max_bytes: config.export_max_bytes,
             account_export: Arc::new(tokio::sync::Notify::new()),

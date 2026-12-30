@@ -81,7 +81,7 @@ export function useMarkOperatorMessagesRead() {
 export function attachOperatorInboxRefresh(
   client: QueryClient,
   stamp: ScopeStamp,
-  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+  gateway: Pick<Gateway, "onAccount" | "onCaughtUp" | "onResync">,
   arrived: (message: ArrivedMessage, inbox: OperatorInbox | undefined) => void,
 ): () => void {
   const key = operatorInboxKey(stamp);
@@ -93,11 +93,11 @@ export function attachOperatorInboxRefresh(
       if (message) arrived(message, client.getQueryData<OperatorInbox>(key));
     });
   });
-  const offReady = gateway.onReady(() => void refresh());
+  const offCaughtUp = gateway.onCaughtUp(() => void refresh());
   const offResync = gateway.onResync(() => void refresh());
   return () => {
     offAccount();
-    offReady();
+    offCaughtUp();
     offResync();
   };
 }

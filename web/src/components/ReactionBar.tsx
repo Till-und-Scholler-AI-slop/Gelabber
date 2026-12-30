@@ -6,8 +6,8 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { useDisplaySettings } from "../messages/displaySettings.ts";
 import { unnamed } from "../messages/mentions.ts";
 import { reactorNames } from "../messages/reactions.ts";
@@ -46,13 +46,38 @@ export function EmojiPickerLoader({
   );
 }
 
+/** Opens the message's emoji picker, from the row's hover toolbar. */
+export function AddReactionButton({
+  buttonRef,
+  reaction: { picking, setPicking },
+}: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  reaction: Reacting;
+}) {
+  const t = useT(chat);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={t("reactions.add")}
+      title={t("reactions.add")}
+      aria-haspopup="dialog"
+      aria-expanded={picking !== null}
+      onClick={() => setPicking(picking === null ? "row" : null)}
+      className="lr-message-action"
+    >
+      <SmileIcon size={16} />
+    </button>
+  );
+}
+
 export function ReactionBar({
   message,
   canReact,
   readOnly = false,
   canModerate = false,
   reaction,
-  addSlot,
+  addButton,
 }: {
   message: Message;
   /** May add reactions; taking one's own back needs nothing. */
@@ -63,8 +88,9 @@ export function ReactionBar({
   /** A role preview (GEL-110): the chips only show, one's own as well. */
   readOnly?: boolean;
   reaction: Reacting;
-  /** The row's hover toolbar; the add button renders there when given. */
-  addSlot?: HTMLElement | null;
+  /** The `AddReactionButton`, which the row draws in its toolbar: the picker
+   *  opens at it. */
+  addButton: RefObject<HTMLButtonElement | null>;
 }) {
   const {
     userId,
@@ -86,7 +112,6 @@ export function ReactionBar({
   // still open from the message's menu and toolbar.
   const chips = useDisplaySettings((state) => state.reactions) ? reactions : [];
   const bar = useRef<HTMLDivElement>(null);
-  const addButton = useRef<HTMLButtonElement>(null);
   const closed = useEffectEvent(() => returnFocus(addButton.current));
   useLayoutEffect(() => {
     if (picking === null) closed();
@@ -224,25 +249,6 @@ export function ReactionBar({
           </button>
         );
       })}
-      {canReact
-        ? (() => {
-            const button = (
-              <button
-                ref={addButton}
-                type="button"
-                aria-label={t("reactions.add")}
-                title={t("reactions.add")}
-                aria-haspopup="dialog"
-                aria-expanded={picking !== null}
-                onClick={() => setPicking(picking === null ? "row" : null)}
-                className={addSlot ? "lr-message-action" : "lr-reaction"}
-              >
-                <SmileIcon size={addSlot ? 16 : 15} />
-              </button>
-            );
-            return addSlot ? createPortal(button, addSlot) : button;
-          })()
-        : null}
       {canModerate && shown ? (
         <RowMenu
           open

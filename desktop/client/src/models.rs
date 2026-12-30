@@ -6126,6 +6126,10 @@ pub const WHITEBOARD: &str = "whiteboard";
 pub enum ClientFrame {
     #[serde(rename = "h")]
     Heartbeat,
+    /// No server knows this one: each answers `err` `bad_request`, and
+    /// nothing else happens. The server never answers `h`.
+    #[serde(rename = "?")]
+    Probe,
     #[serde(rename = "s")]
     Subscribe {
         s: Uuid,

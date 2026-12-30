@@ -19,7 +19,7 @@ import {
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
 import { readKey } from "../messages/readState.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
-import { Gateway } from "./client.ts";
+import { CATCH_UP_LIMIT_MS, Gateway } from "./client.ts";
 import {
   applyProfileChanged,
   applyProfileFrame,
@@ -1475,6 +1475,93 @@ it("spreads the refetch after a reconnect and folds the resume gaps into it", as
   // One refetch covers the reconnect and the gap it reported.
   expect(reads).toBe(2);
   expect(ws.cursorsSnapshot.get("c:channel")).toBe(6);
+});
+
+describe("the reads after a reconnect wait for the subscribes (GEL-1026)", () => {
+  /** An open channel, subscribed, whose socket was lost and is back. The
+   * server's history grows with `write`. */
+  async function back() {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const queryClient = client();
+    const { gateway: ws, socket, sockets } = gateway();
+    let written = 1;
+    let reads = 0;
+    install(() => {
+      reads++;
+      return json({ messages: rows(written), has_more: false });
+    });
+    await login(ada.email, "password123");
+    ws.setTopics([{ s: "server" }, { s: "server", c: "channel" }]);
+    socket.frame({ op: "ok", s: "server", n: 1 });
+    socket.frame({ op: "ok", s: "server", c: "channel", n: 1 });
+    await observe(queryClient);
+    cleanups.push(
+      attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
+        readySpreadMs: 0,
+      }),
+    );
+    // What the first acknowledgement asked for has landed.
+    await vi.advanceTimersByTimeAsync(10);
+    reads = 0;
+    socket.close();
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[1]!.emit("open");
+    await vi.advanceTimersByTimeAsync(10);
+    return {
+      ws,
+      server: sockets[1]!,
+      next: () => sockets[2]!,
+      write: () => void written++,
+      reads: () => reads,
+      shown: () => cache(queryClient).pages[0]!.messages.length,
+    };
+  }
+
+  it("reads once, and has what was written until the last answer", async () => {
+    const { ws, server, write, reads, shown } = await back();
+    // A gap known early does not start a round of its own.
+    server.frame({ op: "gap", s: "server", c: "channel" });
+    write();
+    server.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(0);
+    write();
+    server.frame({ op: "ok", s: "server", n: 1 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe(3);
+    expect(ws.gapRecoveries()).toEqual([]);
+    expect(ws.cursorsSnapshot.get("c:channel")).toBe(2);
+  });
+
+  it("reads anyway when a subscribe is never answered", async () => {
+    const { server, write, reads, shown } = await back();
+    server.frame({ op: "ok", s: "server", n: 1 });
+    write();
+    await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS - 20);
+    expect(reads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe(2);
+  });
+
+  it("a socket lost while it waits hands the round to the next one", async () => {
+    const { ws, server, next, write, reads, shown } = await back();
+    server.frame({ op: "gap", s: "server", c: "channel" });
+    server.close();
+    await vi.advanceTimersByTimeAsync(300);
+    next().emit("open");
+    write();
+    next().frame({ op: "ok", s: "server", n: 1 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads()).toBe(0);
+    next().frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe(2);
+    expect(ws.gapRecoveries()).toEqual([]);
+  });
 });
 
 it("a second reconnect during the spread joins the waiting round", async () => {

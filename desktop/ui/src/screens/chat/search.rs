@@ -419,7 +419,7 @@ fn post_hit(ui: &mut Ui, post: &FoundPost, now: DateTime<Utc>) -> bool {
     let (left, mid) = (row.left() + space::S3, row.center().y);
     let icon = pos2(left + 4.0, mid - 8.0);
     icons::paint(ui.painter(), Icon::Forum, icon, 16.0, c.muted);
-    let when = time::format_from_now(post.at, now);
+    let when = time::show_from_now(ui.ctx(), post.at, now);
     let when = Block::single(ui, &when, text::TIME, c.muted);
     let when_left = row.right() - space::S3 - when.width();
     when.paint(ui.painter(), pos2(when_left, mid - when.height() / 2.0));

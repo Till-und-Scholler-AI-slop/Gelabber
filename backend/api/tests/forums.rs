@@ -835,7 +835,10 @@ async fn whoever_has_the_forum_open_hears_of_its_posts(pool: PgPool) {
 /// open (GEL-276).
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_media_channel_hears_of_a_finished_thumbnail(pool: PgPool) {
-    let (addr, state) = common::serve_ws(pool).await;
+    let mut state = common::ws_state(pool);
+    // It makes the thumbnail by hand, once someone listens.
+    state.workers.pictures = None;
+    let addr = common::serve_ws_state(state.clone()).await;
     let w = &mut world(&state).await;
     let gallery = make_gallery(w).await;
     let mut png = std::io::Cursor::new(Vec::new());

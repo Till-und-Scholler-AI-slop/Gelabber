@@ -113,6 +113,13 @@ fn someone_is_rung_from_the_call() {
     });
     let both = [("Jonas".to_owned(), true), ("Mira".to_owned(), true)];
     wait_for(&mut h, "whom to ring", |h| rows(h) == both);
+    // The search has the focus and ignores accents (GEL-1043).
+    h.event(egui::Event::Text("mirá".into()));
+    wait_for(&mut h, "Mira alone", |h| rows(h) == both[1..]);
+    for _ in 0..4 {
+        h.key_press(egui::Key::Backspace);
+    }
+    wait_for(&mut h, "both again", |h| rows(h) == both);
     click_role(&mut h, Role::ListBoxOption, "Mira");
     let asked = [
         ("Jonas".to_owned(), true),

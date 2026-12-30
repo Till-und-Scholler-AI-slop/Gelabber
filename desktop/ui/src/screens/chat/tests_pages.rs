@@ -1206,6 +1206,77 @@ fn older_history_fills_a_short_list() {
     wait_for_label(&mut harness, "Ältere");
 }
 
+/// More was missed than the server replays and than the newest page holds,
+/// and a message comes live before that page: the list begins again with the
+/// page, whoever read further up goes on at its first message, and nothing
+/// counts as read.
+#[test]
+fn a_reader_further_up_sees_no_hole_after_missed_messages() {
+    use crate::app::testkit::{ALLGEMEIN, EPOCH, HOME, query, wait_until_idle};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let _config = TempConfig::new("missed-hole");
+    fn row(n: i64) -> serde_json::Value {
+        let mut message = history_message(0, &format!("Nachricht {n}"));
+        message["id"] = json!(format!("00000000-0000-4000-8000-{n:012}"));
+        message["created_at"] = json!(format!("2026-11-05T{:02}:{:02}:00Z", 10 + n / 60, n % 60));
+        message["created_order"] = json!(n);
+        message["channel_id"] = json!(ALLGEMEIN);
+        message
+    }
+    let missed = std::sync::Arc::new(AtomicBool::new(false));
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let (later, marked) = (missed.clone(), reads.clone());
+    let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+        ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/read") => {
+            marked.fetch_add(1, Ordering::SeqCst);
+            workspace(method, path)
+        }
+        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+            let last = match (later.load(Ordering::SeqCst), query().contains("before=")) {
+                (false, false) => 120,
+                (false, true) => 70,
+                (true, false) => 520,
+                (true, true) => 470,
+            };
+            let rows: Vec<_> = (last - 49..=last).map(row).collect();
+            Some(Reply::json(json!({"messages": rows, "has_more": true})))
+        }
+        _ => workspace(method, path),
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht 120");
+    wait_until_idle(&mut harness);
+    let over = harness.get_by_label("Nachricht 118").rect().center();
+    harness.event(egui::Event::PointerMoved(over));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 500.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    wait_until_idle(&mut harness);
+    assert!(
+        harness.query_by_label("Nachricht 120").is_none(),
+        "further up"
+    );
+
+    missed.store(true, Ordering::SeqCst);
+    let before = reads.load(Ordering::SeqCst);
+    api.gateway
+        .push(json!({"op": "gap", "s": HOME, "c": ALLGEMEIN, "ep": EPOCH}));
+    let live = row(521);
+    api.gateway.push(json!({
+        "op": "e", "t": "c", "s": HOME, "c": ALLGEMEIN, "n": 900, "ep": EPOCH,
+        "i": live["id"], "d": live
+    }));
+    wait_until_idle(&mut harness);
+    let first = harness.query_by_label("Nachricht 471");
+    assert!(first.is_some(), "the page's first message is in view");
+    let after = reads.load(Ordering::SeqCst);
+    assert_eq!(after, before, "nothing was read");
+}
+
 /// The read position is two pages back: 120 messages, read up to the
 /// 30th. `page` answers the second request for messages and later ones
 /// (0 = the newest page, which always comes).

@@ -140,8 +140,11 @@ const readingView = create<{
   stamp: ScopeStamp | null;
 }>(() => ({ channel: null, stamp: null }));
 export function useReadingChannel(): string | null {
-  const view = readingView();
-  return view.stamp && stampHolds(view.stamp) ? view.channel : null;
+  // The answer, not the view: that is a new object on every update, and
+  // every badge listens here.
+  return readingView((view) =>
+    view.stamp && stampHolds(view.stamp) ? view.channel : null,
+  );
 }
 
 /** The newest successful unread snapshot of a scope: its request number and
@@ -329,6 +332,8 @@ export function attachReadRecovery(
       clearTimeout(maxTimer);
       maxTimer = undefined;
       if (!active || !stampHolds(stamp)) return;
+      // What came until now is read with the rest once that is over.
+      if (gateway.catchingUp) return;
       const pending = all ? [undefined] : [...channels];
       const read = whole ? "all" : [...channels];
       all = whole = false;
@@ -454,7 +459,7 @@ export function attachReadRecovery(
     gateway.onEvent((event) =>
       refresh(event.c, !leavesUnreadAlone(event, stamp.userId)),
     ),
-    gateway.onReady(() => refresh()),
+    gateway.onCaughtUp(() => refresh()),
     gateway.onGap(() => refresh()),
     gateway.onResync(() => refresh()),
     gateway.onDm(() => refresh()),

@@ -17,6 +17,7 @@ use super::session::{self, Join, Way};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::route::Route;
+use crate::screens::server_settings::roles;
 use crate::screens::shell::overlays::picker::{self, PickerState, Row, RowIcon};
 use crate::task::{Pending, poll};
 use crate::widgets::{Button, Modal};
@@ -113,8 +114,7 @@ impl Dialog {
 
     /// Whoever can be rung and matches the search, by name.
     fn rows(&self, app: &AppCtx) -> Vec<(Uuid, Row)> {
-        let wanted = self.picker.query.trim().to_lowercase();
-        let matches = |name: &str| name.to_lowercase().contains(&wanted);
+        let matches = |name: &str| roles::matches(name, &self.picker.query);
         let mut rows = app.client.with_state(|s| {
             let Some(detail) = s.detail(self.server) else {
                 return Vec::new();

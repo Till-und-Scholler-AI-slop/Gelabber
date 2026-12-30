@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use tokio::net::TcpListener;
 use tracing::{error, info};
 
-use gelabber_api::{AppState, Config, app};
+use gelabber_api::{AppState, Config, app, without_delay};
 use gelabber_shared::telemetry;
 
 #[tokio::main]
@@ -24,6 +24,10 @@ async fn main() -> ExitCode {
         gelabber_shared::memory::release_after_peaks(gelabber_shared::memory::TRIM_INTERVAL)
     {
         tracing::warn!(error = %err, "could not start returning freed memory");
+    }
+    // Every client and store connection is an open file (GEL-1034).
+    if let Err(err) = gelabber_shared::files::raise_limit() {
+        tracing::warn!(error = %err, "could not raise the limit of open files");
     }
 
     match run().await {
@@ -104,7 +108,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // `X-Forwarded-For` (`limits::client_ip`).
     let leaving = state.clone();
     axum::serve(
-        listener,
+        without_delay(listener),
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move {

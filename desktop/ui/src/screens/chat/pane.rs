@@ -298,6 +298,8 @@ pub struct PaneState {
     /// The first row in view, its distance below the viewport top and its
     /// height.
     anchor: Option<(Uuid, f32, f32)>,
+    /// When the row on top was written.
+    top_written: Option<gelabber_client::Timestamp>,
     heights: HashMap<Uuid, (u64, f32)>,
     /// `undefined` (None) until the read state is known.
     pub new_after: Option<Option<ReadMark>>,
@@ -1254,6 +1256,12 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.offset = (starts[i] - held).clamp(0.0, max_offset);
         // The pill's room goes in the next frame.
         pane.stick = collapsed && pane.offset >= max_offset - pill_space - 0.5;
+    } else if let (Some(top), Some(first)) = (pane.top_written, items.first())
+        && top < first.msg.created_at
+    {
+        // The rows read there went, for a hole after missed messages: on
+        // with the nearest ones, not somewhere among or past the new.
+        pane.offset = 0.0;
     }
     // Wheel and keys scroll; the reader takes the position over.
     let pointer_in = ui.rect_contains_pointer(rect);
@@ -1328,6 +1336,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .zip(&heights)
         .position(|(s, h)| s + h > view_top);
     pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top, heights[i]));
+    pane.top_written = first_visible.map(|i| items[i].msg.created_at);
     pane.top = first_visible.map(|i| {
         let message = starts[i] + pre_height(&items[i], start_h);
         (items[i].msg.id, message - view_top)

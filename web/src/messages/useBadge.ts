@@ -8,7 +8,45 @@ import {
 } from "./notifyLevel.ts";
 import { useOperatorUnread } from "../operatorMessages/queries.ts";
 import { useMuteClock } from "./notificationSettings.ts";
-import { useReadState, useReadingChannel } from "./readState.ts";
+import {
+  useReadState,
+  useReadingChannel,
+  type ReadState,
+} from "./readState.ts";
+
+type Rows = readonly ReadState[];
+const NO_ROWS: Rows = [];
+
+/** The rows of a snapshot by what a badge asks for. */
+type BadgeRows = {
+  /** A forum's are its own and those of its followed posts. */
+  byChannel: ReadonlyMap<string, Rows>;
+  /** `null` for the direct messages. */
+  byServer: ReadonlyMap<string | null, Rows>;
+};
+/** Once per snapshot, which is never changed in place: an account has
+ * thousands of rows and a badge on every server and channel. */
+const badgeRows = new WeakMap<Rows, BadgeRows>();
+function badgeRowsOf(snapshot: Rows): BadgeRows {
+  const known = badgeRows.get(snapshot);
+  if (known) return known;
+  const byChannel = new Map<string, ReadState[]>();
+  const byServer = new Map<string | null, ReadState[]>();
+  for (const row of snapshot) {
+    addTo(byChannel, row.channel_id, row);
+    if (row.forum_id !== undefined && row.forum_id !== row.channel_id)
+      addTo(byChannel, row.forum_id, row);
+    addTo(byServer, row.server_id, row);
+  }
+  const rows = { byChannel, byServer };
+  badgeRows.set(snapshot, rows);
+  return rows;
+}
+function addTo<K>(rows: Map<K, ReadState[]>, key: K, row: ReadState): void {
+  const list = rows.get(key);
+  if (list) list.push(row);
+  else rows.set(key, [row]);
+}
 
 export type BadgeScope = {
   /** A forum's adds up its followed posts (GEL-272). */
@@ -37,18 +75,19 @@ export function useBadge({
   const now = useMuteClock();
   const { data } = useReadState();
   const official = useOperatorUnread();
+  const { byChannel, byServer } = badgeRowsOf(data ?? NO_ROWS);
+  const rows = channelId
+    ? byChannel.get(channelId)
+    : dms
+      ? byServer.get(null)
+      : serverIds
+        ? [...serverIds].flatMap((id) => byServer.get(id) ?? NO_ROWS)
+        : serverId !== undefined
+          ? byServer.get(serverId)
+          : undefined;
   const badge = sumBadges(
-    (data ?? [])
+    (rows ?? NO_ROWS)
       .filter((row) => !except?.has(row.channel_id))
-      .filter((row) =>
-        channelId
-          ? row.channel_id === channelId || row.forum_id === channelId
-          : dms
-            ? row.server_id === null
-            : serverIds
-              ? row.server_id !== null && serverIds.has(row.server_id)
-              : row.server_id === serverId,
-      )
       .map((row) => badgeOf(row, reading, now)),
   );
   return dms && !channelId

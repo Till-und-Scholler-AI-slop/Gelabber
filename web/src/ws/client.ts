@@ -66,6 +66,7 @@ export type GatewayOptions = {
   open?: (url: string) => SocketLike;
   heartbeatMs?: number;
   deadMs?: number;
+  probeMs?: number;
   retryMs?: number;
   maxRetryMs?: number;
   now?: () => number;
@@ -73,8 +74,12 @@ export type GatewayOptions = {
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEAD_MS = 30_000;
+/** How long an open socket has to answer once the network came back. */
+const DEFAULT_PROBE_MS = 2_500;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
+/** How long the reads after a reconnect wait for the subscribes' answers. */
+export const CATCH_UP_LIMIT_MS = 5_000;
 
 /** The gateway's address. */
 export function gatewayUrl(): string {
@@ -86,6 +91,14 @@ export function gatewayUrl(): string {
   return `${proto}://${location.host}${path}`;
 }
 
+/** Chromium's `navigator.connection`; `type` ("wifi", "cellular") only on
+ * phones. */
+type NetworkInfo = EventTarget & { type?: string };
+const network = (): NetworkInfo | undefined =>
+  typeof navigator === "undefined"
+    ? undefined
+    : (navigator as Navigator & { connection?: NetworkInfo }).connection;
+
 export type GapRecovery = { topic: Topic; version: number };
 export type TopicCursor = { ep?: string; n: number };
 
@@ -93,7 +106,7 @@ export class Gateway {
   private readonly opts: Required<
     Pick<
       GatewayOptions,
-      "heartbeatMs" | "deadMs" | "retryMs" | "maxRetryMs" | "now"
+      "heartbeatMs" | "deadMs" | "probeMs" | "retryMs" | "maxRetryMs" | "now"
     >
   > &
     GatewayOptions;
@@ -121,6 +134,9 @@ export class Gateway {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  /** Runs while an answer to `probe` is due. */
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private networkType: string | undefined;
   private lastServerAt = 0;
   /** When a frame last came, on whichever socket: `lastServerAt` starts over
    * with each new one. */
@@ -144,6 +160,10 @@ export class Gateway {
   private sigListeners = new Set<(event: SigEvent) => void>();
   private errListeners = new Set<(err: ErrFrame) => void>();
   private readyListeners = new Set<() => void>();
+  /** After a reconnect: the topics the server has not answered yet. */
+  private unanswered: Set<string> | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
+  private caughtUpListeners = new Set<() => void>();
   private sessionEndedListeners = new Set<(reason: string) => void>();
   private gapListeners = new Set<(gap: Topic) => void>();
   private presenceListeners = new Set<(frame: PresenceFrame) => void>();
@@ -165,6 +185,7 @@ export class Gateway {
     this.opts = {
       heartbeatMs: opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
       deadMs: opts.deadMs ?? DEFAULT_DEAD_MS,
+      probeMs: opts.probeMs ?? DEFAULT_PROBE_MS,
       retryMs: opts.retryMs ?? DEFAULT_RETRY_MS,
       maxRetryMs: opts.maxRetryMs ?? DEFAULT_MAX_RETRY_MS,
       now: opts.now ?? Date.now,
@@ -324,6 +345,27 @@ export class Gateway {
     return () => {
       this.readyListeners.delete(listener);
     };
+  }
+
+  /**
+   * The moment to read again what a lost socket may have missed. After a
+   * reconnect that is once the server answered every subscribe: everyone
+   * reconnects at once to a restarted server, and reads sent beside the
+   * subscribes hold back the live messages (GEL-1026). Such a read is newer
+   * than the subscribes, so it misses nothing between the two. An answer that
+   * never comes holds it up for at most `CATCH_UP_LIMIT_MS`, over all sockets
+   * since the first one opened.
+   */
+  onCaughtUp(listener: () => void): () => void {
+    this.caughtUpListeners.add(listener);
+    return () => {
+      this.caughtUpListeners.delete(listener);
+    };
+  }
+
+  /** `onCaughtUp` is still to come for a socket that opened. */
+  get catchingUp(): boolean {
+    return this.unanswered !== null;
   }
 
   /**
@@ -498,6 +540,8 @@ export class Gateway {
     this.retryAttempt = 0;
     if (typeof window !== "undefined")
       window.addEventListener("online", this.onOnline);
+    this.networkType = network()?.type;
+    network()?.addEventListener("change", this.onNetworkChange);
     this.open();
   }
 
@@ -505,7 +549,9 @@ export class Gateway {
     this.stopped = true;
     if (typeof window !== "undefined")
       window.removeEventListener("online", this.onOnline);
+    network()?.removeEventListener("change", this.onNetworkChange);
     this.clearTimers();
+    this.endCatchUp();
     const socket = this.socket;
     this.unbindSocket();
     this.socket = null;
@@ -559,6 +605,8 @@ export class Gateway {
       }
     }
     this.desired = next;
+    for (const key of this.unanswered ?? [])
+      if (!next.has(key)) this.answered(key);
   }
 
   private open(): void {
@@ -625,6 +673,8 @@ export class Gateway {
       const frame = decode(event.data);
       if (frame) {
         this.onFrame(frame);
+        if (live() && (frame.op === "ok" || (frame.op === "err" && frame.s)))
+          this.answered(topicKey({ s: frame.s!, c: frame.c }));
       }
     };
     const onClose = (event: SocketEvent) => {
@@ -672,9 +722,31 @@ export class Gateway {
   private connected(): void {
     this.connections++;
     this.setStatus("open");
+    const waits = this.reconnected && this.desired.size > 0;
+    if (waits) {
+      this.unanswered = new Set(this.desired.keys());
+      this.catchUpTimer ??= setTimeout(this.caughtUp, CATCH_UP_LIMIT_MS);
+    }
     for (const listener of this.readyListeners) {
       listener();
     }
+    if (!waits) this.caughtUp();
+  }
+
+  private answered(key: string): void {
+    if (this.unanswered?.delete(key) && this.unanswered.size === 0)
+      this.caughtUp();
+  }
+
+  private readonly caughtUp = (): void => {
+    this.endCatchUp();
+    for (const listener of this.caughtUpListeners) listener();
+  };
+
+  private endCatchUp(): void {
+    this.unanswered = null;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
   }
 
   /**
@@ -896,6 +968,10 @@ export class Gateway {
         }
         return;
       case "err":
+        if (this.probeTimer && frame.e === "bad_request" && !frame.s) {
+          this.clearProbe();
+          return;
+        }
         for (const listener of this.errListeners) {
           if (!alive()) return;
           listener(frame);
@@ -941,10 +1017,44 @@ export class Gateway {
     if (!this.stopped) this.scheduleReconnect();
   }
 
-  /** Back online: a socket still waiting to (re)connect tries now. */
+  /** Back online: a socket still waiting to (re)connect tries now, an open
+   * one has to show that it survived. */
   private readonly onOnline = (): void => {
-    if (this.currentStatus !== "open") this.reconnect();
+    if (this.currentStatus === "open") this.probe();
+    else this.reconnect();
   };
+
+  /** From Wi-Fi to mobile without a moment offline, which `online` does not
+   * tell. `change` also comes with every new estimate of the speed. */
+  private readonly onNetworkChange = (): void => {
+    const type = network()?.type;
+    if (type === this.networkType) return;
+    this.networkType = type;
+    if (this.currentStatus === "open") this.probe();
+  };
+
+  /**
+   * A socket whose network went away still looks open. One that stays silent
+   * for `probeMs` is replaced; one that works is left alone. One probe at a
+   * time, so a flapping network neither piles them up nor moves the deadline.
+   */
+  private probe(): void {
+    if (this.probeTimer) return;
+    this.send({ op: "?" });
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      if (this.opts.now() - this.lastServerAt >= this.opts.probeMs)
+        this.dropSocket();
+      // Other frames came: a busy line, or what had arrived before the
+      // network went.
+      else this.probe();
+    }, this.opts.probeMs);
+  }
+
+  private clearProbe(): void {
+    if (this.probeTimer) clearTimeout(this.probeTimer);
+    this.probeTimer = null;
+  }
 
   /** A new socket now, without waiting for the old one's deadline or for the
    * backoff. */
@@ -993,6 +1103,7 @@ export class Gateway {
   }
 
   private clearHeartbeat(): void {
+    this.clearProbe();
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

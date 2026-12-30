@@ -8,6 +8,7 @@ use crate::common::{self, join, registered, text_channel_id};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use gelabber_api::Worker;
 use image::codecs::jpeg::JpegEncoder;
 use image::{ImageEncoder, Rgb, RgbImage};
 use serde_json::{Value, json};
@@ -40,7 +41,7 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
 /// A 1200×900 photo as a phone writes it: EXIF with orientation 6 (shown
 /// rotated, so 900×1200) and a GPS block, XMP, and a "motion photo" video
 /// appended after the picture.
-fn phone_photo() -> Vec<u8> {
+pub(crate) fn phone_photo() -> Vec<u8> {
     let picture = RgbImage::from_fn(1200, 900, |x, y| {
         Rgb([(x % 256) as u8, (y % 256) as u8, 90])
     });
@@ -85,7 +86,7 @@ async fn post(client: &mut Client, channel: &str, ids: &[&str]) -> Value {
 }
 
 /// Until the media worker (started with the app) has handled the picture.
-async fn wait_for_worker(pool: &PgPool, id: &str) {
+pub(crate) async fn wait_for_worker(pool: &PgPool, id: &str) {
     let id = Uuid::parse_str(id).unwrap();
     for _ in 0..200 {
         let done: i16 = sqlx::query_scalar("SELECT media_version FROM attachments WHERE id = $1")
@@ -142,7 +143,7 @@ async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
             .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers["content-type"], "image/jpeg");
-        assert_eq!(headers["cache-control"], "private, max-age=3600");
+        assert_eq!(headers["cache-control"], "private, max-age=1800");
         let thumb_picture = image::load_from_memory(&thumb).unwrap();
         // Upright: the orientation is applied to the pixels.
         assert_eq!(
@@ -173,6 +174,33 @@ async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
         (attachment["width"].as_i64(), attachment["height"].as_i64()),
         (Some(900), Some(1200))
     );
+}
+
+/// Everyone who reads along shows the original until the thumbnails are
+/// there, so a sent picture does not wait for the worker's next turn.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_sent_picture_wakes_the_worker(pool: PgPool) {
+    let mut shared = common::state(pool.clone());
+    shared.workers.pictures = Some(Duration::from_secs(3600));
+    let mut owner = registered(&shared, "owner@example.com", "Ada").await;
+    let server = owner
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await
+        .body;
+    let channel = text_channel_id(&server);
+    // The turn at the start is over; the next one is an hour away.
+    shared.worker_passes.first(Worker::Pictures).await;
+
+    let photo = phone_photo();
+    let first = upload(&mut owner, &channel, "1.jpg", "image/jpeg", &photo).await;
+    let second = upload(&mut owner, &channel, "2.jpg", "image/jpeg", &photo).await;
+    post(&mut owner, &channel, &[&first, &second]).await;
+    wait_for_worker(&pool, &first).await;
+    wait_for_worker(&pool, &second).await;
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

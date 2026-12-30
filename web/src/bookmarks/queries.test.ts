@@ -33,7 +33,7 @@ beforeEach(async () => {
   on = { account: () => {}, ready: () => {}, resync: () => {} };
   const offGateway = attachBookmarksRefresh(client, stamp, {
     onAccount: (listener) => ((on.account = listener), () => {}),
-    onReady: (listener) => ((on.ready = listener), () => {}),
+    onCaughtUp: (listener) => ((on.ready = listener), () => {}),
     onResync: (listener) => ((on.resync = listener), () => {}),
   });
   stop = () => {

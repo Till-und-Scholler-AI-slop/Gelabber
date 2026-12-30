@@ -93,10 +93,11 @@ export function TextChat({
   );
   // `@…` offers only who can read the channel; names in messages still
   // resolve against every member.
-  const mentionable = useMemo(
-    () => mentionMembers(membersWhoSee(server, channel)),
+  const seeing = useMemo(
+    () => membersWhoSee(server, channel),
     [server, channel],
   );
+  const mentionable = useMemo(() => mentionMembers(seeing), [seeing]);
   const roles = useMemo(() => mentionRoles(server), [server]);
   const channels = useMemo(() => channelOptions(server), [server]);
   // "Kanal bearbeiten" at the start opens the dialog the row menu opens.

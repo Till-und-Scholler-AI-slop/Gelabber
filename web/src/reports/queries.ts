@@ -214,12 +214,12 @@ export function applyReportFrame(
 export function attachReportFrames(
   client: QueryClient,
   stamp: ScopeStamp,
-  gateway: Pick<Gateway, "onAccount" | "onReady">,
+  gateway: Pick<Gateway, "onAccount" | "onCaughtUp">,
 ): () => void {
   const offAccount = gateway.onAccount((frame) =>
     applyReportFrame(client, stamp, frame),
   );
-  const offReady = gateway.onReady(
+  const offCaughtUp = gateway.onCaughtUp(
     () =>
       void client.invalidateQueries({
         queryKey: reportKeys.notices(stamp.userId, stamp.generation),
@@ -227,7 +227,7 @@ export function attachReportFrames(
   );
   return () => {
     offAccount();
-    offReady();
+    offCaughtUp();
   };
 }
 

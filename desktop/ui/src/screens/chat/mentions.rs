@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::emoji_codes;
 use super::markdown::{self, Inline, TimeStyle};
+use crate::screens::server_settings::roles::fold;
 
 /// What an `@Name`, a `#name` or a `:name:` names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,8 +130,8 @@ impl Member {
     }
 
     /// Whether its name, or a person's nickname (GEL-313), account name
-    /// and username (GEL-91), lower-cased, `fits` the lower-cased query
-    /// `q`.
+    /// and username (GEL-91), `fits` the query `q`, both as [`fold`] has
+    /// them.
     fn matches(&self, q: &str, fits: impl Fn(&str, &str) -> bool) -> bool {
         let others = match &self.kind {
             Kind::Person(face) => [&face.nickname, &face.account, &face.username],
@@ -138,7 +139,7 @@ impl Member {
         };
         std::iter::once(self.name.as_str())
             .chain(others.into_iter().filter_map(Option::as_deref))
-            .any(|name| fits(&name.to_lowercase(), q))
+            .any(|name| fits(&fold(name), q))
     }
 
     /// The name the initials come from: the account's.
@@ -675,7 +676,7 @@ pub fn emoji_suggestions<'a>(query: &str, members: &'a [Member]) -> Vec<&'a Memb
 }
 
 fn matching<'a>(query: &str, members: impl Iterator<Item = &'a Member>) -> Vec<&'a Member> {
-    let q = query.to_lowercase();
+    let q = fold(query);
     let (starts, rest): (Vec<&Member>, Vec<&Member>) = members
         .filter(|m| m.matches(&q, |name, q| name.contains(q)))
         .partition(|m| m.matches(&q, |name, q| name.starts_with(q)));
@@ -723,7 +724,7 @@ pub fn suggestions(
     me: Option<Uuid>,
     keywords: bool,
 ) -> Vec<Suggestion> {
-    let q = query.to_lowercase();
+    let q = fold(query);
     let others: Vec<&Member> = members
         .iter()
         .filter(|m| Some(m.id) != me && m.is_mentioned())
@@ -817,6 +818,16 @@ mod tests {
                 Suggestion::Named(members[1].clone())
             ]
         );
+    }
+
+    /// GEL-1043: "@jose" finds José, before who only contains it.
+    #[test]
+    fn suggesting_ignores_accents() {
+        let members = [member(1, "San José"), member(2, "José"), member(3, "Lena")];
+        let found = [&members[1], &members[0]].map(|m| Suggestion::Named(m.clone()));
+        for query in ["jose", "JOSÉ"] {
+            assert_eq!(suggestions(query, &members, None, false), found, "{query}");
+        }
     }
 
     /// GEL-91: a member with a nickname in the server goes by it in

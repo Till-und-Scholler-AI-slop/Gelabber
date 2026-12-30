@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  CATCH_UP_LIMIT_MS,
   Gateway,
   type GatewayOptions,
   gatewayUrl,
@@ -295,6 +296,84 @@ describe("gateway client", () => {
     gateway.stop();
   });
 
+  describe("the moment to read again after a reconnect (GEL-1026)", () => {
+    const ok = (s: string, c?: string) =>
+      JSON.stringify({ op: "ok", s, ...(c ? { c } : {}), n: 1 });
+    /** Reconnected, with `topics` asked for again and none answered. */
+    async function reconnected(topics: { s: string; c?: string }[]) {
+      vi.useFakeTimers();
+      const { gateway, sockets } = connect();
+      const caughtUp = vi.fn<() => void>();
+      gateway.onCaughtUp(caughtUp);
+      gateway.setTopics(topics);
+      gateway.start();
+      sockets[0]?.emit("open");
+      // The page's first connection waits for nothing.
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      caughtUp.mockClear();
+      sockets[0]?.emit("close");
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[1]?.emit("open");
+      return { gateway, sockets, caughtUp };
+    }
+
+    it("comes once every subscribe is answered, refusals too", async () => {
+      const { gateway, sockets, caughtUp } = await reconnected([
+        { s: "a" },
+        { s: "a", c: "x" },
+        { s: "gone" },
+      ]);
+      expect(gateway.catchingUp).toBe(true);
+      sockets[1]?.emit("message", ok("a"));
+      sockets[1]?.emit("message", ok("a", "x"));
+      expect(caughtUp).not.toHaveBeenCalled();
+      sockets[1]?.emit("message", '{"op":"err","e":"not_found","s":"gone"}');
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      expect(gateway.catchingUp).toBe(false);
+      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS);
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+    });
+
+    it("comes after a limit when an answer never does", async () => {
+      const { gateway, sockets, caughtUp } = await reconnected([
+        { s: "a" },
+        { s: "b" },
+      ]);
+      sockets[1]?.emit("message", ok("a"));
+      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS - 1);
+      expect(caughtUp).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      // The late answer changes nothing.
+      sockets[1]?.emit("message", ok("b"));
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+    });
+
+    it("is not put off by sockets that keep dropping", async () => {
+      const { gateway, sockets, caughtUp } = await reconnected([{ s: "a" }]);
+      for (let waited = 0; waited < CATCH_UP_LIMIT_MS; waited += 500) {
+        sockets.at(-1)?.emit("close");
+        await vi.advanceTimersByTimeAsync(500);
+        sockets.at(-1)?.emit("open");
+      }
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+    });
+
+    it("does not wait for a topic that was given up, nor after sign-out", async () => {
+      const { gateway, caughtUp } = await reconnected([{ s: "a" }]);
+      gateway.setTopics([]);
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+      const other = await reconnected([{ s: "a" }]);
+      other.gateway.resetSession();
+      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS);
+      expect(other.caughtUp).not.toHaveBeenCalled();
+    });
+  });
+
   it("replies to heartbeats and reconnects after silence", async () => {
     vi.useFakeTimers();
     let now = 0;
@@ -421,12 +500,116 @@ describe("gateway client", () => {
       target.dispatchEvent(new Event("online"));
       expect(sockets.length).toBe(3);
       sockets[2]?.emit("open");
-      // An open socket is left alone.
-      target.dispatchEvent(new Event("online"));
-      expect(sockets.length).toBe(3);
       gateway.stop();
       target.dispatchEvent(new Event("online"));
       expect(sockets.length).toBe(3);
+    } finally {
+      gateway.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe("an open socket when the browser comes back online", () => {
+    const refused = '{"op":"err","e":"bad_request"}';
+    function online() {
+      vi.useFakeTimers();
+      const target = new EventTarget();
+      vi.stubGlobal("window", target);
+      const { gateway, sockets } = connect({
+        heartbeatMs: 15_000,
+        deadMs: 30_000,
+        probeMs: 2_500,
+        holdClose: true,
+      });
+      gateway.start();
+      sockets[0]?.emit("open");
+      return {
+        gateway,
+        sockets,
+        back: () => target.dispatchEvent(new Event("online")),
+        probes: (i: number) =>
+          sockets[i]?.sent.filter((frame) => frame === '{"op":"?"}').length,
+      };
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("is replaced within seconds when it does not answer", async () => {
+      const { gateway, sockets, back } = online();
+      gateway.setTopics([{ s: "s", c: "c" }]);
+      sockets[0]?.emit("message", '{"op":"ok","s":"s","c":"c","n":7}');
+      await vi.advanceTimersByTimeAsync(5_000);
+      back();
+      await vi.advanceTimersByTimeAsync(2_499);
+      expect(sockets[0]?.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(sockets[0]?.closed).toBe(true);
+      expect(sockets).toHaveLength(2);
+      sockets[1]?.emit("open");
+      // It carries on from the last event it saw.
+      expect(sockets[1]?.sent[0]).toBe('{"op":"s","s":"s","c":"c","n":7}');
+      gateway.stop();
+    });
+
+    it("is left alone when it answers", async () => {
+      const { gateway, sockets, back } = online();
+      const errors: unknown[] = [];
+      gateway.onErr((err) => errors.push(err));
+      back();
+      await vi.advanceTimersByTimeAsync(2_000);
+      sockets[0]?.emit("message", refused);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets).toHaveLength(1);
+      expect(errors).toEqual([]);
+      gateway.stop();
+    });
+
+    it("is left alone while other frames come, and asked again", async () => {
+      const { gateway, sockets, back, probes } = online();
+      back();
+      await vi.advanceTimersByTimeAsync(100);
+      // Perhaps from before the network went.
+      sockets[0]?.emit("message", '{"op":"h"}');
+      await vi.advanceTimersByTimeAsync(2_400);
+      expect(sockets).toHaveLength(1);
+      expect(probes(0)).toBe(2);
+      await vi.advanceTimersByTimeAsync(2_501);
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+
+    it("is asked once at a time while the network flaps", async () => {
+      const { gateway, sockets, back, probes } = online();
+      for (let i = 0; i < 10; i++) {
+        back();
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      expect(probes(0)).toBe(1);
+      await vi.advanceTimersByTimeAsync(501);
+      expect(sockets).toHaveLength(2);
+      // The new socket owes no answer to the old one's question.
+      sockets[1]?.emit("open");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+  });
+
+  it("probes an open socket when a phone changes its network without going offline", async () => {
+    vi.useFakeTimers();
+    const connection = Object.assign(new EventTarget(), { type: "wifi" });
+    vi.stubGlobal("navigator", { connection });
+    const { gateway, sockets } = connect({ probeMs: 2_500, holdClose: true });
+    try {
+      gateway.start();
+      sockets[0]?.emit("open");
+      // Only a new estimate of the speed.
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(sockets).toHaveLength(1);
+      connection.type = "cellular";
+      connection.dispatchEvent(new Event("change"));
+      await vi.advanceTimersByTimeAsync(2_501);
+      expect(sockets).toHaveLength(2);
     } finally {
       gateway.stop();
       vi.unstubAllGlobals();

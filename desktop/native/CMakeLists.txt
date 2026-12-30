@@ -32,6 +32,15 @@ foreach(flag IN LISTS GELABBER_LIBCXX_FLAGS)
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${flag}>")
 endforeach()
 
+# exit() runs the destructors of C++ globals while other threads still work:
+# the app quits in a call while a thread closes the consumers, which reads
+# libsdptransform's global regexes (GEL-1044). Without those destructors the
+# globals stay valid until the process is gone. Windows ends the other threads
+# before a DLL's destructors run. libwebrtc registers none.
+if(UNIX AND NOT APPLE)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fc++-static-destructors=thread-local>")
+endif()
+
 if(WIN32)
   if(NOT MSVC)
     message(FATAL_ERROR "Windows builds need clang-cl or MSVC cl: libwebrtc is built for the MSVC ABI")

@@ -147,10 +147,9 @@ fn visible<'a>(
     joined: &HashMap<Uuid, JoinedVia>,
     query: &Query,
 ) -> Vec<&'a Member> {
-    let search = query.search.trim().to_lowercase();
     let mut out: Vec<&Member> = members
         .iter()
-        .filter(|m| m.name.to_lowercase().contains(&search))
+        .filter(|m| roles::matches(&m.name, &query.search))
         .filter(|m| match query.role {
             RoleFilter::All => true,
             RoleFilter::NoRole => m.role_ids.is_empty(),
@@ -897,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn the_search_finds_part_of_a_name_in_any_case() {
+    fn the_search_finds_part_of_a_name_in_any_case_and_without_accents() {
         let search = |s: &str| {
             names(Query {
                 search: s.into(),
@@ -906,6 +905,7 @@ mod tests {
         };
         assert_eq!(search("  NA "), ["Lena", "Jonas"]);
         assert_eq!(search("örj"), ["Örjan"]);
+        assert_eq!(search("orj"), ["Örjan"]);
         assert_eq!(search(""), names(Query::default()));
         assert!(search("zz").is_empty());
     }
