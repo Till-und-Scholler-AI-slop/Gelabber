@@ -3,7 +3,7 @@
 // only live in this tab, and so does a reply without a text.
 import { useCallback, useSyncExternalStore } from "react";
 import { inferContentType, isImageType } from "./rules.ts";
-import { accountsHere } from "../auth/accountsHere.ts";
+import { waitingAccounts } from "../auth/accountsHere.ts";
 import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { asReply, type AnsweredMessage } from "./types.ts";
@@ -212,7 +212,7 @@ export function saveDraft(
 export function bindDraftAccount(next: string | null): void {
   const target = storage();
   const retain = next === account ? next : account === null ? next : null;
-  const kept = [...accountsHere(), ...(retain ? [retain] : [])].map(
+  const kept = [...waitingAccounts(), ...(retain ? [retain] : [])].map(
     accountPrefix,
   );
   const keeps = (id: string) => kept.some((p) => id.startsWith(p));
