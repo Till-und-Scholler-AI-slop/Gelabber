@@ -86,7 +86,12 @@ export function releaseCopy(attachmentId: string): void {
   if (!copy) return;
   clearTimeout(copy.timer);
   copies.delete(attachmentId);
-  URL.revokeObjectURL(copy.url);
+  // A row the page has not taken over still shows it, and releases it.
+  const rows = usePendingMessages.getState().byChannel[copy.channelId] ?? [];
+  const shown = rows.some((row) =>
+    row.attachments.some(({ preview_url }) => preview_url === copy.url),
+  );
+  if (!shown) URL.revokeObjectURL(copy.url);
 }
 
 function releaseCopies(channelId?: string): void {
@@ -320,8 +325,8 @@ export function resetPendingMessages(): void {
     attempt.controller.abort();
   for (const rows of Object.values(state.byChannel))
     for (const row of rows) revoke(row);
-  releaseCopies();
   usePendingMessages.setState({ byChannel: {}, attempts: {} });
+  releaseCopies();
 }
 
 /** Keeps the attempt, and on this device until it is sent or dropped. */

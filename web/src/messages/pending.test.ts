@@ -92,6 +92,19 @@ describe("the sender's copy of a sent picture (GEL-1022)", () => {
     expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:image");
   });
 
+  it("stays as long as the page has not taken the message over", () => {
+    vi.useFakeTimers();
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const hide = displayPending("c");
+    addPending("c", row("tmp:image", "blob:image"));
+    confirmPending("c", "tmp:image", row("server"));
+    vi.advanceTimersByTime(60_000);
+    expect(revoke).not.toHaveBeenCalled();
+    removePending("c", "server");
+    hide();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:image");
+  });
+
   it("is released after a minute where no thumbnail comes", () => {
     vi.useFakeTimers();
     const { revoke, hide } = send();
