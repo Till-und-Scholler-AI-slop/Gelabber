@@ -301,7 +301,7 @@ function fixture(
       requests
         .filter((rpc) => rpc.method === method)
         .map((rpc) => rpc.data as MediaRequests[K]),
-    start: () => connection.start(capabilities),
+    start: (sends?: boolean) => connection.start(capabilities, sends),
   };
 }
 const active = new Set<MediasoupConnection>();
@@ -893,6 +893,87 @@ describe("public mediasoup connection lifecycle", () => {
       { consumerId: "consumer-1", generation: GENERATION },
     ]);
     expect(f.onError).toHaveBeenCalledOnce();
+  });
+
+  describe("the start's requests", () => {
+    /** Holds every answer until `answer` lets the oldest one through. */
+    function held(sends?: boolean) {
+      const f = fixture();
+      const gates: PromiseWithResolvers<void>[] = [];
+      f.intercept((method, data) => {
+        const gate = Promise.withResolvers<void>();
+        gates.push(gate);
+        return gate.promise.then(() =>
+          method === "transport"
+            ? {
+                id: (data as { direction: string }).direction,
+                iceParameters: {},
+                iceCandidates: [],
+                dtlsParameters: {},
+              }
+            : { codecs: { video: [], revision: 0 }, producerId: "mic" },
+        );
+      });
+      return { ...f, started: f.start(sends), gates };
+    }
+    const asked = (f: { requests: Rpc[] }) =>
+      f.requests.map(({ method, data }) =>
+        method === "transport"
+          ? (data as { direction: string }).direction
+          : method,
+      );
+
+    it("go out together, before the first answer, and send nothing yet", async () => {
+      const f = held(true);
+      await vi.waitFor(() =>
+        expect(asked(f)).toEqual(["capabilities", "recv", "send"]),
+      );
+      // The receive side is enough to start; the publication then waits for
+      // the send transport on its way instead of asking for another.
+      f.gates[0]!.resolve();
+      f.gates[1]!.resolve();
+      await f.started;
+      const published = f.connection.publish(
+        publication("a", new Capture("mic", "audio")),
+      );
+      f.gates[2]!.resolve();
+      await vi.waitFor(() => expect(asked(f)).toHaveLength(4));
+      expect(asked(f)).toEqual(["capabilities", "recv", "send", "produce"]);
+      f.gates[3]!.resolve();
+      await expect(published).resolves.toBeTruthy();
+    });
+
+    it("leave the send transport out for someone who only listens", async () => {
+      const f = held();
+      await vi.waitFor(() => expect(f.gates).toHaveLength(2));
+      f.gates.forEach((gate) => gate.resolve());
+      await f.started;
+      expect(asked(f)).toEqual(["capabilities", "recv"]);
+    });
+
+    it("keep hearing others when the send transport fails, and the publication asks again", async () => {
+      const f = held(true);
+      await vi.waitFor(() => expect(f.gates).toHaveLength(3));
+      f.gates[2]!.reject(new Error("no send transport"));
+      f.gates[0]!.resolve();
+      f.gates[1]!.resolve();
+      await f.started;
+      f.intercept(undefined);
+      await f.connection.publish(publication("a", new Capture("mic", "audio")));
+      expect(asked(f).slice(3)).toEqual(["send", "produce"]);
+      expect(f.onError).not.toHaveBeenCalled();
+    });
+
+    it("create no transport when the call ended before the answers", async () => {
+      const f = held(true);
+      await vi.waitFor(() => expect(f.gates).toHaveLength(3));
+      f.connection.close();
+      f.gates.forEach((gate) => gate.resolve());
+      await expect(f.started).rejects.toMatchObject({
+        code: "connection_closed",
+      });
+      expect(f.device.transports).toEqual([]);
+    });
   });
 
   it("never constructs an SDK transport from a server response delivered after close", async () => {
@@ -2236,7 +2317,14 @@ describe("video codec negotiation", () => {
     await expect(f.start()).rejects.toMatchObject({
       code: "negotiation_failed",
     });
-    expect(f.calls("transport")).toEqual([]);
+    // Nothing is received or sent, and no transport outlives the call.
+    f.connection.handleEvent(announcement());
+    f.connection.close();
+    expect(f.device.transports.every((transport) => transport.closed)).toBe(
+      true,
+    );
+    expect(f.attached).toEqual([]);
+    expect(f.calls("produce")).toEqual([]);
   });
 
   it("sends Constrained Baseline H.264 in three layers with hardware, else VP8", async () => {

@@ -2506,7 +2506,7 @@ async function startPeer(
       ticket.ice_servers ?? [],
       mine,
     );
-    await pc.start(joined.routerRtpCapabilities);
+    await pc.start(joined.routerRtpCapabilities, callMayCapture());
     if (voice.seat.generation !== mine || voice.seat.connection !== pc) return;
     voice.seatStarting = 0;
     voice.startedConnections.add(pc);
