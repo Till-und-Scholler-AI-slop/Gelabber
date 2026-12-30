@@ -66,7 +66,7 @@ const PICKER_POLL: Duration = Duration::from_millis(250);
 const FIRST_PICTURE: Duration = Duration::from_secs(5);
 const FIRST_PICTURE_POLL: Duration = Duration::from_millis(50);
 /// How often the quality bars are measured, on a speaking poll.
-const QUALITY_PERIOD: Duration = Duration::from_secs(2);
+const QUALITY_PERIOD: Duration = Duration::from_millis(crate::diagnostics::INTERVAL_MS);
 
 #[derive(Default)]
 pub(crate) struct Media {
