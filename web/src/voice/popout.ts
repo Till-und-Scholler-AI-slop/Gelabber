@@ -10,6 +10,7 @@
 
 import { create } from "zustand";
 
+import { showCamera } from "./cameraSizes.ts";
 import { useUserVolumes, userVolumeOf } from "./userVolume.ts";
 import { useVoice, type VoiceState } from "./voiceStore.ts";
 import { keepScreenAwake } from "./wakeLock.ts";
@@ -202,17 +203,28 @@ function hiddenVideo(stream: MediaStream | null): HTMLVideoElement {
   return video;
 }
 
+/** What ends that a video here shows its camera. */
+const shown = new WeakMap<HTMLVideoElement, () => void>();
+function endShown(video: HTMLVideoElement): void {
+  shown.get(video)?.();
+  shown.delete(video);
+}
+
 export function play(
   video: HTMLVideoElement,
   stream: MediaStream | null,
 ): void {
   if (video.srcObject === stream) return;
   video.srcObject = stream;
+  endShown(video);
+  const track = stream?.getVideoTracks()[0];
+  if (track) shown.set(video, showCamera(video, track));
   // Interrupted by the next stream or the window closing.
   if (stream) void video.play().catch(() => {});
 }
 
 function discard(video: HTMLVideoElement): void {
+  endShown(video);
   video.srcObject = null;
   video.remove();
 }

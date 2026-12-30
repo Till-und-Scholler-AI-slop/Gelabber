@@ -1289,6 +1289,18 @@ impl LayerFixture {
             )
             .await
     }
+    async fn prefer(&self, sub: &Arc<Subscription>, layer: Option<u8>) -> Result<Value, SfuError> {
+        let frame = ClientFrame::PreferLayer {
+            id: 1,
+            consumer_id: sub.consumer.id().to_string(),
+            generation: sub.generation,
+            layer,
+        };
+        let (room, peer) = (self.room.clone(), self.viewer_peer.clone());
+        self.sfu
+            .dispatch(room, peer, self.viewer.id, self.channel, frame)
+            .await
+    }
     async fn leave(self) {
         self.sfu.leave(self.viewer.id, self.channel).await;
         self.viewer.revoke(&self.sfu).await;
@@ -1377,6 +1389,23 @@ async fn consumer_ready_asks_for_rounds_until_a_layer_or_the_last_round() {
     f.ready(&f.audio).await;
     assert!(!f.audio.awaiting_layer.load(Ordering::SeqCst));
     assert_eq!(f.audio.layer_nudges.load(Ordering::Relaxed), 0);
+    f.leave().await;
+}
+
+/// GEL-1035: a viewer that shows a camera small gets a lower layer of it.
+#[tokio::test]
+async fn a_viewer_takes_a_lower_layer_of_a_camera_and_the_highest_again() {
+    let f = layer_fixture().await;
+    let preferred = || {
+        let layers = f.video.consumer.resource.with(|c| c.preferred_layers());
+        layers.flatten().map(|l| l.spatial_layer)
+    };
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(2));
+    let refused = f.prefer(&f.audio, Some(1)).await;
+    assert!(matches!(refused, Err(SfuError::Forbidden)));
     f.leave().await;
 }
 

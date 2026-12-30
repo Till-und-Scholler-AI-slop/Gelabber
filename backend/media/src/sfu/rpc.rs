@@ -1,6 +1,10 @@
 //! Signaling RPCs from a joined peer: transports, produce and consume.
 use super::*;
 
+/// The layer of a camera's full picture; mediasoup takes the top one of a
+/// camera that has fewer.
+const FULL_LAYER: u8 = 2;
+
 impl Sfu {
     pub async fn rpc(
         self: &Arc<Self>,
@@ -75,7 +79,7 @@ impl Sfu {
                 drop(data);
                 self.announce_video_codecs(changed);
                 self.schedule_attach(channel, id).await;
-                Ok(json!({ "codecs": codecs, "pausesConsumers": true }))
+                Ok(json!({ "codecs": codecs, "pausesConsumers": true, "prefersLayers": true }))
             }
             ClientFrame::CreateTransport { direction, .. } => {
                 let send = direction == TransportDirection::Send;
@@ -353,6 +357,28 @@ impl Sfu {
                     None => {
                         p.view_modes.remove(&u);
                     }
+                }
+                Ok(json!({}))
+            }
+            ClientFrame::PreferLayer {
+                consumer_id,
+                generation,
+                layer,
+                ..
+            } => {
+                let s = self
+                    .own_consumer(&room, id, &consumer_id, generation)
+                    .await?;
+                if s.publication.kind != SourceKind::Camera {
+                    return Err(SfuError::Forbidden);
+                }
+                if s.consumer.layered() {
+                    // The layer before goes on until the next key frame.
+                    room.engine
+                        .native(s, move |s| async move {
+                            s.consumer.prefer_layer(layer.unwrap_or(FULL_LAYER)).await
+                        })
+                        .await?;
                 }
                 Ok(json!({}))
             }

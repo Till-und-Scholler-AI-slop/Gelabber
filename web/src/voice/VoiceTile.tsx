@@ -62,6 +62,7 @@ import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
 import { useWideTile } from "./useWideTile.ts";
 import { usePictureWakeLock } from "./wakeLock.ts";
+import { showCamera } from "./cameraSizes.ts";
 import { WHOLE, zoomPercent, type Zoom } from "./zoom.ts";
 import "./viewer.css";
 
@@ -390,6 +391,9 @@ function VideoSurface({
     el.srcObject = stream;
     if (stream) {
       play();
+      const shown = stream
+        .getVideoTracks()
+        .map((track) => showCamera(el, track));
       const onUnmute = () => play();
       stream.getVideoTracks().forEach((track) => {
         track.addEventListener("unmute", onUnmute);
@@ -398,6 +402,7 @@ function VideoSurface({
         stream.getVideoTracks().forEach((track) => {
           track.removeEventListener("unmute", onUnmute);
         });
+        shown.forEach((end) => end());
         el.srcObject = null;
       };
     }
