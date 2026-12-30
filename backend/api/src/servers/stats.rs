@@ -139,15 +139,44 @@ pub async fn active(
     Ok(())
 }
 
-/// A member's message was written in `channel_id` of the server: for one in
-/// a post its forum, so that it still counts once the post is deleted.
-pub async fn message(
+/// Which of a member's rare writes are due in this transaction.
+#[derive(Debug, Clone, Copy, Default, FromRow)]
+pub(crate) struct Due {
+    /// [`membership::touch`], once an hour.
+    pub(crate) touch: bool,
+    /// [`active`], once a week.
+    pub(crate) active: bool,
+}
+
+/// Takes no lock. Within the transaction that writes, `now()` and with it
+/// the hour and the week are the same; if someone else wrote them meanwhile,
+/// the writes change nothing.
+pub(crate) async fn due(
     conn: &mut PgConnection,
     server_id: Uuid,
-    channel_id: Uuid,
     user_id: Uuid,
-) -> Result<(), ApiError> {
-    active(conn, server_id, user_id).await?;
+) -> Result<Due, ApiError> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT m.last_active_at < now() - interval '1 hour' AS touch, \
+                NOT EXISTS (SELECT 1 FROM server_member_activity a \
+                             WHERE a.server_id = $1 AND a.user_id = $2 AND a.week = ",
+        this_week!(),
+        ") AS active \
+         FROM server_members m WHERE m.server_id = $1 AND m.user_id = $2"
+    ))
+    .bind(server_id)
+    .bind(user_id)
+    .fetch_optional(conn)
+    .await?
+    .unwrap_or(Due {
+        touch: true,
+        active: true,
+    }))
+}
+
+/// A member's message was written in `channel_id`: for one in a post its
+/// forum, so that it still counts once the post is deleted.
+pub async fn message(conn: &mut PgConnection, channel_id: Uuid) -> Result<(), ApiError> {
     sqlx::query(concat!(
         "INSERT INTO channel_stats_weekly AS w (channel_id, week, messages) VALUES ($1, ",
         this_week!(),
