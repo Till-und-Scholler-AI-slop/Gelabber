@@ -18,6 +18,7 @@ use super::person_menu::{Person, Surface};
 use super::row_menu::{self, Owner};
 use crate::app::AppCtx;
 use crate::icons::Icon;
+use crate::screens::server_settings::roles;
 use crate::screens::settings::controls;
 use crate::screens::voice::{entry, session};
 use crate::text::{self, Block};
@@ -83,9 +84,9 @@ pub(super) fn matches(friend: &Friend, query: &str) -> bool {
 }
 
 fn person_matches(person: &FriendPerson, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    let handle = query.strip_prefix('@').unwrap_or(&query);
-    person.name.to_lowercase().contains(&query) || person.username.to_lowercase().contains(handle)
+    let handle = query.trim();
+    let handle = handle.strip_prefix('@').unwrap_or(handle);
+    roles::matches(&person.name, query) || roles::matches(&person.username, handle)
 }
 
 /// The line under a friend's name: the username, then what the group and
@@ -163,12 +164,11 @@ impl People {
                 .filter(|r| person_matches(&r.user, query))
                 .map(|r| Asking::Friend(r.user.clone()))
                 .collect();
-            let name = query.trim().to_lowercase();
             asking.extend(
                 s.dm_requests
                     .iter()
                     .flatten()
-                    .filter(|dm| dm.peer.shown_name().to_lowercase().contains(&name))
+                    .filter(|dm| roles::matches(dm.peer.shown_name(), query))
                     .map(|dm| Asking::Message(Box::new(dm.clone()))),
             );
             let mut people = Self {
@@ -1017,12 +1017,13 @@ mod lists {
         }
     }
 
-    /// The search finds a part of the name or the username, in any case.
+    /// The search finds a part of the name or the username, in any case and
+    /// without accents (GEL-1043).
     #[test]
     fn the_search_finds_names_and_usernames() {
         let mut mia = friend("Mia Ömer", None, None);
         mia.user.username = "mia.k".into();
-        for found in ["", " IA ", "ia.K", "@mia", "öm"] {
+        for found in ["", " IA ", "ia.K", "@mia", "öm", "om"] {
             assert!(matches(&mia, found), "{found:?}");
         }
         for not in ["zz", "@ömer"] {
@@ -1550,7 +1551,12 @@ mod tests {
         );
         wait_for_label(&mut h, "Hallo Lena, kennst du mich noch?");
         let when = crate::screens::chat::time::format_list_time(at, chrono::Utc::now());
-        h.get_by_label(&format!("{when}, über Atelier, Club und 2 weitere"));
+        let line = format!("{when}, über Atelier, Club und 2 weitere");
+        h.get_by_label(&line);
+        // The search finds Mara, whatever the accents (GEL-1043).
+        type_into(&mut h, SEARCH, "márà");
+        wait_until_idle(&mut h);
+        h.get_by_label(&line);
     }
 
     /// GEL-318: when accepting failed, the list stays.

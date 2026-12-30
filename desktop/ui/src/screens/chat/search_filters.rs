@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::calendar;
 use super::mentions::{Kind, Member};
+use crate::screens::server_settings::roles::fold;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -435,11 +436,12 @@ impl Search {
     }
 }
 
-/// Those whose name or username has what is typed, best first.
+/// Those whose name or username has what is typed, ignoring case and
+/// accents, best first.
 pub fn people_for<'a>(value: &str, people: &'a [Member]) -> Vec<&'a Member> {
-    let called = value.strip_prefix('@').unwrap_or(value).to_lowercase();
+    let called = fold(value.strip_prefix('@').unwrap_or(value));
     let rank = |person: &Member| {
-        let name = person.name.to_lowercase();
+        let name = fold(&person.name);
         if name.starts_with(&called) {
             Some(0)
         } else if name.contains(&called) {
@@ -557,6 +559,9 @@ mod tests {
         };
         assert_eq!(names("be"), ["Ben", "ben", "Anna Berg"]);
         assert_eq!(names("@anna."), ["Anna Berg"]);
+        assert_eq!(names("bérg"), ["Anna Berg"]);
+        let jose = [Member::person(Uuid::from_u128(1), "José")];
+        assert_eq!(people_for("jose", &jose), [&jose[0]]);
     }
 
     #[test]
