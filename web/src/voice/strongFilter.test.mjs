@@ -384,4 +384,91 @@ describe("Strong processor", { timeout: 60_000 }, () => {
     expect(setup.messages.find((m) => m.fallback)?.fallback).toBe("error");
     expect(output.some((value) => value !== 0)).toBe(true);
   });
+
+  describe("while the microphone is muted", () => {
+    /** Counts the blocks both models work on. */
+    function count(setup) {
+      const blocks = { dfn: 0, rnnoise: 0 };
+      const { dfn, api } = setup.processor;
+      const process = dfn.process.bind(dfn);
+      dfn.process = () => (blocks.dfn++, process());
+      setup.processor.api = {
+        ...api,
+        rnnoise_process_frame: (...args) => (
+          blocks.rnnoise++,
+          api.rnnoise_process_frame(...args)
+        ),
+      };
+      return blocks;
+    }
+    const silence = (ms) => new Float32Array((RATE * ms) / 1000);
+    const level = (samples) =>
+      10 *
+      Math.log10(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+
+    /** A spoken "a": a gliding pitch with its overtones, two syllables. */
+    const vowel = (ms) => {
+      const out = silence(ms);
+      let phase = 0;
+      for (let n = 0; n < out.length; n++) {
+        const t = n / RATE;
+        phase += (2 * Math.PI * (120 + 40 * Math.sin(5 * t))) / RATE;
+        for (let k = 1; k <= 30; k++) out[n] += Math.sin(k * phase) / k;
+        out[n] *= 0.15 * Math.abs(Math.sin((2 * Math.PI * n) / out.length));
+      }
+      return out;
+    };
+
+    it("rests both models after a second of silence", () => {
+      const setup = strong({ mode: "auto" });
+      run(setup, voice(500));
+      const blocks = count(setup);
+      const output = run(setup, silence(10_000));
+      expect(blocks.dfn).toBeLessThanOrEqual(101);
+      expect(blocks.rnnoise).toBeLessThanOrEqual(101);
+      expect(output.subarray(RATE).every((value) => value === 0)).toBe(true);
+      // The level meter goes on: a report every 80 ms.
+      expect(
+        setup.messages.filter((m) => m.op === "gate").length,
+      ).toBeGreaterThan(100);
+    });
+
+    it("lets the first word through as after a short mute, however long", () => {
+      const word = vowel(400);
+      const after = (mute) => {
+        const setup = strong();
+        run(setup, voice(2000));
+        run(setup, silence(mute));
+        return run(setup, word);
+      };
+      const short = after(960);
+      const long = after(20_160);
+      const difference = short.map((value, n) => value - long[n]);
+      expect(level(short)).toBeGreaterThan(-40);
+      expect(level(short) - level(difference)).toBeGreaterThan(20);
+    });
+
+    it("does not rest in a short mute or in a quiet room", () => {
+      const setup = strong();
+      const blocks = count(setup);
+      for (let k = 0; k < 5; k++) {
+        run(setup, voice(300));
+        run(setup, silence(900));
+      }
+      const room = silence(3000).map((_, n) => (n % 2 ? 1e-7 : -1e-7));
+      run(setup, room);
+      expect(blocks.dfn).toBe(900);
+    });
+
+    it("does not take the rest for a slow or a fast computer", () => {
+      const setup = strong();
+      cost(setup, 8);
+      run(setup, voice(1500));
+      run(setup, silence(20_000));
+      expect(setup.messages.some((m) => m.fallback)).toBe(false);
+      // Too slow is still noticed once the voice is back.
+      run(setup, voice(3000));
+      expect(setup.messages.find((m) => m.fallback)?.fallback).toBe("slow");
+    });
+  });
 });
