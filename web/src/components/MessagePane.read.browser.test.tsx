@@ -65,6 +65,7 @@ const spieleabend = fakeServer({
 
 let unread: ReadState;
 let refused: string | null;
+let readStateHeld: Promise<void> | null;
 const requests: { method: string; path: string; body: unknown }[] = [];
 
 beforeEach(() => {
@@ -73,9 +74,10 @@ beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   requests.length = 0;
   refused = null;
+  readStateHeld = null;
   vi.stubGlobal(
     "fetch",
-    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const path = new URL(String(input), location.href).pathname;
       const body: unknown = init.body ? JSON.parse(String(init.body)) : null;
       requests.push({ method: init.method ?? "GET", path, body });
@@ -86,11 +88,10 @@ beforeEach(() => {
         "/api/channels/c1/unread": read(1),
         "/api/messages/read-restore": [read(1)],
       };
-      return Promise.resolve(
-        Response.json(answers[path] ?? [], {
-          status: path === refused ? 500 : 200,
-        }),
-      );
+      if (path === "/api/messages/unread") await readStateHeld;
+      return Response.json(answers[path] ?? [], {
+        status: path === refused ? 500 : 200,
+      });
     }),
   );
 });
@@ -130,6 +131,24 @@ const notices = () =>
   useToasts
     .getState()
     .toasts.map((toast) => [toast.message, toast.action?.label]);
+
+it("offers no way to the newest message while it shows and the read state is on its way", async () => {
+  unread = read(3);
+  let answer = () => {};
+  readStateHeld = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await renderPane();
+  await expect
+    .poll(() => requests.map((request) => request.path))
+    .toContain("/api/messages/unread");
+  const toLatest = page.getByRole("button", {
+    name: "Zu den neuesten Nachrichten",
+  });
+  await expect.element(toLatest).not.toBeInTheDocument();
+  answer();
+  await expect.element(toLatest).not.toBeInTheDocument();
+});
 
 it("marks the server read on Shift+Esc, and Rückgängig puts the position back", async () => {
   unread = read(1);

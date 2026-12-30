@@ -472,6 +472,7 @@ export function MessagePane({
   const contextEdit = useEditMessage(channelId);
   const contextRemove = useDeleteMessage(channelId);
   const [atLatest, setAtLatest] = useState(false);
+  const [atEnd, setAtEnd] = useState(false);
   const [latestRequest, setLatestRequest] = useState(0);
   // To the newest message, out of a context too: nothing to go back to.
   const toLatest = useCallback(() => {
@@ -675,7 +676,7 @@ export function MessagePane({
     onReacted: toLatest,
   });
   // A saved copy ends where it was stored: nothing newer to go to.
-  const awayFromLatest = !atLatest && !saved && items.length > 0;
+  const awayFromLatest = !atEnd && !saved && items.length > 0;
   const overlay = showingContext || lookUpCovers;
   const pills =
     !lookUpCovers && (places.length > 0 || showingContext || awayFromLatest);
@@ -920,6 +921,7 @@ export function MessagePane({
                               channelId={channelId}
                               items={items}
                               onAtLatest={setAtLatest}
+                              onAtEnd={setAtEnd}
                               latestRequest={latestRequest}
                               underPills={pills}
                               pillSpace={places.length > 0}
@@ -1124,6 +1126,7 @@ export function MessageList({
   loadError,
   onRetry,
   onAtLatest,
+  onAtEnd,
   latestRequest,
   underPills = false,
   pillSpace = false,
@@ -1160,6 +1163,7 @@ export function MessageList({
   loadError: "history" | "paging" | null;
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
+  onAtEnd?: (value: boolean) => void;
   latestRequest: number;
   /** The jump pills lie over the list. */
   underPills?: boolean;
@@ -1231,6 +1235,7 @@ export function MessageList({
     saved,
     loadError,
     onAtLatest,
+    onAtEnd,
     latestRequest,
     focusRequest,
     restoreRequest,

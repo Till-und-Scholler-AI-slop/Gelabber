@@ -964,7 +964,19 @@ try {
       .filter({ hasText: "Nachricht 100." });
     await newest.waitFor();
     await frames(page, 8);
-    await newest.hover();
+    await newest.hover().catch(async (error) => {
+      const list = await page.locator('[role="log"]').evaluate((log) => ({
+        belowView: log.scrollHeight - log.scrollTop - log.clientHeight,
+        height: log.scrollHeight,
+        busy: log.getAttribute("aria-busy"),
+        rows: [...log.querySelectorAll("[data-index]")].length,
+        pills: document.querySelector(".lr-jump-pills")?.textContent ?? null,
+      }));
+      throw new Error(
+        `${label}: the pointer does not reach the newest message, the list: ${JSON.stringify(list)}`,
+        { cause: error },
+      );
+    });
     await newest.getByRole("button", { name: "Weitere Aktionen" }).click();
     await page.getByRole("menuitem", { name: "Text kopieren" }).click();
     const toast = page.locator(".ui-toast");

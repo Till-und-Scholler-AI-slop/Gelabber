@@ -50,6 +50,7 @@ export function useMessageScroll({
   saved = false,
   loadError,
   onAtLatest,
+  onAtEnd,
   latestRequest,
   focusRequest,
   restoreRequest,
@@ -76,7 +77,10 @@ export function useMessageScroll({
    * decided when the server's replace them. */
   saved?: boolean;
   loadError: "history" | "paging" | null;
+  /** The list opened and stands at the newest message: it counts as read. */
   onAtLatest: (value: boolean) => void;
+  /** Whether it stands there, also while it waits for the read state. */
+  onAtEnd?: (value: boolean) => void;
   latestRequest: number;
   focusRequest: { id: string; n: number; focus?: boolean } | null;
   /** Show this loaded row this far from the top again: back to where the
@@ -220,15 +224,15 @@ export function useMessageScroll({
           id: pin.current.id,
           offset: pin.current.offset + (contentRef.current?.offsetTop ?? 0),
         };
-      onAtLatest(
+      const atEnd =
         active &&
-          opening.current === "done" &&
-          stickToBottom.current &&
-          position.viewport > 16 &&
-          endDistance(position) <= AT_END,
-      );
+        stickToBottom.current &&
+        position.viewport > 16 &&
+        endDistance(position) <= AT_END;
+      onAtEnd?.(atEnd);
+      onAtLatest(atEnd && opening.current === "done");
     },
-    [active, onAtLatest, placeRef, virtualizer],
+    [active, onAtLatest, onAtEnd, placeRef, virtualizer],
   );
 
   // Whether the list is still pinned after a move since the last recording.
