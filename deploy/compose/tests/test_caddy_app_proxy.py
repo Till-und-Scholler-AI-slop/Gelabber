@@ -158,7 +158,7 @@ class CaddyfileEffectiveConfigTest(unittest.TestCase):
                         self.assertEqual(_forwarded_for_values(proxy), [CLIENT_IP])
                     else:
                         self.assertEqual(_forwarded_for_values(proxy), [], sorted(dials))
-                self.assertEqual(api, 3)
+                self.assertEqual(api, 4)
                 self.assertEqual(media, 1)
 
     def test_probes_sockets_and_requests_reach_the_api(self) -> None:

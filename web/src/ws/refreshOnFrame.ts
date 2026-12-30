@@ -5,7 +5,7 @@ import type { AccountFrame } from "./protocol.ts";
 
 export type RefreshGateway = Pick<
   Gateway,
-  "onAccount" | "onReady" | "onResync"
+  "onAccount" | "onCaughtUp" | "onResync"
 >;
 
 /** Reads `queryKey` again on the account frame `op`, and after every
@@ -22,7 +22,7 @@ export function refreshOnFrame(
     gateway.onAccount((frame) => {
       if (frame.op === op) refresh();
     }),
-    gateway.onReady(refresh),
+    gateway.onCaughtUp(refresh),
     gateway.onResync(refresh),
   ];
   return () => {

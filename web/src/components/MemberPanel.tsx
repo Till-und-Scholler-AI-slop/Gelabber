@@ -3,6 +3,7 @@
 // server with thousands of members online stays light.
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -98,8 +99,9 @@ export function MemberPanelToggle({ count }: { count?: number }) {
 }
 
 /** The server's members; in a limited `channel` only those who see it,
- * under "Zugriff: {who}" (GEL-99). */
-export function MemberPanel({
+ * under "Zugriff: {who}" (GEL-99).
+ * Drawn when its props or its own state change, as ServerRail.tsx. */
+export const MemberPanel = memo(function MemberPanel({
   server,
   channel,
   action,
@@ -251,7 +253,7 @@ export function MemberPanel({
       />
     </>
   );
-}
+});
 
 type VoiceSession = {
   status: string;

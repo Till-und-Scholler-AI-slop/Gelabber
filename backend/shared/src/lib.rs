@@ -5,6 +5,7 @@
 
 pub mod client_addr;
 pub mod config;
+pub mod files;
 pub mod ice;
 pub mod memory;
 pub mod telemetry;

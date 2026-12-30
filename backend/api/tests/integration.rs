@@ -106,6 +106,7 @@ mod storage_lifecycle;
 mod subscribe_batches;
 mod subscribe_snapshots;
 mod themes;
+mod thumbnail_access;
 mod two_factor;
 mod upgrade;
 mod usernames;

@@ -137,10 +137,10 @@ export function useDisplaySettingsBridge(userId: string | null): void {
     const offAccount = gateway.onAccount((frame) => {
       if (frame.op === "ds") load();
     });
-    const offReady = gateway.onReady(load);
+    const offCaughtUp = gateway.onCaughtUp(load);
     return () => {
       offAccount();
-      offReady();
+      offCaughtUp();
     };
   }, [userId]);
 }
