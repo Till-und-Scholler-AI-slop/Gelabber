@@ -1,25 +1,22 @@
 //! Server roles (v0.10, issue #516): the schema, the union of the base role
 //! and custom roles, channels limited to roles, and the role routes.
 
-use crate::common;
+use crate::channel_access::channel_of;
+use crate::common::{self, create_server, default_member_permissions, join, registered};
 
 use axum::http::{Method, StatusCode};
+use gelabber_api::AppState;
 use gelabber_api::servers::access;
 use gelabber_api::servers::permissions::{Permission, Permissions};
-use gelabber_api::{AppState, EventKind, publish_server};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
-use common::ws::{self, Ws, connect, send, until};
+use common::ws::{Ws, before_marker, connect, send, until};
 
 pub async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(&common::state(pool.clone()), email, name).await
 }
 
 fn uuid(value: &Value) -> Uuid {
@@ -30,34 +27,15 @@ fn uuid(value: &Value) -> Uuid {
 async fn owner_and_member(pool: &PgPool) -> (Client, Client, Value) {
     let mut owner = user(pool, "owner@example.com", "Ada").await;
     let mut member = user(pool, "member@example.com", "Bob").await;
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body;
+    let res = create_server(&mut owner, "Team").await;
+    let server = res;
     let id = server["id"].as_str().unwrap();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut owner, &mut member, &id).await;
     (owner, member, server)
 }
 
 /// A role row put in directly, for the schema tests and bulk set-ups.
-async fn insert_role(
+pub async fn insert_role(
     pool: &PgPool,
     server: Uuid,
     name: &str,
@@ -77,7 +55,7 @@ async fn insert_role(
     .unwrap()
 }
 
-async fn assign(pool: &PgPool, server: Uuid, user: Uuid, role: Uuid) {
+pub async fn assign(pool: &PgPool, server: Uuid, user: Uuid, role: Uuid) {
     sqlx::query(
         "INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)",
     )
@@ -133,23 +111,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     let bob: Uuid = member.user_id().parse().unwrap();
 
     let mine = member.send(Method::GET, "/api/servers", None).await;
-    assert_eq!(
-        mine.body[0]["permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ])
-    );
+    assert_eq!(mine.body[0]["permissions"], default_member_permissions());
 
     // Bit 256 is moderate_members, 64 manage_messages,
     // 262144 pin_messages.
@@ -184,20 +146,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     assert_eq!(mine.body[0]["permissions"], union);
     assert_eq!(
         mine.body[0]["member_permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ]),
+        default_member_permissions(),
         "the base role is unchanged"
     );
     assert_eq!(mine.body[0]["role"], "member");
@@ -216,23 +165,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
         .unwrap();
     assert_eq!(member_bits(&pool, sid, bob).await, 261180);
     let mine = member.send(Method::GET, "/api/servers", None).await;
-    assert_eq!(
-        mine.body[0]["permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ])
-    );
+    assert_eq!(mine.body[0]["permissions"], default_member_permissions());
 }
 
 /// GEL-103: `channel_visible_to` keeps the rule of `Membership::sees`.
@@ -321,16 +254,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
         "visibility is no permission"
     );
 
-    let detail = owner
-        .send(Method::GET, &format!("/api/servers/{sid}"), None)
-        .await;
-    let limited = detail.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["id"] == channel["id"])
-        .unwrap()
-        .clone();
+    let limited = channel_of(&mut owner, sid, cid).await;
     assert_eq!(limited["limited"], true);
     assert_eq!(limited["role_ids"], json!([role]));
 
@@ -345,16 +269,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
         .unwrap();
     assert!(!visible(&pool, cid, bob).await);
     assert!(visible(&pool, cid, ada).await);
-    let detail = owner
-        .send(Method::GET, &format!("/api/servers/{sid}"), None)
-        .await;
-    let limited = detail.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["id"] == channel["id"])
-        .unwrap()
-        .clone();
+    let limited = channel_of(&mut owner, sid, cid).await;
     assert_eq!(limited["limited"], true);
     assert_eq!(limited["role_ids"], json!([]));
 }
@@ -849,18 +764,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
 
     // moderate_members through a role may kick (a third member).
     let mut cara = user(&pool, "cara@example.com", "Cara").await;
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut owner, &mut cara, sid).await;
     let res = member
         .send(
             Method::POST,
@@ -875,23 +779,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["role_ids"], json!([]));
     let mine = member.send(Method::GET, "/api/servers", None).await;
-    assert_eq!(
-        mine.body[0]["permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ])
-    );
+    assert_eq!(mine.body[0]["permissions"], default_member_permissions());
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -1176,12 +1064,7 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
         .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
-    let mut member = Client::with_state(state);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let res = owner
         .send(
             Method::POST,
@@ -1190,18 +1073,7 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
         )
         .await;
     let sid = uuid(&res.body["id"]);
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut owner, &mut member, sid).await;
     let bob: Uuid = member.user_id().parse().unwrap();
 
     let mut ws = connect(addr, &member).await;
@@ -1277,23 +1149,6 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
 }
 
 // The role hierarchy (GEL-317).
-
-/// Joins `client` to the server through a fresh invite of the owner's.
-pub async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
 
 /// A role the owner creates through the API; its id.
 pub async fn owner_role(
@@ -1460,23 +1315,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
     let res = bob
         .send(Method::GET, &format!("/api/servers/{sid}"), None)
         .await;
-    assert_eq!(
-        res.body["member_permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ])
-    );
+    assert_eq!(res.body["member_permissions"], default_member_permissions());
     let res = bob
         .send(
             Method::PATCH,
@@ -1896,18 +1735,8 @@ async fn a_role_gains_and_loses_several_members_at_once(pool: PgPool) {
 /// Ada owns a server; Bob joined it and follows it on a socket.
 pub async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
     let (addr, state) = common::serve_ws(pool).await;
-    let mut owner = Client::with_state(state.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut member = Client::with_state(state.clone());
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut owner = registered(&state, "owner@example.com", "Ada").await;
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let res = owner
         .send(
             Method::POST,
@@ -1921,23 +1750,6 @@ pub async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
     send(&mut ws, json!({ "op": "s", "s": sid })).await;
     until(&mut ws, |f| f["op"] == "ok").await;
     (state, owner, member, sid, ws)
-}
-
-/// Publishes a marker on the server topic and returns the frames that
-/// reached `ws` before it. Events go out in the order they were published.
-pub async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<Value> {
-    publish_server(
-        state,
-        server,
-        EventKind::C,
-        None,
-        Some(json!({ "marker": true })),
-    )
-    .await
-    .unwrap();
-    ws::until_skipping(ws, |f| f["op"] == "e" && f["d"]["marker"] == true)
-        .await
-        .1
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

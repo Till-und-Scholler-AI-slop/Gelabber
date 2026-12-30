@@ -32,10 +32,7 @@ async fn link(client: &mut Client, server: Uuid, roles: Value) -> String {
 /// Joins `client` through the link and answers the roles the owner then
 /// sees on them.
 async fn joined(ranked: &mut Ranked, client: &mut Client, code: &str) -> Value {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(client, code).await;
     roles_of(&mut ranked.owner, ranked.sid, client.user_id()).await
 }
 

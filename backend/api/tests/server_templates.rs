@@ -1,8 +1,8 @@
 //! Starter layouts and template links (GEL-142): what a server made from one
 //! has, and what a link says to whom.
 
-use crate::common;
-use crate::roles::{create_role, field, join, refused, user};
+use crate::common::{self, join};
+use crate::roles::{create_role, field, refused, user};
 use crate::server_audit::entries;
 
 use axum::http::{Method, StatusCode};

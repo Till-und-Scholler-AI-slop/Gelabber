@@ -5,7 +5,9 @@ use std::fmt::Display;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
+use gelabber_shared::ticket::redis_key;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
 use super::Client;
 
@@ -19,6 +21,19 @@ pub async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     let res = client.register(email, PASSWORD, name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
+}
+
+/// [`registered`] with the address `<name>@example.com`.
+pub async fn person(state: &AppState, name: &str) -> Client {
+    let email = format!("{}@example.com", name.to_lowercase());
+    registered(state, &email, name).await
+}
+
+/// Ada (`owner@example.com`) and Bob (`member@example.com`) on one database.
+pub async fn two_users(pool: PgPool) -> (Client, Client) {
+    let owner = registered(&super::state(pool.clone()), "owner@example.com", "Ada").await;
+    let member = registered(&super::state(pool), "member@example.com", "Bob").await;
+    (owner, member)
 }
 
 /// A new server of `owner`'s, as the answer describes it.
@@ -60,6 +75,20 @@ pub async fn join(owner: &mut Client, client: &mut Client, server: impl Display)
     join_by_code(client, &code).await;
 }
 
+/// The id of a new channel of `kind` ("text" or "voice").
+pub async fn new_channel(
+    client: &mut Client,
+    server: impl Display,
+    name: &str,
+    kind: &str,
+) -> String {
+    let path = format!("/api/servers/{server}/channels");
+    let body = json!({ "name": name, "kind": kind });
+    let res = client.send(Method::POST, &path, Some(body)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    res.body["id"].as_str().unwrap().to_owned()
+}
+
 /// Posts `content` and returns the created message.
 pub async fn post_message(client: &mut Client, channel: impl Display, content: &str) -> Value {
     let path = format!("/api/channels/{channel}/messages");
@@ -93,6 +122,29 @@ pub async fn ok(
     res.body
 }
 
+/// The answer to a request that must end with `status`.
+pub async fn expect(
+    client: &mut Client,
+    status: StatusCode,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Value {
+    let res = client.send(method.clone(), path, body).await;
+    assert_eq!(res.status, status, "{method} {path}: {}", res.body);
+    res.body
+}
+
+/// The claim of a media ticket `client` gets for `room`, read back from Redis.
+pub async fn ticket_claim(client: &mut Client, room: impl Display) -> Value {
+    let path = format!("/api/channels/{room}/media-ticket");
+    let res = client.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let key = redis_key(res.body["ticket"].as_str().unwrap());
+    let raw = super::redis_get(key).await.expect("ticket in Redis");
+    serde_json::from_str(&raw).unwrap()
+}
+
 /// `client`'s session, in a browser on another state of the same database.
 pub fn moved(client: &Client, state: &AppState) -> Client {
     let mut moved = Client::from_state(state.clone());
@@ -110,4 +162,48 @@ pub async fn member_row(viewer: &mut Client, server: impl Display, user: &str) -
     let row = members.iter().find(|member| member["user_id"] == user);
     row.unwrap_or_else(|| panic!("{user} not listed: {detail}"))
         .clone()
+}
+
+/// The permissions every member of a new server has.
+pub fn default_member_permissions() -> Value {
+    json!([
+        "view_channels",
+        "create_invites",
+        "send_messages",
+        "send_files",
+        "add_reactions",
+        "embed_links",
+        "read_history",
+        "join_voice",
+        "speak",
+        "camera",
+        "voice_activity",
+        "go_live",
+    ])
+}
+
+/// Sets the roles `member` holds in `server`.
+pub async fn set_roles(owner: &mut Client, server: impl Display, member: &str, roles: Value) {
+    let path = format!("/api/servers/{server}/members/{member}/roles");
+    let body = json!({ "role_ids": roles });
+    let res = owner.send(Method::PUT, &path, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// A new role `name` with `permissions`, below the roles before it, as the
+/// only one `member` holds; its id.
+pub async fn give_role(
+    owner: &mut Client,
+    server: impl Display,
+    member: &str,
+    name: &str,
+    permissions: Value,
+) -> String {
+    let path = format!("/api/servers/{server}/roles");
+    let body = json!({ "name": name, "color": "blue", "permissions": permissions });
+    let res = owner.send(Method::POST, &path, Some(body)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let role = res.body["id"].as_str().unwrap().to_owned();
+    set_roles(owner, server, member, json!([role])).await;
+    role
 }
