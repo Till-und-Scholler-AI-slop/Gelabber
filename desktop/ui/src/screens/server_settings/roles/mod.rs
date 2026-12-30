@@ -32,7 +32,7 @@ pub(super) use permissions::PERMISSIONS;
 pub(crate) use permissions::permission_labels;
 pub(super) use picker::picker;
 pub(crate) use picker::{
-    Picked, PickerAt, chip, chip_line, chip_lines, chip_lines_height, chip_width, matches,
+    Picked, PickerAt, chip, chip_line, chip_lines, chip_lines_height, chip_width, fold, matches,
     picker_popover, role_row,
 };
 pub(super) use writes::confirm_answers;

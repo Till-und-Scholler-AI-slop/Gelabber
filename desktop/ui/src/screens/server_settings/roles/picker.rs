@@ -262,7 +262,7 @@ pub(crate) fn matches(name: &str, query: &str) -> bool {
 
 /// `text` in lower case without its accents: decomposed, without the
 /// combining diacritical marks.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
         .normalize(text)
         .chars()
