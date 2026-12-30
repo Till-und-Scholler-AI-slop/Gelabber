@@ -2467,24 +2467,24 @@ impl Http {
     /// it next to the pages) and a read, so no CSRF header. A 404, an
     /// unreachable server, invalid JSON or another version all mean that
     /// nothing is published (web `fetchPublicPages`); this never fails.
-    pub async fn public_pages(&self) -> Result<PublicPages> {
+    pub async fn public_pages(&self) -> PublicPages {
         let Ok(res) = self
             .reqwest()
             .get(self.url("/public-pages.json"))
             .send()
             .await
         else {
-            return Ok(PublicPages::default());
+            return PublicPages::default();
         };
         if !res.status().is_success() {
-            return Ok(PublicPages::default());
+            return PublicPages::default();
         }
         let Ok(bytes) = crate::http::read_answer(res).await else {
-            return Ok(PublicPages::default());
+            return PublicPages::default();
         };
-        Ok(serde_json::from_slice::<serde_json::Value>(&bytes)
+        serde_json::from_slice::<serde_json::Value>(&bytes)
             .map(|json| PublicPages::parse(&json))
-            .unwrap_or_default())
+            .unwrap_or_default()
     }
 
     // --------------------------------------------------------------- notice
@@ -2748,7 +2748,7 @@ mod tests {
     fn fetch(base: &str) -> PublicPages {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let http = Http::new(base).unwrap();
-        runtime.block_on(http.public_pages()).unwrap()
+        runtime.block_on(http.public_pages())
     }
 
     #[test]

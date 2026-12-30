@@ -2611,7 +2611,7 @@ impl Session {
                 && let Some(inner) = self.inner()
             {
                 let live = state["state"].as_str().is_none_or(|st| st == "live");
-                // `noteSilentSource`: a chosen application that plays nothing.
+                // A chosen application that plays nothing.
                 let silent = logic::silent_app(&app, state["streams"].as_u64(), &mut quiet);
                 inner.write(|s| {
                     if let Some(sound) = logic::polled_sound(&s.live_sound, live, silent) {
