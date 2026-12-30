@@ -24,6 +24,7 @@ import {
   resumeFrame,
   topicKey,
 } from "./protocol.ts";
+import { dropEarlyReads } from "../api/earlyReads.ts";
 import { reportServerVersion } from "../serverVersion.ts";
 
 /**
@@ -581,6 +582,7 @@ export class Gateway {
         detach();
         return;
       }
+      dropEarlyReads();
       this.refusedReported = false;
       this.openedAt = this.opts.now();
       this.lastServerAt = this.openedAt;

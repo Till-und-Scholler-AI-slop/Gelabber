@@ -142,6 +142,48 @@
       } catch {
         setInitialTheme(true);
       }
+      // What the app reads first, asked for while its script still loads:
+      // src/api/earlyReads.ts hands the answers over. The cookies cannot be
+      // read here; what the tabs share about them (COOKIE_STATE_KEY in
+      // src/api/client.ts) says whether anybody is signed in.
+      try {
+        const shared = JSON.parse(
+          localStorage.getItem("gelabber:auth-generation") ?? "null",
+        );
+        if (shared?.phase === "settled" && shared.userId) {
+          const id = "([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})";
+          const channel = new RegExp(`^/s/${id}/c/${id}$`, "i").exec(
+            location.pathname,
+          );
+          const paths = ["/auth/session"];
+          if (channel)
+            paths.push(
+              `/servers/${channel[1]}?people_of=${channel[2]}`,
+              `/channels/${channel[2]}/messages?limit=50`,
+            );
+          const read = (path) =>
+            fetch(`/api${path}`, {
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(10_000),
+            });
+          const answers = {};
+          for (const path of paths) {
+            // The session under the lock of every request that may change
+            // the cookies (withSessionCookieLock in src/api/client.ts).
+            answers[path] =
+              path === "/auth/session" && navigator.locks
+                ? navigator.locks.request("gelabber:auth-cookies", () =>
+                    read(path),
+                  )
+                : read(path);
+            // Not an unhandled rejection: the app asks again.
+            answers[path].catch(() => {});
+          }
+          window.earlyReads = { generation: shared.generation, answers };
+        }
+      } catch {
+        // Blocked storage or an old browser: the app reads for itself.
+      }
     </script>
     <style>
       html {
