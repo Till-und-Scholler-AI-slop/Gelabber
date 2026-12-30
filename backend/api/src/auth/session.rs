@@ -436,6 +436,25 @@ pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, Ap
     }))
 }
 
+/// A new account `name` and its session, which lives for `ttl`.
+#[cfg(test)]
+pub(crate) async fn signed_in(db: &PgPool, name: &str, ttl: Duration) -> CurrentSession {
+    let user = crate::auth::user::insert(
+        db,
+        &format!("{name}@example.test"),
+        name,
+        "unused",
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let raw = create(db, user.id, ttl, Device::UNKNOWN).await.unwrap();
+    lookup(db, &raw)
+        .await
+        .unwrap()
+        .expect("the session is live")
+}
+
 /// The session `limits::gate` looked up for this request, `None` when the
 /// cookie matches no live one. Mutations under `/api` carry it, so their
 /// extractors do not query the session a second time. Every request with a

@@ -605,46 +605,13 @@ mod tests {
         })
         .unwrap();
         let state = AppState::with_pool(&config, pool.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            pool,
-            "media@example.test",
-            "media",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            pool,
-            user.id,
-            Duration::from_secs(3600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(
-                "SELECT created_at, expires_at FROM sessions WHERE token_hash = $1",
-            )
-            .bind(&hash)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+        let session =
+            crate::auth::session::signed_in(pool, "media", Duration::from_secs(3600)).await;
         let conn = state
             .redis
             .get_multiplexed_async_connection()
             .await
             .unwrap();
-        let session = CurrentSession {
-            user,
-            hash,
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
         (state, session, conn)
     }
 
