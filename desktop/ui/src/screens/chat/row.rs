@@ -2316,72 +2316,8 @@ mod tests {
     /// loaded history, where reply, edit and the menu look it up.
     #[test]
     fn a_context_row_has_no_bar() {
-        let me = Uuid::from_u128(1);
-        let msg: Message = serde_json::from_value(serde_json::json!({
-            "id": Uuid::from_u128(2),
-            "channel_id": Uuid::nil(),
-            "author": {"id": me, "name": "Lena", "avatar_url": null},
-            "content": "Hallo",
-            "created_at": "2026-11-05T16:21:00Z",
-            "edited_at": null,
-            "revision": 0,
-            "created_order": 1,
-        }))
-        .expect("message");
-        let names = HashMap::new();
-        let revealed = HashSet::new();
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
-        let quick = quick_reactions(Vec::new());
-        let cx = RowCx {
-            msg: &msg,
-            continued: false,
-            mine: true,
-            mentioned: false,
-            reply_folded: false,
-            send: None,
-            can_send: true,
-            can_edit: true,
-            can_react: true,
-            can_delete: true,
-            poll: None,
-            can_end_poll: false,
-            me,
-            names: &names,
-            roles: crate::screens::chat::content::no_roles(),
-            channels: crate::screens::chat::content::no_channels(),
-            own: crate::screens::chat::own_emoji::tests::none(),
-            now: chrono::Utc::now(),
-            revealed: &revealed,
-            spoilers_shown: false,
-            copied: None,
-            images: &images,
-            call: super::super::player::tests::no_call(),
-            reactions: Vec::new(),
-            edit: None,
-            edit_files: None,
-            edit_error: None,
-            edit_suggestions: &suggest::NONE,
-            highlight: 0.0,
-            gif_url: None,
-            star: None,
-            uploads: None,
-            actions: true,
-            quick: &quick,
-            shift: false,
-            narrow: false,
-            pad_x: PAD_X,
-            display: MessageDisplay::Cozy,
-            text_scale: 1.0,
-            invites: Vec::new(),
-            author_style: None,
-            author_frame: None,
-            saved: false,
-            files_above: false,
-            origin_hidden: false,
-            author: None,
-            reply_author: None,
-        };
+        let f = Fixture::new();
+        let cx = f.cx();
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
         let shown = RowCx {
@@ -2755,22 +2691,7 @@ mod tests {
     /// an error line makes room for itself.
     #[test]
     fn the_editor_grows_with_wrapped_lines() {
-        let me = Uuid::from_u128(1);
-        let msg: Message = serde_json::from_value(serde_json::json!({
-            "id": Uuid::from_u128(2),
-            "channel_id": Uuid::nil(),
-            "author": {"id": me, "name": "Lena", "avatar_url": null},
-            "content": "Hallo",
-            "created_at": "2026-11-05T16:21:00Z",
-            "edited_at": null,
-            "revision": 0,
-            "created_order": 1,
-        }))
-        .expect("message");
-        let names = HashMap::new();
-        let revealed = HashSet::new();
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let f = Fixture::new();
         let long = "Wort ".repeat(80);
         let plain_names = Names {
             members: &[],
@@ -2787,53 +2708,9 @@ mod tests {
                 ("kurz", Some("Nachricht fehlt.")),
             ] {
                 let cx = RowCx {
-                    msg: &msg,
-                    continued: false,
-                    mine: true,
-                    mentioned: false,
-                    reply_folded: false,
-                    send: None,
-                    can_send: true,
-                    can_edit: true,
-                    can_react: true,
-                    can_delete: true,
-                    poll: None,
-                    can_end_poll: false,
-                    me,
-                    names: &names,
-                    roles: crate::screens::chat::content::no_roles(),
-                    channels: crate::screens::chat::content::no_channels(),
-                    own: crate::screens::chat::own_emoji::tests::none(),
-                    now: chrono::Utc::now(),
-                    revealed: &revealed,
-                    spoilers_shown: false,
-                    copied: None,
-                    images: &images,
-                    call: super::super::player::tests::no_call(),
-                    reactions: Vec::new(),
                     edit: Some(plain_names.of(draft)),
-                    edit_files: None,
                     edit_error: error,
-                    edit_suggestions: &suggest::NONE,
-                    highlight: 0.0,
-                    gif_url: None,
-                    star: None,
-                    uploads: None,
-                    actions: true,
-                    quick: &[],
-                    shift: false,
-                    narrow: false,
-                    pad_x: PAD_X,
-                    display: MessageDisplay::Cozy,
-                    text_scale: 1.0,
-                    invites: Vec::new(),
-                    author_style: None,
-                    author_frame: None,
-                    saved: false,
-                    files_above: false,
-                    origin_hidden: false,
-                    author: None,
-                    reply_author: None,
+                    ..f.cx()
                 };
                 let row = layout(ui, &cx, 600.0);
                 heights.push((row.height, row.edit.expect("editor").1));
@@ -2884,19 +2761,8 @@ mod tests {
     /// My message "Hallo" with its editor open on "Hallo ", which has the
     /// keyboard, among Tom and Atom.
     fn editor() -> egui_kittest::Harness<'static, EditorState> {
-        let msg: Message = serde_json::from_value(serde_json::json!({
-            "id": Uuid::from_u128(9),
-            "channel_id": Uuid::nil(),
-            "author": {"id": ME, "name": "Lena", "avatar_url": null},
-            "content": "Hallo",
-            "created_at": "2026-11-05T16:21:00Z",
-            "edited_at": null,
-            "revision": 0,
-            "created_order": 1,
-        }))
-        .expect("message");
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let mut f = Fixture::new();
+        f.msg.id = Uuid::from_u128(9);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(700.0, 400.0))
             // The editor's field has no accessible name.
@@ -2905,35 +2771,10 @@ mod tests {
                 move |ui, state: &mut EditorState| {
                     crate::fonts::install(ui.ctx());
                     crate::theme::ensure(ui.ctx());
-                    let (names, revealed) = Default::default();
                     let suggestions = state.suggestions(ui.ctx());
                     let mut draft = state.draft.clone();
                     let picked = state.ui.picked.clone();
                     let cx = RowCx {
-                        msg: &msg,
-                        continued: false,
-                        mine: true,
-                        mentioned: false,
-                        reply_folded: false,
-                        send: None,
-                        can_send: true,
-                        can_edit: true,
-                        can_react: true,
-                        can_delete: true,
-                        poll: None,
-                        can_end_poll: false,
-                        me: ME,
-                        names: &names,
-                        roles: crate::screens::chat::content::no_roles(),
-                        channels: crate::screens::chat::content::no_channels(),
-                        own: crate::screens::chat::own_emoji::tests::none(),
-                        now: chrono::Utc::now(),
-                        revealed: &revealed,
-                        spoilers_shown: false,
-                        copied: None,
-                        images: &images,
-                        call: super::super::player::tests::no_call(),
-                        reactions: Vec::new(),
                         edit: Some(
                             Names {
                                 members: &state.members,
@@ -2942,28 +2783,9 @@ mod tests {
                             }
                             .of(&state.draft),
                         ),
-                        edit_files: None,
-                        edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
-                        shift: false,
-                        narrow: false,
-                        pad_x: PAD_X,
-                        display: MessageDisplay::Cozy,
-                        text_scale: 1.0,
-                        invites: Vec::new(),
-                        highlight: 0.0,
-                        gif_url: None,
-                        star: None,
-                        uploads: None,
-                        actions: true,
-                        author_style: None,
-                        author_frame: None,
-                        saved: false,
-                        files_above: false,
-                        origin_hidden: false,
-                        author: None,
-                        reply_author: None,
+                        ..f.cx()
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -3250,10 +3072,7 @@ mod tests {
             }))
             .expect("message")
         };
-        let names = HashMap::new();
-        let revealed = HashSet::new();
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let mut f = Fixture::new();
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         let mut laid = Vec::new();
@@ -3263,56 +3082,8 @@ mod tests {
                 message(&format!("schau {url}"), None),
                 message(url, Some("2026-11-05T16:25:00Z")),
             ] {
-                let cx = RowCx {
-                    msg: &msg,
-                    continued: false,
-                    mine: true,
-                    mentioned: false,
-                    reply_folded: false,
-                    send: None,
-                    can_send: true,
-                    can_edit: true,
-                    can_react: true,
-                    can_delete: true,
-                    poll: None,
-                    can_end_poll: false,
-                    me,
-                    names: &names,
-                    roles: crate::screens::chat::content::no_roles(),
-                    channels: crate::screens::chat::content::no_channels(),
-                    own: crate::screens::chat::own_emoji::tests::none(),
-                    now: chrono::Utc::now(),
-                    revealed: &revealed,
-                    spoilers_shown: false,
-                    copied: None,
-                    images: &images,
-                    call: super::super::player::tests::no_call(),
-                    reactions: Vec::new(),
-                    edit: None,
-                    edit_files: None,
-                    edit_error: None,
-                    edit_suggestions: &suggest::NONE,
-                    quick: &[],
-                    shift: false,
-                    narrow: false,
-                    pad_x: PAD_X,
-                    display: MessageDisplay::Cozy,
-                    text_scale: 1.0,
-                    invites: Vec::new(),
-                    highlight: 0.0,
-                    gif_url: None,
-                    star: None,
-                    uploads: None,
-                    actions: true,
-                    author_style: None,
-                    author_frame: None,
-                    saved: false,
-                    files_above: false,
-                    origin_hidden: false,
-                    author: None,
-                    reply_author: None,
-                };
-                let row = layout(ui, &cx, 600.0);
+                f.msg = msg;
+                let row = layout(ui, &f.cx(), 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
             }
         });
@@ -3438,29 +3209,13 @@ mod tests {
     #[test]
     fn a_failed_row_offers_a_retry_only_where_it_helps() {
         use egui_kittest::kittest::Queryable as _;
-        let me = Uuid::from_u128(1);
-        let msg: Message = serde_json::from_value(serde_json::json!({
-            "id": Uuid::from_u128(2),
-            "channel_id": Uuid::nil(),
-            "author": {"id": me, "name": "Lena", "avatar_url": null},
-            "content": "Hallo",
-            "created_at": "2026-11-05T16:21:00Z",
-            "edited_at": null,
-            "revision": 0,
-            "created_order": 1,
-        }))
-        .expect("message");
-        let names = HashMap::new();
-        let revealed = HashSet::new();
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
-        let quick = quick_reactions(Vec::new());
+        let f = Fixture::new();
         for retry in [true, false] {
             let send = SendState::Failed {
                 error: "Du darfst hier keine Nachrichten senden.".into(),
                 retry,
             };
-            let mut harness = drawn(&msg, me, send, &names, &revealed, &images, &quick);
+            let mut harness = drawn(&f, send);
             harness.run_steps(2);
             assert_eq!(
                 harness.query_all_by_label("Erneut senden").count(),
@@ -3476,36 +3231,20 @@ mod tests {
     #[test]
     fn a_row_offers_cancel_while_it_uploads() {
         use egui_kittest::kittest::Queryable as _;
-        let me = Uuid::from_u128(1);
-        let msg: Message = serde_json::from_value(serde_json::json!({
-            "id": Uuid::from_u128(2),
-            "channel_id": Uuid::nil(),
-            "author": {"id": me, "name": "Lena", "avatar_url": null},
-            "content": "Hallo",
-            "created_at": "2026-11-05T16:21:00Z",
-            "edited_at": null,
-            "revision": 0,
-            "created_order": 1,
-        }))
-        .expect("message");
-        let names = HashMap::new();
-        let revealed = HashSet::new();
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
-        let quick = quick_reactions(Vec::new());
+        let f = Fixture::new();
         for uploading in [true, false] {
             let send = SendState::Sending {
                 visible: true,
                 uploading,
             };
-            let mut harness = drawn(&msg, me, send, &names, &revealed, &images, &quick);
+            let mut harness = drawn(&f, send);
             harness.run_steps(2);
             assert_eq!(harness.query_by_label("Abbrechen").is_some(), uploading);
             if uploading {
                 harness.get_by_label("Abbrechen").click();
                 harness.run_steps(2);
                 assert!(
-                    matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == msg.id)
+                    matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == f.msg.id)
                 );
             }
         }
@@ -3550,32 +3289,8 @@ mod tests {
     #[test]
     fn a_queued_row_says_it_waits_and_offers_only_cancel() {
         use egui_kittest::kittest::Queryable as _;
-        let me = Uuid::from_u128(1);
-        let msg: Message = serde_json::from_value(serde_json::json!({
-            "id": Uuid::from_u128(2),
-            "channel_id": Uuid::nil(),
-            "author": {"id": me, "name": "Lena", "avatar_url": null},
-            "content": "Hallo",
-            "created_at": "2026-11-05T16:21:00Z",
-            "edited_at": null,
-            "revision": 0,
-            "created_order": 1,
-        }))
-        .expect("message");
-        let names = HashMap::new();
-        let revealed = HashSet::new();
-        let images =
-            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
-        let quick = quick_reactions(Vec::new());
-        let mut harness = drawn(
-            &msg,
-            me,
-            SendState::Queued,
-            &names,
-            &revealed,
-            &images,
-            &quick,
-        );
+        let f = Fixture::new();
+        let mut harness = drawn(&f, SendState::Queued);
         harness.run_steps(2);
         assert_eq!(SendState::Queued.status(), "Wartet auf die Verbindung");
         assert_eq!(SendState::Queued.failure(), None);
@@ -3585,75 +3300,22 @@ mod tests {
         harness.get_by_label("Abbrechen").click();
         harness.run_steps(2);
         assert!(
-            matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == msg.id),
+            matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == f.msg.id),
             "the click asks to take it back"
         );
     }
 
-    /// My row `msg` in the send state `send`, drawn by itself; the harness
-    /// keeps the actions of its last pass.
-    fn drawn<'a>(
-        msg: &'a Message,
-        me: Uuid,
-        send: SendState,
-        names: &'a HashMap<String, String>,
-        revealed: &'a HashSet<usize>,
-        images: &'a Images,
-        quick: &'a [String],
-    ) -> egui_kittest::Harness<'a, Vec<RowAction>> {
+    /// The row of `f` in the send state `send`, drawn by itself; the
+    /// harness keeps the actions of its last pass.
+    fn drawn(f: &Fixture, send: SendState) -> egui_kittest::Harness<'_, Vec<RowAction>> {
         egui_kittest::Harness::builder()
             .with_size(vec2(700.0, 300.0))
             .build_ui_state(
                 move |ui, actions: &mut Vec<RowAction>| {
                     crate::fonts::install(ui.ctx());
                     let cx = RowCx {
-                        msg,
-                        continued: false,
-                        mine: true,
-                        mentioned: false,
-                        reply_folded: false,
                         send: Some(send.clone()),
-                        can_send: true,
-                        can_edit: true,
-                        can_react: true,
-                        can_delete: true,
-                        poll: None,
-                        can_end_poll: false,
-                        me,
-                        names,
-                        roles: crate::screens::chat::content::no_roles(),
-                        channels: crate::screens::chat::content::no_channels(),
-                        own: crate::screens::chat::own_emoji::tests::none(),
-                        now: chrono::Utc::now(),
-                        revealed,
-                        spoilers_shown: false,
-                        copied: None,
-                        images,
-                        call: super::super::player::tests::no_call(),
-                        reactions: Vec::new(),
-                        edit: None,
-                        edit_files: None,
-                        edit_error: None,
-                        edit_suggestions: &suggest::NONE,
-                        highlight: 0.0,
-                        gif_url: None,
-                        star: None,
-                        uploads: None,
-                        actions: true,
-                        quick,
-                        shift: false,
-                        narrow: false,
-                        pad_x: PAD_X,
-                        display: MessageDisplay::Cozy,
-                        text_scale: 1.0,
-                        invites: Vec::new(),
-                        author_style: None,
-                        author_frame: None,
-                        saved: false,
-                        files_above: false,
-                        origin_hidden: false,
-                        author: None,
-                        reply_author: None,
+                        ..f.cx()
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));
