@@ -1189,6 +1189,25 @@ impl ShortcutLink {
 mod tests {
     use super::*;
 
+    /// Connected to a voice channel.
+    fn connected() -> gelabber_call::CallState {
+        gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(Uuid::from_u128(0xa0)),
+            channel: Some(Uuid::from_u128(0xb1)),
+            ..Default::default()
+        }
+    }
+
+    /// One pass of the platform with `app` open.
+    fn app_pass(ctx: &Context, platform: &mut Platform, app: &mut GelabberApp) {
+        platform.next_tick = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            platform.logic(ui.ctx(), Page::App(app));
+        });
+        out.textures_delta.clear();
+    }
+
     /// Without a tray, a notification service or a call the passes run,
     /// remember the window and publish what the settings page shows.
     #[test]
@@ -1364,13 +1383,6 @@ mod tests {
         assert!(paths::flush(Duration::from_secs(3)));
 
         let ctx = Context::default();
-        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
-            platform.next_tick = None;
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Page::App(app));
-            });
-            out.textures_delta.clear();
-        };
         let start = |api: &FakeApi| {
             let client = Client::new(&api.origin).unwrap();
             let app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
@@ -1385,7 +1397,7 @@ mod tests {
         eventually("the gateway's first try", || {
             client.with_state(|s| s.me().is_some() && s.gateway != GatewayStatus::Idle)
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(platform.restored_for, Some(lena));
         assert_eq!(app.call().join_attempts(), 0);
         assert_eq!(platform.stored.accounts[&lena].call, Some(left.clone()));
@@ -1395,7 +1407,7 @@ mod tests {
         let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
         let (mut platform, mut app, client) = start(&api);
         eventually("the join", || {
-            pass(&mut platform, &mut app);
+            app_pass(&ctx, &mut platform, &mut app);
             app.call().join_attempts() > 0
         });
         assert_eq!(app.call().last_join(), Some((home, sofa, false)));
@@ -1416,7 +1428,7 @@ mod tests {
             pre_deafen_muted: true,
             ..CallState::default()
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         let kept = platform.stored.accounts[&lena].call.clone().unwrap();
         assert_eq!(
             kept,
@@ -1427,7 +1439,7 @@ mod tests {
         );
         assert!(kept.at >= left.at + 60_000);
         // Joined once only.
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(app.call().join_attempts(), 1);
     }
 
@@ -1463,13 +1475,6 @@ mod tests {
         assert!(paths::flush(Duration::from_secs(3)));
 
         let ctx = Context::default();
-        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
-            platform.next_tick = None;
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Page::App(app));
-            });
-            out.textures_delta.clear();
-        };
         let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
         let client = Client::new(&api.origin).unwrap();
         let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
@@ -1482,7 +1487,7 @@ mod tests {
         // Not in a call: the call the start would join stays left.
         api.gateway.push(moved.clone());
         eventually("the move", || client.with_state(|s| s.voice_moved));
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(platform.restored_for, Some(lena));
         assert_eq!(app.call().join_attempts(), 0);
         assert_eq!(platform.stored.accounts[&lena].call, None);
@@ -1502,13 +1507,13 @@ mod tests {
             channel: Some(sofa),
             ..CallState::default()
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert!(platform.stored.accounts[&lena].call.is_some());
         api.gateway.push(moved);
         eventually("the seat to go", || {
             client.with_state(|s| s.voice_self.channel.is_none())
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(app.call().state().channel, None);
         assert_eq!(platform.stored.accounts[&lena].call, None);
         assert_eq!(
@@ -1819,12 +1824,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, None);
         let call = app.call().clone();
-        call.set_state(gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        });
+        call.set_state(connected());
         let pass = |platform: &mut Platform, app: &mut GelabberApp, minimized: bool| {
             let mut input = egui::RawInput::default();
             input
@@ -2003,12 +2003,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, None);
         let call = app.call().clone();
-        let joined = gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        };
+        let joined = connected();
         call.set_state(joined.clone());
         platform.hidden = true;
         let click = |platform: &mut Platform, app: &mut GelabberApp| {
@@ -2056,12 +2051,7 @@ mod tests {
             wanted_globally(&call, p).map(|w| w.iter().map(|w| w.action).collect::<Vec<_>>())
         };
         assert_eq!(actions(&prefs::get(&ctx)), None, "no call, nothing bound");
-        call.set_state(gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        });
+        call.set_state(connected());
         // Mute and deafen keep their defaults: in the window only.
         assert_eq!(
             actions(&prefs::get(&ctx)),
@@ -2147,12 +2137,7 @@ mod tests {
             p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
             p.shortcuts.assign(CallAction::Camera, f("F14"));
         });
-        call.set_state(gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        });
+        call.set_state(connected());
         let p = prefs::get(&ctx);
         call.set_settings(crate::screens::voice::sync::settings(&p));
         platform.shortcuts.wanted = wanted_globally(&call, &p);

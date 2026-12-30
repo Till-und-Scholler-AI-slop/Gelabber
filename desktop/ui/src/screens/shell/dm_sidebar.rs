@@ -754,9 +754,6 @@ mod tests {
     /// too, and goes when the person's status ends (their profile change).
     #[test]
     fn a_rows_status_shows_its_emoji_until_it_ends() {
-        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
-        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
-        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let _config = TempConfig::new("dm-status-emoji");
         let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
@@ -795,10 +792,7 @@ mod tests {
     /// last message reads the list again.
     #[test]
     fn rows_show_the_last_message_and_follow_new_ones() {
-        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
         const KAI: &str = "00000000-0000-4000-8000-00000000007e";
-        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
-        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
         const WITH_KAI: &str = "00000000-0000-4000-8000-0000000000d3";
         const LAST: &str = "00000000-0000-4000-8000-0000000000e1";
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -1093,10 +1087,6 @@ mod tests {
     /// other person types, until they stop; someone I block types unseen.
     #[test]
     fn a_row_shows_who_types() {
-        const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
-        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
-        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
-        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let _config = TempConfig::new("dm-typing");
         let dm = |id: &str, peer: &str, name: &str| {
