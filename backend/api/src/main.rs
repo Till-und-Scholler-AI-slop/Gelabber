@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use tokio::net::TcpListener;
 use tracing::{error, info};
 
-use gelabber_api::{AppState, Config, app};
+use gelabber_api::{AppState, Config, app, without_delay};
 use gelabber_shared::telemetry;
 
 #[tokio::main]
@@ -104,7 +104,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // `X-Forwarded-For` (`limits::client_ip`).
     let leaving = state.clone();
     axum::serve(
-        listener,
+        without_delay(listener),
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
