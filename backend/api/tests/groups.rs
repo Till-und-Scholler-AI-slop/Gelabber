@@ -1,22 +1,13 @@
 //! Group conversations among friends (GEL-311): created, named, added to
 //! and left by their members, and read by each from when they joined.
 
-use crate::common;
+use crate::common::{self, person, post_message as say};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::{Client, Response};
-
-async fn person(state: &gelabber_api::AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.com", name.to_lowercase());
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// Ada is friends with each of the others; they are not friends with each
 /// other.
@@ -69,31 +60,10 @@ async fn group_of_three(w: &mut World) -> String {
     res.body["id"].as_str().unwrap().to_owned()
 }
 
-async fn say(client: &mut Client, channel: &str, text: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": text })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
 /// The texts `client` reads in `channel`, system lines by their kind.
 async fn history(client: &mut Client, channel: &str) -> Vec<String> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let mut texts: Vec<String> = res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    let mut texts: Vec<String> = messages
         .iter()
         .map(|m| match m["system"]["kind"].as_str() {
             Some(kind) => format!("[{kind}]"),
@@ -106,17 +76,8 @@ async fn history(client: &mut Client, channel: &str) -> Vec<String> {
 
 /// The system lines of `channel`, oldest first.
 async fn lines(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let mut lines: Vec<Value> = res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    let mut lines: Vec<Value> = messages
         .iter()
         .filter(|m| !m["system"].is_null())
         .cloned()

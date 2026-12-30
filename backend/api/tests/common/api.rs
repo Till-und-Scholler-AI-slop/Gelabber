@@ -75,6 +75,29 @@ pub async fn join(owner: &mut Client, client: &mut Client, server: impl Display)
     join_by_code(client, &code).await;
 }
 
+/// Ada's server "Club" with Bob in it.
+pub struct World {
+    pub ada: Client,
+    pub bob: Client,
+    pub server: String,
+    /// The server's text channel.
+    pub channel: String,
+}
+
+pub async fn world(state: &AppState) -> World {
+    let mut ada = person(state, "Ada").await;
+    let mut bob = person(state, "Bob").await;
+    let made = create_server(&mut ada, "Club").await;
+    let server = made["id"].as_str().unwrap().to_owned();
+    join(&mut ada, &mut bob, &server).await;
+    World {
+        ada,
+        bob,
+        channel: text_channel_id(&made),
+        server,
+    }
+}
+
 /// The id of a new channel of `kind` ("text" or "voice").
 pub async fn new_channel(
     client: &mut Client,
@@ -102,6 +125,14 @@ pub async fn post_message(client: &mut Client, channel: impl Display, content: &
 pub async fn post_for_id(client: &mut Client, channel: impl Display, content: &str) -> String {
     let message = post_message(client, channel, content).await;
     message["id"].as_str().unwrap().to_owned()
+}
+
+/// The newest page of `channel` as `client` reads it, oldest message first.
+pub async fn history(client: &mut Client, channel: impl Display) -> Vec<Value> {
+    let path = format!("/api/channels/{channel}/messages");
+    let res = client.send(Method::GET, &path, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body["messages"].as_array().unwrap().clone()
 }
 
 /// The answer to a request that must succeed.
