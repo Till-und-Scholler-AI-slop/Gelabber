@@ -16,7 +16,6 @@
 //! changes nothing. The sweeper ([`start`]) deletes pending entries whose
 //! link ran out and clears the hashes of confirmed ones.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -331,24 +330,16 @@ async fn confirm(
 /// either way, and a sweep racing the first requests made tests that expire
 /// an entry by hand flaky.
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.feedback_sweep else {
-        return;
-    };
-    if state.feedback_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.feedback_sweep,
+        &state.feedback_worker_started,
+        |state| async move {
             match sweep(&state).await {
                 Ok(_) => state.worker_passes.finished(Worker::FeedbackSweep),
                 Err(err) => warn!(error = ?err, "feedback sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// One sweep. Returns how many pending entries were deleted and how many
