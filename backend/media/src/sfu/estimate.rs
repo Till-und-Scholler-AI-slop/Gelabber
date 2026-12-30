@@ -50,6 +50,16 @@ pub(super) const INITIAL: u64 = 8_000_000;
 /// How long `Line::wake` holds the estimate: a camera in full size is there
 /// after some 0.3 s, and then shows by itself what the line carries.
 const WAKE: Duration = Duration::from_secs(2);
+/// How often the hold looks at what the viewer asked for again (GEL-1049).
+const LOOK: Duration = Duration::from_millis(50);
+/// The share of repeated packets, in percent of all media sent, at which a
+/// line does not carry what is held. A line with 5 % loss repeats about as
+/// much; one that got 11.5 Mbit/s for its 5 or 9 went past 15 within two
+/// looks. At 25 the second one was noticed only after the repeats kept the
+/// line full by themselves.
+const OVERLOAD_PERCENT: u64 = 15;
+/// Fewer repeated bytes over two looks say nothing: about eight packets.
+const FEW: u64 = 10_000;
 /// The wait before a minimum that could not be lifted is lifted again.
 const RETRY: Duration = Duration::from_secs(1);
 
@@ -93,6 +103,10 @@ impl Estimates {
 /// falls while cameras rest, and when they came back they stayed on the lowest
 /// layer for seconds. The SFU remembers the estimate from before they rested
 /// and holds it for `WAKE` when one comes back.
+///
+/// GEL-1049: the line may have got slower meanwhile, and mediasoup does not
+/// go below the held estimate however much is lost. So the hold ends as soon
+/// as the viewer asks for much of it again.
 #[derive(Default)]
 pub(super) struct Line(StdMutex<Estimates>);
 impl Line {
@@ -115,11 +129,24 @@ impl Line {
         let mut line = self.estimates();
         line.rested = line.rested.map(|rested| rested.min(line.last));
     }
-    /// The estimate to hold for `WAKE`; none if that prolongs a hold.
+    /// The line does not carry what is held: ends the hold, and holds nothing
+    /// again before the next estimate.
+    fn give_up(&self) {
+        let mut line = self.estimates();
+        line.awake = None;
+        line.last = 0;
+        line.rested = Some(0);
+    }
+    /// The estimate to hold for `WAKE`; none if that prolongs a hold, or if
+    /// nothing is worth holding.
     fn wake(&self, now: Instant) -> Option<u64> {
         let mut line = self.estimates();
+        let bitrate = line.rested.unwrap_or(INITIAL).max(line.last);
+        if bitrate == 0 {
+            return None;
+        }
         let held = line.awake.replace(now + WAKE).is_some();
-        (!held).then(|| line.rested.unwrap_or(INITIAL).max(line.last))
+        (!held).then_some(bitrate)
     }
     #[cfg(test)]
     pub fn held(&self) -> bool {
@@ -148,11 +175,26 @@ impl Line {
         set_minimum(&viewer, bitrate).await;
         let line = self.clone();
         Some(async move {
-            while let Some(rest) = line.awake(Instant::now()) {
-                tokio::time::sleep(rest).await;
-            }
+            line.held_out(&viewer).await;
             lift(&viewer, &viewer.engine.floors, id).await;
         })
+    }
+    /// Returns when the hold is over, or the viewer's line overloaded by it.
+    async fn held_out(&self, viewer: &impl Minimum) {
+        let mut looks = [Sent::default(); 2];
+        // Tokio's clock, which the tests move.
+        while let Some(rest) = self.awake(tokio::time::Instant::now().into_std()) {
+            tokio::time::sleep(rest.min(LOOK)).await;
+            let Some(sent) = viewer.sent().await else {
+                continue;
+            };
+            let [before, last] = looks;
+            looks = [last, sent];
+            if before != Sent::default() && sent.overloads_since(before) {
+                debug!("viewer estimate no longer held: too much is lost");
+                self.give_up();
+            }
+        }
     }
 }
 
@@ -210,9 +252,26 @@ pub(super) async fn steady_estimate(
     }
 }
 
+/// The media bytes a transport has sent, and those it repeated because the
+/// viewer asked for them again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Sent {
+    media: u64,
+    repeated: u64,
+}
+impl Sent {
+    fn overloads_since(self, before: Self) -> bool {
+        let media = self.media.saturating_sub(before.media);
+        let repeated = self.repeated.saturating_sub(before.repeated);
+        repeated >= FEW && repeated * 100 >= (media + repeated) * OVERLOAD_PERCENT
+    }
+}
+
 /// A viewer transport's minimum outgoing bitrate.
 trait Minimum {
     fn set(&self, bitrate: u64) -> impl Future<Output = Result<(), SfuError>> + Send;
+    /// What the transport has sent; none if it does not say.
+    fn sent(&self) -> impl Future<Output = Option<Sent>> + Send;
 }
 struct ViewerTransport {
     engine: Arc<Engine>,
@@ -229,6 +288,19 @@ impl Minimum for ViewerTransport {
                 t.set_min_outgoing_bitrate(bitrate).await
             })
             .await
+    }
+    async fn sent(&self) -> Option<Sent> {
+        let t = self.transport.upgrade().filter(|t| !t.closed())?;
+        let stats = self
+            .engine
+            .native(t, |t| async move { t.get_stats().await })
+            .await
+            .ok()?;
+        let stats = stats.first()?;
+        Some(Sent {
+            media: stats.rtp_bytes_sent,
+            repeated: stats.rtx_bytes_sent,
+        })
     }
 }
 
@@ -430,6 +502,8 @@ mod tests {
         start: tokio::time::Instant,
         requests: StdMutex<Vec<(u128, u64)>>,
         refused: usize,
+        /// The share repeated from 500 ms on, in percent of the media sent.
+        repeated: u64,
     }
     impl Recorded {
         fn new(refused: usize) -> Self {
@@ -437,6 +511,7 @@ mod tests {
                 start: tokio::time::Instant::now(),
                 requests: StdMutex::default(),
                 refused,
+                repeated: 0,
             }
         }
     }
@@ -450,6 +525,59 @@ mod tests {
             }
             Ok(())
         }
+        /// Four cameras in full size: 11.5 Mbit/s.
+        async fn sent(&self) -> Option<Sent> {
+            let ms = self.start.elapsed().as_millis() as u64;
+            Some(Sent {
+                media: 100_000 + ms * 1_440,
+                repeated: ms.saturating_sub(500) * 1_440 * self.repeated / 100,
+            })
+        }
+    }
+
+    /// How long a line that carried 25 Mbit/s before its cameras rested is
+    /// held, in milliseconds, when so much has to be repeated.
+    async fn held_with(repeated: u64) -> (Line, u128) {
+        let line = Line::default();
+        let now = tokio::time::Instant::now();
+        line.estimates()
+            .observe(25_000_000, DESIRED, now.into_std());
+        line.rest();
+        assert_eq!(line.wake(now.into_std()), Some(25_000_000));
+        let viewer = Recorded {
+            repeated,
+            ..Recorded::new(0)
+        };
+        line.held_out(&viewer).await;
+        (line, now.elapsed().as_millis())
+    }
+
+    /// GEL-1049.
+    #[tokio::test(start_paused = true)]
+    async fn the_hold_ends_when_the_line_got_too_slow_for_it() {
+        // Loss begins at 500 ms.
+        let (line, held) = held_with(30).await;
+        assert!((500..=700).contains(&held), "held for {held} ms");
+        // Another camera a moment later does not bring the hold back.
+        assert_eq!(line.wake(Instant::now()), None);
+        assert!(!line.held());
+        // The next estimate is what the line is known to carry.
+        line.estimates().observe(3_000_000, DESIRED, Instant::now());
+        assert_eq!(line.wake(Instant::now()), Some(3_000_000));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_hold_stays_on_a_line_that_always_loses_some_packets() {
+        for repeated in [0, 5, 10] {
+            assert_eq!(held_with(repeated).await.1, WAKE.as_millis());
+        }
+    }
+
+    #[test]
+    fn a_few_repeated_packets_among_few_say_nothing() {
+        let sent = |media, repeated| Sent { media, repeated };
+        assert!(!sent(9_000, 6_000).overloads_since(sent(1_000, 0)));
+        assert!(sent(31_000, 12_000).overloads_since(sent(1_000, 0)));
     }
 
     #[tokio::test(start_paused = true)]
