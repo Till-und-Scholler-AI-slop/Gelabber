@@ -11,7 +11,7 @@ use egui::{
 
 use super::{IconButton, field_border, field_focus_ring, snap};
 use crate::icons::Icon;
-use crate::text::{self, Block};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, control, corner, space};
 
 /// The search row of a menu or dialog, with the line under it.
@@ -77,6 +77,7 @@ pub struct TextField<'a> {
     search: bool,
     /// Kept free at the end, for what its caller puts into the field.
     room: f32,
+    bare: Option<TextStyle>,
 }
 
 impl<'a> TextField<'a> {
@@ -97,6 +98,7 @@ impl<'a> TextField<'a> {
             invalid: false,
             search: false,
             room: 0.0,
+            bare: None,
         }
     }
 
@@ -173,6 +175,13 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// Without a box, in letters of `style`: a heading written where it will
+    /// stand. Its placeholder names it.
+    pub fn bare(mut self, style: TextStyle) -> Self {
+        self.bare = Some(style);
+        self
+    }
+
     /// `maxLength`.
     pub fn char_limit(mut self, limit: usize) -> Self {
         self.char_limit = Some(limit);
@@ -201,8 +210,11 @@ impl<'a> TextField<'a> {
             y += layout_unit(block.height()) + space::S1_5;
         }
 
-        let mut field_rect =
-            Rect::from_min_size(pos2(top.x, y), Vec2::new(width, field_height(&theme)));
+        let height = match self.bare {
+            Some(style) => style.line_px() + 16.0,
+            None => field_height(&theme),
+        };
+        let mut field_rect = Rect::from_min_size(pos2(top.x, y), Vec2::new(width, height));
         if self.search {
             field_rect.set_height(SEARCH);
             field_rect = super::float::span(ui, field_rect);
@@ -246,7 +258,7 @@ impl<'a> TextField<'a> {
             }
             let line = field_rect.bottom() - 1.0;
             super::hairline_h(&painter, &theme, field_rect.x_range(), line);
-        } else {
+        } else if self.bare.is_none() {
             painter.rect(
                 box_rect,
                 corner(f.radius),
@@ -259,11 +271,12 @@ impl<'a> TextField<'a> {
             }
         }
 
-        let right_pad = if self.password { 48.0 } else { 11.0 };
-        let style = if self.search {
-            text::SEARCH
-        } else {
-            text::BODY
+        let side = if self.bare.is_some() { 0.0 } else { 11.0 };
+        let right_pad = if self.password { 48.0 } else { side };
+        let style = match self.bare {
+            Some(style) => style,
+            None if self.search => text::SEARCH,
+            None => text::BODY,
         };
         let color = if self.disabled { c.subtle } else { c.text };
         let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
@@ -280,8 +293,8 @@ impl<'a> TextField<'a> {
         inner.max.x -= self.room;
         let (left, above, below) = match (self.search, theme.floats) {
             (true, _) => (SEARCH_SIDE as i8 + 29, 10, 11),
-            (_, true) => (11, 5, 4),
-            _ => (11, 7, 7),
+            (_, true) if self.bare.is_none() => (side as i8, 5, 4),
+            _ => (side as i8, 7, 7),
         };
         let mut edit = TextEdit::singleline(self.text)
             .id(self.id)
@@ -303,7 +316,7 @@ impl<'a> TextField<'a> {
             edit = edit.char_limit(limit);
         }
         if let Some(placeholder) = self.placeholder {
-            // The typed text's 21px line box, so both sit on one baseline.
+            // The typed text's line box, so both sit on one baseline.
             edit = edit.hint_text(LayoutJob::single_section(
                 placeholder.to_owned(),
                 style.format(c.subtle),

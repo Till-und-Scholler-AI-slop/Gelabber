@@ -9,11 +9,12 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::small_row::testing;
 use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher,
-    press_at, query, wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle,
-    workspace,
+    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, focused_label,
+    launcher, press_at, query, wait_for, wait_for_label, wait_for_path, wait_for_text,
+    wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -447,11 +448,12 @@ fn changed(api: &FakeApi, post: u8, gone: bool) {
     api.gateway.push(frame);
 }
 
-/// The menu under the open post's title.
+/// The menu under the open post's title: the large one, else the header's.
 pub(super) fn open_menu(harness: &mut Harness) -> Vec<String> {
     let chat = super::chat_state(&harness.ctx);
     let (post, _) = chat.lock().shown.expect("a page");
-    let name = harness.ctx.read_response(super::header::name_id(post));
+    let large = harness.ctx.read_response(super::pane::post_title_id(post));
+    let name = large.or_else(|| harness.ctx.read_response(super::header::name_id(post)));
     let at = name.expect("the title").rect.center();
     press_at(harness, at);
     wait_for_label(harness, "Link kopieren");
@@ -487,18 +489,21 @@ fn the_order_and_the_tags_are_chosen_over_the_cards() {
     // Written later than "Mikrofon", and quiet since.
     board.posts[1]["created_at"] = json!(Utc::now());
     let (_board, api, mut harness) = board.open_forum(MICROPHONE);
-    click(&mut harness, "Neueste");
+    click(&mut harness, "Sortieren: Letzte Aktivität");
+    wait_for_label(&mut harness, "Neueste");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::MenuItemRadio, "Neueste");
     wait_for(&mut harness, "the new order", |h| {
         titles(h) == [RULES, CARDS, MICROPHONE]
     });
     assert!(prefs::get(&harness.ctx).newest_posts_first);
 
-    click(&mut harness, "🎧 Technik");
+    click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for(&mut harness, "the posts with the tag", |h| {
         titles(h) == [MICROPHONE]
     });
     // Any of the chosen tags.
-    click(&mut harness, "Regeln");
+    click_role(&mut harness, Role::Button, "Regeln");
     wait_for(&mut harness, "the posts with either tag", |h| {
         titles(h) == [CARDS, MICROPHONE]
     });
@@ -516,10 +521,10 @@ fn no_post_with_the_chosen_tag_says_so() {
     let mut board = three();
     board.posts.remove(0);
     let (_board, _api, mut harness) = board.open_forum(CARDS);
-    click(&mut harness, "🎧 Technik");
+    click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for_label(&mut harness, "Keine Beiträge mit diesen Tags");
     // The way back stays.
-    click(&mut harness, "🎧 Technik");
+    click_role(&mut harness, Role::Button, "🎧 Technik");
     wait_for_label(&mut harness, CARDS);
 }
 
@@ -799,7 +804,6 @@ fn a_moderator_deletes_a_post_after_a_question() {
     open_menu(&mut harness);
     click(&mut harness, "Beitrag löschen");
     wait_for_label(&mut harness, "Beitrag löschen?");
-    wait_for_text(&mut harness, "und alle Antworten werden gelöscht");
     assert_eq!(board.lock().posts.len(), 3);
     click_last(&mut harness, Role::Button, "Beitrag löschen");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{HILFE}"));
@@ -828,25 +832,28 @@ fn a_post_deleted_by_someone_else_leads_to_its_forum() {
 fn a_search_finds_posts_by_title_and_messages_in_them() {
     let _config = TempConfig::new("forum-search");
     let (_board, api, mut harness) = three().open_forum(MICROPHONE);
-    let field = harness.get_by_role_and_label(Role::TextInput, "Suchen");
-    field.focus();
-    harness.step();
+    click(&mut harness, "Nachschlagen");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
     harness.event(egui::Event::Text("knackt".into()));
-    wait_for_label(&mut harness, "Beiträge");
     let hit = format!("Zur Nachricht von Jonas in hilfe › {CARDS}: Bei mir knackt nichts");
     wait_for_label(&mut harness, &hit);
     let title = harness
         .get_by_role_and_label(Role::Button, MICROPHONE)
         .rect();
     assert!(title.bottom() <= harness.get_by_label(&hit).rect().top());
-    click(&mut harness, "Dieses Forum");
+    click(&mut harness, "Bereich: Dieser Server");
+    wait_for_label(&mut harness, "Dieses Forum");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::MenuItemRadio, "Dieses Forum");
     let here = format!("GET /api/channels/{HILFE}/messages/search?q=knackt");
     wait_for(&mut harness, "the search in the forum", |_| {
         api.asked_starting(&here)
     });
     wait_for_label(&mut harness, &hit);
 
-    click_role(&mut harness, Role::Button, &hit);
+    testing::press(&mut harness, &hit);
     wait_for_path(&mut harness, &page_of(2));
 }
 
@@ -897,9 +904,14 @@ fn only_a_followed_post_is_marked_unread() {
         wait_for_label(&mut harness, "Weiß jemand Rat?");
         wait_until_idle(&mut harness);
         harness.get_by_label("Weiß jemand Rat?").click_secondary();
-        open_group(&mut harness, "Mehr", "An Moderation melden");
-        let entry = harness.query_by_label("Als ungelesen markieren");
-        assert_eq!(entry.is_some(), offered, "post {post}");
+        if offered {
+            open_group(&mut harness, "Mehr", "Als ungelesen markieren");
+        } else {
+            // Alone it needs no "Mehr".
+            wait_for_label(&mut harness, "Melden");
+            assert!(harness.query_by_label("Mehr").is_none());
+            assert!(harness.query_by_label("Als ungelesen markieren").is_none());
+        }
     }
 }
 
@@ -910,14 +922,27 @@ fn a_search_hit_of_the_open_post_closes_the_search() {
     let (_board, _api, mut harness) = three().open(&page_of(1));
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Suchen");
-    harness.run_steps(2);
+    click(&mut harness, "Nachschlagen");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
     harness.event(egui::Event::Text("knackt".into()));
-    wait_for_label(&mut harness, "Beiträge");
+    let hits = |h: &AnyHarness<'_>| {
+        let named = h.query_all_by_role_and_label(Role::Button, MICROPHONE);
+        named.map(|n| n.rect()).collect::<Vec<_>>()
+    };
+    // Beside the post's own title.
+    wait_for(&mut harness, "the post among the hits", |h| {
+        hits(h).len() == 2
+    });
     wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Button, MICROPHONE);
-    wait_for_label(&mut harness, "Weiß jemand Rat?");
-    assert!(harness.query_by_label("Beiträge").is_none());
+    let found = hits(&harness);
+    let found = found.iter().max_by(|a, b| a.left().total_cmp(&b.left()));
+    press_at(&mut harness, found.expect("the hit").center());
+    wait_for(&mut harness, "the search to close", |h| {
+        h.query_by_label("Suchen").is_none()
+    });
+    assert!(harness.query_by_label("Weiß jemand Rat?").is_some());
 }
 
 /// The forum goes while one of its posts is open: deleted, or no longer
@@ -1040,7 +1065,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         (
             "the mentions",
             |h| overlays::open_inbox(&h.ctx.clone(), InboxView::Mentions),
-            "Wohnzimmer · hilfe",
+            "hilfe",
         ),
         (
             "the unread ones",
@@ -1049,10 +1074,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         ),
         (
             "the saved messages",
-            |h| {
-                let client = h.state_mut().app().unwrap().client().clone();
-                overlays::open_saved(&h.ctx.clone(), &client);
-            },
+            |h| overlays::open_saved(&h.ctx.clone()),
             "hilfe",
         ),
         (

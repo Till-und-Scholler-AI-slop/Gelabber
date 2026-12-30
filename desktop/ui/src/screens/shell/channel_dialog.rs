@@ -679,6 +679,7 @@ fn topic_field(
             false => servers::channel_topic_label(),
         },
         hint: "",
+        bare: false,
         max: 1024,
         gap: space::S2,
         min_height: 50.75,

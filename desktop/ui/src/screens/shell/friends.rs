@@ -673,7 +673,7 @@ pub(crate) fn message(app: &mut AppCtx, user: Uuid) {
 
 /// Whether "Anrufen" can go to a friend: into the known conversation if it
 /// takes calls, else into the one it opens.
-fn may_call(app: &AppCtx, user: Uuid) -> bool {
+pub(crate) fn may_call(app: &AppCtx, user: Uuid) -> bool {
     app.client
         .with_state(|s| s.dm_with(user).is_none_or(|dm| s.callable(dm.id)))
 }
@@ -683,7 +683,7 @@ fn calling_id() -> Id {
 }
 
 /// "Anrufen": opens the conversation and calls there, once it is known.
-fn start_call(ctx: &egui::Context, app: &mut AppCtx, user: Uuid) {
+pub(crate) fn start_call(ctx: &egui::Context, app: &mut AppCtx, user: Uuid) {
     message(app, user);
     ctx.data_mut(|d| d.insert_temp(calling_id(), user));
     ctx.request_repaint();

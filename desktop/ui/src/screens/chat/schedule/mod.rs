@@ -1,43 +1,38 @@
-//! Scheduled messages (GEL-96) at the composer: the menu of times a right
-//! click or a long press on "Senden" opens, as the paperclip's entry does,
-//! the dialog for any other time, and the line
-//! that counts those of the conversation. Their list is an overlay
+//! Scheduled messages (GEL-96) at the composer: a right click or a long
+//! press on "Senden" asks when, as the paperclip's entry does, and a line
+//! counts those of the conversation. Their list is in the inbox
 //! (shell/overlays/scheduled.rs).
 
+mod ask;
 pub mod edit;
 mod line;
 mod presets;
 pub mod when;
 
+pub use ask::AskTime;
 pub use line::{Line, Pressed};
 
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, Utc};
-use egui::{Rect, Response, Sense, Ui};
+use egui::{Rect, Response, Ui};
 use gelabber_client::{Client, OpState, OutgoingFile, SendError, SendStatus};
-use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
 use super::composer::{ComposerAction, ComposerState, Replying};
-use super::markdown::TimeStyle;
-use super::time;
 use crate::screens::shell::row_menu;
-use crate::widgets::Popover;
-use crate::widgets::float::{self, Row};
-use presets::presets;
-use when::{Outcome, TimeDialog};
+use when::{Outcome, Purpose};
 
 /// A composer's message on its way into the scheduled ones.
 #[derive(Default)]
 pub struct Schedule {
-    menu: bool,
-    /// Opens with the next frame.
+    /// Asks when it goes out.
+    asking: Option<AskTime>,
+    /// Asks from the next frame on.
     opens: bool,
     /// The press on "Senden" that opened the menu is still held: its
     /// release sends nothing.
     held: bool,
-    dialog: Option<TimeDialog>,
     /// What was given to the client, until it says how that went.
     sent: Option<Given>,
 }
@@ -165,12 +160,14 @@ pub fn from_menu(
     off: bool,
     now: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
-    state.schedule.menu &= !off && state.gif.is_none();
+    if off || state.gif.is_some() {
+        state.schedule.asking.take_if(|asking| asking.in_menu());
+    }
     choose(ui, state, anchor, None, now)
 }
 
-/// The menu of times over `send` and the dialog behind it. `off`: there is
-/// nothing to send. Returns the time that was chosen.
+/// Asks at `send` when the message goes out. `off`: there is nothing to
+/// send. Returns the time that was chosen.
 pub fn controls(
     ui: &mut Ui,
     state: &mut ComposerState,
@@ -181,18 +178,20 @@ pub fn controls(
     let on = !off && state.gif.is_none();
     let schedule = &mut state.schedule;
     schedule.held &= !ui.input(|i| i.pointer.primary_pressed());
+    let ask = || AskTime::new(Purpose::New, send.rect, None);
     if !on {
-        schedule.menu = false;
+        // The calendar stays: what it is for may come back.
+        schedule.asking.take_if(|asking| asking.in_menu());
     } else if send.secondary_clicked() || row_menu::menu_key(ui, send) {
-        schedule.menu = true;
+        schedule.asking = Some(ask());
     } else if !schedule.held && long_press(ui, send) {
-        schedule.menu = true;
+        schedule.asking = Some(ask());
         schedule.held = true;
     }
     choose(ui, state, send.rect, Some(send.id), now)
 }
 
-/// The menu over `anchor` and the dialog, as far as they are open; `opener`,
+/// The question for the time at `anchor`, as far as it is open; `opener`,
 /// at the row's end, takes the focus back when the menu is left.
 fn choose(
     ui: &mut Ui,
@@ -203,88 +202,31 @@ fn choose(
 ) -> Option<DateTime<Utc>> {
     let schedule = &mut state.schedule;
     let mut at = None;
-    if schedule.menu {
-        match menu(ui, anchor, opener.is_some(), now) {
-            Menu::Open => {}
-            Menu::Close => schedule.menu = false,
-            Menu::At(chosen) => {
-                schedule.menu = false;
+    if let Some(asking) = &mut schedule.asking {
+        let in_menu = asking.in_menu();
+        (asking.anchor, asking.at_end) = (anchor, opener.is_some());
+        match asking.show(ui, now, false, None) {
+            Outcome::Open => {}
+            Outcome::Close => {
+                schedule.asking = None;
+                if !in_menu {
+                    state.focus = true;
+                } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    match opener {
+                        Some(id) => ui.memory_mut(|m| m.request_focus(id)),
+                        None => state.focus = true,
+                    }
+                }
+            }
+            Outcome::Pick(chosen) => {
+                schedule.asking = None;
                 at = Some(chosen);
-            }
-            Menu::Pick => {
-                schedule.menu = false;
-                schedule.dialog = Some(TimeDialog::new(now));
-            }
-        }
-        if !schedule.menu && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            match opener {
-                Some(id) => ui.memory_mut(|m| m.request_focus(id)),
-                None => state.focus = true,
             }
         }
     }
     if std::mem::take(&mut schedule.opens) {
-        schedule.menu = true;
+        schedule.asking = Some(AskTime::new(Purpose::New, anchor, None));
         ui.ctx().request_repaint();
     }
-    if let Some(dialog) = &mut schedule.dialog {
-        match when::show(ui.ctx(), dialog, now, false, None) {
-            Outcome::Open => {}
-            Outcome::Close => {
-                schedule.dialog = None;
-                state.focus = true;
-            }
-            Outcome::Pick(chosen) => {
-                schedule.dialog = None;
-                at = Some(chosen);
-            }
-        }
-    }
     at
-}
-
-enum Menu {
-    Open,
-    Close,
-    At(DateTime<Utc>),
-    Pick,
-}
-
-/// The times to choose from, each with its day and time, and "Datum und
-/// Uhrzeit wählen…". `at_end`: its right edge is the anchor's.
-fn menu(ui: &Ui, anchor: Rect, at_end: bool, now: DateTime<Utc>) -> Menu {
-    let shown = |at| time::format_moment(at, TimeStyle::Date, now);
-    let offered: Vec<(String, String, DateTime<Utc>)> = presets(now, &Local)
-        .into_iter()
-        .map(|(preset, at)| (preset.label(&at), shown(at.timestamp()), at.to_utc()))
-        .collect();
-    let indices: Vec<usize> = (0..=offered.len()).collect();
-    row_menu::walk(ui, 0, &indices);
-    let mut chosen = Menu::Open;
-    let mut popover = Popover::new("schedule", anchor).above();
-    if at_end {
-        popover = popover.align_end();
-    }
-    let shown = popover.show(ui.ctx(), |ui| {
-        let name = ui.interact(
-            ui.max_rect(),
-            egui::Id::unique("schedule-menu"),
-            Sense::hover(),
-        );
-        crate::widgets::announce(&name, egui::Role::Menu, texts::schedule_menu());
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for (i, (label, shown, at)) in offered.iter().enumerate() {
-            let row = Row::new(label).note(Some(shown));
-            if row.show_as(ui, row_menu::item_id(0, i)).clicked() {
-                chosen = Menu::At(*at);
-            }
-        }
-        float::rule(ui);
-        let last = row_menu::item_id(0, offered.len());
-        let pick = Row::new(texts::schedule_pick());
-        if pick.show_as(ui, last).clicked() {
-            chosen = Menu::Pick;
-        }
-    });
-    if shown.is_none() { Menu::Close } else { chosen }
 }

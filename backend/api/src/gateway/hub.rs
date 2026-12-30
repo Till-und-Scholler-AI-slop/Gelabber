@@ -986,24 +986,18 @@ impl Gateway {
         // DMs are channel rows too. A channel limited to roles the user does
         // not hold counts as gone. `talks` is the channel's "who writes / who
         // speaks" list (GEL-92).
-        let rows: Vec<(Uuid, bool)> = if wanted.is_empty() {
-            Vec::new()
-        } else {
-            sqlx::query_as(
-                "SELECT id, channel_talks_to(id, $2) FROM channels \
-                 WHERE id = ANY($1) AND channel_visible_to(id, $2)",
-            )
-            .bind(&wanted)
-            .bind(user_id)
-            .fetch_all(&mut *db)
-            .await?
-        };
-        let existing: HashSet<Uuid> = rows.iter().map(|(cid, _)| *cid).collect();
-        let silent: HashSet<Uuid> = rows
-            .iter()
-            .filter(|(_, talks)| !talks)
-            .map(|(cid, _)| *cid)
-            .collect();
+        let mut existing = HashSet::new();
+        let mut silent = HashSet::new();
+        if !wanted.is_empty() {
+            let rows =
+                crate::servers::membership::channel_access(&mut *db, user_id, &wanted).await?;
+            for channel in rows.into_iter().filter(|channel| channel.sees) {
+                existing.insert(channel.id);
+                if !channel.talks {
+                    silent.insert(channel.id);
+                }
+            }
+        }
         for (sid, revision) in access {
             let current = revisions.get(&sid).copied();
             if current.is_none_or(|now| now.0 != revision.0) {

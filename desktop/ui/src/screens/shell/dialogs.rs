@@ -3,7 +3,7 @@
 //! the invite link, channel and category forms, delete confirmations and
 //! "Neue Nachricht". One is open at a time; [`show`] draws it.
 
-use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, Category, Channel, Client, Invite, OpState, PostCard};
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -790,43 +790,6 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
     };
     let block = Block::new(ui, job, mono);
     paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
-}
-
-/// `.ui-chip`: 32 tall, pill, accent border and selected fill when chosen.
-pub(crate) fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let style = if selected {
-        text::UI.weight(600.0)
-    } else {
-        text::UI
-    };
-    let block = Block::single(ui, label, style, c.text);
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(block.width() + 26.0, 32.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-    let fill = if selected {
-        c.selected
-    } else if response.hovered() {
-        c.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect(
-        rect,
-        corner(theme.radius.full),
-        fill,
-        Stroke::new(1.0, if selected { c.text } else { c.border_strong }),
-        StrokeKind::Inside,
-    );
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.full, &theme);
-    }
-    paint_mid(ui.painter(), &block, rect.left() + 13.0, rect.center().y);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
 }
 
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you

@@ -5,6 +5,7 @@ use egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
+use super::small_row::testing;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, query, wait_for,
     wait_for_label, wait_until_idle, workspace,
@@ -128,10 +129,11 @@ fn open(route: &str) -> (FakeApi, Harness) {
     (api, harness)
 }
 
-/// #allgemein with its details open.
+/// #allgemein with its pictures and videos listed.
 fn open_details() -> (FakeApi, Harness) {
     let (api, mut harness) = open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
     click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Tab, "Medien");
     wait_for_label(&mut harness, "Urlaub.mp4 2 KB");
     wait_until_idle(&mut harness);
     (api, harness)
@@ -151,14 +153,14 @@ fn wait_to_close(harness: &mut Harness) {
     });
 }
 
-/// The arrows go through the four lists and round; a first page without an
-/// entry is followed by the next. Esc closes, the focus on the button.
+/// The arrows go through the lists and round; a first page without an entry
+/// is followed by the next. "Alles" has some of each. Esc closes, the focus
+/// on the button.
 #[test]
 fn the_tabs_lead_to_each_list() {
     let _config = TempConfig::new("details-tabs");
     let (_api, mut harness) = open_details();
     assert_eq!(selected(&harness), ["Medien"]);
-    click_role(&mut harness, Role::Tab, "Medien");
     let next = |harness: &mut Harness, tab: &str, entry: &str| {
         wait_until_idle(harness);
         harness.key_press(Key::ArrowRight);
@@ -168,11 +170,16 @@ fn the_tabs_lead_to_each_list() {
     };
     next(&mut harness, "Dateien", "Plan.pdf 2 KB");
     next(&mut harness, "Links", "Omas Rezept");
-    next(&mut harness, "Angepinnt", "Nachricht 2");
+    let pin = "Zur Nachricht von Mia: Nachricht 2";
+    next(&mut harness, "Alles", pin);
+    for part in ["Angepinnt", "Medien", "Dateien", "Links"] {
+        harness.get_by_role_and_label(Role::Heading, part);
+    }
+    next(&mut harness, "Angepinnt", pin);
     next(&mut harness, "Medien", "Urlaub.mp4 2 KB");
     wait_until_idle(&mut harness);
     harness.key_press(Key::ArrowLeft);
-    wait_for_label(&mut harness, "Nachricht 2");
+    wait_for_label(&mut harness, pin);
 
     harness.key_press(Key::Escape);
     wait_to_close(&mut harness);
@@ -186,20 +193,20 @@ fn highlighted(harness: &egui_kittest::Harness<'_, Launcher>) -> Option<String> 
     message.map(|(message, _)| message.to_string())
 }
 
-/// A jump leaves the details for the message, from an entry and from the
-/// viewer, which has the pictures of the entry's message.
+/// The chat goes to the message of a pressed entry and the list stays
+/// beside it. A picture opens in the viewer, with the others of its message.
 #[test]
 fn an_entry_leads_to_its_message() {
     let _config = TempConfig::new("details-jump");
     let (_api, mut harness) = open_details();
-    let jump = harness.query_all_by_label("Zur Nachricht springen").last();
-    jump.expect("the video's").click();
-    wait_to_close(&mut harness);
+    click_role(&mut harness, Role::Tab, "Dateien");
+    testing::press(&mut harness, "Zur Nachricht von Mia: Plan.pdf");
     wait_for(&mut harness, "the message", |h| {
-        highlighted(h) == Some(id(2))
+        highlighted(h) == Some(id(1))
     });
+    assert_eq!(selected(&harness), ["Dateien"]);
 
-    click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Tab, "Medien");
     wait_for_label(&mut harness, "Meer.png vergrößern");
     click(&mut harness, "Meer.png vergrößern");
     wait_for(&mut harness, "the viewer", |h| {
@@ -247,6 +254,7 @@ fn a_blocked_persons_entries_are_folded() {
 
     let (_api, mut harness) = open(&format!("/d/{DM}"));
     click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Tab, "Medien");
     wait_for(&mut harness, "the picture", |h| {
         h.query_by_label_contains("Gemein.png").is_some()
     });
@@ -270,8 +278,8 @@ fn a_dms_name_opens_its_menu() {
     wait_for(&mut harness, "the profile", |_| api.saw(&profile));
 }
 
-/// In a narrow window the name is cut and the search a button: no part of
-/// the header lies over another, and the details can be opened.
+/// In a narrow window the name is cut: no part of the header lies over
+/// another, and the look-up opens in the chat's place, with the way back.
 #[test]
 fn a_narrow_header_keeps_the_details_in_reach() {
     let _config = TempConfig::new("details-narrow");
@@ -280,7 +288,7 @@ fn a_narrow_header_keeps_the_details_in_reach() {
     // (GEL-259).
     harness.set_size(egui::vec2(420.0, 600.0));
     wait_until_idle(&mut harness);
-    let parts = [PEER, "Suchen", "Nachschlagen"].map(|label| {
+    let parts = [PEER, "Nachschlagen"].map(|label| {
         let mut parts = harness.query_all_by_label(label).map(|part| part.rect());
         parts
             .rfind(|part| part.top() < 48.0 && part.left() > 64.0)
@@ -290,24 +298,41 @@ fn a_narrow_header_keeps_the_details_in_reach() {
         assert!(pair[0].right() <= pair[1].left(), "{pair:?}");
     }
     click_role(&mut harness, Role::Button, "Nachschlagen");
-    wait_for_label(&mut harness, "Zurück zum Chat");
+    wait_for(&mut harness, "the look-up alone", |h| {
+        h.query_by_role_and_label(Role::Tab, "Medien").is_some()
+            && h.query_by_role(Role::MultilineTextInput).is_none()
+    });
+    click_role(&mut harness, Role::Button, "Zurück");
+    wait_to_close(&mut harness);
 }
 
-/// Tab goes on to what is below the end of the list's view.
+/// Tab goes on to what is below the end of the list's view, and from a
+/// message to its file.
 #[test]
 fn the_keyboard_reaches_every_entry() {
     let _config = TempConfig::new("details-keyboard");
     let (_api, mut harness) = open_details();
     harness.set_size(egui::vec2(1280.0, 380.0));
     click_role(&mut harness, Role::Tab, "Medien");
-    let video = "Urlaub.mp4 2 KB";
-    for _ in 0..12 {
-        if focused_label(&harness).as_deref() == Some(video) {
-            break;
+    let press_until = |harness: &mut Harness, words: &str| {
+        for _ in 0..12 {
+            if focused_label(harness).is_some_and(|label| label.contains(words)) {
+                return;
+            }
+            harness.key_press(Key::Tab);
+            wait_until_idle(harness);
         }
-        harness.key_press(Key::Tab);
-        wait_until_idle(&mut harness);
-    }
-    assert_eq!(focused_label(&harness).as_deref(), Some(video));
+        panic!("Tab never reached {words}");
+    };
+    press_until(&mut harness, "Strand.png");
+    let video = "Urlaub.mp4 2 KB";
+    press_until(&mut harness, video);
     assert!(harness.get_by_label(video).rect().bottom() <= 380.0);
+
+    click_role(&mut harness, Role::Tab, "Dateien");
+    press_until(&mut harness, "Zur Nachricht von Mia: Plan.pdf");
+    harness.key_press(Key::Tab);
+    wait_until_idle(&mut harness);
+    let plan = "Plan.pdf 2 KB";
+    assert_eq!(focused_label(&harness).as_deref(), Some(plan));
 }

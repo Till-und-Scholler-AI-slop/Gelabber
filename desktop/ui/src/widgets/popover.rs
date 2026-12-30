@@ -322,7 +322,12 @@ impl Popover {
                         && !nested.iter().any(|r| r.contains(p))
                 })
         });
-        if escape || outside { None } else { out }
+        // Esc closes the innermost.
+        if (escape && nested.is_empty()) || outside {
+            None
+        } else {
+            out
+        }
     }
 }
 

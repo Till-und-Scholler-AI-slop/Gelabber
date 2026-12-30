@@ -1,9 +1,9 @@
 //! The report dialog ("Server melden" of components/DirectoryDialogs.tsx,
 //! generalised in GEL-131): a reason and details that go to the instance's
-//! operator, about a server, a message or a person, or (GEL-136) a message
-//! flagged to the server's moderators. A server's report and a flag close
-//! with a toast; a report of a message or a person thanks and offers to
-//! block them.
+//! operator, about a server, a message or a person. A message in a server
+//! can go to that server's moderators instead (GEL-136): the dialog asks. A
+//! server's report and one to the moderators close with a toast; the
+//! operator's of a message or a person thanks and offers to block them.
 
 use egui::{Sense, Ui, vec2};
 use gelabber_client::{ApiError, OpState, ReportBody, ReportFiled, ReportReason};
@@ -17,7 +17,7 @@ use crate::screens::settings::controls::{self, TextareaExtras};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, ButtonVariant, FormError, Modal, float};
+use crate::widgets::{Button, ButtonVariant, FormError, Modal, field, float};
 
 /// `REPORT_DETAILS_MAX` (operator's `reports::DETAILS_MAX`).
 const DETAILS_MAX: usize = 1000;
@@ -64,11 +64,15 @@ pub fn validate_details(raw: &str, reason: ReportReason) -> Option<&'static str>
 pub enum Target {
     /// A directory listing.
     Server { id: Uuid, name: String },
-    /// A message of someone else; `name` is its author's.
+    /// A message of someone else; `name` is its author's, `excerpt` its
+    /// text in one line. `moderated`: the server's moderators can see it
+    /// instead of the operator.
     Message {
         id: Uuid,
         author: Uuid,
         name: String,
+        excerpt: String,
+        moderated: bool,
     },
     /// A person other than the reporter; `server`: where they are reported
     /// from, whose values the report keeps too (GEL-94).
@@ -77,22 +81,31 @@ pub enum Target {
         name: String,
         server: Option<Uuid>,
     },
-    /// A message of someone else in a server channel, to that server's
-    /// moderators; `name` is its author's, `excerpt` its text in one line.
-    Flag {
-        id: Uuid,
-        name: String,
-        excerpt: String,
-    },
+}
+
+/// Who gets the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Audience {
+    Moderators,
+    Operator,
+}
+
+/// In the order the dialog lists them.
+const AUDIENCES: [Audience; 2] = [Audience::Moderators, Audience::Operator];
+
+impl Audience {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Moderators => texts::report_to_moderators(),
+            Self::Operator => texts::report_to_operator(),
+        }
+    }
 }
 
 impl Target {
     fn id(&self) -> Uuid {
         match self {
-            Self::Server { id, .. }
-            | Self::Message { id, .. }
-            | Self::Account { id, .. }
-            | Self::Flag { id, .. } => *id,
+            Self::Server { id, .. } | Self::Message { id, .. } | Self::Account { id, .. } => *id,
         }
     }
 
@@ -101,51 +114,60 @@ impl Target {
             Self::Server { .. } => texts::report_title(),
             Self::Message { .. } => texts::report_title_message(),
             Self::Account { .. } => texts::report_title_account(),
-            Self::Flag { .. } => texts::flag_title(),
         }
     }
 
     /// What the title is about.
     fn subject(&self) -> &str {
         match self {
-            Self::Server { name, .. }
-            | Self::Message { name, .. }
-            | Self::Account { name, .. }
-            | Self::Flag { name, .. } => name,
+            Self::Server { name, .. } | Self::Message { name, .. } | Self::Account { name, .. } => {
+                name
+            }
         }
     }
 
-    /// Who sees what of someone's, under the form.
+    /// The reporter chooses who sees it.
+    fn moderated(&self) -> bool {
+        matches!(
+            self,
+            Self::Message {
+                moderated: true,
+                ..
+            }
+        )
+    }
+
+    /// Who sees what of someone's, under the form, where there is no choice.
     fn note(&self) -> Option<&'static str> {
         match self {
-            Self::Server { .. } => None,
-            Self::Message { .. } => Some(texts::report_lead_message()),
+            Self::Message { .. } if !self.moderated() => Some(texts::report_lead_message()),
             Self::Account { .. } => Some(texts::report_lead_account()),
-            Self::Flag { .. } => Some(texts::flag_lead()),
-        }
-    }
-
-    /// The message the form shows under the lead: author and excerpt.
-    fn quote(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::Flag { name, excerpt, .. } => Some((name, excerpt)),
             _ => None,
         }
     }
 
-    /// The toast a filed report closes with; `None`: the thanks instead.
-    fn sent(&self) -> Option<&'static str> {
+    /// The message the form shows: author and excerpt.
+    fn quote(&self) -> Option<(&str, &str)> {
         match self {
-            Self::Server { .. } => Some(texts::report_sent()),
-            Self::Flag { .. } => Some(texts::flag_sent()),
-            Self::Message { .. } | Self::Account { .. } => None,
+            Self::Message { name, excerpt, .. } => Some((name, excerpt)),
+            _ => None,
+        }
+    }
+
+    /// The toast a report to `audience` closes with; `None`: the thanks
+    /// instead.
+    fn sent(&self, audience: Audience) -> Option<&'static str> {
+        match (self, audience) {
+            (Self::Server { .. }, _) => Some(texts::report_sent()),
+            (_, Audience::Moderators) => Some(texts::flag_sent()),
+            _ => None,
         }
     }
 
     /// The person the thanks offer to block.
     fn person(&self) -> Option<(Uuid, &str)> {
         match self {
-            Self::Server { .. } | Self::Flag { .. } => None,
+            Self::Server { .. } => None,
             Self::Message { author, name, .. } => Some((*author, name)),
             Self::Account { id, name, .. } => Some((*id, name)),
         }
@@ -154,6 +176,7 @@ impl Target {
 
 pub struct ReportDialog {
     target: Target,
+    audience: Audience,
     /// No reason is chosen for the reporter.
     reason: Option<ReportReason>,
     details: String,
@@ -166,6 +189,11 @@ pub struct ReportDialog {
 impl ReportDialog {
     pub fn new(target: Target) -> Self {
         Self {
+            audience: if target.moderated() {
+                Audience::Moderators
+            } else {
+                Audience::Operator
+            },
             target,
             reason: None,
             details: String::new(),
@@ -235,7 +263,7 @@ pub(crate) fn form_error(ui: &mut Ui, errors: &FormErrors) {
 pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut ReportDialog) -> bool {
     if let Some(result) = poll(&mut d.pending) {
         match result {
-            Ok(_) if let Some(toast) = d.target.sent() => {
+            Ok(_) if let Some(toast) = d.target.sent(d.audience) => {
                 app.toasts.notify(toast);
                 return false;
             }
@@ -314,6 +342,17 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
         block.paint(ui.painter(), rect.min);
         crate::widgets::announce(&response, role, words);
     };
+    if d.target.moderated() {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = space::S1_5;
+            field::label(ui, texts::report_who());
+            let names = AUDIENCES.map(Audience::label);
+            let chosen = AUDIENCES.iter().position(|a| *a == d.audience);
+            if let Some(at) = float::strip(ui, "report-who", &names, chosen).filter(|_| !pending) {
+                d.audience = AUDIENCES[at];
+            }
+        });
+    }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for reason in REASONS {
@@ -419,13 +458,15 @@ fn submit(app: &AppCtx, d: &mut ReportDialog) {
         },
     };
     let http = app.client.http().clone();
-    let target = d.target.clone();
+    let (target, audience) = (d.target.clone(), d.audience);
     d.pending = Some(Pending::spawn(app.client, async move {
         match target {
             Target::Server { id, .. } => http.report_listing(id, &body).await,
+            Target::Message { id, .. } if audience == Audience::Moderators => {
+                http.flag_message(id, &body).await
+            }
             Target::Message { id, .. } => http.report_message(id, &body).await,
             Target::Account { id, .. } => http.report_user(id, &body).await,
-            Target::Flag { id, .. } => http.flag_message(id, &body).await,
         }
     }));
 }
@@ -435,8 +476,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::Queryable;
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
     use parking_lot::Mutex;
     use serde_json::{Value, json};
 
@@ -494,7 +535,7 @@ mod tests {
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
                     Some(Reply::json(json!({
                         "messages": [
-                            message(HIS, JONAS, "Jonas", "Kauft billige Uhren!", 1),
+                            message(HIS, JONAS, "Jonas", "Kauft **billige** Uhren!", 1),
                             message(MINE, LENA, "Lena", "Bitte nicht.", 2),
                         ],
                         "has_more": false
@@ -533,8 +574,8 @@ mod tests {
             .map(|(_, b)| b.clone())
     }
 
-    /// The menu of Lena's own message has no "Nachricht melden"; Jonas's
-    /// has, and its report goes to the message's route. The thanks offer
+    /// The menu of Lena's own message has no "Melden"; Jonas's has one, and
+    /// for the operator it goes to the message's report route. The thanks offer
     /// to block Jonas, which asks first and then is gone.
     #[test]
     fn a_message_is_reported_and_its_author_can_be_blocked() {
@@ -556,12 +597,11 @@ mod tests {
         harness
             .get_by_label("Kauft billige Uhren!")
             .click_secondary();
-        open_group(&mut harness, "Mehr", "An Betreiber melden");
-        click_role(&mut harness, Role::MenuItem, "An Betreiber melden");
-        wait_for_label(
-            &mut harness,
-            "Der Betreiber sieht die Nachricht, wie sie jetzt ist.",
-        );
+        open_group(&mut harness, "Mehr", "Melden");
+        click_role(&mut harness, Role::MenuItem, "Melden");
+        wait_for_label(&mut harness, "Betreiber von Gelabber");
+        wait_until_idle(&mut harness);
+        click_role(&mut harness, Role::RadioButton, "Betreiber von Gelabber");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");
@@ -589,8 +629,8 @@ mod tests {
         harness.get_by_label("Danke, der Betreiber sieht es sich an.");
     }
 
-    /// Jonas's profile has "Melden" beside "Blockieren": the report takes
-    /// the profile's place and goes to the person's route.
+    /// Jonas's card has "Melden" under "Mehr": the report takes the card's
+    /// place and goes to the person's route.
     #[test]
     fn a_person_is_reported_from_their_profile() {
         let _config = TempConfig::new("report-account");
@@ -600,17 +640,17 @@ mod tests {
         let ctx = harness.ctx.clone();
         wait_until_idle(&mut harness);
         super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        wait_for(&mut harness, "the profile", |h| {
-            h.query_by_role_and_label(Role::Button, "Blockieren")
+        let card = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
                 .is_some()
-        });
-        wait_until_idle(&mut harness);
-        click_role(&mut harness, Role::Button, "Melden");
+        };
+        wait_for(&mut harness, "the card", card);
+        super::super::person_card::testing::choose(&mut harness, "Melden");
         wait_for_label(
             &mut harness,
             "Der Betreiber sieht das Profil, wie es jetzt ist.",
         );
-        assert!(harness.query_by_label("Nachricht senden").is_none());
+        assert!(!card(&harness));
         click_role(&mut harness, Role::RadioButton, "Belästigung");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");
@@ -636,10 +676,10 @@ mod tests {
         assert!(sent_to(&sent, &format!("PUT /users/me/blocks/{JONAS}")).is_none());
     }
 
-    /// "An Moderation melden" (GEL-136) is its own entry beside "An
-    /// Betreiber melden", on Jonas's message only. Its dialog says who sees it and
-    /// shows the message; the flag goes to the message's flag route and
-    /// closes with the moderators' thanks, not the operator's.
+    /// "Melden" on a server's message asks who should see it, the
+    /// moderators first (GEL-136), and shows the message; to them it goes to
+    /// the message's flag route and closes with their thanks, not the
+    /// operator's.
     #[test]
     fn a_message_is_flagged_to_the_moderators() {
         let _config = TempConfig::new("report-flag");
@@ -648,25 +688,18 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "Bitte nicht.");
         wait_until_idle(&mut harness);
-        harness.get_by_label("Bitte nicht.").click_secondary();
-        // Mine has nothing under "Mehr", where the reports are.
-        wait_for_label(&mut harness, "Kopieren");
-        assert!(harness.query_by_label("Mehr").is_none());
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Kopieren").is_none()
-        });
-
         harness
             .get_by_label("Kauft billige Uhren!")
             .click_secondary();
-        open_group(&mut harness, "Mehr", "An Moderation melden");
-        harness.get_by_role_and_label(Role::MenuItem, "An Betreiber melden");
-        click_role(&mut harness, Role::MenuItem, "An Moderation melden");
-        wait_for_label(
-            &mut harness,
-            "Geht an die Moderation, nicht an den Betreiber.",
-        );
+        open_group(&mut harness, "Mehr", "Melden");
+        click_role(&mut harness, Role::MenuItem, "Melden");
+        let moderators = "Moderation dieses Servers";
+        wait_for(&mut harness, "who should see it", |h| {
+            h.query_by_role_and_label(Role::RadioButton, moderators)
+                .is_some()
+        });
+        let first = harness.get_by_role_and_label(Role::RadioButton, moderators);
+        assert_eq!(first.accesskit_node().toggled(), Some(Toggled::True));
         harness.get_by_label("Jonas: Kauft billige Uhren!");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);

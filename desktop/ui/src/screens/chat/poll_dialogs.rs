@@ -18,6 +18,7 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, space};
 use crate::widgets::avatar::AvatarSize;
 use crate::widgets::field::{self, field_id};
+use crate::widgets::tooltip::{self, Tooltip};
 use crate::widgets::{Avatar, Button, FormError, IconButton, Link, Modal, TextField, float};
 
 /// The server's limits, in characters and answers.
@@ -46,6 +47,11 @@ pub(super) fn show(
 ) {
     create(ctx, client, chat, channel);
     let pane = chat.panes.entry(channel).or_default();
+    if let Some(peek) = pane.poll_peek.as_mut()
+        && !peek.show(ctx, client)
+    {
+        pane.poll_peek = None;
+    }
     if let Some(voters) = pane.poll_voters.as_mut()
         && !voters.show(ctx, client, images, channel)
     {
@@ -59,14 +65,7 @@ pub(super) fn show(
                 .is_some_and(|p| !p.ended(now))
         });
         let answer = if running {
-            overlays::confirm::dialog(
-                ctx,
-                texts::end_title(),
-                Some(texts::end_message()),
-                texts::end(),
-                false,
-                false,
-            )
+            overlays::confirm::dialog(ctx, texts::end_title(), None, texts::end(), false, false)
         } else {
             Some(false)
         };
@@ -94,13 +93,7 @@ fn create(ctx: &Context, client: &Client, chat: &mut ChatState, channel: Uuid) {
                 client.clear_op(OP);
                 open = false;
                 chat.panes.entry(channel).or_default().go_latest();
-                if chat
-                    .contexts
-                    .get(&channel)
-                    .is_some_and(|x| x.query.is_none())
-                {
-                    chat.contexts.remove(&channel);
-                }
+                chat.contexts.remove(&channel);
             }
             Some(OpState::Failed(error)) => {
                 client.clear_op(OP);
@@ -326,28 +319,31 @@ fn length(text: &str) -> usize {
 
 /// "Stimmen für …": who voted for an answer.
 pub struct Voters {
+    votes: Votes,
+    text: String,
+    /// The people the reader blocks are shown too.
+    unfolded: bool,
+}
+
+/// Who voted for an answer, asked for again as votes come and go.
+struct Votes {
     message: Uuid,
     answer: usize,
-    text: String,
     /// The message's revision the list was asked for at: every vote is one.
     asked: Option<Option<i64>>,
     request: Option<Pending<Result<PollVoters, ApiError>>>,
     /// The last list that came, or why there is none.
     list: Option<Result<Vec<Author>, String>>,
-    /// The people the reader blocks are shown too.
-    unfolded: bool,
 }
 
-impl Voters {
-    pub fn new(message: Uuid, answer: usize, text: String) -> Self {
+impl Votes {
+    fn new(message: Uuid, answer: usize) -> Self {
         Self {
             message,
             answer,
-            text,
             asked: None,
             request: None,
             list: None,
-            unfolded: false,
         }
     }
 
@@ -358,18 +354,8 @@ impl Voters {
         }));
     }
 
-    /// False once it is closed, or the message was deleted.
-    fn show(&mut self, ctx: &Context, client: &Client, images: &Images, channel: Uuid) -> bool {
-        let (revision, deleted) = client.with_state(|s| {
-            (
-                s.find_message(self.message).map(|m| m.revision),
-                s.messages(channel)
-                    .is_some_and(|h| h.was_deleted(self.message)),
-            )
-        });
-        if deleted {
-            return false;
-        }
+    fn refresh(&mut self, client: &Client) {
+        let revision = client.with_state(|s| s.find_message(self.message).map(|m| m.revision));
         if self.asked != Some(revision) {
             self.asked = Some(revision);
             self.ask(client);
@@ -383,20 +369,102 @@ impl Voters {
             }
             Some(Err(_)) | None => {}
         }
+    }
+}
+
+/// The tooltip of an answer: how many voted for it, and who once that is
+/// known.
+pub struct Peek {
+    votes: Votes,
+    /// The answer's share, and the frame the pointer was last on it.
+    at: Rect,
+    seen: u64,
+}
+
+impl Peek {
+    /// The pointer rests on `answer` of `message`, whose share is `at`.
+    pub fn at(open: &mut Option<Self>, message: Uuid, answer: usize, at: Rect, ctx: &Context) {
+        let seen = ctx.cumulative_frame_nr();
+        match open {
+            Some(peek) if (peek.votes.message, peek.votes.answer) == (message, answer) => {
+                (peek.at, peek.seen) = (at, seen);
+            }
+            _ => {
+                *open = Some(Self {
+                    votes: Votes::new(message, answer),
+                    at,
+                    seen,
+                });
+            }
+        }
+    }
+
+    /// False once the pointer left, or the answer has no votes.
+    fn show(&mut self, ctx: &Context, client: &Client) -> bool {
+        if self.seen != ctx.cumulative_frame_nr() {
+            return false;
+        }
+        let (message, answer) = (self.votes.message, self.votes.answer);
+        let count = client.with_state(|s| {
+            let poll = s.find_message(message)?.poll.as_ref()?;
+            u64::try_from(poll.answers.get(answer)?.votes).ok()
+        });
+        let Some(count) = count.filter(|count| *count > 0) else {
+            return false;
+        };
+        self.votes.refresh(client);
+        let names = match &self.votes.list {
+            Some(Ok(voters)) => client.with_state(|s| {
+                let ids: Vec<Uuid> = voters.iter().map(|v| v.id).collect();
+                // Someone blocked is one of the "weitere".
+                let name = |id: Uuid| {
+                    let voter = voters.iter().find(|v| v.id == id)?;
+                    (!s.blocks_user(id)).then(|| voter.shown_name().to_owned())
+                };
+                let me = s.me().map_or(Uuid::nil(), |me| me.id);
+                super::reactions::reactor_names(&ids, name, me)
+            }),
+            _ => String::new(),
+        };
+        Tooltip::new(&texts::votes(count))
+            .detail((!names.is_empty()).then_some(names.as_str()))
+            .show(ctx, self.at, tooltip::Side::Above);
+        true
+    }
+}
+
+impl Voters {
+    pub fn new(message: Uuid, answer: usize, text: String) -> Self {
+        Self {
+            votes: Votes::new(message, answer),
+            text,
+            unfolded: false,
+        }
+    }
+
+    /// False once it is closed, or the message was deleted.
+    fn show(&mut self, ctx: &Context, client: &Client, images: &Images, channel: Uuid) -> bool {
+        let message = self.votes.message;
+        let deleted =
+            client.with_state(|s| s.messages(channel).is_some_and(|h| h.was_deleted(message)));
+        if deleted {
+            return false;
+        }
+        self.votes.refresh(client);
         let mut retry = false;
-        let id = ("poll-voters", self.message, self.answer);
+        let id = ("poll-voters", message, self.votes.answer);
         let modal = Modal::new(id, texts::voters_title()).about(&self.text);
         let output = modal.show(
             ctx,
             |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let c = Theme::of(ui.ctx()).c;
-                match &self.list {
+                match &self.votes.list {
                     None => {
                         text::label(ui, common::loading(), text::BODY, c.muted);
                     }
                     Some(Err(message)) => {
-                        let pending = self.request.is_some();
+                        let pending = self.votes.request.is_some();
                         retry = crate::widgets::load_error(ui, message.trim(), pending);
                     }
                     Some(Ok(voters)) => {
@@ -418,7 +486,7 @@ impl Voters {
             None,
         );
         if retry {
-            self.ask(client);
+            self.votes.ask(client);
         }
         !output.close_requested
     }

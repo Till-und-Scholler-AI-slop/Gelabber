@@ -326,7 +326,7 @@ mod tests {
         let api = failing(fail.clone());
         let mut harness = launcher(&api, "/d");
         // Page and sidebar say the same sentence (GEL-250).
-        let failed = "Die Direktnachrichten konnten nicht geladen werden.";
+        let failed = "Direktnachrichten nicht geladen.";
         wait_for(&mut harness, "two alerts", |h| {
             h.query_all_by_label(failed).count() == 2
         });
@@ -366,7 +366,7 @@ mod tests {
         use egui_kittest::kittest::NodeT;
         // Page and sidebar say the same sentence (GEL-250); the sidebar's
         // is the left one.
-        let failed = "Die Direktnachrichten konnten nicht geladen werden.";
+        let failed = "Direktnachrichten nicht geladen.";
         let lefts = |h: &egui_kittest::Harness<'_, crate::Launcher>| -> Vec<f64> {
             h.query_all_by_label(failed)
                 .filter_map(|n| n.accesskit_node().bounding_box())

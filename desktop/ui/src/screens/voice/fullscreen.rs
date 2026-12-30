@@ -83,6 +83,13 @@ pub(super) fn close(ctx: &egui::Context) {
     set(ctx, next);
 }
 
+/// Out of it altogether: something is to show in the window.
+pub(crate) fn leave(ctx: &egui::Context) {
+    if is_open(ctx) {
+        set(ctx, None);
+    }
+}
+
 fn set(ctx: &egui::Context, now: Option<Fullscreen>) {
     ctx.data_mut(|d| {
         if let Some(now) = now {

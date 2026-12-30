@@ -12,7 +12,6 @@ crate::strings! {
     /// reply and as a DM's other person.
     deleted_user = "Gelöschtes Konto" | "Deleted user";
     // Message list and its header.
-    pane_search_hint = "„Phrase“, from: und has: gehen auch." | "“Phrase”, from: and has: work too.";
     pane_search_placeholder = "Suchen" | "Search";
     pane_read_not_saved = "Lesestatus nicht gespeichert." | "Read status not saved.";
     pane_jump = "Springen" | "Jump";
@@ -42,7 +41,6 @@ crate::strings! {
     // Pinned messages (GEL-116).
     pins_done = "Nachricht angepinnt." | "Message pinned.";
     pins_unpin = "Abpinnen" | "Unpin";
-    pins_loading = "Angepinnte Nachrichten werden geladen…" | "Loading pinned messages…";
     pins_failed = "Angepinnte Nachrichten nicht geladen." | "Pinned messages not loaded.";
     pins_none = "Noch nichts angepinnt." | "Nothing pinned yet.";
     pins_not_pinned = "Nachricht nicht angepinnt." | "Message not pinned.";
@@ -51,11 +49,14 @@ crate::strings! {
     // What a conversation shares (GEL-148).
     details_title = "Nachschlagen" | "Look up";
     details_title_new = "Nachschlagen, neu angepinnt" | "Look up, newly pinned";
+    lookup_all = "Alles" | "All";
+    lookup_show_all = "Alle zeigen" | "Show all";
+    lookup_empty = "Noch nichts geteilt." | "Nothing shared yet.";
+    lookup_back = "Nachschlagen" | "Look up";
     details_media = "Medien" | "Media";
     details_files = "Dateien" | "Files";
     details_links = "Links" | "Links";
     details_pins = "Angepinnt" | "Pinned";
-    details_loading = "Wird geladen…" | "Loading…";
     details_failed = "Liste nicht geladen." | "List not loaded.";
     details_no_media = "Noch keine Bilder oder Videos." | "No images or videos yet.";
     details_no_files = "Noch keine Dateien." | "No files yet.";
@@ -136,9 +137,7 @@ crate::strings! {
     menu_pin = "Anpinnen" | "Pin";
     /// The read position goes to just before the message (GEL-225).
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
-    menu_report = "An Betreiber melden" | "Report to operators";
-    /// To the server's moderators, not the operator (GEL-136).
-    menu_flag = "An Moderation melden" | "Flag to moderators";
+    menu_report = "Melden" | "Report";
     /// A moderator's ban of the author of a message who is no member any
     /// more (GEL-121).
     menu_ban_account = "Konto sperren" | "Ban account";
@@ -252,7 +251,6 @@ crate::strings! {
 
     // Scheduled messages (GEL-96).
     schedule_open = "Planen…" | "Schedule…";
-    schedule_menu = "Nachricht planen" | "Schedule message";
     schedule_in_hour = "In 1 Stunde" | "In 1 hour";
     schedule_pick = "Datum und Uhrzeit wählen…" | "Pick date and time…";
     schedule_pick_title = "Nachricht planen" | "Schedule message";
@@ -422,10 +420,12 @@ crate::strings! {
     /// The same in a DM.
     search_all_dms = "Alle Direktnachrichten" | "All DMs";
     search_this_conversation = "Diese Unterhaltung" | "This conversation";
-    search_running = "Suche läuft…" | "Searching…";
+    search_scope = "Bereich" | "Scope";
+    search_order = "Reihenfolge" | "Order";
+    search_filter = "Filter" | "Filter";
+    search_clear = "Suche leeren" | "Clear search";
     search_failed = "Suche nicht geladen." | "Search not loaded.";
     search_none = "Keine Nachrichten gefunden." | "No messages found.";
-    search_open_in_context = "Nachricht im Kontext öffnen" | "Open message in context";
     search_loading_more = "Lädt…" | "Loading…";
     search_older = "Ältere Treffer" | "Older results";
     search_newer = "Neuere Treffer" | "Newer results";
@@ -445,9 +445,7 @@ crate::strings! {
     search_has_video = "Video" | "Video";
     search_has_link = "Link" | "Link";
     search_no_people = "Niemand mit diesem Namen" | "Nobody with this name";
-    search_use_day = "Übernehmen" | "Apply";
     context_back_to_results = "Zurück zu den Treffern" | "Back to results";
-    context_loading = "Nachrichtenkontext wird geladen…" | "Loading message context…";
     context_missing = "Diese Nachricht gibt es nicht mehr." | "This message no longer exists.";
     context_failed = "Nachrichtenkontext nicht geladen." | "Message context not loaded.";
 

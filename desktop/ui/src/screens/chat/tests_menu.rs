@@ -153,11 +153,7 @@ fn the_menu_and_its_groups_fit_every_window() {
         assert!(more.bottom() <= delete.top(), "{size}: {more} {delete}");
         h.key_press(Key::ArrowRight);
         h.run_steps(20);
-        for label in [
-            "Erinnern…",
-            "Als ungelesen markieren",
-            "An Betreiber melden",
-        ] {
+        for label in ["Erinnern…", "Als ungelesen markieren", "Melden"] {
             shown(&h, label);
         }
         // Esc closes the group, then the menu.
