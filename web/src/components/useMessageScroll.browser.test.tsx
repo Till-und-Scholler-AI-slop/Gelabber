@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -37,6 +43,14 @@ let scrolling = () => false;
 // in it, as a text attachment's "Einklappen".
 let keepPlace: (control: Element, grows: boolean) => void = nothing;
 
+// The rows in the order they were drawn anew, by message id.
+let drawn: string[] = [];
+function Drawn({ id }: { id: string }) {
+  useEffect(() => void drawn.push(id), [id]);
+  return null;
+}
+const redrawn = () => drawn.filter((id, i) => drawn.indexOf(id) !== i);
+
 // The message list's scrolling with plain 40 px rows. The spacer below the
 // rows, inside the observed content, stands for a row that grew (a picture
 // that loaded): it changes the list's height at once. `older` is a page of
@@ -46,13 +60,18 @@ let keepPlace: (control: Element, grows: boolean) => void = nothing;
 function List({
   newAfter = null,
   older = [],
+  start = messages,
+  height = 40,
 }: {
   newAfter?: ReadMark | null;
   older?: Message[];
+  start?: Message[];
+  /** Of every row; estimated are 40 px. */
+  height?: number;
 }) {
   const [spacer, setSpacer] = useState(0);
   const [grown, setGrown] = useState<Record<number, number>>({});
-  const [items, setItems] = useState(messages);
+  const [items, setItems] = useState(start);
   const [olderLeft, setOlderLeft] = useState(older);
   const [reading, setReadingNow] = useState(false);
   const loadOlder = useCallback(() => {
@@ -79,7 +98,7 @@ function List({
     loadingOlder: false,
     reading,
     onLoadOlder: loadOlder,
-    ready: true,
+    ready: items.length > 0,
     loadError: null,
     onAtLatest,
     latestRequest: 0,
@@ -118,10 +137,12 @@ function List({
               position: "absolute",
               top: row.start,
               height:
-                (older.includes(items[row.index]!) ? 200 : 40) +
+                (older.includes(items[row.index]!) ? 200 : height) +
                 (grown[row.index] ?? 0),
             }}
-          />
+          >
+            <Drawn id={items[row.index]!.id} />
+          </div>
         ))}
       </div>
     </div>
@@ -423,6 +444,72 @@ describe("message list: opening at the first unread row", () => {
   });
 });
 
+describe("message list: each row is drawn once as the list opens (GEL-1037)", () => {
+  /** The rows drawn first, and any drawn again, once the list rests. */
+  async function open(list: ReactElement, arrive = nothing) {
+    state.atLatest = null;
+    drawn = [];
+    const screen = await render(list);
+    const log = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+    arrive();
+    await settled();
+    await expect.poll(() => scrolling()).toBe(false);
+    return log;
+  }
+  const ends = (list: HTMLElement) => {
+    const box = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll("[data-index]")].map((row) =>
+      row.getBoundingClientRect(),
+    );
+    return {
+      top: Math.min(...rows.map((row) => row.top)) - box.top,
+      bottom: Math.max(...rows.map((row) => row.bottom)) - box.top,
+    };
+  };
+
+  it.each([20, 40, 90])(
+    "at the newest message, with rows of %i px",
+    async (height) => {
+      const list = await open(<List height={height} />);
+      expect(gap(list)).toBe(0);
+      expect(state.atLatest).toBe(true);
+      expect(drawn).not.toContain("m0");
+      expect(redrawn()).toEqual([]);
+    },
+  );
+
+  it("where the messages arrive after the list", async () => {
+    const list = await open(<List start={[]} />, () => setRows(() => messages));
+    expect(gap(list)).toBe(0);
+    expect(drawn).toContain("m59");
+    expect(drawn).not.toContain("m0");
+    expect(redrawn()).toEqual([]);
+  });
+
+  it("where all messages fit", async () => {
+    await open(<List start={messages.slice(0, 3)} />);
+    expect(drawn).toEqual(["m0", "m1", "m2"]);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("where a message arrives as it opens", async () => {
+    const list = await open(<List />, () => newMessage());
+    expect(gap(list)).toBe(0);
+    expect(redrawn()).toEqual([]);
+  });
+
+  // The list already stands at 0: no scroll event tells the virtual list.
+  it("shows the first row where that is the first unread one and arrives late", async () => {
+    const list = await open(
+      <List start={[]} newAfter={{ id: "gone", order: -1 }} />,
+      () => setRows(() => messages),
+    );
+    expect(list.scrollTop).toBe(0);
+    expect(ends(list).top).toBe(0);
+    expect(ends(list).bottom).toBeGreaterThanOrEqual(300);
+  });
+});
+
 /** The newest `count` messages are deleted (by their author, a moderator):
  * the list gets shorter below the reader. */
 const deleteNewest = (count: number) =>
@@ -684,7 +771,7 @@ describe("message list: a read of the history while it asks for an older page (G
 });
 
 describe("message list: looking for the first unread row in older pages (GEL-878)", () => {
-  const PAGE = 10;
+  const PAGE = 50;
   const PAGES = 25;
   /** Page 0 is loaded; the first row of page `n` is the oldest it has. */
   const firstOf = (page: number) => (PAGES - page) * PAGE;
@@ -769,7 +856,9 @@ describe("message list: looking for the first unread row in older pages (GEL-878
               data-id={items[row.index]!.id}
               ref={virtualizer.measureElement}
               style={{ position: "absolute", top: row.start, height }}
-            />
+            >
+              <Drawn id={items[row.index]!.id} />
+            </div>
           ))}
         </div>
       </div>
@@ -807,6 +896,18 @@ describe("message list: looking for the first unread row in older pages (GEL-878
     // In the top third.
     expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
     expect(topOf(list, firstOf(10))).toBeLessThanOrEqual(100);
+  });
+
+  it("draws no row again for a page it only passes (GEL-1037)", async () => {
+    drawn = [];
+    const list = await open(unreadFrom(10));
+    for (let ask = 1; ask <= 10; ask++) {
+      await asked(ask);
+      seek.arrive();
+    }
+    await settled();
+    expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
+    expect(redrawn()).toEqual([]);
   });
 
   it("waits for the last page when the rows are laid out again meanwhile", async () => {

@@ -9,6 +9,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   type KeyboardEvent,
@@ -161,6 +162,11 @@ export function useMessageScroll({
   const lastJump = useRef(unreadJump);
   const lastLook = useRef(rowLook);
   const handledRestore = useRef(restoreRequest?.n);
+  // The height of all rows as of the last layout pass.
+  const lastTotal = useRef(0);
+  // Whether the last render drew the list for its end.
+  const drawnAtEnd = useRef(false);
+  const [, redraw] = useReducer((count: number) => count + 1, 0);
 
   // Not on the React Compiler; the warning is about memoising its return value.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -170,7 +176,24 @@ export function useMessageScroll({
     estimateSize,
     getItemKey: (index) => items[index]?.id ?? index,
     overscan: 12,
+    // Until the list is measured, so that its first render has rows.
+    initialRect: { width: 0, height: active ? window.innerHeight : 0 },
   });
+  // A pinned list whose rows changed goes to its new end in the layout pass
+  // below. Drawn there at once: at the old position, rows would mount only to
+  // be thrown away (GEL-1037). Not in other renders, which move nothing.
+  const totalSize = virtualizer.getTotalSize();
+  if (
+    stickToBottom.current &&
+    (items !== itemsRef.current || totalSize !== lastTotal.current)
+  ) {
+    const end =
+      totalSize - (virtualizer.scrollRect?.height ?? window.innerHeight);
+    if ((virtualizer.scrollOffset ?? 0) < end) {
+      virtualizer.scrollOffset = end;
+      drawnAtEnd.current = true;
+    }
+  }
 
   useLayoutEffect(() => {
     itemsRef.current = items;
@@ -277,7 +300,6 @@ export function useMessageScroll({
       item.start < (instance.scrollOffset ?? 0);
   }, [virtualizer]);
 
-  const totalSize = virtualizer.getTotalSize();
   const endDrawn =
     virtualizer.getVirtualItems().at(-1)?.index === items.length - 1;
   // Fresh and unclamped: getTotalSize() recomputes the measurements from
@@ -332,6 +354,7 @@ export function useMessageScroll({
     );
   };
   useLayoutEffect(() => {
+    const topBefore = scrollRef.current?.scrollTop;
     if (latestRequest !== lastRequest.current) {
       stickToBottom.current = true;
       lastRequest.current = latestRequest;
@@ -508,6 +531,20 @@ export function useMessageScroll({
     }
 
     updateLatest();
+    // Drawn for its end, the list went elsewhere (to the first unread row).
+    // The scroll event tells the virtual list, except where the list already
+    // stood there.
+    if (
+      drawnAtEnd.current &&
+      !stickToBottom.current &&
+      topBefore !== undefined &&
+      scrollRef.current?.scrollTop === topBefore
+    ) {
+      virtualizer.scrollOffset = topBefore;
+      redraw();
+    }
+    drawnAtEnd.current = false;
+    lastTotal.current = totalSize;
     lastCount.current = items.length;
     lastFirst.current = items[0]?.id;
     // `updateLatest()` pinned the row at scrollTop. Not the first rendered
