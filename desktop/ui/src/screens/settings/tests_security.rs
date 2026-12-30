@@ -908,6 +908,23 @@ fn deactivating_without_a_password_takes_the_address_and_the_code() {
     assert!(done.load(Ordering::SeqCst));
 }
 
+/// Who is blocked, and since when.
+#[test]
+fn the_blocked_people_say_since_when() {
+    let _config = crate::platform::paths::testing::TempConfig::new("privacy-blocks");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", "/users/me/blocks") => Some(Reply::json(json!([{
+            "id": OTHER, "name": "Troll", "avatar_url": null,
+            "created_at": "2026-11-01T12:00:00Z",
+        }]))),
+        _ => page(method, path),
+    });
+    let mut h = launcher(&api, "/settings/privacy");
+    wait_for(&mut h, "the person", |h| {
+        painted(h, "Seit 1. November 2026")
+    });
+}
+
 /// `/login?reason=deleted` on its own.
 #[test]
 fn the_sign_in_page_says_the_account_is_gone() {

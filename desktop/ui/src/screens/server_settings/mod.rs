@@ -49,7 +49,7 @@ use gelabber_i18n::{common, server_settings as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-pub(crate) use self::dates::medium_date;
+pub(crate) use self::dates::{medium_date, medium_date_time};
 pub(crate) use self::hierarchy::link_roles;
 pub(crate) use self::invites::invite_line;
 pub(crate) use self::pages::{Page, roles_href};

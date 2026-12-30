@@ -12,6 +12,7 @@ use super::Load;
 use super::dates::medium_date;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::chat::calendar::date_fields;
 use crate::screens::settings::controls;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
@@ -238,7 +239,7 @@ fn chart(ui: &mut Ui, title: &str, weeks: &[(chrono::NaiveDate, Option<u64>)]) {
         }
         let shown = count.map_or("<3".to_owned(), intl::count);
         centered(&shown, bar_rect.top() - space::S1 - label_h);
-        let day = date(*week);
+        let day = date_fields(*week);
         if over || (weeks.len() - 1 - i).is_multiple_of(every) {
             let label = intl::format_date(&day, intl::DateStyle::DayMonth);
             centered(&label, area.top() + PLOT_H + space::S1);
@@ -249,16 +250,6 @@ fn chart(ui: &mut Ui, title: &str, weeks: &[(chrono::NaiveDate, Option<u64>)]) {
             &count.map_or(texts::stats_fewer().to_owned(), intl::count),
         );
         announce(&read, egui::Role::Label, &said);
-    }
-}
-
-fn date(day: chrono::NaiveDate) -> intl::DateTime {
-    use chrono::Datelike;
-    intl::DateTime {
-        year: day.year(),
-        month: day.month(),
-        day: day.day(),
-        ..Default::default()
     }
 }
 
