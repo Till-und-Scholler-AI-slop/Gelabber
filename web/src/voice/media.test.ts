@@ -395,7 +395,7 @@ describe("media error messages", () => {
       "You are in calls on too many devices.",
     );
     // A code it does not know reads as the connection failing.
-    expect(mediaErrorMessage("whatever")).toBe("Connection failed. Try again.");
+    expect(mediaErrorMessage("whatever")).toBe("Not connected. Try again.");
   });
 });
 

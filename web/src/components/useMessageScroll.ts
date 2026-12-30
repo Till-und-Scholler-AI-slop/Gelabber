@@ -138,6 +138,10 @@ export function useMessageScroll({
   // (GEL-240). The list may be too short for the held position until all are
   // measured: where the browser clamps it, the reader moved nothing.
   const lookHold = useRef<{ id: string; offset: number } | null>(null);
+  // The hold that shows the reader's former place again. Rows below it may
+  // have an estimated height still: whether the place is the list's end is
+  // decided once the last row is drawn.
+  const restoreHold = useRef<{ id: string; offset: number } | null>(null);
   // With unread messages the list opens at the first of them, which may
   // take older pages first. Until it settled it is not at the newest, so
   // nothing is marked read. `pending` waits for the read state.
@@ -268,6 +272,8 @@ export function useMessageScroll({
   }, [virtualizer]);
 
   const totalSize = virtualizer.getTotalSize();
+  const endDrawn =
+    virtualizer.getVirtualItems().at(-1)?.index === items.length - 1;
   // Fresh and unclamped: getTotalSize() recomputes the measurements from
   // the sizes measured so far. getOffsetForIndex() would clamp to a scroll
   // height the list has not grown to yet, and so jump (#201).
@@ -456,15 +462,10 @@ export function useMessageScroll({
         id: restoreRequest.id,
         offset: restoreRequest.offset - (contentRef.current?.offsetTop ?? 0),
       };
-      const top = anchoredScrollTop(items, place, startOf);
-      const element = scrollRef.current;
-      if (top !== undefined && element) {
+      if (anchoredScrollTop(items, place, startOf) !== undefined) {
         opening.current = "done";
-        // A place the list cannot scroll down to is its end, which then
-        // follows the newest message again.
-        stickToBottom.current =
-          top >= element.scrollHeight - element.clientHeight - AT_END;
-        if (!stickToBottom.current) toHold = place;
+        stickToBottom.current = false;
+        toHold = restoreHold.current = place;
       }
     }
     if (toHold) {
@@ -478,9 +479,23 @@ export function useMessageScroll({
         hold.current = null;
         heldTop.current = null;
       } else {
-        scrollRef.current.scrollTop = top;
-        heldTop.current = scrollRef.current.scrollTop;
+        const element = scrollRef.current;
+        element.scrollTop = top;
+        heldTop.current = element.scrollTop;
         heldLanded.current = Math.abs(heldTop.current - top) < 1;
+        const measured = virtualizer.getTotalSize() === totalSize;
+        // A former place the list cannot scroll down to is its end, which
+        // then follows the newest message again.
+        if (
+          hold.current === restoreHold.current &&
+          endDrawn &&
+          measured &&
+          top >= element.scrollHeight - element.clientHeight - AT_END
+        ) {
+          stickToBottom.current = true;
+          hold.current = null;
+          heldTop.current = null;
+        }
         // Rows vanished (or one was folded) and the browser clamps the held
         // position: the list stands at its end, and nothing is left to hold.
         // A hold kept would take the reader's next scroll for the browser's
@@ -488,11 +503,7 @@ export function useMessageScroll({
         // (GEL-518). Not while rows measured in this commit still wait to be
         // laid out: the clamp may be theirs, and the commit that lays them
         // out runs this again and decides.
-        if (
-          heldAfterVanish.current &&
-          !heldLanded.current &&
-          virtualizer.getTotalSize() === totalSize
-        ) {
+        if (heldAfterVanish.current && !heldLanded.current && measured) {
           hold.current = null;
           heldTop.current = null;
         }
@@ -510,6 +521,7 @@ export function useMessageScroll({
     startOf,
     updateLatest,
     totalSize,
+    endDrawn,
     latestRequest,
     unreadJump,
     restoreRequest,

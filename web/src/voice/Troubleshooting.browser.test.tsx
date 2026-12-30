@@ -51,7 +51,9 @@ describe("troubleshooting settings", () => {
           caps: { video: { roomCodecs, encoders: null, decodesAv1: null } },
         } as unknown as DiagnosticSample,
       });
-    const note = page.getByText("VP8 geht in diesem Anruf nicht.");
+    const note = page.getByText(
+      "VP8 ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.",
+    );
     room(["video/vp8"]);
     expect(note.query()).toBeNull();
     room(["video/vp9"]);
