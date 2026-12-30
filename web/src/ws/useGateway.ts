@@ -38,14 +38,13 @@ export function followSession(gateway: Gateway): () => void {
     noteSessionEnd(isSessionEndReason(reason) ? reason : "expired");
     void checkSession();
   });
-  const offReady = gateway.onReady(() => {
-    forgetSessionEnd();
-    void rereadAccount();
-  });
+  const offReady = gateway.onReady(forgetSessionEnd);
+  const offCaughtUp = gateway.onCaughtUp(() => void rereadAccount());
   return () => {
     offRefused();
     offEnded();
     offReady();
+    offCaughtUp();
   };
 }
 

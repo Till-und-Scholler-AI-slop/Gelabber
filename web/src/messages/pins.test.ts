@@ -5,7 +5,10 @@ import type { Gateway } from "../ws/client.ts";
 import { attachPinsRefresh, pinsKey, type Pins } from "./pins.ts";
 import type { Message } from "./types.ts";
 
-type On = Pick<Gateway, "onPin" | "onEvent" | "onGap" | "onReady" | "onResync">;
+type On = Pick<
+  Gateway,
+  "onPin" | "onEvent" | "onGap" | "onCaughtUp" | "onResync"
+>;
 type Heard = { [K in keyof On]: Parameters<On[K]>[0] };
 
 const stamp = { userId: "u1", generation: 1 };
@@ -32,7 +35,7 @@ beforeEach(() => {
     onPin: listen("onPin"),
     onEvent: listen("onEvent"),
     onGap: listen("onGap"),
-    onReady: listen("onReady"),
+    onCaughtUp: listen("onCaughtUp"),
     onResync: listen("onResync"),
   });
 });
@@ -48,7 +51,7 @@ it.each<[string, () => void]>([
   ["the edit of a pinned message", () => event("e", "c1", "m1")],
   ["the delete of a pinned message", () => event("d", "c1", "m1")],
   ["a gap", () => heard.onGap({ s: "s1", c: "c1" })],
-  ["a (re)connect", () => heard.onReady()],
+  ["a (re)connect", () => heard.onCaughtUp()],
   ["a resync", () => heard.onResync()],
 ])("reads the pins again on %s", (_, happen) => {
   happen();
