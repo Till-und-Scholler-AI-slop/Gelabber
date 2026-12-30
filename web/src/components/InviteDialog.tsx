@@ -48,7 +48,7 @@ import { Modal } from "./Modal.tsx";
 import { RoleDot } from "./RoleDot.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { CopyButton } from "./ui/CopyButton.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
 import { Input } from "./ui/Input.tsx";
@@ -313,14 +313,14 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
         </summary>
         <div className="invite-panel__chips">
           <span className="invite-panel__caps">{t("invite.expiresAfter")}</span>
-          <ChipGroup
+          <Strip
             label={t("invite.expiresAfter")}
             options={expiryOptions()}
             value={terms.expiry}
             onChange={(expiry) => changeTerms({ expiry })}
           />
           <span className="invite-panel__caps">{t("invite.usesLabel")}</span>
-          <ChipGroup
+          <Strip
             label={t("invite.usesLabel")}
             options={usesOptions()}
             value={terms.uses}

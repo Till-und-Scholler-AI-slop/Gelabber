@@ -34,9 +34,9 @@ import { useInstallation } from "../pwa/install.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { useSettingsSection } from "../pages/settingsSection.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { Input } from "../components/ui/Input.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import "./quality.css";
 import { CallSoundSettings } from "./CallSoundSettings.tsx";
@@ -177,7 +177,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
             <div className="media-cards">
               {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
                 (mode) => (
-                  <RadioCard
+                  <ChoiceRow
                     key={mode}
                     name="audio-processing"
                     label={t(AUDIO_PROCESSING[mode].label)}
@@ -279,7 +279,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
             >
               {t("output.duckingHint")}
             </SwitchLine>
-            <ChipGroup<DuckingStrength>
+            <Strip<DuckingStrength>
               label={t("output.duckingStrength")}
               options={DUCKING_STRENGTHS.map((value) => ({
                 value,

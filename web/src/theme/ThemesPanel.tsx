@@ -8,7 +8,7 @@ import { Input } from "../components/ui/Input.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import type { InlineStatusValue } from "../components/ui/useInlineStatus.ts";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { nextChipIndex } from "../components/ui/chipKeys.ts";
 import { T, translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -378,7 +378,7 @@ export function ThemesPanel() {
         onChange={(event) => void chooseServerAccents(event.target.checked)}
       />
       <InlineStatus className="themes-notice" status={notice} />
-      <ChipGroup
+      <Strip
         className="themes-filter"
         label={t("filter.label")}
         options={FILTERS.map((value) => ({

@@ -23,12 +23,18 @@ export function ConversationName({ name }: { name: string }) {
 }
 
 /** The menu of a name: drawn while it is open. */
-export type NameMenuOf = (
-  anchor: RefObject<HTMLElement | null>,
-  onClose: () => void,
-) => ReactNode;
+export type NameMenuOf = (at: {
+  anchor: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) => ReactNode;
 
-export function NameButton({ name, menu }: { name: string; menu: NameMenuOf }) {
+export function NameButton({
+  name,
+  menu: Menu,
+}: {
+  name: string;
+  menu: NameMenuOf;
+}) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
@@ -48,7 +54,7 @@ export function NameButton({ name, menu }: { name: string; menu: NameMenuOf }) {
         <span>{name}</span>
         <ChevronIcon size={14} />
       </button>
-      {open ? menu(anchor, () => setOpen(false)) : null}
+      {open ? <Menu anchor={anchor} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }

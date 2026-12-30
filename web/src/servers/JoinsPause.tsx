@@ -9,7 +9,7 @@ import { useId, useState, type FormEvent } from "react";
 import { Modal } from "../components/Modal.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { serverNow } from "../api/client.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -149,7 +149,7 @@ function PauseForm({
         <span className="ui-label" aria-hidden>
           {label}
         </span>
-        <ChipGroup
+        <Strip
           label={label}
           options={PAUSE_HOURS.map((value) => ({
             value: chipOf(value),

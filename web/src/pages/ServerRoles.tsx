@@ -33,7 +33,7 @@ import { StyledName } from "../components/StyledName.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { nextChipIndex } from "../components/ui/chipKeys.ts";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
@@ -962,7 +962,7 @@ function CustomRolePanel({
               />
               {shown ? (
                 <>
-                  <ChipGroup
+                  <Strip
                     label={t("roles.colorMode")}
                     className="roles-editor__color-mode"
                     options={[

@@ -11,7 +11,7 @@ import { StandardEmojiButton } from "../components/StandardEmojiButton.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -309,7 +309,7 @@ function ListingForm({
           <p className="ui-hint">{t("directory.joinApproval")}</p>
         ) : (
           <>
-            <RadioCard
+            <ChoiceRow
               name={`${ids}-join-mode`}
               value="open"
               checked={form.join_mode === "open"}
@@ -317,7 +317,7 @@ function ListingForm({
               label={t("directory.joinOpen")}
               description={t("directory.joinOpenHint")}
             />
-            <RadioCard
+            <ChoiceRow
               name={`${ids}-join-mode`}
               value="request"
               checked={form.join_mode === "request"}

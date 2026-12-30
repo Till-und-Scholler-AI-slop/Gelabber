@@ -88,7 +88,7 @@ import { SubmitButton } from "./SubmitButton.tsx";
 import { Button, GhostButton } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { FormField } from "./ui/FormField.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 import { Select } from "./ui/Select.tsx";
 import "./channelTopic.css";
 import "./invite.css";
@@ -808,7 +808,7 @@ function ChannelForm({
                   ["media", t("channel.kindMedia"), t("channel.kindMediaHint")],
                 ] as const
               ).map(([value, label, hint]) => (
-                <RadioCard
+                <ChoiceRow
                   key={value}
                   name="kind"
                   value={value}

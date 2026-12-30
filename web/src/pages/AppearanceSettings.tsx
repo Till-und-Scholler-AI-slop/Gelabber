@@ -3,9 +3,9 @@ import { useEffect } from "react";
 
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -134,7 +134,7 @@ function LanguageSettings() {
           // Not disabled while a choice saves: a disabled radio would drop
           // the keyboard focus that just picked it.
           return (
-            <RadioCard
+            <ChoiceRow
               key={option}
               name="ui-language"
               label={label}
@@ -417,7 +417,7 @@ export function AppearanceSettings() {
             {t("appearance.density")}
             <small>{t("appearance.densityHint")}</small>
           </span>
-          <ChipGroup
+          <Strip
             label={t("appearance.density")}
             options={DENSITIES.map((step) => ({
               value: step,

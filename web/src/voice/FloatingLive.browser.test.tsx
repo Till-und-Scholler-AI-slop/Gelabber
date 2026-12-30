@@ -142,7 +142,7 @@ function Shell({
               className="workspace-content"
             >
               <header className="lr-channel-header" data-testid="header">
-                <LiveHint server={SERVER} variant="pill" />
+                <LiveHint server={SERVER} />
               </header>
               <LiveHint server={SERVER} />
               <div

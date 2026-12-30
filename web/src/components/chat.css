@@ -405,7 +405,11 @@ button.dm-peer-button:hover {
 }
 .lr-message-row:hover,
 .lr-message-row:focus-within {
-  background: color-mix(in srgb, var(--lr-page, var(--lr-bg)), var(--lr-text) 3.5%);
+  background: color-mix(
+    in srgb,
+    var(--lr-page, var(--lr-bg)),
+    var(--lr-text) 3.5%
+  );
 }
 /* The arrow keys move focus onto whole messages (GEL-438). A row spans the
    list's width, which would cut a ring drawn outside it: inside instead. */
@@ -873,12 +877,20 @@ button.lr-poll-count:focus-visible {
   }
 }
 .lr-message-row.is-failed {
-  background: color-mix(in srgb, var(--lr-danger-bg) 8%, var(--lr-page, var(--lr-bg)));
+  background: color-mix(
+    in srgb,
+    var(--lr-danger-bg) 8%,
+    var(--lr-page, var(--lr-bg))
+  );
   box-shadow: inset 3px 0 0 var(--lr-danger-bg);
 }
 .lr-message-row.is-failed:hover,
 .lr-message-row.is-failed:focus-within {
-  background: color-mix(in srgb, var(--lr-danger-bg) 12%, var(--lr-page, var(--lr-bg)));
+  background: color-mix(
+    in srgb,
+    var(--lr-danger-bg) 12%,
+    var(--lr-page, var(--lr-bg))
+  );
 }
 .lr-message-status {
   display: inline-flex;
@@ -1712,6 +1724,16 @@ video.lr-preview-media {
 }
 .lr-message-edit .lr-draft-look {
   border: 1px solid transparent;
+}
+.lr-message-edit.is-bare {
+  margin-top: 0;
+}
+.lr-message-edit.is-bare .lr-draft {
+  background: transparent;
+}
+.lr-message-edit.is-bare :is(textarea, .lr-draft-look) {
+  padding: 0;
+  border: 0;
 }
 .lr-composer-attachments.lr-message-edit-files {
   margin: 0;
@@ -3691,12 +3713,20 @@ button.lr-md-time:hover {
   color: var(--lr-muted);
 }
 .lr-message-row.is-mentioned {
-  background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-page, var(--lr-bg)));
+  background: color-mix(
+    in srgb,
+    var(--lr-warning) 9%,
+    var(--lr-page, var(--lr-bg))
+  );
   box-shadow: inset 2px 0 0 var(--lr-warning);
 }
 .lr-message-row.is-mentioned:hover,
 .lr-message-row.is-mentioned:focus-within {
-  background: color-mix(in srgb, var(--lr-warning) 13%, var(--lr-page, var(--lr-bg)));
+  background: color-mix(
+    in srgb,
+    var(--lr-warning) 13%,
+    var(--lr-page, var(--lr-bg))
+  );
 }
 .lr-mention-list {
   margin: 0;

@@ -7,7 +7,7 @@ import {
   type ReactionNotices,
 } from "../messages/notificationPrivacy.ts";
 import { SettingsGroup } from "./SettingsGroup.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
 
@@ -29,7 +29,7 @@ export function ReactionNoticeSetting() {
         {CHOICES.map((choice) => (
           // Not disabled while a choice saves: a disabled radio would drop
           // the keyboard focus that just picked it.
-          <RadioCard
+          <ChoiceRow
             key={choice}
             name="reaction-notices"
             label={t(`reactions.${choice}`)}

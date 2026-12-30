@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
 import {
   useEffect,
   useId,
@@ -15,7 +16,6 @@ import { useUserId } from "../auth/scope.ts";
 import { AttachedFiles } from "../components/AttachedFiles.tsx";
 import { AttachmentDialog } from "../components/AttachmentDialog.tsx";
 import { ChannelTopicDetails } from "../components/ChannelTopic.tsx";
-import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { MassMentionBar } from "../components/MassMentionBar.tsx";
 import { PaperclipIcon, SmileIcon } from "../components/Icons.tsx";
@@ -28,7 +28,9 @@ import { Modal } from "../components/Modal.tsx";
 import { PictureEditor } from "../components/PictureEditor.tsx";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button, GhostButton } from "../components/ui/Button.tsx";
+import { GhostButton } from "../components/ui/Button.tsx";
+import { IconButton } from "../components/ui/IconButton.tsx";
+import { Input } from "../components/ui/Input.tsx";
 import { useMassMentionReach } from "../components/useMassMentionReach.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -58,6 +60,8 @@ type Props = { server: ServerDetail; forum: Channel; onClose: () => void };
 export function NewPostDialog({ open, ...props }: Props & { open: boolean }) {
   const t = useT(forums);
   const [dirty, setDirty] = useState(false);
+  // The form's buttons, in the dialog's foot.
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
   return (
     <Modal
       open={open}
@@ -65,8 +69,9 @@ export function NewPostDialog({ open, ...props }: Props & { open: boolean }) {
       title={t("list.new")}
       wide
       dirty={dirty}
+      footer={<div ref={setFoot} className="contents" />}
     >
-      {open ? <NewPostForm {...props} onDirty={setDirty} /> : null}
+      {open ? <NewPostForm {...props} foot={foot} onDirty={setDirty} /> : null}
     </Modal>
   );
 }
@@ -87,8 +92,12 @@ function NewPostForm({
   server,
   forum,
   onClose,
+  foot,
   onDirty,
-}: Props & { onDirty: (dirty: boolean) => void }) {
+}: Props & {
+  foot: HTMLElement | null;
+  onDirty: (dirty: boolean) => void;
+}) {
   const t = useT(forums);
   const tChat = useT(chat);
   const tc = useT(common);
@@ -209,12 +218,14 @@ function NewPostForm({
     const dropped = droppedFiles(event.dataTransfer);
     attach(dropped.files, dropped.folders);
   };
+  const titleLabel = t(gallery ? "new.titleOptional" : "new.titleLabel");
   const tagsId = `${id}-tags`;
   const tagsError = errors.fields.tag_ids;
   return (
     <>
       <form
         ref={form}
+        id={id}
         onSubmit={onSubmit}
         onDragOver={onDrag}
         onDrop={onDrag}
@@ -224,9 +235,13 @@ function NewPostForm({
         {forum.topic ? (
           <ChannelTopicDetails topic={forum.topic} guideline />
         ) : null}
-        <Field
-          id={`${id}-title`}
-          label={t(gallery ? "new.titleOptional" : "new.titleLabel")}
+        <Input
+          bare
+          className="new-post__title"
+          aria-label={titleLabel}
+          placeholder={titleLabel}
+          invalid={Boolean(errors.fields.title)}
+          aria-describedby={errors.fields.title ? `${id}-title` : undefined}
           type="text"
           autoFocus
           autoComplete="off"
@@ -236,8 +251,12 @@ function NewPostForm({
             setTitle(event.target.value);
             clearField("title");
           }}
-          error={errors.fields.title}
         />
+        {errors.fields.title ? (
+          <p id={`${id}-title`} className="ui-field-error">
+            {errors.fields.title}
+          </p>
+        ) : null}
         <div
           className="channel-topic-field"
           onPaste={(event) => {
@@ -250,9 +269,8 @@ function NewPostForm({
           <MessageTextField
             text={text}
             label={t(gallery ? "new.textOptional" : "new.textLabel")}
-            hint={
-              gallery ? t("new.fileHint") : mayAttach ? t("new.textHint") : ""
-            }
+            bare
+            hint={gallery ? t("new.fileHint") : undefined}
             error={
               text.code
                 ? fieldMessage("content", text.code)
@@ -263,21 +281,19 @@ function NewPostForm({
           />
         </div>
         <div className="new-post__tools">
-          <Button
-            size="sm"
-            icon={<SmileIcon size={16} />}
+          <IconButton
+            size="xs"
+            label={tChat("composer.insertEmoji")}
+            icon={<SmileIcon size={18} />}
             onClick={() => setPicking(true)}
-          >
-            {tChat("composer.insertEmoji")}
-          </Button>
+          />
           {mayAttach ? (
-            <Button
-              size="sm"
-              icon={<PaperclipIcon size={16} />}
+            <IconButton
+              size="xs"
+              label={tChat("composer.attachFile")}
+              icon={<PaperclipIcon size={18} />}
               onClick={() => picker.current?.click()}
-            >
-              {tChat("composer.attachFile")}
-            </Button>
+            />
           ) : null}
           <input
             ref={picker}
@@ -307,7 +323,6 @@ function NewPostForm({
         ) : null}
         {tags.length > 0 ? (
           <div className="ui-form-field">
-            <span className="ui-label">{t("tags.label")}</span>
             <TagToggles
               tags={tags}
               ids={tagIds}
@@ -341,21 +356,27 @@ function NewPostForm({
             }}
           />
         ) : null}
-        <div className="new-post__end">
-          <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-          <SubmitButton
-            pending={pending}
-            pendingLabel={
-              percent !== null && files.files.length > 0 && percent < 100
-                ? t("new.uploading", { percent })
-                : t("new.submitting")
-            }
-            cooldown={cooldown}
-          >
-            {t("new.submit")}
-          </SubmitButton>
-        </div>
       </form>
+      {foot
+        ? createPortal(
+            <>
+              <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
+              <SubmitButton
+                form={id}
+                pending={pending}
+                pendingLabel={
+                  percent !== null && files.files.length > 0 && percent < 100
+                    ? t("new.uploading", { percent })
+                    : t("new.submitting")
+                }
+                cooldown={cooldown}
+              >
+                {t("new.submit")}
+              </SubmitButton>
+            </>,
+            foot,
+          )
+        : null}
       {text.suggestions.dialog}
       {editing ? (
         <AttachmentDialog

@@ -164,7 +164,7 @@ export function ChannelPage() {
       </span>
     </div>
   );
-  const pill = <LiveHint server={server} variant="pill" />;
+  const liveHint = <LiveHint server={server} />;
   // The room's header holds the call's facts: a voice channel's topic is in
   // its chat's header.
   const topic = channel.topic ? (
@@ -178,7 +178,6 @@ export function ChannelPage() {
     <>
       {name}
       {topic}
-      {pill}
     </>
   );
 
@@ -190,7 +189,7 @@ export function ChannelPage() {
         channel={channel}
         name={name}
         topic={topic}
-        pill={pill}
+        liveHint={liveHint}
       />
     ) : (
       <ChatColumn>
@@ -200,14 +199,14 @@ export function ChannelPage() {
             server={server}
             forum={channel}
             title={title}
-            notice={<LiveHint server={server} />}
+            notice={liveHint}
           />
         ) : (
           <TextChat
             server={server}
             channel={channel}
             title={title}
-            notice={<LiveHint server={server} />}
+            notice={liveHint}
             actions={<MemberPanelToggle />}
           />
         )}
@@ -241,13 +240,13 @@ function VoiceChannel({
   channel,
   name,
   topic,
-  pill,
+  liveHint,
 }: {
   server: ServerDetail;
   channel: Channel;
   name: ReactNode;
   topic: ReactNode;
-  pill: ReactNode;
+  liveHint: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
   useRingLink(server.id, channel.id, channel.name);
@@ -276,10 +275,10 @@ function VoiceChannel({
           <>
             <header className="lr-channel-header">
               {name}
-              {pill}
               <span className="lr-channel-header-spacer" />
               {actions}
             </header>
+            {liveHint}
             <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
           </>
         );
@@ -291,7 +290,7 @@ function VoiceChannel({
             channelId={channel.id}
             channelName={channel.name}
             title={name}
-            hint={pill}
+            hint={liveHint}
             actions={actions}
             fallback={voiceFrame(<SkeletonRows count={3} avatars />)}
             failedFrame={voiceFrame}

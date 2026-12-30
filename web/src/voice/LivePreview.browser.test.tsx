@@ -223,7 +223,7 @@ describe("in the header of a text channel", () => {
 
   it("is small in the pill, and larger on hover", async () => {
     current = 16;
-    await render(<LiveHint server={server()} variant="pill" />);
+    await render(<LiveHint server={server()} />);
     await expect.poll(pill).toBe(16);
     await userEvent.hover(document.querySelector(".live-preview-thumb")!);
     await expect.poll(shown(".live-preview-card")).toBe(16);
@@ -235,11 +235,11 @@ describe("in the header of a text channel", () => {
   it("is not asked for where the pill is hidden or names the own Live first", async () => {
     current = 16;
     await page.viewport(500, 800);
-    const narrow = await render(<LiveHint server={server()} variant="pill" />);
+    const narrow = await render(<LiveHint server={server()} />);
     await narrow.unmount();
     await page.viewport(1280, 800);
     sig("p", "lena");
-    await render(<LiveHint server={server()} variant="pill" />);
+    await render(<LiveHint server={server()} />);
     await expect.element(page.getByText(/Du und Jonas/)).toBeVisible();
     expect(asked).not.toHaveBeenCalled();
   });

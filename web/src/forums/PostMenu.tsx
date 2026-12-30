@@ -118,7 +118,7 @@ export function PostTitleMenu({
     <>
       <NameButton
         name={name}
-        menu={(anchor, onClose) => (
+        menu={({ anchor, onClose }) => (
           <RowMenu
             open
             onClose={onClose}

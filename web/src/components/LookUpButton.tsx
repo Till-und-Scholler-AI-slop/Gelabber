@@ -27,7 +27,7 @@ export function LookUpButton({
       aria-pressed={open}
       aria-label={t(news ? "details.titleNew" : "details.title")}
       aria-keyshortcuts="Control+F Meta+F Control+Shift+F Meta+Shift+F"
-      title={`${t("details.title")} (${keyNames(isMac()).mod} F)`}
+      title={`${t("details.title")} (${keyNames(isMac()).mod} F)` /* i18n-ok */}
       onClick={onClick}
     >
       <SearchIcon size={18} />

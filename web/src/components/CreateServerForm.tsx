@@ -43,7 +43,7 @@ import { ServerIconFace } from "./ServerIcon.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { notifyError } from "./toasts.ts";
 import { Button, GhostButton } from "./ui/Button.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 
 /**
  * Creates the server, opens its overview and offers an invite link right
@@ -166,7 +166,7 @@ function LayoutField({
     <fieldset className="flex flex-col gap-2" disabled={disabled}>
       <legend className="ui-label mb-2">{t("create.layout")}</legend>
       {layouts.map(({ id, name, layout }) => (
-        <RadioCard
+        <ChoiceRow
           key={id}
           name={group}
           value={id}

@@ -15,7 +15,7 @@ import { notifications } from "../i18n/catalogs/notifications.ts";
 import { BellIcon, BellOffIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button, GhostButton } from "./ui/Button.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import "./notificationSettings.css";
 import {
@@ -415,7 +415,7 @@ function LevelOption({
   onChange: () => void;
 }) {
   return (
-    <RadioCard
+    <ChoiceRow
       name={`notify-level-${name}`}
       checked={checked}
       onChange={onChange}

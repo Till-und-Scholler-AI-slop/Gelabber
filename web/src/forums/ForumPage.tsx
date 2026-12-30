@@ -73,7 +73,7 @@ function ForumPane({ server, forum, title, notice }: Props) {
     requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
   };
   const nameMenu = useCallback<NameMenuOf>(
-    (anchor, onClose) => (
+    ({ anchor, onClose }) => (
       <ConversationMenu
         target={{
           scope: "channel",

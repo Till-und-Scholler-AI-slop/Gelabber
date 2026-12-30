@@ -397,12 +397,8 @@ function ListOption({
         changeListOptions(userId, serverId, () => ({ [option]: !checked }))
       }
     >
-      {checked ? (
-        <CheckIcon size={16} />
-      ) : (
-        <span className="shell-menu-icon-space" aria-hidden="true" />
-      )}
-      {label}
+      <span className="shell-menu-label">{label}</span>
+      {checked ? <CheckIcon size={16} /> : null}
     </button>
   );
 }
@@ -483,7 +479,7 @@ export function ChannelSidebar({
           </summary>
           <nav
             aria-label={t("serverMenu.label", { name: server.name })}
-            className="shell-menu"
+            className="shell-menu ui-float"
           >
             <ListedNotice server={server} className="shell-row-menu-intro" />
             <ServerMenuItems

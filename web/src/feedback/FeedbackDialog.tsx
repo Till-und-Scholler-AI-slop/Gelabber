@@ -22,7 +22,7 @@ import { SubmitButton } from "../components/SubmitButton.tsx";
 import { notify } from "../components/toasts.ts";
 import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -223,7 +223,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
         <span className="ui-label" aria-hidden="true">
           {t("kind.label")}
         </span>
-        <ChipGroup
+        <Strip
           label={t("kind.label")}
           options={FEEDBACK_KINDS.map((kind) => ({
             value: kind,

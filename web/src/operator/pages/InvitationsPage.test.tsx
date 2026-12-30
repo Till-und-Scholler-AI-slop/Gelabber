@@ -33,8 +33,8 @@ vi.mock("../queries.ts", () => ({
   },
   useOperatorRefresh: () => vi.fn(),
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: {
     label: string;
     options: { value: string; label: string }[];
   }) => {

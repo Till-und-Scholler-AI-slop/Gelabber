@@ -387,33 +387,31 @@
   min-width: 0;
 }
 
-/* The dialogs */
-.new-post .lr-message-edit textarea {
-  min-height: 8em;
-}
+/* A new post: title and text are one surface. */
 .new-post {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 .new-post > .channel-topic-details {
   max-height: 160px;
-  padding: 12px 14px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius);
+  padding: 0;
+  border: 0;
+}
+.new-post__title {
+  width: 100%;
+  font: var(--lr-type-title-sm);
+}
+.new-post .lr-message-edit textarea {
+  min-height: 7.5em;
 }
 .new-post__tools {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
+  margin-inline: -5px;
 }
 .new-post .lr-composer-attachments {
   margin: 0;
-}
-.new-post__end {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .forum-tags-field {

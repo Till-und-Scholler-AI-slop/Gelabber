@@ -4,7 +4,7 @@ import { Modal } from "../components/Modal.tsx";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { TypingStyleSetting } from "../components/TypingStyleSetting.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
@@ -37,7 +37,7 @@ export function ChatSettings() {
       <SettingsGroup title={t("chat.spoilers")} scope="device">
         <div className="settings-choice-cards">
           {SPOILER_CHOICES.map((choice) => (
-            <RadioCard
+            <ChoiceRow
               key={choice}
               name="spoilers"
               label={t(`chat.spoilers.${choice}`)}

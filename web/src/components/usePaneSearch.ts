@@ -62,6 +62,7 @@ export function usePaneSearch({
   // The same people in either scope: changing it keeps the filters.
   const people = wide?.members ?? members;
   const field = useRef<HTMLInputElement>(null);
+  const [wanted, setWanted] = useState(0);
   const write = useCallback(
     (text: string) => {
       setText(text);
@@ -94,7 +95,6 @@ export function usePaneSearch({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // The field takes the focus once the look-up shows it.
-  const [wanted, setWanted] = useState(0);
   useEffect(() => {
     if (wanted === 0 || !open) return;
     field.current?.focus({ preventScroll: true });

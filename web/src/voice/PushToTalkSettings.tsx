@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 
 import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { PTT_RELEASE_DELAY_MAX, type VoiceInputMode } from "./pushToTalk.ts";
 import { useCallShortcut, useMediaSettings } from "./settings.ts";
 import { SettingRow, Slider } from "./settingsLayout.tsx";
@@ -38,7 +38,7 @@ export function PushToTalkSettings() {
   return (
     <>
       <SettingRow label={t("ptt.send")}>
-        <ChipGroup<VoiceInputMode>
+        <Strip<VoiceInputMode>
           label={t("ptt.modeLabel")}
           options={(Object.keys(MODES) as VoiceInputMode[]).map((mode) => ({
             value: mode,

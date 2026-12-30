@@ -62,8 +62,8 @@ vi.mock("../parts.tsx", async (importOriginal) => ({
     return <button type="button" aria-label={label} />;
   },
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: { options: { value: string; label: string }[] }) => {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: { options: { value: string; label: string }[] }) => {
     fixture.chips.push(props);
     return null;
   },

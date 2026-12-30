@@ -781,7 +781,7 @@ export function MessagePane({
   const nameMenu = useMemo<NameMenuOf | null>(
     () =>
       notify
-        ? (anchor, onClose) => (
+        ? ({ anchor, onClose }) => (
             <ConversationMenu
               target={notify}
               path={path}

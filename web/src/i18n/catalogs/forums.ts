@@ -64,8 +64,6 @@ export const forums = defineCatalog(
     "new.titleOptional": "Titel (optional)",
     "new.textLabel": "Text",
     "new.textOptional": "Text (optional)",
-    "new.textHint":
-      "Du kannst den Text auch weglassen, wenn du eine Datei anhängst.",
     "new.fileHint": "Mindestens eine Datei.",
     "new.tagsRequired": "Wähle mindestens einen Tag.",
     "new.textRequired": "Schreib einen Text oder hänge eine Datei an.",
@@ -148,7 +146,6 @@ export const forums = defineCatalog(
     "new.titleOptional": "Title (optional)",
     "new.textLabel": "Text",
     "new.textOptional": "Text (optional)",
-    "new.textHint": "You can leave the text out if you attach a file.",
     "new.fileHint": "At least one file.",
     "new.tagsRequired": "Choose at least one tag.",
     "new.textRequired": "Write something or attach a file.",
