@@ -386,7 +386,7 @@ mod tab_tests {
                 "Aus",
                 "Komfortabel",
                 "Teilnehmernamen immer anzeigen",
-                "Nachrichtenvorschau in der DM-Liste",
+                "Vorschau in Direktnachrichten",
                 "Emoticons wie :) in Emojis umwandeln",
                 "Spoiler anzeigen",
                 "Punkte",

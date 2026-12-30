@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::images;
 use crate::screens::shell::common::{self, line, paint_mid};
 use crate::screens::voice::{self, live_preview};
 use crate::text::{self, Block};
@@ -375,7 +376,7 @@ fn picture(
         .then(|| live_preview::texture(ui.ctx(), app.client, (server, room.channel, who.id)))
         .flatten();
     match preview {
-        Some(preview) => live_preview::cover(&painter, rect, radius, &preview),
+        Some(preview) => images::paint_cover(&painter, rect, corner(radius), &preview),
         None => {
             let side = (rect.height() * 0.4).min(96.0);
             let at = Rect::from_center_size(rect.center(), Vec2::splat(side));
@@ -681,7 +682,7 @@ pub(crate) fn growing(ui: &Ui, channel: Uuid, stage: Rect) {
     let radius = Theme::of(ui.ctx()).radius.lg * (1.0 - way);
     let mut painter = ui.painter().with_clip_rect(stage);
     painter.multiply_opacity(((1.0 - t) * 2.5).min(1.0));
-    live_preview::cover(&painter, rect, radius, &growing.picture);
+    images::paint_cover(&painter, rect, corner(radius), &growing.picture);
     ui.ctx().request_repaint();
 }
 
@@ -694,5 +695,36 @@ mod tests {
         assert_eq!(call_order(&[(false, 1), (false, 3), (true, 1)]), [2, 1, 0]);
         assert_eq!(call_order(&[(false, 2), (false, 2), (false, 0)]), [0, 1, 2]);
         assert!(call_order(&[]).is_empty());
+    }
+
+    /// The picture starts where it stood on the overview.
+    #[test]
+    fn the_picture_grows_from_its_place_to_the_stage() {
+        let from = Rect::from_min_size(pos2(20.0, 30.0), vec2(160.0, 90.0));
+        let stage = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(600.0, 400.0))
+            .with_step_dt(0.02)
+            .build_ui(|ui| {
+                crate::theme::ensure(ui.ctx());
+                growing(ui, Uuid::nil(), stage);
+            });
+        let image = egui::ColorImage::filled([4, 4], Color32::GOLD);
+        let picture = h.ctx.load_texture("the live", image, Default::default());
+        let since = h.ctx.input(|i| i.time);
+        let (channel, id) = (Uuid::nil(), growing_id());
+        let growing = Growing {
+            channel,
+            from,
+            since,
+            picture,
+        };
+        h.ctx.data_mut(|d| d.insert_temp(id, growing));
+        h.step();
+        let at = crate::images::tests::pictured(&h, "the live").expect("the picture");
+        assert!(
+            at.contains_rect(from) && at.width() < stage.width(),
+            "{at:?}"
+        );
     }
 }

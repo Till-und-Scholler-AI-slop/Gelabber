@@ -24,7 +24,7 @@ const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
 const MIA: &str = "00000000-0000-4000-8000-00000000007d";
 const SPOILER: &str = "Dieser Kanal enthält Spoiler";
-const ADULT: &str = "Diese Inhalte sind nur für Erwachsene";
+const ADULT: &str = "Nur für Erwachsene";
 const SHOW: &str = "Kanal anzeigen";
 const OF_AGE: &str = "Ich bin 18 oder älter";
 const HIDDEN: &str = "Wird erst angezeigt, wenn du den Kanal öffnest.";
@@ -439,7 +439,7 @@ fn a_search_hit_says_only_where_it_is() {
     let _config = TempConfig::new("notice-hit");
     let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(MUSIK));
     wait_until_idle(&mut h);
-    click(&mut h, "Nachschlagen");
+    click(&mut h, "Suche");
     wait_for(&mut h, "the field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()

@@ -1237,6 +1237,37 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         looking::stay(chat, channel);
     }
     let arriving = looking::arrive(ui, chat, client, channel, list_rect);
+    let list_input = |state, quick, shift| ListInput {
+        channel,
+        state,
+        me,
+        names: &names,
+        roles: &roles,
+        channels: &channels,
+        own,
+        can_send: conv.can_send,
+        can_edit: conv.can_edit,
+        can_react: conv.can_react,
+        can_moderate: conv.can_moderate,
+        actions: !conv.preview,
+        start: start.clone(),
+        now,
+        images: app.images,
+        call: app.call,
+        http: client.http(),
+        client,
+        invites: &chat.invites,
+        fold: conv.folds_blocked(),
+        quick,
+        shift,
+        members: &conv.members,
+        mentionable: &conv.mentionable,
+        author_styles: &author_styles,
+        author_frames: &author_frames,
+        keywords: conv.server.is_some() && conv.can_everyone,
+        pad_x,
+        files_above,
+    };
     let in_context = chat.contexts.contains_key(&channel);
     let view = match chat.contexts.get(&channel).map(|view| view.turn % 2) {
         None => "list",
@@ -1251,38 +1282,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         pane::paint_skeleton(ui, list_rect, pad_x, share);
     } else if in_context {
         let state = client.state();
-        let input = ListInput {
-            channel,
-            state: &state,
-            me,
-            names: &names,
-            roles: &roles,
-            channels: &channels,
-            own,
-            can_send: conv.can_send,
-            can_edit: conv.can_edit,
-            can_react: conv.can_react,
-            can_moderate: conv.can_moderate,
-            actions: !conv.preview,
-            start: start.clone(),
-            now,
-            images: app.images,
-            call: app.call,
-            http: client.http(),
-            client,
-            invites: &chat.invites,
-            fold: conv.folds_blocked(),
-            // A context's rows have no bar.
-            quick: &[],
-            shift: false,
-            members: &conv.members,
-            mentionable: &conv.mentionable,
-            author_styles: &author_styles,
-            author_frames: &author_frames,
-            keywords: conv.server.is_some() && conv.can_everyone,
-            pad_x,
-            files_above,
-        };
+        // A context's rows have no bar.
+        let input = list_input(&state, &[], false);
         let view = chat.contexts.get_mut(&channel).expect("context state");
         area.set_clip_rect(list_rect.intersect(ui.clip_rect()));
         let revealed = chat
@@ -1312,37 +1313,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // As on the web, not while a message's menu is open.
         let shift = ui.input(|i| i.modifiers.shift) && pane_state.menu.is_none();
         let state = client.state();
-        let input = ListInput {
-            channel,
-            state: &state,
-            me,
-            names: &names,
-            roles: &roles,
-            channels: &channels,
-            own,
-            can_send: conv.can_send,
-            can_edit: conv.can_edit,
-            can_react: conv.can_react,
-            can_moderate: conv.can_moderate,
-            actions: !conv.preview,
-            start: start.clone(),
-            now,
-            images: app.images,
-            call: app.call,
-            http: client.http(),
-            client,
-            invites: &chat.invites,
-            fold: conv.folds_blocked(),
-            quick: &quick,
-            shift,
-            members: &conv.members,
-            mentionable: &conv.mentionable,
-            author_styles: &author_styles,
-            author_frames: &author_frames,
-            keywords: conv.server.is_some() && conv.can_everyone,
-            pad_x,
-            files_above,
-        };
+        let input = list_input(&state, &quick, shift);
         list_actions = pane::show(&mut area, list_rect, &input, pane_state);
     }
     list_actions.extend(stage_action.map(|a| ListAction::Row(RowAction::Media(a))));

@@ -26,7 +26,7 @@ use crate::screens::voice::session;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, space};
 use crate::widgets::field::field_height;
-use crate::widgets::{Button, FormError, Modal, TextField, announce};
+use crate::widgets::{Button, FormError, Modal, TextField, announce, filled};
 
 /// The server's limits.
 const TITLE_MAX: usize = 100;
@@ -667,10 +667,11 @@ impl EventDialog {
         true
     }
 
-    fn fields(&mut self, ui: &mut Ui, channels: &[(String, String)], now: DateTime<Utc>) {
+    /// The fields; true when Enter was pressed in the title.
+    fn fields(&mut self, ui: &mut Ui, channels: &[(String, String)], now: DateTime<Utc>) -> bool {
         ui.spacing_mut().item_spacing.y = 0.0;
         let error = self.problem("title");
-        TextField::new("event-title", &mut self.form.title)
+        let title = TextField::new("event-title", &mut self.form.title)
             .label(texts::events_title())
             .error(error.as_deref())
             .autofocus(true)
@@ -717,6 +718,7 @@ impl EventDialog {
                     .reference(rules::shown_reference(failure)),
             );
         }
+        title.submitted
     }
 
     /// A row with the day, which opens its month under it, and the time.
@@ -815,6 +817,9 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
     let (sending, editing) = (dialog.sending, dialog.event.is_some());
     let (mut close, mut submit, mut cancel) = (false, false, false);
     controls::select_takes_escape(&ctx, CHANNEL);
+    let start = &dialog.form.start;
+    // A day is always there: the calendar has no empty choice.
+    let ready = filled(&[&dialog.form.title, &start.clock]);
     let output = Modal::new("event-dialog", heading)
         .width(crate::widgets::ModalWidth::Wide)
         .dirty(dialog.form != dialog.first)
@@ -826,6 +831,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
                 // From the right.
                 let save = Button::new(confirm)
                     .primary()
+                    .needs(ready)
                     .pending(sending.then_some(confirm));
                 submit |= ui.add(save).clicked() && !sending;
                 close |= ui
@@ -841,6 +847,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
                 }
             }),
         );
+    submit |= output.inner && !sending;
     if submit {
         match dialog.plan() {
             Ok(plan) => {

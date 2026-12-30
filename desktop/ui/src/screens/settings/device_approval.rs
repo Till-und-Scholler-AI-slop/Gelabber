@@ -19,7 +19,7 @@ use crate::rules::{Failure, FormErrors, field_message};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal, TextField};
+use crate::widgets::{Button, Modal, TextField, filled};
 
 /// The row's dialog while it is open.
 #[derive(Default)]
@@ -168,11 +168,16 @@ fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut Dialog) -> bool {
                         return;
                     }
                 };
+                let there = match d.step {
+                    Step::Enter => filled(&[&d.typed]),
+                    _ => d.code.there(),
+                };
                 let waiting = (cooldown > 0).then(|| gelabber_i18n::app::submit_cooldown(cooldown));
                 out.1 = ui
                     .add(
                         Button::new(waiting.as_deref().unwrap_or(label))
                             .primary()
+                            .needs(there)
                             .disabled(cooldown > 0)
                             .pending(pending.then_some(busy)),
                     )
@@ -284,7 +289,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, Reply, click_last, launcher, password_only, wait_for, wait_for_label,
+        FakeApi, Reply, click_last, launcher, password_only, pressable, wait_for, wait_for_label,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into, wait_for_painted};
@@ -388,14 +393,17 @@ mod tests {
         wait_for_label(&mut h, "Firefox 133 unter Windows, gerade eben");
         for label in [
             "Dieses Gerät anmelden?",
-            "Gib nie einen Code ein, den dir jemand geschickt hat.",
+            "Gib nie Codes ein, die dir jemand schickt.",
         ] {
             assert!(h.query_by_label(label).is_some(), "{label}");
         }
         assert_eq!(sent.lock()[0].1, json!({"device_code": "ABCD2345"}));
 
         // Without the account's code nothing is sent.
-        click_last(&mut h, Role::Button, "Anmelden");
+        assert!(!pressable(&h, "Anmelden"));
+        input(&h, TWO_FACTOR).focus();
+        h.step();
+        h.key_press(egui::Key::Enter);
         wait_for_painted(&mut h, "Code: Angabe fehlt.");
         assert_eq!(sent.lock().len(), 1);
         type_into(&mut h, TWO_FACTOR, "000000");
@@ -474,7 +482,7 @@ mod tests {
 
         type_over(&mut h, FIELD, "zzzz-2345");
         click_last(&mut h, Role::Button, "Weiter");
-        field_says(&mut h, "Diesen Code gibt es nicht oder er ist abgelaufen.");
+        field_says(&mut h, "Dieser Code ist falsch oder abgelaufen.");
         assert_eq!(sent.lock().len(), 1);
     }
 
@@ -494,7 +502,7 @@ mod tests {
         open(&mut h);
         type_into(&mut h, FIELD, "ABCD2345");
         click_last(&mut h, Role::Button, "Weiter");
-        wait_for_label(&mut h, "Zu viele Versuche. Bitte 15 Minuten warten.");
+        wait_for_label(&mut h, "Zu viele Versuche. Warte 15 Minuten.");
         let button = h.get_by_label_contains("Erneut versuchen in");
         assert!(button.accesskit_node().is_disabled());
     }

@@ -1,4 +1,4 @@
-//! "Dichte" (GEL-236), measured on the three lists it applies to. The web's
+//! "Abstände" (GEL-236), measured on the three lists it applies to. The web's
 //! interface/density.browser.test.tsx expects the same numbers.
 
 use egui::Rect;

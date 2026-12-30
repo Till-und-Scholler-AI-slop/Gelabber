@@ -13,18 +13,18 @@ use gelabber_i18n::{account as texts, common, server_settings as server_texts};
 use uuid::Uuid;
 
 use super::controls::{self, RowButton, action_row};
-use super::sign_in::{self, confirm_flow, dialog_error, reauth_note, signed_in_afresh};
+use super::sign_in::{self, confirm_flow, dialog_error, reauth_note, take_confirm};
 use super::two_factor::StepUpCode;
 use super::{op_pending, settled};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, format_day};
-use crate::screens::auth::oidc::{self, Flow, poll_flow};
+use crate::screens::auth::oidc::Flow;
 use crate::screens::server_settings::transfer;
 use crate::screens::server_settings::typed_name::{DeleteAnswer, DeleteDialog};
 use crate::task::Pending;
 use crate::text;
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, ButtonVariant, Link, Modal, TextField, float};
+use crate::widgets::{Button, ButtonVariant, Link, Modal, TextField, filled, float};
 
 /// The open dialog of one of the two rows.
 #[derive(Default)]
@@ -450,17 +450,13 @@ fn confirm_dialog(
             dialog.errors.from_failure(&failure, &[field, "code"]);
         }
     }
-    if let Some(result) = poll_flow(&mut dialog.confirm) {
-        match result {
-            Ok(done) => {
-                if signed_in_afresh(app, done) {
-                    dialog.reauth = false;
-                    dialog.errors = FormErrors::default();
-                }
-            }
-            Err(error) => oidc::fail(&mut dialog.errors, &error, &[field]),
-        }
-    }
+    take_confirm(
+        app,
+        &mut dialog.confirm,
+        &mut dialog.reauth,
+        &mut dialog.errors,
+        &[field],
+    );
     let lead = match &dialog.grace {
         Some(grace) => grace.lead(),
         None => Some(texts::deactivate_confirm_lead().to_owned()),
@@ -518,6 +514,7 @@ fn confirm_dialog(
                         .add(
                             Button::new(wording.submit)
                                 .danger()
+                                .needs(filled(&[&dialog.value]) && dialog.code.there())
                                 .disabled(waiting)
                                 .pending(pending.then_some(wording.submitting)),
                         )

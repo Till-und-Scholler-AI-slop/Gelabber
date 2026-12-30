@@ -1,6 +1,6 @@
 //! `MainSkeleton` (components/ui/Skeleton.tsx, `.ui-main-skeleton`): the
 //! main column while a page loads. The shapes fade in only after 150ms, so
-//! a fast answer never flashes them; screen readers hear "Wird geladen…".
+//! a fast answer never flashes them; screen readers hear "Wird geladen …".
 
 use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2};
 

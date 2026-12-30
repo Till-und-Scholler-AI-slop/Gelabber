@@ -9,10 +9,10 @@ use std::collections::HashMap;
 
 use egui::{Id, Key, Modifiers, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 use gelabber_client::{Attachment, BookmarkChange, OpState, Timestamp, same_reaction};
-use gelabber_i18n::{chat as texts, common, shell};
+use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
-use super::actions::{message_path, open_message_link, react};
+use super::actions::{open_message_link, react};
 use super::overlays::written;
 use super::pane::PaneState;
 use super::{
@@ -21,6 +21,7 @@ use super::{
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::shell::row_menu;
+use crate::shortcuts::System;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 use crate::widgets::float::{self, Row, rule};
@@ -63,7 +64,7 @@ enum MenuChoice {
     Remind(Timestamp),
 }
 
-/// "In 1 Stunde" and "Morgen um 09:00": the name, the short one on the
+/// "In 1 Std." and "Morgen um 09:00": the name, the short one on the
 /// button, and the time.
 type Soon = (String, &'static str, Timestamp);
 
@@ -76,6 +77,7 @@ pub(super) fn show(
     names: &HashMap<String, String>,
     channels: &mentions::Channels,
 ) {
+    use crate::platform::notify::rules::message_path;
     let ctx = ui.ctx().clone();
     let client = app.client;
     let channel = conv.channel;
@@ -234,7 +236,8 @@ pub(super) fn show(
             }
         }
         MenuChoice::Entry(MenuEntry::CopyMessageLink) => {
-            let link = client.http().url(&message_path(conv.server, channel, id));
+            let path = message_path(conv.server, channel, id, false);
+            let link = client.http().url(&path);
             clipboard::copy_place_link(&ctx, &link, app.toasts);
         }
         MenuChoice::Entry(MenuEntry::Reply) => {
@@ -244,7 +247,7 @@ pub(super) fn show(
             composer.focus = true;
         }
         MenuChoice::Entry(MenuEntry::Forward) => {
-            let path = message_path(conv.server, channel, id);
+            let path = message_path(conv.server, channel, id, false);
             let dialog = super::forward::ForwardDialog::new(&message, path, names, channels);
             chat.forward = Some(dialog);
         }
@@ -580,7 +583,7 @@ impl Menu<'_> {
             let row = Row::new(common::delete())
                 .icon(Icon::Trash)
                 // Held, it skips the question.
-                .note(asks.then(shell::keys_shift))
+                .note(asks.then(|| System::current().shift()))
                 .danger(true);
             let response = row.show_as(ui, row_menu::item_id(0, DELETE));
             if response.clicked() {

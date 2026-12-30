@@ -960,7 +960,7 @@ mod tests {
             })
             .build_ui_state(
                 |ui, picked: &mut Vec<&str>| {
-                    for (label, off) in [("Anheften", false), ("Umbenennen", true)] {
+                    for (label, off) in [("Anpinnen", false), ("Umbenennen", true)] {
                         if Row::new(label).disabled(off).show(ui).clicked() {
                             picked.push(label);
                         }
@@ -968,11 +968,11 @@ mod tests {
                 },
                 Vec::new(),
             );
-        for label in ["Umbenennen", "Anheften"] {
+        for label in ["Umbenennen", "Anpinnen"] {
             h.get_by_label(label).click();
             h.run_steps(2);
         }
-        assert_eq!(*h.state(), ["Anheften"]);
+        assert_eq!(*h.state(), ["Anpinnen"]);
         h.get_by_label("Umbenennen").focus();
         h.run_steps(2);
         assert!(h.get_by_label("Umbenennen").is_focused());

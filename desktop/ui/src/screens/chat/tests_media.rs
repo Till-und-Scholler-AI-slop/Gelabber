@@ -10,8 +10,8 @@ use super::tests_forums::{
 };
 use super::tests_new_post::{open, sent};
 use crate::app::testkit::{
-    ALLGEMEIN, Dropped, HOME, click, focused_label, wait_for, wait_for_label, wait_for_path,
-    wait_until_idle,
+    ALLGEMEIN, Dropped, HOME, click, focused_label, pressable, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -162,7 +162,8 @@ fn a_new_post_needs_a_file_but_no_title() {
     let config = TempConfig::new("media-new");
     let (board, _api, mut harness) = open(mixed());
     harness.get_by_role_and_label(Role::TextInput, "Titel (optional)");
-    click(&mut harness, PUBLISH);
+    assert!(!pressable(&harness, PUBLISH), "a picture is needed");
+    harness.key_press(Key::Enter);
     wait_for_painted(&mut harness, FILE_MISSING);
     assert!(!painted(&harness, "Titel: "));
     assert!(sent(&board).is_none());
@@ -232,9 +233,9 @@ fn a_search_leaves_out_titles_behind_an_unconfirmed_notice() {
     board.forum["content_warning"] = json!("adult");
     board.unconfirmed = true;
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_label(&mut harness, "Nachschlagen");
+    wait_for_label(&mut harness, "Suche");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Nachschlagen");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")
     });

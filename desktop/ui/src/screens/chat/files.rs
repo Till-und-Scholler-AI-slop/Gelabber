@@ -465,7 +465,7 @@ mod tests {
         let (files, notes) = loading.lock().take().unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].filename, "da.txt");
-        assert_eq!(notes, ["weg.txt konnte nicht gelesen werden."]);
+        assert_eq!(notes, ["weg.txt ist nicht lesbar."]);
     }
 
     /// GEL-614: the server's own limit decides, and the note names it.

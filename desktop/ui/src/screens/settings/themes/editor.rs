@@ -228,7 +228,8 @@ fn footer(ui: &mut Ui, rect: Rect, edits: &Edits, blocked: bool, tried_on: bool)
         ui.spacing_mut().item_spacing.x = space::S2;
         let save = Button::new(texts::editor_save())
             .primary()
-            .disabled(blocked || unnamed || unreadable);
+            .needs(!unnamed)
+            .disabled(blocked || unreadable);
         if ui.add(save).clicked() {
             way = Some(Way::Save);
         }

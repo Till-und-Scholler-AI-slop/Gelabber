@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Context, Id};
+use egui::Context;
 use gelabber_client::rank::Direction;
 use gelabber_client::{Channel, ServerDetail, SettingScope};
 use serde::{Deserialize, Serialize};
@@ -34,28 +34,8 @@ pub(super) struct Options {
 
 type Servers = HashMap<Uuid, Options>;
 
-/// One account's; loaded again whenever another account asks.
-#[derive(Clone, Default)]
-struct Store {
-    account: Option<Uuid>,
-    servers: Servers,
-}
-
-fn with_servers<R>(ctx: &Context, account: Uuid, f: impl FnOnce(&mut Servers) -> R) -> R {
-    ctx.data_mut(|d| {
-        let store = d.get_temp_mut_or_default::<Store>(Id::unique("gelabber-channel-list-options"));
-        if store.account != Some(account) {
-            *store = Store {
-                account: Some(account),
-                servers: serde_json::from_value(FILE.load(account)).unwrap_or_default(),
-            };
-        }
-        f(&mut store.servers)
-    })
-}
-
 pub(super) fn options(ctx: &Context, account: Uuid, server: Uuid) -> Options {
-    with_servers(ctx, account, |servers| {
+    FILE.with(ctx, account, |servers: &mut Servers| {
         servers.get(&server).cloned().unwrap_or_default()
     })
 }
@@ -66,7 +46,7 @@ pub(super) fn change(
     server: Uuid,
     change: impl FnOnce(&mut Options),
 ) {
-    let value = with_servers(ctx, account, |servers| {
+    let value = FILE.with(ctx, account, |servers: &mut Servers| {
         change(servers.entry(server).or_default());
         json!(servers)
     });
@@ -230,6 +210,17 @@ mod tests {
             assert!(options(ctx, ada, other).avatars_only);
             assert_eq!(options(ctx, bob, home), Options::default());
         }
+    }
+
+    #[test]
+    fn a_change_right_after_the_start_keeps_the_options_of_before() {
+        let _config = TempConfig::new("channel-list-options-start");
+        let [ada, home] = std::array::from_fn(|n| Uuid::from_u128(n as u128 + 1));
+        change(&Context::default(), ada, home, |o| o.hide_muted = true);
+        let restarted = Context::default();
+        change(&restarted, ada, home, |o| o.avatars_only = true);
+        let kept = options(&restarted, ada, home);
+        assert!(kept.hide_muted && kept.avatars_only, "{kept:?}");
     }
 
     /// b is pinned, but not in the list right now.

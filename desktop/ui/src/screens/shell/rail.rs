@@ -21,6 +21,7 @@ use uuid::Uuid;
 use self::folders::{Folder, Row};
 use super::arranging;
 use super::common;
+use super::overlays::shortcut_sheet;
 use super::row_menu::{self, Owner};
 use super::state;
 use crate::app::AppCtx;
@@ -46,7 +47,7 @@ const HEADER: f32 = 52.0 + 44.0;
 /// The icon of the DM, inbox, add and discover buttons.
 const RAIL_ICON: f32 = 22.0;
 
-/// The rail's rows: a tile, and the gap of "Dichte" (GEL-236) shared above
+/// The rail's rows: a tile, and the gap of "Abstände" (GEL-236) shared above
 /// and below it.
 #[derive(Clone, Copy, Debug)]
 struct Grid {
@@ -1219,11 +1220,12 @@ fn unread_dm_tile(
 }
 
 /// The inbox (`InboxTile`, `.server-inbox-button`, GEL-221): a quiet
-/// button like the DM button's, muted at rest; its tooltip names Strg+I.
+/// button like the DM button's, muted at rest; its tooltip names its keys.
 fn inbox_button(ui: &mut Ui, theme: &Theme, rect: Rect) {
     let c = &theme.c;
     let id = Id::unique("rail-inbox");
-    let response = common::click(ui, rect, id).on_hover_text(shell::rail_inbox_tip());
+    let tip = shortcut_sheet::tip(shell::inbox_title(), shortcut_sheet::Row::Inbox);
+    let response = common::click(ui, rect, id).on_hover_text(tip);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shell::inbox_title()));
     if response.hovered() {

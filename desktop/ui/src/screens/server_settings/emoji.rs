@@ -19,7 +19,8 @@ use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
-    Button, FormError, InlineStatus, Modal, TextField, eased, focus_ring_inset, keyboard_focus,
+    Button, FormError, InlineStatus, Modal, TextField, eased, filled, focus_ring_inset,
+    keyboard_focus,
 };
 
 /// The longest name, in characters.
@@ -375,6 +376,7 @@ impl Dialog {
                 }
                 let submit = Button::new(submit)
                     .primary()
+                    .needs(filled(&[&self.name]))
                     .pending(pending.then_some(waiting));
                 let pressed = crate::widgets::modal::buttons(ui, submit, None);
                 (

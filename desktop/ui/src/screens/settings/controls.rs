@@ -121,7 +121,7 @@ pub fn header_from(ui: &Ui, page: Rect, title: &str, context: Option<&str>, lead
     let room = room - block.width();
     if let Some(context) = context.filter(|_| room > 0.0) {
         let style = HEADER.weight(500.0).tracking(0.0);
-        line(&format!(" · {context}"), style, c.muted, room)
+        line(&format!(", {context}"), style, c.muted, room)
             .paint(painter, pos2(left + block.width(), top));
     }
 }
@@ -195,33 +195,6 @@ pub fn column<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) ->
         vec2(width, used.height().max(0.0)),
     ));
     out
-}
-
-// -------------------------------------------------------------- id scope
-
-fn id_scope_id() -> Id {
-    Id::unique("gelabber-controls-id-scope")
-}
-
-/// Salts the ids of the controls drawn until it is set back to `None`: a
-/// form drawn twice in one frame (a dialog over its own page) keeps its
-/// controls apart.
-pub fn set_id_scope(ctx: &egui::Context, scope: Option<&'static str>) {
-    ctx.data_mut(|d| d.insert_temp(id_scope_id(), scope));
-}
-
-/// The scope [`set_id_scope`] set, if any.
-pub fn id_scope(ctx: &egui::Context) -> Option<&'static str> {
-    ctx.data(|d| d.get_temp::<Option<&'static str>>(id_scope_id()))
-        .flatten()
-}
-
-/// `id` in the current [`id_scope`].
-pub fn scoped(ctx: &egui::Context, id: Id) -> Id {
-    match id_scope(ctx) {
-        Some(scope) => id.with(scope),
-        None => id,
-    }
 }
 
 /// A row of items `gap` apart, vertically centred, `height` tall.
@@ -315,7 +288,7 @@ pub fn fold_open<'a>(
     content: impl FnOnce(&mut Ui),
 ) {
     let named = title.into();
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-settings-fold", key)));
+    let id = Id::unique(("gelabber-settings-fold", key));
     let c = Theme::of(ui.ctx()).c;
     let size = Vec2::splat(16.0);
     let RowPlace {
@@ -660,7 +633,7 @@ pub fn page_row<'a>(ui: &mut Ui, named: impl Into<Named<'a>>, dot: Option<&str>)
     let c = Theme::of(ui.ctx()).c;
     let size = Vec2::splat(16.0);
     let RowPlace { rect, control, .. } = row_place(ui, named, size, Press::Control);
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-page-row", named.label)));
+    let id = Id::unique(("gelabber-page-row", named.label));
     let response = crate::widgets::Link::interact(ui, rect, id, named.label);
     describe(ui, id, dot.or(named.note()));
     if dot.is_some() {
@@ -685,7 +658,7 @@ pub fn switch_row<'a>(
     let RowPlace {
         control, response, ..
     } = row_place(ui, named, vec2(38.0, 22.0), press);
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-switch-row", id)));
+    let id = Id::unique(("gelabber-switch-row", id));
     let mut changed = false;
     if response.clicked() && !disabled {
         *on = !*on;
@@ -763,7 +736,7 @@ pub fn segments(
 ) -> Option<usize> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-segments", id)));
+    let id = Id::unique(("gelabber-segments", id));
     let width = segments_width(ui, options).min(ui.available_width());
     let (track, group) = ui.allocate_exact_size(vec2(width, SEGMENTS), Sense::hover());
     // "An" and "Aus" are read out with what they switch.
@@ -906,11 +879,11 @@ pub fn chips(
     const GAP: f32 = 8.0;
     let theme = Theme::of(ui.ctx());
     if theme.floats {
-        let id = scoped(ui.ctx(), Id::unique(("gelabber-chips", id)));
+        let id = Id::unique(("gelabber-chips", id));
         return float::strip(ui, id, options, Some(selected));
     }
     let c = &theme.c;
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-chips", id)));
+    let id = Id::unique(("gelabber-chips", id));
     let mut chosen = None;
     let start = ui.cursor().min;
     let mut at = start;
@@ -1010,7 +983,7 @@ pub fn radio_card(
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, label));
     describe(ui, response.id, Some(desc).filter(|desc| !desc.is_empty()));
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-radio-card", id)));
+    let id = Id::unique(("gelabber-radio-card", id));
     let hover = eased(ui.ctx(), id, response.hovered(), c.panel, c.hover);
     let (fill, border) = if checked {
         (c.selected, c.text)
@@ -1064,7 +1037,7 @@ pub fn radio_mark_of(ui: &mut Ui, min: Pos2, checked: bool, disabled: bool) {
 
 /// Whether the [`select`] named `id` has its list open.
 pub fn select_open(ctx: &egui::Context, id: &str) -> bool {
-    let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
+    let open_id = Id::unique(("gelabber-select-open", id));
     ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false)
 }
 
@@ -1082,7 +1055,7 @@ pub fn select_takes_escape(ctx: &egui::Context, id: &str) -> bool {
 
 /// Closes the list of the [`select`] named `id`.
 pub fn close_select(ctx: &egui::Context, id: &str) {
-    let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
+    let open_id = Id::unique(("gelabber-select-open", id));
     ctx.data_mut(|d| d.insert_temp(open_id, false));
 }
 
@@ -1111,7 +1084,7 @@ pub fn select_named(
     let (rect, response) =
         ui.allocate_exact_size(vec2(width, field_height(&theme)), Sense::click());
     crate::widgets::popover::focus_first(&response);
-    let open_id = scoped(ui.ctx(), Id::unique(("gelabber-select-open", id)));
+    let open_id = Id::unique(("gelabber-select-open", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     if response.clicked() {
         open = !open;
@@ -1287,13 +1260,13 @@ pub fn slider_named(
     )
 }
 
-fn slider_id(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> Id {
-    scoped(ctx, Id::unique(("gelabber-slider", id)))
+fn slider_id(id: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    Id::unique(("gelabber-slider", id))
 }
 
 /// Whether the slider `id` has the focus.
 pub fn slider_focused(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
-    let id = slider_id(ctx, id);
+    let id = slider_id(id);
     ctx.memory(|m| m.has_focus(id))
 }
 
@@ -1340,7 +1313,7 @@ fn range(
     let c = &theme.c;
     let width = ui.available_width();
     let rect = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
-    let id = slider_id(ui.ctx(), id);
+    let id = slider_id(id);
     let sense = if disabled {
         Sense::hover()
     } else {

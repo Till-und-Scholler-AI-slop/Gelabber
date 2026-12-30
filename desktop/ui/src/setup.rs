@@ -282,24 +282,15 @@ impl Launcher {
         client: Client,
         route: Option<String>,
     ) -> Self {
-        crate::fonts::install(&cc.egui_ctx);
         let origin = client.http().base().origin().ascii_serialization();
-        Self {
-            stage: Stage::App {
-                app: Box::new(GelabberApp::with_context(&cc.egui_ctx, client, route)),
-                origin,
-                probe: None,
-                asking: false,
-            },
-            hosted: Hosted::GELABBER,
-            remember: Box::new(|_| {}),
-            prepare: None,
-            setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
-            toasts: Default::default(),
-            ctx: cc.egui_ctx.clone(),
-            link_switch: None,
-            link_page: None,
-        }
+        let mut launcher = Self::with_prepare(cc, None, Box::new(|_| {}), None);
+        launcher.stage = Stage::App {
+            app: Box::new(GelabberApp::with_context(&cc.egui_ctx, client, route)),
+            origin,
+            probe: None,
+            asking: false,
+        };
+        launcher
     }
 
     /// The setup screen as `?server=` (`current`) and `?error=` open it;
@@ -311,18 +302,10 @@ impl Launcher {
         error: Option<Failure>,
         remember: Remember,
     ) -> Self {
-        crate::fonts::install(&cc.egui_ctx);
-        Self {
-            stage: Stage::Setup(Setup::new(current, error)),
-            hosted,
-            remember,
-            prepare: None,
-            setup_bg: std::cell::Cell::new(Theme::dark().c.bg),
-            toasts: Default::default(),
-            ctx: cc.egui_ctx.clone(),
-            link_switch: None,
-            link_page: None,
-        }
+        let mut launcher = Self::with_prepare(cc, None, remember, None);
+        launcher.stage = Stage::Setup(Setup::new(current, error));
+        launcher.hosted = hosted;
+        launcher
     }
 
     /// The running app, once an instance was chosen.
@@ -1507,7 +1490,7 @@ mod tests {
         let mut harness = start_with(format!("http://127.0.0.1:{port}"));
         wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
         let _failing = crate::platform::open_testing::Recording::failing();
-        let toast = "Der Browser ließ sich nicht öffnen.";
+        let toast = "Browser nicht geöffnet.";
         crate::platform::open_link(&harness.ctx, "https://example.com/release");
         wait_for(&mut harness, "the toast on the retry page", |h| {
             h.query_by_label_contains(toast).is_some()
@@ -1836,7 +1819,7 @@ mod tests {
         );
         harness.run();
         harness.get_by_label("Update wird geladen … 40 %");
-        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert…");
+        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert …");
         assert!(busy.accesskit_node().is_disabled());
     }
 

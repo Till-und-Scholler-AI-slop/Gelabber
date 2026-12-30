@@ -141,6 +141,11 @@ fn end_mark() -> Id {
 pub fn takes_sideways(ctx: &Context, id: Id) {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| d.insert_temp(sideways(), (id, pass)));
+    let sideways = egui::EventFilter {
+        horizontal_arrows: true,
+        ..Default::default()
+    };
+    ctx.memory_mut(|m| m.set_focus_lock_filter(id, sideways));
 }
 
 fn sideways() -> Id {

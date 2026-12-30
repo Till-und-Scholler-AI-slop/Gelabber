@@ -182,24 +182,15 @@ namespace gelabber
 					return;
 				{
 					// Counts captured frames, also while nothing consumes the
-					// track yet (AdaptFrame then drops them).
+					// track yet (Adapt then drops them).
 					std::lock_guard lock(mutex);
 					width  = srcWidth;
 					height = srcHeight;
 					++frames;
 				}
 				const int64_t nowUs = webrtc::TimeMicros();
-				int outWidth, outHeight, cropWidth, cropHeight, cropX, cropY;
-				if (!AdaptFrame(
-				      srcWidth,
-				      srcHeight,
-				      nowUs,
-				      &outWidth,
-				      &outHeight,
-				      &cropWidth,
-				      &cropHeight,
-				      &cropX,
-				      &cropY))
+				const auto adapted = Adapt(srcWidth, srcHeight, nowUs);
+				if (!adapted)
 					return;
 
 				// DesktopFrame is BGRA in memory, libyuv's "ARGB".
@@ -215,15 +206,8 @@ namespace gelabber
 				  i420->StrideV(),
 				  srcWidth,
 				  srcHeight);
-				webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer = i420;
-				if (outWidth != srcWidth || outHeight != srcHeight)
-				{
-					auto scaled = webrtc::I420Buffer::Create(outWidth, outHeight);
-					scaled->CropAndScaleFrom(*i420, cropX, cropY, cropWidth, cropHeight);
-					buffer = scaled;
-				}
 				OnFrame(webrtc::VideoFrame::Builder()
-				          .set_video_frame_buffer(buffer)
+				          .set_video_frame_buffer(Scaled(i420, *adapted))
 				          .set_timestamp_us(nowUs)
 				          .set_rotation(webrtc::kVideoRotation_0)
 				          .build());

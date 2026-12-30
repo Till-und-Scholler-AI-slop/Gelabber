@@ -153,9 +153,7 @@ fn a_conversation_that_is_not_callable_has_no_call_button() {
     let _config = TempConfig::new("call-not-callable");
     let (api, _) = api(false, 204);
     let (mut h, _) = start(&api, &format!("/d/{DM}"));
-    wait_until(&mut h, "the header", |h| {
-        has(h, Role::Button, "Nachschlagen")
-    });
+    wait_until(&mut h, "the header", |h| has(h, Role::Button, "Suche"));
     assert!(!has(&h, Role::Button, "Anrufen"));
 }
 
@@ -291,7 +289,7 @@ fn a_conversations_call_has_the_stage_and_its_chat() {
     let state = |state: &str| h.query_all_by_label_contains(state).count();
     assert_eq!((state(", Im Anruf"), state(", Im Raum")), (2, 0));
     for server_only in [
-        "Leute holen",
+        "Mitglieder anrufen",
         "Mitgliederliste ausblenden",
         "Mitgliederliste einblenden",
     ] {

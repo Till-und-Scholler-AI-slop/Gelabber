@@ -33,7 +33,7 @@ impl Client {
     /// announce it; either way the conversation is read again.
     pub(crate) fn operator_messages_changed(&self, arrived: Option<OperatorMessageArrived>) {
         if let Some(message) = arrived {
-            self.write(|s| s.operator_arrive(message));
+            self.write(|s| s.operator_arrived.push(message));
         }
         self.load_operator_messages();
     }

@@ -210,7 +210,7 @@ mod tests {
         click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
         click_role(&mut harness, Role::RadioButton, "Hell");
         click_role(&mut harness, Role::Button, "Weitere Aktionen");
-        click_role(&mut harness, Role::MenuItem, "Anprobieren");
+        click_role(&mut harness, Role::MenuItem, "Vorschau");
         wait_until(&mut harness, "the preview", |h| {
             !crate::theme::Theme::of(&h.ctx).is_dark()
         });

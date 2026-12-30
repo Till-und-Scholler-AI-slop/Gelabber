@@ -11,14 +11,12 @@ use gelabber_client::{DeviceClient, DeviceOs, DeviceSession, OpState};
 use gelabber_i18n::{account as texts, common, settings as settings_texts};
 
 use super::controls::{self, RowButton, action_row_badged};
-use super::sign_in::{
-    self, SignInState, confirm_flow, dialog_error, reauth_note, signed_in_afresh,
-};
+use super::sign_in::{self, SignInState, confirm_flow, dialog_error, reauth_note, take_confirm};
 use super::{op_pending, settled};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, format_day};
-use crate::screens::auth::oidc::{self, Flow, poll_flow};
-use crate::widgets::{Button, Modal, StatusTone, TextField};
+use crate::screens::auth::oidc::Flow;
+use crate::widgets::{Button, Modal, StatusTone, TextField, filled};
 
 /// The page's state for one visit.
 #[derive(Default)]
@@ -331,17 +329,13 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
     }
-    if let Some(result) = poll_flow(&mut dialog.confirm) {
-        match result {
-            Ok(done) => {
-                if signed_in_afresh(app, done) {
-                    dialog.reauth = false;
-                    dialog.errors = FormErrors::default();
-                }
-            }
-            Err(error) => oidc::fail(&mut dialog.errors, &error, &["current_password"]),
-        }
-    }
+    take_confirm(
+        app,
+        &mut dialog.confirm,
+        &mut dialog.reauth,
+        &mut dialog.errors,
+        &["current_password"],
+    );
     let confirm_label = dialog.confirm.as_ref().map(Flow::label);
     let title = dialog.title.clone();
     let mut confirm = false;
@@ -376,6 +370,7 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                         .add(
                             Button::new(texts::devices_sign_out())
                                 .danger()
+                                .needs(!has_password || filled(&[&dialog.value]))
                                 .pending(pending.then_some(texts::devices_signing_out())),
                         )
                         .clicked();

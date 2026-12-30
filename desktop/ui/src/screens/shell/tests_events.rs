@@ -10,8 +10,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, click_role, launcher, member_workspace, wait_for, wait_for_label,
-    wait_for_path, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, click_role, launcher, member_workspace, pressable, wait_for,
+    wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::wait_for_painted;
@@ -180,7 +180,9 @@ fn an_event_is_created_in_the_dialog() {
         // The page's button of the same name lies under the dialog.
         crate::app::testkit::click_last(h, Role::Button, "Event erstellen");
     };
-    submit(&mut h);
+    // Without a title there is nothing to press; Enter says why.
+    assert!(!pressable(&h, "Event erstellen"));
+    h.key_press(egui::Key::Enter);
     wait_for_painted(&mut h, "Titel: Angabe fehlt.");
     assert!(held.lock().sent.is_empty());
     h.get_by_role_and_label(Role::TextInput, "Titel").focus();
@@ -188,6 +190,7 @@ fn an_event_is_created_in_the_dialog() {
     h.get_by_role_and_label(Role::TextInput, "Titel")
         .type_text("Spieleabend");
     h.run_steps(2);
+    assert!(pressable(&h, "Event erstellen"));
     held.lock().refuse = Some(Reply::status(
         422,
         json!({"error": "validation_failed", "fields": {"starts_at": "too_soon"}}),

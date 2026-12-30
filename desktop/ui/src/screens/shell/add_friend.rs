@@ -106,7 +106,8 @@ pub(super) fn dialog(ui: &mut Ui, app: &mut AppCtx, form: &mut Form) -> bool {
                 let blank = form.typed.trim().is_empty();
                 let button = Button::new(t::add_submit())
                     .primary()
-                    .disabled(pending || blank);
+                    .needs(!blank)
+                    .disabled(pending);
                 let pressed = modal::buttons(ui, button, None);
                 if (pressed.main.clicked() || out.submitted) && !pending && !blank {
                     submit(app, form, failures);

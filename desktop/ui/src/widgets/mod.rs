@@ -65,7 +65,7 @@ pub mod unfold;
 pub use avatar::{Avatar, AvatarSize, Presence};
 pub use avatar_frame::{AvatarFrame, framed};
 pub use badge::{Badge, BadgeTone, count_badge, count_width, mention_badge};
-pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
+pub use button::{Button, ButtonSize, ButtonVariant, IconButton, filled};
 pub use empty::empty;
 pub use field::{FieldOutput, TextField};
 pub use glide::Glide;

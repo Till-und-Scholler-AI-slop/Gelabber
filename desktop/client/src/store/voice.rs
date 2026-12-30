@@ -231,6 +231,14 @@ impl State {
         self.calls.get(&server)?.get(&channel)
     }
 
+    /// Whether the roster has the account in that voice channel, on any
+    /// device.
+    pub(super) fn roster_seats_me(&self, server: Uuid, channel: Uuid) -> bool {
+        self.me()
+            .and_then(|me| self.voice.get(&server)?.get(&me.id))
+            .is_some_and(|seat| seat.channel_id == channel)
+    }
+
     /// What the user may do with the channel's status (GEL-162, the web's
     /// `statusRights`): who sits there, on any device, sets and clears it;
     /// who manages channels or moderates members clears it from outside.
@@ -240,12 +248,7 @@ impl State {
         if self.previewing(server) || conversation_call(server, channel) {
             return StatusRights::default();
         }
-        let inside = self.me().is_some_and(|me| {
-            self.voice
-                .get(&server)
-                .and_then(|seats| seats.get(&me.id))
-                .is_some_and(|seat| seat.channel_id == channel)
-        });
+        let inside = self.roster_seats_me(server, channel);
         let manages = self.server(server).is_some_and(|s| {
             s.can(Permission::ManageChannels) || s.can(Permission::ModerateMembers)
         });
@@ -364,12 +367,7 @@ impl State {
     /// `keptOut`): not who is in it already, on another device too, nor who
     /// may moderate members.
     pub fn kept_out(&self, server: Uuid, channel: Uuid) -> bool {
-        let inside = self.me().is_some_and(|me| {
-            self.voice
-                .get(&server)
-                .and_then(|seats| seats.get(&me.id))
-                .is_some_and(|seat| seat.channel_id == channel)
-        });
+        let inside = self.roster_seats_me(server, channel);
         let moderates = self
             .raw_server(server)
             .is_some_and(|v| v.can(Permission::ModerateMembers));

@@ -681,10 +681,7 @@ fn a_live_echo_settles_a_queued_send() {
 #[test]
 fn a_pending_send_names_its_stage_and_its_uploads() {
     let none = serde_json::Value::Null;
-    assert_eq!(
-        SendStage::Bind.failed(),
-        "Nachricht speichern fehlgeschlagen."
-    );
+    assert_eq!(SendStage::Bind.failed(), "Nachricht nicht gespeichert.");
 
     let mut p = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
     p.files = vec![
@@ -1023,16 +1020,16 @@ fn excerpt_matches_the_server() {
 fn typing_text_is_german() {
     let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(typing_text(&n(&[])), "");
-    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt…");
-    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen…");
+    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt …");
+    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen …");
     assert_eq!(
         typing_text(&n(&["A", "B", "C", "D"])),
-        "A, B und 2 weitere tippen…"
+        "A, B und 2 weitere tippen …"
     );
     let mut s = State::default();
     let now = Instant::now();
     s.apply_typing(id(5), id(6), Some(TypingStyle::Dots), now);
-    assert_eq!(s.typing_text(id(5), now), "Jemand tippt…");
+    assert_eq!(s.typing_text(id(5), now), "Jemand tippt …");
     assert!(s.prune_typing(now + TYPING_TTL));
     assert_eq!(s.typing_text(id(5), now), "");
 }
@@ -1068,7 +1065,7 @@ fn typing_text_in_english() {
         "A, B and 2 others are typing…"
     );
     assert_eq!(failure_text("kick:1"), Some("Member not removed."));
-    assert_eq!(SendStage::Upload.failed(), "File upload failed.");
+    assert_eq!(SendStage::Upload.failed(), "File not uploaded.");
 }
 
 #[test]

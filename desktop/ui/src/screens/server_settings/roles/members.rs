@@ -238,9 +238,9 @@ mod tests {
     /// and the picker's search (GEL-88).
     #[test]
     fn adding_offers_members_without_the_role_and_never_the_owner() {
-        let p = Panel::new();
+        let mut p = Panel::new();
         let role = p.role();
-        let p = p.with_kai_and_mia(&[role]);
+        p.join(&[], &[role]);
         let names = |query: &str| -> Vec<String> {
             candidates(&p.detail, role, query)
                 .into_iter()

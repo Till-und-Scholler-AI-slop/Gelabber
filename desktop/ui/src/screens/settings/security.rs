@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(
             row(Some(ExportState::Failed), true),
             asks(
-                "Export fehlgeschlagen. Versuche es noch einmal.",
+                "Nicht exportiert. Versuche es noch einmal.",
                 ExportAsk::Retry
             )
         );

@@ -437,14 +437,14 @@ fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() 
     let title = harness
         .get_by_role_and_label(Role::Heading, "Wohnzimmer Chat")
         .rect();
-    let search = harness.get_by_role_and_label(Role::Button, "Nachschlagen");
+    let search = harness.get_by_role_and_label(Role::Button, "Suche");
     let search = search.rect();
     assert!(
         title.right() <= search.left(),
         "the title {title:?} runs under {search:?}"
     );
     // The look-up takes the chat's place, and Esc gives it back.
-    click_role(&mut harness, Role::Button, "Nachschlagen");
+    click_role(&mut harness, Role::Button, "Suche");
     wait_for(&mut harness, "the search field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()

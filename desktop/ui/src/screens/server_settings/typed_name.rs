@@ -82,7 +82,7 @@ impl DeleteDialog {
                             .add(
                                 Button::new(texts::danger_delete())
                                     .danger()
-                                    .disabled(!named)
+                                    .needs(named)
                                     .pending(pending),
                             )
                             .clicked();

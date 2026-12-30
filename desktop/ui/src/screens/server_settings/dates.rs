@@ -2,6 +2,8 @@
 
 use gelabber_i18n::{intl, server_settings as texts};
 
+use crate::screens::chat::time::local_fields;
+
 /// `"läuft in 6 Tagen ab"` (servers/inviteText.ts).
 pub(super) fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) -> String {
     let Some(at) = at else {
@@ -25,27 +27,14 @@ pub(super) fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) ->
 
 /// `dateStyle: "medium"` in local time: "01.12.2026" / "1 Dec 2026".
 pub(crate) fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
-    intl::format_date(&local_time(at), intl::DateStyle::Medium)
+    intl::format_date(&local_fields(at), intl::DateStyle::Medium)
 }
 
 /// [`medium_date`] with the time: "01.12.2026, 14:30".
-pub(super) fn medium_date_time(at: chrono::DateTime<chrono::Utc>) -> String {
+pub(crate) fn medium_date_time(at: chrono::DateTime<chrono::Utc>) -> String {
     format!(
         "{}, {}",
         medium_date(at),
-        intl::format_time(&local_time(at))
+        intl::format_time(&local_fields(at))
     )
-}
-
-pub(super) fn local_time(at: chrono::DateTime<chrono::Utc>) -> intl::DateTime {
-    use chrono::{Datelike, Timelike};
-    let local = at.with_timezone(&chrono::Local);
-    intl::DateTime {
-        year: local.year(),
-        month: local.month(),
-        day: local.day(),
-        weekday: local.weekday().num_days_from_monday(),
-        hour: local.hour(),
-        minute: local.minute(),
-    }
 }
