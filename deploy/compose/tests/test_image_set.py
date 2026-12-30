@@ -41,6 +41,11 @@ def every_image():
 
 
 class Gates(unittest.TestCase):
+    def test_the_minio_pin_is_the_release_compose_starts(self):
+        # Another tag here would only fail while a release waits for the image.
+        compose = yaml.safe_load((ROOT / 'deploy/compose/compose.yaml').read_text())
+        self.assertEqual(compose['services']['minio']['image'].removesuffix('}').rpartition(':')[2], m.MINIO_PIN)
+
     def test_ci_caddy_uses_compose_pin_and_checks_downloaded_version(self):
         compose = yaml.safe_load((ROOT / 'deploy/compose/compose.yaml').read_text())
         version = re.fullmatch(r'caddy:(.+)-alpine', compose['services']['proxy']['image']).group(1)
