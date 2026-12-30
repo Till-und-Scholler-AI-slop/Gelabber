@@ -3,7 +3,8 @@
 //! before the whole member list; every other answer keeps all members.
 
 use crate::common::{
-    self, World, create_server, expect, new_channel, ok, person, post_message, world,
+    self, World, create_server, expect, give_role, join, new_channel, ok, person, post_message,
+    world, ws,
 };
 
 use axum::http::{Method, StatusCode};
@@ -86,6 +87,55 @@ async fn a_very_large_server_first_lists_whom_the_channel_names(pool: PgPool) {
         None,
     )
     .await;
+}
+
+/// The voice roster hides who sits in a room the caller does not see
+/// (`channel_access::the_voice_roster_leaves_out_hidden_rooms`): so does this.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn who_sits_in_a_hidden_voice_room_is_not_listed(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let World {
+        mut ada,
+        mut bob,
+        server,
+        channel,
+        ..
+    } = world(&state).await;
+    let mut cara = person(&state, "Cara").await;
+    join(&mut ada, &mut cara, &server).await;
+    let mut dora = person(&state, "Dora").await;
+    join(&mut ada, &mut dora, &server).await;
+    crowd(&pool, &server, WHOLE_LIST_MAX).await;
+    let guest = give_role(&mut ada, &server, cara.user_id(), "Stammgast", json!([])).await;
+    let lobby = new_channel(&mut ada, &server, "Lobby", "voice").await;
+    let hidden = new_channel(&mut ada, &server, "Hinterzimmer", "voice").await;
+    let limit = json!({ "limited": true, "role_ids": [guest], "member_ids": [] });
+    let path = format!("/api/channels/{hidden}");
+    ok(&mut ada, Method::PATCH, path, limit).await;
+    let mut seats = Vec::new();
+    for (client, room) in [(&cara, &hidden), (&dora, &lobby)] {
+        let mut seat = ws::connect(addr, client).await;
+        let join = json!({ "op": "sig", "t": "j", "s": server, "c": room });
+        ws::send(&mut seat, join).await;
+        ws::until(&mut seat, |f| {
+            f["op"] == "sig" && f["t"] == "j" && f["u"] == client.user_id()
+        })
+        .await;
+        seats.push(seat);
+    }
+
+    let path = format!("/api/servers/{server}?people_of={channel}");
+    let first = ok(&mut bob, Method::GET, &path, None).await;
+    assert_eq!(first["members_left_out"], true);
+    let mut people = vec![ada.user_id(), bob.user_id(), dora.user_id()];
+    people.sort_unstable();
+    assert_eq!(listed(&first), people);
+
+    common::set_roles(&mut ada, &server, bob.user_id(), json!([guest])).await;
+    let first = ok(&mut bob, Method::GET, &path, None).await;
+    people = vec![ada.user_id(), bob.user_id(), cara.user_id(), dora.user_id()];
+    people.sort_unstable();
+    assert_eq!(listed(&first), people);
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

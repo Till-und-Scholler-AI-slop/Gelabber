@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::membership::Membership;
 use crate::error::ApiError;
+use crate::gateway::roster_seen_by;
 use crate::messages::{self, mentions};
 use crate::state::AppState;
 
@@ -18,8 +19,8 @@ pub const WHOLE_LIST_MAX: i64 = 500;
 
 /// The people on the first screen of `channel_id`: the caller, the owner, who
 /// the newest page of messages and the topic name, and who sits in a voice
-/// channel. `None` where the answer keeps every member: a small server, or
-/// anything but a text channel of it that the caller reads.
+/// channel the caller sees. `None` where the answer keeps every member: a
+/// small server, or anything but a text channel of it that the caller reads.
 pub async fn load(
     state: &AppState,
     member: &Membership,
@@ -37,15 +38,17 @@ pub async fn load(
     if counted <= WHOLE_LIST_MAX {
         return Ok(None);
     }
-    let (page, seats) = tokio::try_join!(
+    let (page, roster) = tokio::try_join!(
         messages::newest_in_server(state, server_id, channel_id, member.user_id),
-        state.gateway.voice_snapshot(server_id),
+        state.gateway.voice_roster(server_id),
     )?;
     let Some((topic, page)) = page else {
         return Ok(None);
     };
+    let mut db = state.db.acquire().await?;
+    let roster = roster_seen_by(&mut db, member.user_id, roster).await?;
     let mut people = BTreeSet::from([member.user_id, member.server.owner_id]);
-    people.extend(seats.iter().map(|seat| seat.u));
+    people.extend(roster.seats.iter().map(|seat| seat.u));
     people.extend(mentions::parse(topic.as_deref().unwrap_or_default()).users);
     for message in page {
         people.insert(message.author.id);
