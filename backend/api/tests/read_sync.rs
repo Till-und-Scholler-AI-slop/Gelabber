@@ -1,71 +1,24 @@
 //! Marking whole servers and everything as read (#245).
-use crate::common;
+use crate::common::{
+    self, create_server, join, new_channel, post_message as post, text_channel_id,
+};
+use crate::roles::user;
 
 use axum::http::{Method, StatusCode};
 use common::Client;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let r = client.register(email, "test-pass-123", name).await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    client
-}
-
 async fn server(owner: &mut Client, member: &mut Client, name: &str) -> (String, String) {
-    let server = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let server = create_server(owner, name).await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    let cid = text_channel_id(&server);
+    join(owner, member, &sid).await;
     (sid, cid)
 }
 
 async fn channel(owner: &mut Client, server: &str, name: &str) -> String {
-    let r = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/channels"),
-            Some(json!({ "name": name, "kind": "text" })),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body["id"].as_str().unwrap().to_owned()
-}
-
-async fn post(client: &mut Client, channel: &str, text: &str) -> Value {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": text })),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body
+    new_channel(owner, server, name, "text").await
 }
 
 async fn unread(client: &mut Client) -> Vec<Value> {
@@ -355,18 +308,7 @@ async fn history_before_joining_stays_read(pool: PgPool) {
     let quiet = channel(&mut a, &sid, "ruhig").await;
     let old = post(&mut a, &general, "alt @everyone").await;
     post(&mut a, &quiet, "auch alt @everyone").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = b
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut b, &sid).await;
 
     let rows = unread(&mut b).await;
     for id in [&general, &quiet] {

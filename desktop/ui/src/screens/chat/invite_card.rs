@@ -516,17 +516,7 @@ mod tests {
     }
 
     fn api(status: u16, code: &str) -> ApiError {
-        ApiError::Api {
-            status,
-            code: code.into(),
-            message: String::new(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        }
+        ApiError::api(status, code, String::new(), serde_json::Value::Null)
     }
 
     #[test]

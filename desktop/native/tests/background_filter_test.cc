@@ -7,6 +7,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o background_test tests/background_filter_test.cc && ./background_test
 #include "background_filter.h"
+#include "expect.h"
 
 #include <algorithm>
 #include <condition_variable>
@@ -24,16 +25,6 @@ namespace
 	// A picture is a number; the fake effect makes it negative.
 	using Picture = std::shared_ptr<const int>;
 	using Filter  = gelabber::BackgroundFilter<Picture>;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	// The fake effect and what came out of the slot; any thread.
 	struct Stage

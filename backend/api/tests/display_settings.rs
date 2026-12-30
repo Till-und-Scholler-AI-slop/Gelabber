@@ -15,11 +15,7 @@ use common::ws::{self, connect, registered, until};
 const PATH: &str = "/api/me/display-settings";
 
 async fn account(pool: &PgPool, email: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", "Ada").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    common::registered(&common::state(pool.clone()), email, "Ada").await
 }
 
 async fn get(client: &mut Client) -> Value {

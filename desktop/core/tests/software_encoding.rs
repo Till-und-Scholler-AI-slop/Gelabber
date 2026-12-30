@@ -10,14 +10,10 @@ mod common;
 
 use common::{Server, blocking, can_receive, wait_for};
 use gelabber_media_core::{
-    Audio, Device, Direction, Engine, Producer, Source, Transport, set_software_video_encoding,
-    video_codecs,
+    Audio, Direction, Engine, Producer, Source, set_software_video_encoding, video_codecs,
 };
 use serde_json::{Value, json};
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_switch_takes_the_next_encoder_off_the_hardware() {
@@ -64,17 +60,8 @@ async fn sends_on(producer: &Producer) {
 
 async fn switch(server: &Server) {
     let engine = Engine::new(Audio::Dummy).unwrap();
-    let device = Device::new(&engine).unwrap();
-    let caps = serde_json::to_value(server.router.rtp_capabilities()).unwrap();
-    device.load(&caps).unwrap();
-    let (server_send, params) = server.transport().await;
-    let (send, events) = Transport::new(&device, Direction::Send, &params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send,
-        events,
-        Arc::new(Mutex::new(Vec::new())),
-    );
+    let device = server.device(&engine);
+    let (send, _, _) = server.connect(&device, Direction::Send).await;
     let produce = |codec: &'static str| {
         let source = Source::test_pattern(&engine, 640, 360, 30).unwrap();
         let send = send.clone();

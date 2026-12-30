@@ -1,10 +1,10 @@
 //! A server's own emoji (GEL-349): who may add, rename and delete them,
 //! their limits, where they react and what goes with them.
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as signed_in};
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::AppState;
+
 use gelabber_api::image_size::fixtures;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -12,36 +12,16 @@ use uuid::Uuid;
 
 use common::{Client, Response};
 
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 /// A server of `owner`'s: its id and that of its text channel.
 async fn server(owner: &mut Client) -> (String, String) {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({"name": "Team"})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let channels = res.body["channels"].as_array().unwrap();
+    let res = create_server(owner, "Team").await;
+    let channels = res["channels"].as_array().unwrap();
     let text = channels.iter().find(|c| c["kind"] == "text").unwrap();
-    (id_of(&res.body), id_of(text))
+    (id_of(&res), id_of(text))
 }
 
 fn id_of(value: &Value) -> String {
     value["id"].as_str().unwrap().to_owned()
-}
-
-async fn join(owner: &mut Client, member: &mut Client, server: &str) {
-    let path = format!("/api/servers/{server}/invites");
-    let res = owner.send(Method::POST, &path, Some(json!({}))).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let path = format!("/api/invites/{}/join", res.body["code"].as_str().unwrap());
-    let res = member.send(Method::POST, &path, None).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 async fn upload(

@@ -2608,7 +2608,7 @@ impl Session {
                 && let Some(inner) = self.inner()
             {
                 let live = state["state"].as_str().is_none_or(|st| st == "live");
-                // `noteSilentSource`: a chosen application that plays nothing.
+                // A chosen application that plays nothing.
                 let silent = logic::silent_app(&app, state["streams"].as_u64(), &mut quiet);
                 inner.write(|s| {
                     if let Some(sound) = logic::polled_sound(&s.live_sound, live, silent) {
@@ -6577,45 +6577,11 @@ mod tests {
             ada,
             Some(gelabber_client::TrackKind::S),
         ));
-        session.on_sig(&SigFrame {
-            t: SigKind::J,
-            s: session.server,
-            c: Some(session.channel),
-            u: Some(session.me),
-            k: None,
-            on: None,
-            m: None,
-            d: None,
-            snap: None,
-            calls: None,
-            replay: false,
-            sm: false,
-            sd: false,
-            w: None,
-            seat: None,
-            r: None,
-        });
+        session.on_sig(&sig(&session, SigKind::J, session.me, None));
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
         // Only the first answer of a seat: an echo later sends nothing.
         sent.lock().clear();
-        session.on_sig(&SigFrame {
-            t: SigKind::J,
-            s: session.server,
-            c: Some(session.channel),
-            u: Some(session.me),
-            k: None,
-            on: None,
-            m: None,
-            d: None,
-            snap: None,
-            calls: None,
-            replay: false,
-            sm: false,
-            sd: false,
-            w: None,
-            seat: None,
-            r: None,
-        });
+        session.on_sig(&sig(&session, SigKind::J, session.me, None));
         // A marker behind it in the queue: whatever came is in by then.
         let marker = Uuid::from_u128(9);
         call.client().voice_watch(marker, false);
@@ -6732,22 +6698,10 @@ mod tests {
         k: Option<gelabber_client::TrackKind>,
     ) -> SigFrame {
         SigFrame {
-            t,
-            s: session.server,
             c: Some(session.channel),
             u: Some(user),
             k,
-            on: None,
-            m: None,
-            d: None,
-            snap: None,
-            calls: None,
-            replay: false,
-            sm: false,
-            sd: false,
-            w: None,
-            seat: None,
-            r: None,
+            ..SigFrame::new(t, session.server)
         }
     }
 

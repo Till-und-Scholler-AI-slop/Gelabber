@@ -1,7 +1,8 @@
 //! Presign, type/size limits, bind-to-message, and auth-gated download
 //! (issue #7). Bytes go through the in-memory store — no live MinIO.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, create_server, join, registered, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use base64::Engine;
@@ -16,65 +17,16 @@ async fn two_users(pool: PgPool) -> (Client, Client) {
 }
 
 async fn two_users_in(shared: gelabber_api::AppState) -> (Client, Client) {
-    let mut owner = Client::from_state(shared.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::from_state(shared);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let owner = registered(&shared, "owner@example.com", "Ada").await;
+    let member = registered(&shared, "member@example.com", "Bob").await;
     (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn server_with_member(owner: &mut Client, member: &mut Client) -> Value {
     let server = create_server(owner, "Team").await;
     let id = server["id"].as_str().unwrap();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let res = member
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(owner, member, &id).await;
     server
-}
-
-fn text_channel_id(server: &Value) -> String {
-    server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
 }
 
 async fn presign_ok(
@@ -98,10 +50,6 @@ async fn presign_ok(
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     res.body
 }
-
-/// Smallest bytes that pass the content check for `image/png`.
-/// A PNG header declaring 64×64; the rest is never decoded.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 
 async fn put_object(client: &Client, attachment_id: &str, content_type: &str, bytes: &[u8]) {
     let key = format!("att/{attachment_id}");

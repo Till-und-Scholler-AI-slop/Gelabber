@@ -363,10 +363,10 @@ pub fn push_to_talk_key(ui: &mut Ui) {
         }
     }
     if s.recording.is_some() {
-        menu::note(ui, texts::media_ptt_recording(), egui::Role::Status);
+        crate::widgets::float::note(ui, texts::media_ptt_recording(), egui::Role::Status);
     } else {
         if let Some((_, why)) = &s.refused {
-            menu::note(ui, why, egui::Role::Status);
+            crate::widgets::float::note(ui, why, egui::Role::Status);
         }
         if menu::action(ui, crate::icons::Icon::Mic, texts::media_ptt_press(), false) {
             s.recording = Some(action);

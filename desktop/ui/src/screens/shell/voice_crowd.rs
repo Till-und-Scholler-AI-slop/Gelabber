@@ -223,7 +223,8 @@ mod tests {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, Reply, click_role, focused_label, launcher, wait_for, workspace,
+        ALLGEMEIN, FakeApi, HOME, Reply, add_members, click_role, focused_label, launcher,
+        wait_for, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs;
@@ -241,15 +242,8 @@ mod tests {
     fn with_names(method: &str, path: &str) -> Option<Reply> {
         let mut reply = workspace(method, path)?;
         if path == format!("/servers/{HOME}") {
-            let members = reply.body["members"].as_array_mut()?;
-            for (n, name) in NAMES.iter().enumerate() {
-                let mut member = members[0].clone();
-                member["user_id"] = json!(person(n));
-                member["name"] = json!(name);
-                member["username"] = json!(name.to_lowercase());
-                member["role"] = json!("member");
-                members.push(member);
-            }
+            let named = (0..).map(person).zip(NAMES);
+            add_members(&mut reply.body, named);
         }
         Some(reply)
     }

@@ -8,8 +8,6 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -17,54 +15,6 @@ use gelabber_ui::platform::call_control::{CallAction, Control, InCall, Lock};
 use gelabber_ui::platform::tray::{Event, Events, Tray, Unread};
 use zbus::blocking::{Connection, Proxy, connection};
 use zbus::zvariant::OwnedValue;
-
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn private_bus() -> Option<(Daemon, String)> {
-    const CONFIG: &str = r#"<busconfig>
-      <type>session</type>
-      <listen>unix:tmpdir=/tmp</listen>
-      <auth>EXTERNAL</auth>
-      <policy context="default">
-        <allow send_destination="*" eavesdrop="true"/>
-        <allow eavesdrop="true"/>
-        <allow own="*"/>
-      </policy>
-    </busconfig>"#;
-    let config =
-        std::env::temp_dir().join(format!("gelabber-tray-bus-{}.conf", std::process::id()));
-    std::fs::write(&config, CONFIG).expect("the bus configuration");
-    let spawned = Command::new("dbus-daemon")
-        .arg(format!("--config-file={}", config.display()))
-        .args(["--nofork", "--print-address"])
-        .stdout(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(error) => panic!("dbus-daemon: {error}"),
-    };
-    let output = child.stdout.take().expect("piped");
-    let daemon = Daemon(child);
-    let mut address = String::new();
-    BufReader::new(output)
-        .read_line(&mut address)
-        .expect("the bus address");
-    assert!(
-        !address.trim().is_empty(),
-        "dbus-daemon printed no address (it exited, or rejected {})",
-        config.display()
-    );
-    let _ = std::fs::remove_file(config);
-    Some((daemon, address.trim().to_owned()))
-}
 
 struct Watcher {
     items: Mutex<mpsc::Sender<String>>,
@@ -140,7 +90,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn the_tray_registers_follows_the_unread_state_and_answers_clicks() {
-    let Some((_daemon, address)) = private_bus() else {
+    let Some((_daemon, address)) = gelabber_testing::private_bus("tray") else {
         return gelabber_testing::missing("dbus-daemon");
     };
     // SAFETY: the only test of this binary, before any thread reads it.

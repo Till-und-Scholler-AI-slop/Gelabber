@@ -512,6 +512,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::tests::recorded;
 
     #[test]
     fn dropping_the_last_clone_inside_a_task_does_not_panic() {
@@ -528,25 +529,11 @@ mod tests {
 
     /// Answers every request with `body` after `delay`.
     fn slow_server(body: &'static str, delay: std::time::Duration) -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
-                    let _ = stream.read(&mut buf);
-                    std::thread::sleep(delay);
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                });
-            }
+        let (url, _) = recorded(move |_| {
+            std::thread::sleep(delay);
+            ("200 OK", body.to_owned())
         });
-        format!("http://{addr}")
+        url
     }
 
     #[test]
@@ -577,30 +564,7 @@ mod tests {
 
     /// Answers every request with `body`, keeping each request line.
     fn recording_server(body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let log = log.clone();
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let head = String::from_utf8_lossy(&buf[..n]);
-                    log.lock()
-                        .push(head.lines().next().unwrap_or("").to_owned());
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                });
-            }
-        });
-        (format!("http://{addr}"), seen)
+        recorded(move |_| ("200 OK", body.to_owned()))
     }
 
     /// A named operation is pending as soon as it was asked for, before

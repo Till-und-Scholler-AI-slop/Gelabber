@@ -227,7 +227,7 @@ impl Client {
         let this = self.clone();
         self.write(|s| s.ops.insert("public-pages".into(), OpState::Pending));
         self.spawn(async move {
-            let pages = this.http().public_pages().await.unwrap_or_default();
+            let pages = this.http().public_pages().await;
             this.write(|s| {
                 s.ops.insert("public-pages".into(), OpState::Done);
                 s.public_pages = Some(pages);

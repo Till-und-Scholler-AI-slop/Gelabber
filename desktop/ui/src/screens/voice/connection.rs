@@ -15,6 +15,7 @@ use crate::screens::settings;
 use crate::screens::shell::common::paint_mid;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
+use crate::widgets::float;
 
 /// How the call hears and is heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,19 +131,22 @@ pub fn show(
 fn verdict(ui: &mut Ui, state: &CallState) {
     let c = Theme::of(ui.ctx()).c;
     let said = Verdict::of(state);
-    let left = space::S2 + 18.0 + space::S2;
-    let room = ui.available_width() - left - space::S2;
+    let left = float::ROW_SIDE + 16.0 + 10.0;
+    let room = ui.available_width() - left - float::ROW_SIDE;
     let ink = if said == Verdict::Measuring {
         c.muted
     } else {
         c.text
     };
     let block = Block::wrapped(ui, said.text(), text::UI.weight(600.0), ink, room);
-    let height = (block.height() + 2.0 * space::S2).max(crate::theme::control::MD);
+    let height = (block.height() + 2.0 * space::S2).max(float::TALL);
     let size = vec2(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     crate::widgets::announce(&response, egui::Role::Status, said.text());
-    let at = Rect::from_min_size(rect.min + vec2(space::S2, 0.0), vec2(18.0, height));
+    let at = Rect::from_min_size(
+        rect.min + vec2(float::ROW_SIDE - 1.0, 0.0),
+        vec2(18.0, height),
+    );
     sign(ui, at, state);
     paint_mid(ui.painter(), &block, rect.left() + left, rect.center().y);
 }
@@ -176,7 +180,7 @@ fn details(ui: &mut Ui, state: &CallState) -> Option<Option<usize>> {
     ] {
         figure(ui, label, value.as_deref(), known);
     }
-    menu::rule(ui);
+    float::rule(ui);
     if menu::action(ui, Icon::Gear, texts::quality_settings(), false) {
         settings::open_media(ui.ctx(), settings::MediaTarget::Diagnostics);
         next = Some(None);
@@ -189,7 +193,7 @@ fn figure(ui: &mut Ui, label: &str, value: Option<&str>, known: bool) {
     let c = Theme::of(ui.ctx()).c;
     let size = vec2(ui.available_width(), 28.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let rect = rect.shrink2(Vec2::new(space::S2, 0.0));
+    let rect = rect.shrink2(Vec2::new(float::ROW_SIDE, 0.0));
     let mid = rect.center().y;
     let name = Block::single(ui, label, text::UI, c.muted);
     paint_mid(ui.painter(), &name, rect.left(), mid);

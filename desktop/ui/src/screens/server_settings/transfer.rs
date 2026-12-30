@@ -186,7 +186,7 @@ impl Dialog {
         let width = ui.available_width();
         typed_name::line(ui, texts::transfer_message(), controls::HINT, c.muted);
         ui.add_space(20.0);
-        typed_name::line(ui, texts::transfer_member(), text::UI, c.text);
+        crate::widgets::field::label(ui, texts::transfer_member());
         ui.add_space(space::S2);
         match chosen {
             Some(member) => {

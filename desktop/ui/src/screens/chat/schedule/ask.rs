@@ -10,9 +10,9 @@ use super::super::markdown::TimeStyle;
 use super::super::time;
 use super::presets;
 use super::when::{self, Outcome, Purpose, TimeDialog};
-use crate::screens::shell::row_menu::{self, RowLook};
-use crate::text::{self, Block};
+use crate::screens::shell::row_menu;
 use crate::widgets::Popover;
+use crate::widgets::float::{self, Row};
 
 pub struct AskTime {
     purpose: Purpose,
@@ -99,13 +99,6 @@ fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime
         .collect();
     let indices: Vec<usize> = (0..=offered.len()).collect();
     row_menu::walk(ui, LEVEL, &indices);
-    let measure = |text: &str, style| Block::single(ui, text, style, egui::Color32::WHITE).width();
-    let pick = texts::schedule_pick();
-    let width = offered
-        .iter()
-        .map(|(label, shown, _)| measure(label, text::UI) + 24.0 + measure(shown, text::META))
-        .fold(measure(pick, text::UI), f32::max)
-        + 20.0;
     let mut chosen = Menu::Open;
     let popover = Popover::new("schedule", anchor);
     let popover = if at_end { popover.align_end() } else { popover };
@@ -121,23 +114,17 @@ fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime
             Sense::hover(),
         );
         crate::widgets::announce(&name, egui::Role::Menu, purpose.title());
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
         for (i, (label, shown, at)) in offered.iter().enumerate() {
-            let look = RowLook {
-                label,
-                aside: Some(shown),
-                ..RowLook::default()
-            };
-            if row_menu::row(ui, row_menu::item_id(LEVEL, i), look, width.ceil()).clicked() {
+            let row = Row::new(label).note(Some(shown));
+            if row.show_as(ui, row_menu::item_id(LEVEL, i)).clicked() {
                 chosen = Menu::At(*at);
             }
         }
-        let look = RowLook {
-            label: pick,
-            ..RowLook::default()
-        };
+        float::rule(ui);
         let last = row_menu::item_id(LEVEL, offered.len());
-        if row_menu::row(ui, last, look, width.ceil()).clicked() {
+        let pick = Row::new(texts::schedule_pick());
+        if pick.show_as(ui, last).clicked() {
             chosen = Menu::Pick;
         }
     });

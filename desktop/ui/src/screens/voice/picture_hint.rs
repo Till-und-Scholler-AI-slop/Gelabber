@@ -189,10 +189,11 @@ fn quality(ui: &Ui, call: &Call, id: Id, button: Rect, pressed: bool) {
         let mut p = prefs::get(&ctx);
         let before = p.clone();
         let shown = Popover::new(id, button)
+            .padding(12.0)
             .above()
             .min_width(320.0)
             .show(&ctx, |ui| {
-                ui.set_width(320.0 - 18.0);
+                ui.set_width(320.0 - 26.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 media::live_quality(ui, call, &mut p);
             });

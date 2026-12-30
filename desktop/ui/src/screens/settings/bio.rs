@@ -106,8 +106,9 @@ impl BioField<'_> {
     ) -> bool {
         let c = Theme::of(ui.ctx()).c;
         let width = ui.available_width();
-        controls::paint(ui, ui.cursor().min, texts::card_bio(), text::UI, c.text);
-        ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
+        let (style, color) = crate::widgets::field::label_look(&Theme::of(ui.ctx()));
+        controls::paint(ui, ui.cursor().min, texts::card_bio(), style, color);
+        ui.add_space(layout_unit(style.line_px()) + 6.0);
         let len = text.replace("\r\n", "\n").trim().chars().count();
         let field = crate::widgets::field::field_id(ID);
         let mut changed = controls::textarea_with(

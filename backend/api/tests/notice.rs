@@ -1,7 +1,7 @@
 //! The operators' notice (GEL-308): operators publish and remove it,
 //! everyone signed in reads it, and every socket hears of a change.
 
-use crate::common;
+use crate::common::{self, registered};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -14,20 +14,11 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws::{self, connect};
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 
 fn with_operator(mut state: AppState) -> AppState {
     state.operators = Arc::new(HashSet::from([LENA.to_owned()]));
     state
-}
-
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 fn maintenance() -> Value {

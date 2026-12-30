@@ -209,21 +209,8 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     let jonas_id = fx.users["jonas"].id;
 
     // A scratch server with Jonas in it.
-    let http = lena.http().clone();
-    let detail = lena
-        .block_on(async move { http.create_server("Native-Kern-Test", None).await })
-        .unwrap();
-    let scratch = Scratch {
-        client: lena.clone(),
-        server: detail.server.id,
-    };
+    let (scratch, text, detail) = scratch_server(&lena, "Native-Kern-Test");
     let server = scratch.server;
-    let text = detail
-        .channels
-        .iter()
-        .find(|c| c.kind == ChannelKind::Text)
-        .unwrap()
-        .id;
     let voice = detail
         .channels
         .iter()
@@ -426,8 +413,8 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     wait(&jonas, "signed out", |s| s.session == Session::Anonymous);
 }
 
-/// A scratch server owned by `client` with its text channel.
-fn scratch_server(client: &Client, name: &str) -> (Scratch, Uuid) {
+/// A scratch server owned by `client` with its text channel and its detail.
+fn scratch_server(client: &Client, name: &str) -> (Scratch, Uuid, ServerDetail) {
     let http = client.http().clone();
     let name = name.to_owned();
     let detail = client
@@ -445,6 +432,7 @@ fn scratch_server(client: &Client, name: &str) -> (Scratch, Uuid) {
             server: detail.server.id,
         },
         text,
+        detail,
     )
 }
 
@@ -453,7 +441,7 @@ fn scratch_server(client: &Client, name: &str) -> (Scratch, Uuid) {
 fn attachments_upload_bind_and_download() {
     let fx = fixture();
     let lena = signed_in(&fx, "lena");
-    let (scratch, text) = scratch_server(&lena, "Native-Anhang-Test");
+    let (scratch, text, _) = scratch_server(&lena, "Native-Anhang-Test");
     lena.refresh_servers();
     lena.open_server_channel(scratch.server, text);
     wait(&lena, "history", |s| {
@@ -494,7 +482,7 @@ fn attachments_upload_bind_and_download() {
 fn reconnect_resumes_without_losing_or_repeating_events() {
     let fx = fixture();
     let lena = signed_in(&fx, "lena");
-    let (scratch, text) = scratch_server(&lena, "Native-Resume-Test");
+    let (scratch, text, _) = scratch_server(&lena, "Native-Resume-Test");
     let server = scratch.server;
     // A watchdog shorter than the server's 15 s heartbeat drops the socket
     // after 0.6 s of silence, so the sends below straddle reconnects.

@@ -7,7 +7,7 @@ const K1: f64 = 0.01;
 const K2: f64 = 0.03;
 const L: f64 = 255.0;
 
-fn luminance(image: &RgbaImage) -> Vec<f64> {
+pub(crate) fn luminance(image: &RgbaImage) -> Vec<f64> {
     image
         .pixels()
         .map(|p| {

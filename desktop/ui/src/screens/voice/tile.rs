@@ -15,13 +15,13 @@ use super::zoom::Zoom;
 use super::{levels, live_sound, menu, mixer, picture_hint, picture_stats, volume, window, zoom};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::settings::{controls, prefs};
+use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
 use crate::screens::shell::person_menu;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, control, corner, space};
-use crate::widgets::Popover;
+use crate::theme::{Theme, corner, space};
+use crate::widgets::{Popover, float};
 
 /// The participant menu of `user` is open, anchored at this rect.
 fn menu_id() -> Id {
@@ -86,8 +86,8 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 if level == MODERATE {
                     return moderation_rows(ui, &person, destinations.as_deref(), &acts);
                 }
-                mixer::person(ui, &call, user, &person.name, None);
-                menu::rule(ui);
+                float::inset(ui, |ui| mixer::person(ui, &call, user, &person.name, None));
+                float::rule(ui);
                 person_rows(ui, &call, &person, picture.as_ref(), &acts)
             })
         });
@@ -262,9 +262,11 @@ fn moderation_rows(
         match destinations {
             None => {}
             Some([Destination::Loading]) => {
-                menu::note(ui, texts::participant_move_loading(), egui::Role::Status);
+                float::note(ui, texts::participant_move_loading(), egui::Role::Status);
             }
-            Some([]) => menu::note(ui, texts::participant_move_none(), egui::Role::Status),
+            Some([]) => {
+                float::note(ui, texts::participant_move_none(), egui::Role::Status);
+            }
             Some(list) => {
                 for destination in list {
                     if let Destination::Channel(id, name) = destination {
@@ -279,7 +281,7 @@ fn moderation_rows(
     let mut first = person.moderate;
     for act in acts.iter().copied().filter(|act| moderates(*act)) {
         if std::mem::take(&mut first) {
-            menu::rule(ui);
+            float::rule(ui);
         }
         let choice = MenuChoice::Person(act);
         row(ui, act.icon(), act.label(), act.danger(), choice);
@@ -763,7 +765,8 @@ pub fn picture(
         more: if live {
             !needs_watch && !(pic.own && small)
         } else {
-            !small || !pic.own
+            // Your own camera's menu would be empty.
+            !pic.own
         },
     };
     let left = buttons.show(ui, app, pic, person, &body, rect, &mut out);
@@ -1129,7 +1132,7 @@ pub(super) fn picture_menu(ui: &mut Ui, pic: &Picture, anchor: Rect, bar: bool) 
         let mut chosen = None;
         if pic.watched_live() {
             chosen = weak_connection(ui, pic);
-            menu::rule(ui);
+            float::rule(ui);
         }
         if let Some(key) = pic.key.filter(|_| !pic.own)
             && menu::action(ui, Icon::External, window_label(ui.ctx(), key), false)
@@ -1159,21 +1162,19 @@ pub(super) fn picture_menu(ui: &mut Ui, pic: &Picture, anchor: Rect, bar: bool) 
 
 /// "Bei schlechter Verbindung" and its three answers beside each other.
 fn weak_connection(ui: &mut Ui, pic: &Picture) -> Option<Act> {
-    let c = Theme::of(ui.ctx()).c;
-    let title = Block::single(ui, texts::view_quality(), text::META, c.muted);
-    let size = vec2(ui.available_width(), title.height() + 2.0 * space::S1);
-    let (row, heading) = ui.allocate_exact_size(size, Sense::hover());
-    title.paint(ui.painter(), row.min + vec2(space::S2, space::S1));
-    crate::widgets::announce(&heading, egui::Role::Label, texts::view_quality());
     let choices = view_choices();
     let names = choices.map(|(_, name)| name);
     let now = choices.iter().position(|(mode, _)| *mode == pic.view_mode);
     let id = ("voice-view-mode", pic.id.user);
-    let row = ui.horizontal(|ui| {
-        ui.add_space(space::S2);
-        controls::chips(ui, id, &names, now.unwrap_or(0), control::SM)
+    let chosen = float::inset(ui, |ui| {
+        ui.add_space(space::S1);
+        float::section(ui, texts::view_quality());
+        ui.add_space(space::S1);
+        let chosen = float::strip(ui, id, &names, now);
+        ui.add_space(space::S1);
+        chosen
     });
-    row.inner.map(|i| Act::Quality(choices[i].0))
+    chosen.map(|i| Act::Quality(choices[i].0))
 }
 
 /// No picture yet: the name, then a spinner and "Video wird geladen …",

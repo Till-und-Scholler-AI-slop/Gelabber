@@ -232,8 +232,8 @@ mod tests {
     use uuid::Uuid;
 
     use crate::app::testkit::{
-        FakeApi, HOME, LENA, Reply, click_role, launcher, wait_for, wait_for_path, wait_until_idle,
-        workspace,
+        FakeApi, HOME, LENA, Reply, add_members, click_role, launcher, wait_for, wait_for_path,
+        wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::shell::overlays;
@@ -277,14 +277,10 @@ mod tests {
                     if p == format!("/servers/{HOME}") || p == format!("/servers/{EVENING}") =>
                 {
                     let mut detail = workspace(method, &format!("/servers/{HOME}"))?.body;
-                    for (id, name) in [(JONAS, "Jonas"), (MIRA, "Mira"), (KIRA, "Kira")] {
-                        let mut member = detail["members"][0].clone();
-                        member["user_id"] = json!(id);
-                        member["name"] = json!(name);
-                        member["username"] = json!(name.to_lowercase());
-                        member["role"] = json!("member");
-                        detail["members"].as_array_mut()?.push(member);
-                    }
+                    add_members(
+                        &mut detail,
+                        [(JONAS, "Jonas"), (MIRA, "Mira"), (KIRA, "Kira")],
+                    );
                     if p.ends_with(EVENING) {
                         as_evening(&mut detail, may_join);
                         let voice = detail["channels"][1].clone();
@@ -414,9 +410,10 @@ mod tests {
             &mut h,
             &[("Kino", "Zuschauen"), ("Wohnzimmer", "Beitreten")],
         );
-        h.get_by_label("Im Gespräch");
-        h.get_by_label("Spieleabend, Kino");
-        h.get_by_label("Wohnzimmer, 1 Person");
+        // The buttons come before the server's details with its names.
+        for shown in ["Im Gespräch", "Spieleabend, Kino", "Wohnzimmer, 1 Person"] {
+            wait_for(&mut h, shown, |h| h.query_by_label(shown).is_some());
+        }
         let jonas = h.query_all_by_role_and_label(Role::Label, "Jonas").count();
         assert_eq!(jonas, 1, "Mira's row stands for her call");
 

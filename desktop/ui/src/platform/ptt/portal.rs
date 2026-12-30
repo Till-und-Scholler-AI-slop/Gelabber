@@ -382,7 +382,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::testing::private_bus;
+    use gelabber_testing::private_bus;
     use std::sync::mpsc;
     use std::time::Duration;
     use zbus::object_server::SignalEmitter;

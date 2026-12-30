@@ -395,7 +395,7 @@ impl Accent {
             self.panel = Panel::default();
         }
         if self.open {
-            let popover = Popover::new("server-accent-picker", anchor.rect);
+            let popover = Popover::new("server-accent-picker", anchor.rect).padding(12.0);
             let shown = popover.show(ui.ctx(), |ui| {
                 let unset = Theme::of(ui.ctx()).c.accent;
                 self.panel.show(ui, texts::accent_label(), &mut now, unset);

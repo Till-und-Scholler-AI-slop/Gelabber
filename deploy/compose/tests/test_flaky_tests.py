@@ -6,7 +6,6 @@ The fixture is a JUnit report that cargo-nextest 0.9.149 wrote with
 one fails both times.
 """
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -20,19 +19,14 @@ from unittest import mock
 
 import yaml
 
+from script_module import load_script
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/flaky_tests.py'
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/nextest-retry-junit.xml'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('flaky_tests', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-flaky_tests = load()
+flaky_tests = load_script('flaky_tests', SCRIPT)
 RUN = {'url': 'https://github.com/o/r/actions/runs/1', 'branch': 'v0.14', 'sha': 'abc123'}
 
 

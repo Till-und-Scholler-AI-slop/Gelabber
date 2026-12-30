@@ -1,22 +1,16 @@
 """The Actions caches cache-cleanup.yml deletes (.github/workflows/scripts/caches.py)."""
 from datetime import datetime
-import importlib.util
 from pathlib import Path
 import re
 import unittest
+
+from script_module import load_script
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/caches.py'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('caches', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-caches = load()
+caches = load_script('caches', SCRIPT)
 DEBIAN = 'v0-rust-native-debian-af417170b5b2208ed4e554cb708ffb466c341721e756cf990843b331916bc5d2-Linux-x64'
 LINUX = 'v0-rust-core-linux-Linux-x64-2d3e5bdd-947bdb6b'
 WINDOWS = 'v0-rust-1-core-windows-Windows_NT-x64-744a7afe-578b7d58'

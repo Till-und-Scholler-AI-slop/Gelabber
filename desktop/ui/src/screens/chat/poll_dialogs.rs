@@ -4,7 +4,7 @@
 
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{ApiError, Author, Client, NewPoll, OpState, PollVoters};
-use gelabber_i18n::{chat, common, polls as texts};
+use gelabber_i18n::{Text, chat, common, polls as texts};
 use uuid::Uuid;
 
 use super::ChatState;
@@ -17,9 +17,9 @@ use crate::task::{self, Pending};
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
 use crate::widgets::avatar::AvatarSize;
-use crate::widgets::field::field_id;
+use crate::widgets::field::{self, field_id};
 use crate::widgets::tooltip::{self, Tooltip};
-use crate::widgets::{Avatar, Button, FormError, IconButton, Link, Modal, TextField};
+use crate::widgets::{Avatar, Button, FormError, IconButton, Link, Modal, TextField, float};
 
 /// The server's limits, in characters and answers.
 const QUESTION_MAX: usize = 300;
@@ -28,7 +28,13 @@ const ANSWERS_MIN: usize = 2;
 const ANSWERS_MAX: usize = 10;
 /// The op key of `Client::create_poll`.
 const OP: &str = "poll_create";
-const DURATION: &str = "poll-duration";
+/// How long a poll may run, in hours.
+const DURATIONS: [(u32, Text); 4] = [
+    (1, texts::duration_hour),
+    (24, texts::duration_day),
+    (72, texts::duration_three_days),
+    (168, texts::duration_week),
+];
 const GAP: f32 = 12.0;
 
 /// The open dialogs of a conversation's polls.
@@ -107,7 +113,7 @@ pub struct CreatePoll {
     question: String,
     answers: Vec<String>,
     multiple: bool,
-    hours: String,
+    hours: u32,
     /// What was sent last, and its nonce: sent again as it was, it is the
     /// same poll, for the answer may only have been lost.
     sent: Option<(NewPoll, Uuid)>,
@@ -123,7 +129,7 @@ impl CreatePoll {
             question: question.split_whitespace().collect::<Vec<_>>().join(" "),
             answers: vec![String::new(); ANSWERS_MIN],
             multiple: false,
-            hours: "24".into(),
+            hours: 24,
             sent: None,
             sending: false,
             error: None,
@@ -141,7 +147,7 @@ impl CreatePoll {
                 .filter(|a| !a.is_empty())
                 .collect(),
             multiple: self.multiple,
-            duration_hours: self.hours.parse().unwrap_or(24),
+            duration_hours: self.hours,
         }
     }
 
@@ -154,9 +160,9 @@ impl CreatePoll {
             && poll.answers.iter().all(|a| length(a) <= ANSWER_MAX);
         let dirty = !poll.question.is_empty() || !poll.answers.is_empty();
         let sending = self.sending;
-        controls::select_takes_escape(ctx, DURATION);
         let (mut cancel, mut send) = (false, false);
         let output = Modal::new("create-poll", texts::create_title())
+            .width(crate::widgets::ModalWidth::Wide)
             .dirty(dirty)
             .show(
                 ctx,
@@ -218,7 +224,7 @@ impl CreatePoll {
         let mut remove = None;
         let count = self.answers.len();
         for (i, answer) in self.answers.iter_mut().enumerate() {
-            ui.add_space(GAP);
+            ui.add_space(if i == 0 { GAP } else { space::S2 });
             let width = ui.available_width();
             let right = ui.max_rect().right();
             let removable = i >= ANSWERS_MIN;
@@ -228,7 +234,7 @@ impl CreatePoll {
                 .scope(|ui| {
                     ui.set_max_width(width - if removable { 34.0 + 6.0 } else { 0.0 });
                     TextField::new(("poll-answer", i), answer)
-                        .label(&label)
+                        .placeholder(&label)
                         .error(error.as_deref())
                         .show(ui)
                 })
@@ -278,21 +284,13 @@ impl CreatePoll {
             false,
         );
         let c = Theme::of(ui.ctx()).c;
-        text::label(ui, texts::duration(), text::UI, c.text);
+        field::label(ui, texts::duration());
         ui.add_space(space::S1_5);
-        let options = [
-            ("1", texts::duration_hour()),
-            ("24", texts::duration_day()),
-            ("72", texts::duration_three_days()),
-            ("168", texts::duration_week()),
-        ]
-        .map(|(hours, label)| (hours.to_owned(), label.to_owned()));
-        // The select's own response is not handed out; its id is the next
-        // automatic one.
-        let select = ui.next_auto_id();
-        controls::select(ui, DURATION, &options, &mut self.hours);
-        ui.ctx()
-            .accesskit_node_builder(select, |node| node.set_label(texts::duration()));
+        let names = DURATIONS.map(|(_, name)| name());
+        let at = DURATIONS.iter().position(|(hours, _)| *hours == self.hours);
+        if let Some(i) = float::strip(ui, "poll-duration", &names, at) {
+            self.hours = DURATIONS[i].0;
+        }
 
         let Some(refused) = refused else { return };
         let message = match refused
@@ -454,8 +452,9 @@ impl Voters {
         }
         self.votes.refresh(client);
         let mut retry = false;
-        let title = texts::votes_for(&self.text);
-        let output = Modal::new(("poll-voters", message, self.votes.answer), &title).show(
+        let id = ("poll-voters", message, self.votes.answer);
+        let modal = Modal::new(id, texts::voters_title()).about(&self.text);
+        let output = modal.show(
             ctx,
             |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;

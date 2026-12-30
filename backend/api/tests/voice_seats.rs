@@ -2,53 +2,19 @@
 //! joining, moves to a free one, and all see the same.
 
 use crate::common;
+use crate::voice_calls::{Room, gateway};
 use crate::voice_moderation::{Team, join, seated, team};
 
 use std::collections::HashMap;
-use std::time::Duration;
 
-use gelabber_api::gateway::protocol::{Moderated, ServerFrame};
-use gelabber_api::gateway::{ConnId, Gateway, ROOM_SEATS, SEAT_CHANGES, SeatChange};
+use gelabber_api::gateway::{Gateway, ROOM_SEATS, SEAT_CHANGES, SeatChange};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use common::redis_url;
 use common::ws::{connect, send, until};
 
-fn gateway() -> Gateway {
-    Gateway::new(
-        redis::Client::open(redis_url()).unwrap(),
-        8,
-        Duration::from_secs(10),
-    )
-}
-
-/// A voice channel of a server without a database.
-struct Room {
-    s: Uuid,
-    c: Uuid,
-}
-
 impl Room {
-    fn new() -> Self {
-        Self {
-            s: Uuid::new_v4(),
-            c: Uuid::new_v4(),
-        }
-    }
-    async fn sit(&self, g: &Gateway, u: Uuid) -> ConnId {
-        let (tx, _rx) = mpsc::channel::<ServerFrame>(128);
-        let (id, _) = g.attach_session(u, Uuid::new_v4().to_string(), tx).await;
-        g.seat_voice(id, u, self.s, self.c, false, Moderated::default(), None)
-            .await
-            .unwrap();
-        id
-    }
-    async fn leave(&self, g: &Gateway, id: ConnId, u: Uuid) {
-        g.leave_voice(id, u, self.s, self.c).await.unwrap();
-    }
     async fn take(&self, g: &Gateway, u: Uuid, seat: u8) -> SeatChange {
         g.take_room_seat(u, self.s, self.c, seat).await.unwrap()
     }

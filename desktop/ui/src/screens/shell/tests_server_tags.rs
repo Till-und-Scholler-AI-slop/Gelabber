@@ -161,6 +161,12 @@ fn a_members_tag_opens_the_listing_and_the_name_the_profile() {
     assert!(shows(&harness, CARD));
 }
 
+/// Whether the request dialog is open.
+fn asks(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
+    h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+        .is_some()
+}
+
 /// Escape closes the request dialog and leaves the card, whose button says
 /// "Angefragt" once a request is sent.
 #[test]
@@ -172,16 +178,14 @@ fn a_request_is_sent_from_the_card() {
     click_tag(&mut harness);
     wait_for_label(&mut harness, "Beitritt anfragen");
     click_role(&mut harness, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut harness, "Anfrage an Filmclub");
+    wait_for(&mut harness, "the dialog", asks);
     harness.key_press(Key::Escape);
-    wait_for(&mut harness, "the dialog to close", |h| {
-        !shows(h, "Anfrage an Filmclub")
-    });
+    wait_for(&mut harness, "the dialog to close", |h| !asks(h));
     assert!(shows(&harness, CARD));
     assert!(sent.lock().is_empty());
 
     click_role(&mut harness, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut harness, "Anfrage an Filmclub");
+    wait_for(&mut harness, "the dialog", asks);
     click_role(&mut harness, Role::Button, "Anfrage senden");
     wait_for_label(&mut harness, "Angefragt");
     assert!(shows(&harness, CARD));

@@ -141,17 +141,10 @@ impl Dialog {
     /// The hint, "Zeitraum ohne Aktivität" with its chips and "Mitglieder
     /// mit Rollen einbeziehen"; true when the choice changed.
     fn choices(&mut self, ui: &mut Ui) -> bool {
-        let theme = Theme::of(ui.ctx());
-        let c = &theme.c;
         controls::hint(ui, texts::prune_hint());
         ui.add_space(16.0);
-        let at = ui.cursor().min;
-        let label = controls::paint(ui, at, texts::prune_days(), text::UI, c.text);
-        ui.advance_cursor_after_rect(Rect::from_min_size(
-            at,
-            Vec2::new(ui.available_width(), label.height()),
-        ));
-        ui.add_space(8.0);
+        crate::widgets::field::label(ui, texts::prune_days());
+        ui.add_space(6.0);
         let labels: Vec<String> = Prune::DAYS
             .iter()
             .map(|d| texts::prune_day_option(*d))
@@ -162,7 +155,7 @@ impl Dialog {
             .position(|d| *d == self.prune.days)
             .unwrap_or(1);
         let mut changed = false;
-        if let Some(i) = controls::chips(ui, "prune-days", &options, selected, 32.0) {
+        if let Some(i) = crate::widgets::float::strip(ui, "prune-days", &options, Some(selected)) {
             self.prune.days = Prune::DAYS[i];
             changed = true;
         }

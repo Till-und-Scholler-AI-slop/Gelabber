@@ -2,7 +2,6 @@
 import copy
 import hashlib
 import http.client
-import importlib.util
 import io
 import json
 import os
@@ -15,18 +14,13 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
+from script_module import load_script
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def load_script(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "backend/build" / (name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-build = load_script("mediasoup-build-tools")
-smoke = load_script("check-media-image")
+build = load_script("mediasoup-build-tools", ROOT / "backend/build/mediasoup-build-tools.py")
+smoke = load_script("check-media-image", ROOT / "backend/build/check-media-image.py")
 
 
 class NativeBootstrap(unittest.TestCase):

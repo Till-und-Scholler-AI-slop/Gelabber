@@ -27,7 +27,6 @@ use crate::screens::settings::settled;
 use crate::text;
 use crate::theme::{Theme, control, corner, space};
 use crate::widgets::crop::CropTarget;
-use crate::widgets::field::layout_unit;
 use crate::widgets::{
     Avatar, AvatarSize, Button, InlineStatus, Modal, StatusTone, TextField, load_error,
 };
@@ -173,6 +172,7 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
         ("server-profile-dialog", server),
         texts::server_profile_title(),
     )
+    .width(crate::widgets::ModalWidth::Wide)
     .show(
         &ctx,
         |ui| {
@@ -372,8 +372,8 @@ fn picture_field(
             profile.banner_url.as_deref(),
         ),
     };
-    controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
-    ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
+    crate::widgets::field::label(ui, label);
+    ui.add_space(6.0);
     if picture == ServerPicture::Banner
         && let Some(url) = own.or(me.banner_url.as_deref())
     {

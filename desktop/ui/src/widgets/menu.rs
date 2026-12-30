@@ -2,6 +2,7 @@
 
 use egui::{CursorIcon, Id, Response, Role, Sense, Ui, pos2, vec2};
 
+use super::float::Row;
 use super::{Popover, announce, eased, focus_ring_inset, keyboard_focus};
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
@@ -45,21 +46,13 @@ pub fn entry(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
     toned_entry(ui, icon, label, false)
 }
 
-/// The line between two groups of entries.
-pub fn divide(ui: &mut Ui) {
-    let theme = Theme::of(ui.ctx());
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
-    super::hairline_h(ui.painter(), &theme, rect.x_range(), rect.center().y);
-}
-
 /// [`entry`], in red with `danger`.
 pub fn toned_entry(ui: &mut Ui, icon: Option<Icon>, label: &str, danger: bool) -> Response {
-    let entry = super::menu_item(ui, icon, label, danger);
-    ui.ctx().accesskit_node_builder(entry.id, |node| {
-        node.set_role(egui::accesskit::Role::MenuItem);
-    });
-    entry
+    let row = Row::new(label).danger(danger);
+    match icon {
+        Some(icon) => row.icon(icon).show(ui),
+        None => row.show(ui),
+    }
 }
 
 const ARROW: f32 = 14.0;
@@ -118,18 +111,7 @@ pub fn choice(ui: &mut Ui, id: Id, name: &str, options: &[&str], current: usize)
     menu(ui, &trigger, |ui| {
         let mut chosen = None;
         for (n, option) in options.iter().enumerate() {
-            let on = n == current;
-            let entry = super::menu_item(ui, None, option, false);
-            if on {
-                let color = Theme::of(ui.ctx()).c.text;
-                let at = pos2(entry.rect.right() - 24.0, entry.rect.center().y - 8.0);
-                icons::paint(ui.painter(), Icon::Check, at, icons::SM, color);
-            }
-            ui.ctx().accesskit_node_builder(entry.id, |node| {
-                node.set_role(egui::accesskit::Role::MenuItemRadio);
-                node.set_toggled(on.into());
-            });
-            if entry.clicked() {
+            if Row::new(option).checked(n == current).show(ui).clicked() {
                 chosen = Some(n);
             }
         }

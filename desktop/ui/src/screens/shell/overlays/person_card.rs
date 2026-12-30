@@ -24,7 +24,7 @@ use crate::screens::voice::{hint, live_preview, mixer};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
 use crate::widgets::{
-    self, Avatar, AvatarFrame, Button, IconButton, Popover, framed, menu, opener, popover,
+    self, Avatar, AvatarFrame, Button, IconButton, Popover, float, framed, menu, opener, popover,
 };
 
 const WIDTH: f32 = 280.0;
@@ -110,7 +110,7 @@ fn rim(ui: &Ui, accent: Option<&str>) {
         return;
     };
     let theme = Theme::of(ui.ctx());
-    let panel = popover::panel(ui.ctx());
+    let panel = float::panel(ui.ctx());
     let painter = ui.painter().with_clip_rect(panel.expand(1.0));
     let line = widgets::line(ui.ctx(), color.gamma_multiply(0.7));
     painter.rect_stroke(panel, corner(theme.radius.lg), line, StrokeKind::Inside);
@@ -393,12 +393,16 @@ pub fn bar(
     }
     let calls = writes && friends::may_call(app, who.user);
     let squares = usize::from(calls) + usize::from(!entries.is_empty());
+    let high = match at {
+        Place::Card => control::FLOAT,
+        Place::Whole => control::MD,
+    };
     let width = ui.available_width();
-    let (row, _) = ui.allocate_exact_size(vec2(width, control::MD), Sense::hover());
-    let step = control::MD + space::S1;
+    let (row, _) = ui.allocate_exact_size(vec2(width, high), Sense::hover());
+    let step = high + space::S1;
     let rest = width - squares as f32 * step;
     let mut left = false;
-    let wide = Rect::from_min_size(row.min, vec2(rest, control::MD));
+    let wide = Rect::from_min_size(row.min, vec2(rest, high));
     let write = gelabber_i18n::friends::action_message();
     let label = if context.own {
         Some(members::profile_edit())
@@ -410,7 +414,7 @@ pub fn bar(
         main.map(Act::label)
     };
     if let Some(label) = label {
-        let button = Button::new(label).width(rest).height(control::MD);
+        let button = Button::new(label).width(rest).height(high);
         // Lifting a block is no invitation.
         let button = if main == Some(Act::Unblock) {
             button
@@ -435,7 +439,7 @@ pub fn bar(
     }
     let square = |n: usize| {
         let x = row.right() - (squares - n) as f32 * step + space::S1;
-        Rect::from_min_size(pos2(x, row.top()), Vec2::splat(control::MD))
+        Rect::from_min_size(pos2(x, row.top()), Vec2::splat(high))
     };
     if calls {
         let call = IconButton::new(Icon::Phone, voice_texts::call_start())
@@ -467,7 +471,7 @@ pub fn bar(
                 More::Roles => (Icon::Users, members::profile_edit_roles(), false),
                 More::Transfer => (Icon::ArrowRight, members::moderation_transfer(), false),
                 More::Line => {
-                    menu::divide(ui);
+                    float::rule(ui);
                     continue;
                 }
             };

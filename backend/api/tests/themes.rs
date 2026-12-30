@@ -1,7 +1,7 @@
 use crate::common;
 use axum::http::{Method, StatusCode};
 use common::Client;
-use common::ws::{self, connect, until, until_skipping};
+use common::ws::{self, connect, until};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 const V2: &str = "/api/me/themes/v2";
@@ -316,6 +316,9 @@ async fn only_the_own_devices_hear_of_a_theme_change(pool: PgPool) {
             .register(email, "correct horse battery", "Theme")
             .await;
     }
+    // Bob is one change ahead, so that a notice tells whose it is.
+    let res = bob.send(Method::PUT, V2, Some(doc())).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let mut ada_ws = connect(addr, &ada).await;
     let mut bob_ws = connect(addr, &bob).await;
     ws::registered(&mut ada_ws).await;
@@ -326,15 +329,14 @@ async fn only_the_own_devices_hear_of_a_theme_change(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(until(&mut ada_ws, th).await, json!({ "op": "th", "n": 1 }));
     let next = full(1, "system", "light", "nord", json!([]));
-    let res = ada.send(Method::PUT, V2, Some(next)).await;
+    let res = ada.send(Method::PUT, V2, Some(next.clone())).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(until(&mut ada_ws, th).await, json!({ "op": "th", "n": 2 }));
 
     // The first notice Bob hears is that of their own change.
-    let res = bob.send(Method::PUT, V2, Some(doc())).await;
+    let res = bob.send(Method::PUT, V2, Some(next)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let (_, before) = until_skipping(&mut bob_ws, th).await;
-    assert!(!before.iter().any(th), "{before:?}");
+    assert_eq!(until(&mut bob_ws, th).await, json!({ "op": "th", "n": 2 }));
     let res = ada.send(Method::GET, V2, None).await;
     assert_eq!(res.body["revision"], 2);
 }

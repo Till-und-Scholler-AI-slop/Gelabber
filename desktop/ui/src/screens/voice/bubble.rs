@@ -1,13 +1,13 @@
 //! A word about one control of the call bar, over it and pointing at it.
 //! The bar itself does not move.
 
-use egui::{Id, Order, Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{Id, Order, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner, space};
+use crate::theme::{Theme, space};
 use crate::widgets::motion::{self, Entrance};
-use crate::widgets::{Button, IconButton};
+use crate::widgets::{Button, IconButton, float};
 
 const WIDTH: f32 = 300.0;
 const POINT: f32 = 6.0;
@@ -62,7 +62,7 @@ impl Bubble<'_> {
                     .height()
                     .max(if self.good { icons::MD } else { CLOSE });
                 let under = if button.is_some() {
-                    space::S2 + crate::theme::control::SM
+                    space::S2 + crate::theme::control::FLOAT
                 } else {
                     0.0
                 };
@@ -72,22 +72,9 @@ impl Bubble<'_> {
                     .min(window.right() - size.x)
                     .max(window.left());
                 let rect = Rect::from_min_size(pos2(left, tip.y - POINT - size.y), size);
-                let shown = motion::shown(ctx, ui.layer_id(), Entrance::From(tip));
+                let shown = motion::shown(ctx, ui.layer_id(), Entrance::From(vec2(0.0, 4.0)));
                 let painter = ui.painter().clone();
-                let radius = corner(theme.radius.lg);
-                painter.add(motion::faded(
-                    theme.shadow_1.as_shape(rect, radius).into(),
-                    shown.surface,
-                ));
-                let fill = c.elevated.gamma_multiply(shown.surface);
-                let edge = c.border.gamma_multiply(shown.surface);
-                painter.rect(
-                    rect,
-                    radius,
-                    fill,
-                    crate::widgets::line(ctx, edge),
-                    StrokeKind::Inside,
-                );
+                float::frame(&painter, &theme, rect, shown.surface);
                 ui.multiply_opacity(shown.content);
                 // The point covers the edge it grows from.
                 let foot = rect.bottom() - 1.0;
@@ -101,7 +88,7 @@ impl Bubble<'_> {
                     c.elevated,
                     Stroke::NONE,
                 ));
-                painter.line(sides.to_vec(), crate::widgets::line(ctx, c.border));
+                painter.line(sides.to_vec(), crate::widgets::line(ctx, c.rim));
 
                 // A press on it is not one on the page below.
                 ui.interact(rect, id.with("body"), Sense::click());
@@ -120,7 +107,7 @@ impl Bubble<'_> {
                 crate::widgets::announce(&said, egui::Role::Status, self.words);
                 if let Some(button) = button {
                     let top = rect.top() + pad + line + space::S2;
-                    let height = crate::theme::control::SM;
+                    let height = crate::theme::control::FLOAT;
                     let at = Rect::from_min_size(pos2(x, top), vec2(button_w, height));
                     if ui.put(at, button).clicked() {
                         pressed = Some(Pressed::Action);
