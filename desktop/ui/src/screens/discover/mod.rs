@@ -184,6 +184,8 @@ fn poll_status(ctx: &egui::Context, app: &AppCtx, s: &mut State, fresh: bool) {
             http.directory_status().await
         }));
         ctx.request_repaint();
+    } else if let Some(at) = status.read_at.filter(|_| status.failed) {
+        ctx.request_repaint_after(STALE.saturating_sub(at.elapsed()));
     }
 }
 
@@ -212,8 +214,7 @@ pub fn enabled(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
     });
     with(ctx, |s| {
         follow_account(s, Some(account));
-        // No timer of its own: an idle app stays idle, and the next frame
-        // after the minute reads again.
+        // Read again on focus, or a minute after a read that failed.
         poll_status(ctx, app, s, focused || s.status.failed);
         shown(&s.status)
     })

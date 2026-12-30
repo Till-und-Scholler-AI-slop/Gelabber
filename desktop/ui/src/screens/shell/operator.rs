@@ -74,8 +74,8 @@ struct Counts {
 
 /// Takes a finished read, and reads when nothing is known yet, when the
 /// last read is a minute old (`refetchInterval`), on `focused`
-/// (`refetchOnWindowFocus`) or after `oc`. No timer of its own: the next
-/// frame after the minute reads again.
+/// (`refetchOnWindowFocus`) or after `oc`. Asks for the frame that reads
+/// again.
 fn poll_counts(ctx: &egui::Context, app: &AppCtx, counts: &mut Counts, focused: bool) {
     if let Some(result) = poll(&mut counts.request) {
         counts.read_at = Some(Instant::now());
@@ -106,6 +106,8 @@ fn poll_counts(ctx: &egui::Context, app: &AppCtx, counts: &mut Counts, focused: 
             http.operator_counts().await
         }));
         ctx.request_repaint();
+    } else if let Some(at) = counts.read_at {
+        ctx.request_repaint_after(STALE.saturating_sub(at.elapsed()));
     }
 }
 

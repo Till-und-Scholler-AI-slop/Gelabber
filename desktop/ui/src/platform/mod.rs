@@ -872,6 +872,7 @@ impl Platform {
             end.and_then(|end| (end - now).to_std().ok())
         });
         ends.into_iter()
+            .chain([client.next_refresh()])
             .flatten()
             .chain([next_hour(chrono::Local::now())])
             .fold(ASLEEP, Duration::min)
@@ -1763,7 +1764,8 @@ mod tests {
         let left = (ends - chrono::Utc::now()).to_std().unwrap();
         let second = Duration::from_secs(1);
         assert!(asleep <= left + second, "it wakes when the mute ends");
-        assert!(asleep + second >= left.min(hour), "and not before");
+        let first = client.next_refresh().map_or(left, |read| read.min(left));
+        assert!(asleep + second >= first.min(hour), "and not before");
         let blinks = || ctx.global_style().visuals.text_cursor.blink;
         assert!(!blinks(), "a caret would draw the window twice a second");
         platform.stay_awake();
