@@ -2168,9 +2168,8 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
 /// #allgemein, open and with a message, names nobody and offers no invite.
 #[test]
 fn the_start_of_a_limited_channel_says_whom_it_is_for() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, click_node, wait_for};
+    use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, click_role, wait_for};
     use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
     const FOR: &str = "Nur für Moderation, Stammgäste.";
     let _config = TempConfig::new("channel-start");
     let api = FakeApi::start(true, |method, path, _| {
@@ -2189,21 +2188,12 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
     wait_for_label(&mut harness, "Hallo");
     harness.run_steps(2);
     assert!(harness.query_by_label(FOR).is_none());
-    assert_eq!(invites(&harness), 1, "the sidebar's button alone");
+    assert_eq!(invites(&harness), 0);
 
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
     wait_for_label(&mut harness, FOR);
-    assert_eq!(invites(&harness), 2, "the sidebar's and the start's");
-    // The start's button lies right of the sidebar's.
-    click_node(&mut harness, "the start's invite", |h| {
-        h.query_all_by_label("Leute einladen")
-            .max_by(|a, b| {
-                let x =
-                    |n: &egui_kittest::Node<'_>| n.accesskit_node().bounding_box().map(|r| r.x0);
-                x(a).partial_cmp(&x(b)).unwrap()
-            })
-            .map(|n| n.accesskit_node().locate().0)
-    });
+    assert_eq!(invites(&harness), 1, "the start's button");
+    click_role(&mut harness, Role::Button, "Leute einladen");
     wait_for(&mut harness, "the invite dialog", |h| {
         h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
             .is_some()

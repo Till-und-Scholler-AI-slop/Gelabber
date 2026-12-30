@@ -175,8 +175,21 @@ fn marks(harness: &egui_kittest::Harness<'_, Launcher>) -> usize {
         .count()
 }
 
+/// The list opens from the inbox.
 fn open_list(harness: &mut Harness, button: &str) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
+    wait_for_label(harness, "Erwähnungen");
+    // A saved message has a mark of the same name.
+    let named = button.to_owned();
+    wait_for(harness, "the button of the inbox", move |h| {
+        h.query_all_by_role_and_label(Role::Button, &named)
+            .next()
+            .is_some()
+    });
     click_last(harness, Role::Button, button);
+    wait_for(harness, "the list instead of the inbox", |h| {
+        h.query_by_label("Erwähnungen").is_none()
+    });
     wait_until_idle(harness);
 }
 
@@ -250,7 +263,7 @@ fn a_full_list_says_to_remove_some_first() {
     assert_eq!(marks(&harness), 0);
 }
 
-/// The panel's button names the reminder that is due; "Erledigt" ends it
+/// The inbox's button names the reminder that is due; "Erledigt" ends it
 /// and keeps the bookmark, "Entfernen" takes it out.
 #[test]
 fn the_list_ends_a_due_reminder_and_removes_a_bookmark() {
@@ -321,7 +334,10 @@ fn a_bookmark_of_another_device_shows_here() {
     *server.kept.lock() = vec![due(1)];
     api.gateway.push(json!({"op": "bm"}));
     wait_for(&mut harness, "the mark", |h| marks(h) == 1);
-    wait_for_label(&mut harness, "Gespeichert, 1 Erinnerung fällig");
+    wait_for(&mut harness, "the reminder at the account", |h| {
+        let account = h.query_by_label("Lena, Gespeichert, 1 Erinnerung fällig");
+        account.is_some()
+    });
 }
 
 #[test]

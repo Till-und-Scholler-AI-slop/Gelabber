@@ -4,19 +4,17 @@
 //! ([`gelabber_client::store::State::detail`]); nothing here asks the
 //! server for anything.
 
-use egui::Context;
+use egui::{Context, Ui};
 use gelabber_i18n::{roles as role_texts, shell as texts};
 use uuid::Uuid;
 
 use super::{channel_sidebar, state};
 use crate::app::AppCtx;
-use crate::platform::update::{self, NoticeButton};
+use crate::notices::{self, NoticeButton};
 use crate::route::Route;
 
-/// Its place among the top notices.
+/// Its place among the notices.
 const KEY: &str = "gelabber-preview-notice";
-/// Below the shell's 52px header, as the other top notices.
-const TOP: f32 = 52.0 + 8.0;
 
 /// Previews `server` as "Alle Mitglieder" and `role` (`None`: "Alle
 /// Mitglieder" alone), and opens its workspace: the channel last open
@@ -55,17 +53,17 @@ fn shown(app: &AppCtx, route: &Route) -> Option<(Uuid, Option<Uuid>, String)> {
 /// "Vorschau als {Rolle}" with "Beenden" under the top bar, while the
 /// route's server is previewed: "Beenden" ends the preview and goes back
 /// to Server settings › Rollen with that role chosen.
-pub fn banner(ctx: &Context, app: &mut AppCtx, route: &Route) {
+pub fn banner(ui: &Ui, app: &mut AppCtx, route: &Route) {
+    let ctx = ui.ctx();
     let Some((server, role, name)) = shown(app, route) else {
         return;
     };
     let end = [NoticeButton {
         label: texts::preview_end(),
-        primary: true,
         external: false,
     }];
     let text = texts::preview_as(&name);
-    if update::paint_notice(ctx, KEY, TOP, &text, None, &end, true).is_some() {
+    if notices::said(ui, KEY, &text, &end, true).is_some() {
         app.client.end_preview();
         crate::screens::server_settings::open_role(ctx, app, server, role);
     }

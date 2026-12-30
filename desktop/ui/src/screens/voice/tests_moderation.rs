@@ -103,7 +103,7 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
 
     click_role(&mut h, Role::Button, "Optionen für Mira");
     wait_for_label(&mut h, "Profil");
-    for entry in ["Trennen", "Für alle stummschalten", "Verschieben nach …"] {
+    for entry in ["Moderieren", "Trennen"] {
         assert!(
             h.query_by_label(entry).is_none(),
             "{entry} on the same rank"
@@ -116,11 +116,12 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
 
     let menu = |h: &mut _| {
         click_role(h, Role::Button, "Optionen für Jonas");
+        click_role(h, Role::MenuItem, "Moderieren");
         wait_for_label(h, "Trennen");
     };
     menu(&mut h);
     assert!(h.query_by_label("Für alle taub schalten").is_some());
-    click_role(&mut h, Role::Button, "Für alle stummschalten");
+    click_role(&mut h, Role::MenuItem, "Für alle stummschalten");
     let jonas = format!(r#""user_id":"{JONAS}""#);
     wait_until(&mut h, "the mute", |_| {
         seen.lock().iter().any(|r| {
@@ -133,12 +134,12 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
     menu(&mut h);
     // The room Jonas sits in is no way to go.
     let lounges = h.query_all_by_label("Wohnzimmer").count();
-    click_role(&mut h, Role::Button, "Verschieben nach …");
+    click_role(&mut h, Role::MenuItem, "Verschieben nach …");
     wait_for(&mut h, "the channels", |h| {
         h.query_all_by_label("Kino").count() > 1
     });
     assert_eq!(h.query_all_by_label("Wohnzimmer").count(), lounges);
-    click_last(&mut h, Role::Button, "Kino");
+    click_last(&mut h, Role::MenuItem, "Kino");
     wait_until(&mut h, "the move", |_| {
         seen.lock().iter().any(|r| {
             r.starts_with(&format!("POST /servers/{HOME}/voice/move"))
@@ -148,7 +149,7 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
     });
 
     menu(&mut h);
-    click_role(&mut h, Role::Button, "Trennen");
+    click_role(&mut h, Role::MenuItem, "Trennen");
     wait_until(&mut h, "the disconnect", |_| {
         seen.lock().iter().any(|r| {
             r.starts_with(&format!("POST /servers/{HOME}/voice/disconnect")) && r.contains(&jonas)

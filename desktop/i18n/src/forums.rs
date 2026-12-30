@@ -60,7 +60,6 @@ crate::strings! {
     kind = "Forum" | "Forum";
     kind_media = "Medien" | "Media";
     guideline = "Leitfaden" | "Guidelines";
-    guideline_open = "Ganzen Leitfaden anzeigen" | "Show all the guidelines";
     tags_gone = "Ein gewählter Tag wurde inzwischen gelöscht."
         | "A chosen tag has been deleted in the meantime.";
     tags_label = "Tags" | "Tags";

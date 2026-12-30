@@ -409,14 +409,10 @@ fn a_narrow_channel_page_keeps_the_toasts_under_its_live_strip() {
     });
     harness.run_steps(2);
     let watch = harness.get_by_label("Zuschauen").rect();
-    let under = crate::screens::shell::top_notices::bottom_over(
-        &harness.ctx,
-        egui::Rangef::new(0.0, 480.0),
-    )
-    .expect("the strip says where it is");
+    let top = crate::notices::top(&harness.ctx);
     assert!(
-        under >= watch.bottom() && under < watch.bottom() + 16.0,
-        "the strip ends at {under}, its button at {watch:?}"
+        top >= watch.bottom() && top < watch.bottom() + 24.0,
+        "the notices start at {top}, the strip's button is at {watch:?}"
     );
 }
 

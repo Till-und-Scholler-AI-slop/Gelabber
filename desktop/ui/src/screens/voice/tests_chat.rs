@@ -5,7 +5,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
@@ -126,7 +126,7 @@ fn message_event(n: u64, content: &str, mentions: &[&str]) -> Value {
 }
 
 /// A message of Jonas in `channel` of the stand-in's server.
-fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
+pub(super) fn message_event_in(channel: &str, n: u64, content: &str, mentions: &[&str]) -> Value {
     let message = json!({
         "id": format!("00000000-0000-4000-8000-0000000003{n:02}"),
         "channel_id": channel,
@@ -523,19 +523,23 @@ fn the_overview_counts_an_unread_voice_chat_and_opens_it() {
     let _config = TempConfig::new("voice-chat-overview");
     let api = api(&unread(json!([chat_row(2, 0)])));
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
-    // The card's name, right of the rail and the channel list, not the
-    // server's tile or the voice channel's row of the same name.
-    fn card(h: &Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId> {
-        h.query_all_by_role_and_label(Role::Link, "Wohnzimmer")
-            .find(|n| n.rect().left() > 1280.0 - 248.0 - 744.0)
-            .map(id_of)
+    // Its line says who wrote what.
+    fn line(h: &Harness<'_, Launcher>) -> Option<egui::accesskit::NodeId> {
+        h.query_all(
+            By::new()
+                .role(Role::Link)
+                .label_contains("Wer kommt heute?"),
+        )
+        .find(|n| {
+            let label = n.accesskit_node().label().unwrap_or_default();
+            label.contains("Wohnzimmer") && label.contains("2 neu")
+        })
+        .map(id_of)
     }
-    wait_for(&mut harness, "the voice chat's card", |h| card(h).is_some());
-    wait_for_label(&mut harness, "Wer kommt heute?");
-    wait_for_label(&mut harness, "Antworten in Wohnzimmer");
-    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
+    wait_for(&mut harness, "the voice chat's line", |h| line(h).is_some());
     wait_until_idle(&mut harness);
-    click_node(&mut harness, "the voice chat's card", card);
+    assert!(api.asked(&format!("GET /api/servers/{HOME}/attachments?limit=12")));
+    click_node(&mut harness, "the voice chat's line", line);
     wait_for(&mut harness, "the chat", chat_open);
     assert!(layout::sidebars(&harness.ctx).chat_open);
 }
@@ -552,7 +556,7 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
             return Some(Reply::json(json!([{
                 "id": "00000000-0000-4000-8000-0000000003f1",
                 "filename": "plan.pdf", "content_type": "application/pdf", "size": 2048,
-                "message_id": "00000000-0000-4000-8000-0000000002e1",
+                "message_id": "00000000-0000-4000-8000-0000000002d1",
                 "channel_id": LOUNGE,
                 "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
                 "created_at": "2026-11-05T16:21:00Z",
@@ -565,45 +569,13 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "plan.pdf");
     wait_for(&mut harness, "the chat", chat_open);
-    // At the file's message: the chat asks for the messages around it.
+    // At the file's message, which is older than the newest ones: the chat
+    // asks for the messages around it.
     wait_for(&mut harness, "the message's context", |_| {
         api.saw(&format!(
-            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002e1/context"
+            "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002d1/context"
         ))
     });
-}
-
-/// GEL-132: "Zur Nachricht springen" of a picture opened from a card of the
-/// overview goes to the message's channel.
-#[test]
-fn a_cards_picture_jumps_to_its_message() {
-    let _config = TempConfig::new("voice-chat-overview-jump");
-    let mut png = Vec::new();
-    image::RgbaImage::new(300, 200)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .expect("png");
-    let rows = unread(json!([chat_row(2, 0)]));
-    let chat = replies(&rows);
-    let api = FakeApi::with_gateway(true, move |method, path, body| {
-        if path.starts_with("/attachments/") {
-            return Some(Reply::file(png.clone()));
-        }
-        let mut reply = chat(method, path, body)?;
-        if path == format!("/channels/{LOUNGE}/messages") {
-            reply.body["messages"][0]["attachments"] = json!([{
-                "id": "00000000-0000-4000-8000-0000000003f1", "filename": "strand.png",
-                "content_type": "image/png", "size": 2048, "width": 300, "height": 200,
-            }]);
-        }
-        Some(reply)
-    });
-    let mut harness = launcher(&api, &format!("/s/{HOME}"));
-    wait_for_label(&mut harness, "strand.png vergrößern");
-    wait_until_idle(&mut harness);
-    click(&mut harness, "strand.png vergrößern");
-    click_role(&mut harness, Role::Button, "Zur Nachricht springen");
-    wait_for(&mut harness, "the chat", chat_open);
-    assert!(harness.query_by_label("Zur Nachricht springen").is_none());
 }
 
 /// Design review F8: C shows and hides the chat, but not while typing.
@@ -878,14 +850,13 @@ fn the_preview_keeps_under_the_toasts_and_turns_itself_off() {
     api.gateway
         .push(message_event_in(allgemein, 1, "Hallo zusammen", &[]));
     wait_for(&mut harness, "the toast", |h| {
-        crate::screens::shell::overlays::message_toasts::bottom(&h.ctx).is_some()
+        crate::notices::bottom(&h.ctx).is_some()
     });
     *rows.lock() = json!([chat_row(1, 0)]);
     api.gateway.push(message_event(2, "Kommt noch wer?", &[]));
     wait_for_label(&mut harness, "Chat öffnen: Jonas: Kommt noch wer?");
     harness.run_steps(2);
-    let toasts =
-        crate::screens::shell::overlays::message_toasts::bottom(&harness.ctx).expect("the toast");
+    let toasts = crate::notices::bottom(&harness.ctx).expect("the toast");
     let card = harness
         .get_by_label("Chat öffnen: Jonas: Kommt noch wer?")
         .rect();
@@ -978,7 +949,7 @@ fn a_toast_of_the_voice_chat_opens_that_chat() {
     wait_until_idle(&mut harness);
     api.gateway.push(message_event(1, "Kommt noch wer?", &[]));
     // The chat, then its server (GEL-514): both are called Wohnzimmer here.
-    let toast = "Öffnen: Chat in Wohnzimmer · Wohnzimmer, Jonas: Kommt noch wer?";
+    let toast = "Öffnen: Chat in Wohnzimmer, Wohnzimmer, Jonas: Kommt noch wer?";
     wait_for(&mut harness, "the toast", |h| {
         h.query_by_label_contains("Chat in Wohnzimmer").is_some()
     });

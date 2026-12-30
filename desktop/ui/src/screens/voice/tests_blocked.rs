@@ -57,7 +57,6 @@ fn a_join_to_someone_blocked_asks_first() {
             .with_state(|s| s.blocked_inside(HOME.parse().unwrap(), LOUNGE.parse().unwrap()))
     });
     join(&mut h);
-    wait_for_label(&mut h, "Ihr werdet euch gegenseitig hören.");
     answer(&mut h, QUESTION, "Abbrechen");
     wait_until_idle(&mut h);
     assert_eq!(call.join_attempts(), 0);

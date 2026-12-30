@@ -470,7 +470,7 @@ impl GelabberApp {
         hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
         if signed_in {
-            screens::settings::themes::over_pages(&ctx, &mut app);
+            screens::settings::themes::over_pages(ui, &mut app);
         }
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
@@ -482,13 +482,13 @@ impl GelabberApp {
             screens::shell::connection::show(ui, status, refused);
             // The operator's word to everyone (GEL-308).
             let notice = self.client.with_state(|s| s.notice.clone());
-            screens::shell::operator_notice::show(&ctx, notice.as_ref());
+            screens::shell::operator_notice::show(ui, notice.as_ref());
         } else {
             screens::shell::connection::show(ui, gelabber_client::GatewayStatus::Idle, None);
         }
         logout_failed(ui, &self.client, signed_in);
         // This app and the server too far apart: who has to update.
-        screens::shell::version_notice::show(&ctx, &self.client);
+        screens::shell::version_notice::show(ui, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
         if signed_in {
@@ -526,7 +526,9 @@ impl GelabberApp {
         let client = &self.client;
         self.toasts
             .while_deletable(|id| client.with_state(|s| s.can_undo_delete(id)));
-        match self.toasts.show(ui, !is_workspace(self.nav.route())) {
+        let acted = self.toasts.show(ui);
+        crate::notices::finish(ui.ctx());
+        match acted {
             Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
             Some(crate::toasts::Acted::CameraWithoutBackground) => {

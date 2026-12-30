@@ -1823,19 +1823,16 @@ impl Session {
                 if self.live()
                     && let Some(inner) = self.inner()
                 {
-                    let denied = logic::mic_refused(&e);
-                    inner.write(|s| {
-                        s.mic = if denied {
-                            MicStatus::Denied
-                        } else {
-                            MicStatus::Unavailable
-                        };
-                    });
-                    inner.notify(if denied {
-                        texts::mic_denied()
+                    let (status, words) = if logic::mic_refused(&e) {
+                        (MicStatus::Denied, texts::mic_denied())
                     } else {
-                        texts::mic_not_found()
-                    });
+                        (MicStatus::Unavailable, texts::mic_not_found())
+                    };
+                    // Another try that ends as the last one says nothing new.
+                    if inner.read(|s| s.mic != status) {
+                        inner.write(|s| s.mic = status);
+                        inner.notify(words);
+                    }
                 }
                 return None;
             }
@@ -3704,14 +3701,15 @@ impl Session {
                 logic::Speaking::level(meters["processed"].as_f64().unwrap_or(0.0), moved),
             ));
         }
-        let voices: Vec<(String, Uuid, Arc<Mutex<core::Consumer>>)> = seat
+        let sounds: Vec<(String, Kind, Uuid, Arc<Mutex<core::Consumer>>)> = seat
             .consumers
             .lock()
             .iter()
-            .filter(|(_, r)| r.k == Kind::A && !r.paused)
-            .map(|(id, r)| (id.clone(), r.owner, r.consumer.clone()))
+            .filter(|(_, r)| matches!(r.k, Kind::A | Kind::Sa) && !r.paused)
+            .map(|(id, r)| (id.clone(), r.k, r.owner, r.consumer.clone()))
             .collect();
-        for (id, owner, consumer) in voices {
+        let mut lives = HashMap::new();
+        for (id, kind, owner, consumer) in sounds {
             let stats = consumer.lock().stats();
             let Ok(stats) = stats else { continue };
             let samples = stats["samplesPlayed"].as_u64().unwrap_or(0);
@@ -3732,9 +3730,14 @@ impl Session {
                     level = logic::bitrate_level(bytes.saturating_sub(before), seconds);
                 }
             }
-            levels.push((owner, level));
+            // Only a voice makes its person speak.
+            if kind == Kind::Sa {
+                lives.insert(owner, level as f32);
+            } else {
+                levels.push((owner, level));
+            }
         }
-        inner.set_levels(levels.iter().map(|(u, l)| (*u, *l as f32)).collect());
+        inner.set_levels(levels.iter().map(|(u, l)| (*u, *l as f32)).collect(), lives);
         let speaking: HashSet<Uuid> = {
             let mut st = self.st.lock();
             for (user, level) in levels {
@@ -5880,11 +5883,7 @@ mod tests {
         // The servers disagree: no refusal of the person (GEL-237).
         assert_eq!(
             status,
-            CallStatus::Failed(
-                "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. \
-                 Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert."
-                    .into()
-            )
+            CallStatus::Failed("Verbindung getrennt. Tritt noch einmal bei.".into())
         );
         assert_eq!(
             lost,
@@ -5914,7 +5913,9 @@ mod tests {
         // The media server's no, not a sign-in error.
         assert_eq!(
             call.inner.read(|s| s.status.clone()),
-            CallStatus::Failed("Der Sprachserver hat die Verbindung nicht zugelassen.".into())
+            CallStatus::Failed(
+                "Der Sprachserver hat dich nicht verbunden. Tritt noch einmal bei.".into()
+            )
         );
     }
 

@@ -2226,7 +2226,7 @@ mod not_found {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/gibt-es-nicht");
         wait_for_label(&mut harness, "Seite nicht gefunden");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         click_role(&mut harness, Role::Button, "Zur Startseite");
         wait_for(&mut harness, "the start page", |h| {
             h.query_by_label("Seite nicht gefunden").is_none()

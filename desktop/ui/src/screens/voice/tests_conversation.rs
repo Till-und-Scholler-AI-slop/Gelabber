@@ -276,7 +276,7 @@ fn the_caller_sees_how_the_others_answer() {
 
 /// In its call the conversation's page is the stage of a voice channel with
 /// the conversation beside it, without what only a server has; the call bar
-/// names it elsewhere and leads back. With the chat closed nothing there
+/// names it elsewhere and its connection leads back. With the chat closed nothing there
 /// counts as read.
 #[test]
 fn a_conversations_call_has_the_stage_and_its_chat() {
@@ -314,6 +314,14 @@ fn a_conversations_call_has_the_stage_and_its_chat() {
     let elsewhere = format!("/s/{HOME}/c/{ALLGEMEIN}");
     h.state_mut().app().expect("the app").navigate(&elsewhere);
     wait_for_path(&mut h, &elsewhere);
-    click_role(&mut h, Role::Link, "Verbunden: Jonas");
+    click_node(&mut h, "the call in the bar", |h| {
+        h.query_all_by_role(Role::Button)
+            .find(|n| {
+                let label = n.accesskit_node().label();
+                label.is_some_and(|l| l.starts_with("Jonas: ") && l.contains("Details"))
+            })
+            .map(id_of)
+    });
+    click_role(&mut h, Role::MenuItem, "Zurück zum Anruf");
     wait_for_path(&mut h, &format!("/d/{DM}"));
 }

@@ -716,8 +716,7 @@ mod tests {
         wait_for_label(&mut harness, "allgemein");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
-        wait_for_label(&mut harness, "Server melden");
-        click_role(&mut harness, Role::Button, "Server melden");
+        crate::app::testkit::choose(&mut harness, &["Mehr", "Server melden"]);
         wait_for_label(&mut harness, "Geht an den Betreiber.");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);

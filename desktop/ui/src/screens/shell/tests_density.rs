@@ -70,6 +70,30 @@ fn measured(h: &H) -> Measured {
     )
 }
 
+/// Someone just came into a room, so the rows under them are on their way:
+/// the choice moves them at once all the same.
+#[test]
+fn the_density_does_not_wait_for_rows_on_their_way() {
+    let _config = TempConfig::new("density-arrival");
+    let api = FakeApi::with_gateway(true, |method, path, _| server(method, path));
+    let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    crate::app::testkit::wait_for(&mut h, "the server's topic", |_| {
+        api.gateway.subscribed(HOME, None)
+    });
+    wait_until_idle(&mut h);
+    api.gateway.push(json!({"op": "sig", "t": "r", "s": HOME,
+        "snap": [{"u": ADA, "c": WOHNZIMMER, "v": false}]}));
+    crate::app::testkit::wait_for(&mut h, "Ada in the voice channel", |h| {
+        h.query_by_role_and_label(Role::Button, "Ada").is_some()
+    });
+    prefs::update(&h.ctx, |p| p.density = Density::Compact);
+    h.run_steps(3);
+    assert_eq!(
+        measured(&h),
+        ((44.0, 12.0), (30.0, 0.0), 30.0, 24.0, (38.0, 0.0))
+    );
+}
+
 /// The choice moves the rows of all three lists at once, also while they
 /// show. Comfortable is the spacing from before there was a choice.
 #[test]

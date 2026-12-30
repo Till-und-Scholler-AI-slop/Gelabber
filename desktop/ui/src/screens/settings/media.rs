@@ -10,7 +10,7 @@ mod sensitivity;
 use egui::{Id, Role, Ui, vec2};
 use gelabber_call::logic::{DuckingStrength, PreferredCodec};
 use gelabber_call::{Call, CameraPreview};
-use gelabber_i18n::{Text, settings as texts};
+use gelabber_i18n::{Text, settings as texts, voice};
 
 use super::controls::{self, Named, Slide};
 use super::prefs::{self, Prefs};
@@ -432,6 +432,9 @@ fn lives(ui: &mut Ui, app: &AppCtx, p: &mut Prefs) {
     if let Some(i) = controls::choice_row(ui, "screen-keep", name, &kept, at) {
         p.screen_mode = if i == 0 { "sharp" } else { "smooth" }.into();
     }
+    // Whether others see what it shows before they watch (GEL-222).
+    let name = Named::new(voice::live_preview()).hint(voice::live_preview_hint());
+    controls::switch_row(ui, "live-preview", name, &mut p.live_preview, false);
     // `sharesSourceAudio` where "every application" leaves Gelabber out:
     // unchosen means on, so off is a choice to keep.
     let mut on = p.source_audio_share != "off";
@@ -503,6 +506,8 @@ fn filters(ui: &mut Ui, call: &Call, p: &mut Prefs) {
 /// "Fehlerbehebung": other ways to do the same, for a device on which the
 /// usual one does not work, and everything back to how it was.
 fn troubleshooting(ui: &mut Ui, call: &Call, p: &mut Prefs) {
+    let name = voice::stats_label();
+    controls::switch_row(ui, "picture-stats", name, &mut p.picture_stats, false);
     video_encoding(ui, call, p);
     let mut on = p.processing_mode == WEBRTC_FILTER;
     if controls::switch_row(
