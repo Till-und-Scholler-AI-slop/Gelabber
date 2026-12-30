@@ -45,6 +45,7 @@ import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
+import { useRinging } from "./ringing.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 import { signIn } from "../auth/session.testing.ts";
 import { fakeUser } from "../auth/user.testing.ts";
@@ -421,6 +422,7 @@ describe('"Mitglieder anrufen" in the call (GEL-202)', () => {
   });
   afterEach(() => {
     useVoice.setState({ ...IDLE_VOICE });
+    useRinging.setState({ channelId: null });
     resetVoiceRoster();
   });
 
