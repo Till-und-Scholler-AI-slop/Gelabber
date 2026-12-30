@@ -356,7 +356,7 @@ describe("the friend list", () => {
     await renderAt("/d/friends?tab=all");
     await expect
       .element(page.getByRole("link", { name: "Blockierte Personen" }))
-      .toHaveAttribute("href", "/settings/blocked");
+      .toHaveAttribute("href", "/settings/privacy#blocked");
   });
 });
 

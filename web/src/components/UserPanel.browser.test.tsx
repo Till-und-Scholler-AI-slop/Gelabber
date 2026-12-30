@@ -126,14 +126,14 @@ afterEach(() => {
 
 // GEL-210.
 describe("the gear", () => {
-  it("leads to Audio in a call, else to the last area, first to Appearance", async () => {
+  it("leads to sound and video in a call, else to the last area, first to Appearance", async () => {
     await render(<Sidebar loaded />);
     const gear = page.getByRole("link", { name: "Einstellungen" });
     await expect.element(gear).toHaveAttribute("href", "#appearance");
     rememberSettingsArea("lena", "security");
     await expect.element(gear).toHaveAttribute("href", "#security");
     useVoice.setState({ status: "joined" });
-    await expect.element(gear).toHaveAttribute("href", "#audio");
+    await expect.element(gear).toHaveAttribute("href", "#media");
     useVoice.setState({ status: "idle" });
   });
 });

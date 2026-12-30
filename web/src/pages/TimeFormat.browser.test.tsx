@@ -32,7 +32,7 @@ import { useSession } from "../auth/store.ts";
 import { TimeMention } from "../components/TimeMention.tsx";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
 import { setLocale, setTimeFormat } from "../i18n/locale.ts";
-import { AppearanceSettings } from "./AppearanceSettings.tsx";
+import { AppArea } from "./AppArea.tsx";
 import { fakeUser } from "../auth/user.testing.ts";
 
 const lena = fakeUser("u1", "Lena", {
@@ -50,7 +50,7 @@ function Page() {
   useAccountLocaleBridge();
   return (
     <QueryClientProvider client={client}>
-      <AppearanceSettings />
+      <AppArea />
       <TimeMention at={at} style="t" interactive={false} />
     </QueryClientProvider>
   );
@@ -86,9 +86,7 @@ describe("the time format", () => {
     expect(mention()).toBe("20:00");
 
     await choice.selectOptions("12-hour");
-    await expect
-      .element(screen.getByText("Times look like this: 2:30 pm"))
-      .toBeVisible();
+    await expect.element(screen.getByText("3:30 pm")).toBeVisible();
     expect(mention()).toBe("8:00 pm");
     expect(api).toHaveBeenCalledWith("/me/locale", {
       method: "PUT",

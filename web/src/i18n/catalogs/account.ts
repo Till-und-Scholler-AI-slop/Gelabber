@@ -6,16 +6,16 @@ import { defineCatalog } from "../catalog.ts";
 export const account = defineCatalog(
   "account",
   {
-    "devices.title": "Angemeldete Geräte",
-    "devices.loadFailed": "Deine Geräte konnten nicht geladen werden.",
+    "devices.loadFailed": "Geräte nicht geladen.",
     "devices.current": "Dieses Gerät",
+    "devices.otherTitle": "Andere Geräte",
     "devices.new": "Neu",
     "devices.desktop": "{app} für {os}",
     "devices.browserOn": "{browser} unter {os}",
     "devices.browser": "Browser",
     "devices.unknown": "Unbekanntes Gerät",
-    "devices.signedIn": "Angemeldet am {date}",
     "devices.lastActive": "Zuletzt aktiv: {when}",
+    "devices.line": "{active}, angemeldet am {date}",
     "devices.lastActive.now": "gerade eben",
     "devices.lastActive.today": "heute",
     "devices.lastActive.yesterday": "gestern",
@@ -25,19 +25,18 @@ export const account = defineCatalog(
     },
     "devices.signOut": "Abmelden",
     "devices.signingOut": "Abmelden…",
-    "devices.unknownHint":
-      "Du erkennst ein Gerät nicht? Melde es ab und ändere dein Passwort.",
-    "devices.others": "Alle anderen Geräte abmelden",
+    "devices.others": "Alle anderen Geräte",
+    "devices.unknownHint": "Unbekanntes Gerät? Abmelden und Passwort ändern.",
+    "devices.others.title": "Alle anderen Geräte abmelden?",
     "devices.others.hint": "Dieses Gerät bleibt angemeldet.",
-    "devices.others.failed":
-      "Die anderen Geräte sind noch angemeldet. Versuche es erneut.",
+    "devices.others.failed": "Noch angemeldet. Versuche es noch einmal.",
     "devices.one.title": "{device} abmelden?",
-    "devices.one.failed": "Das Gerät ist noch angemeldet. Versuche es erneut.",
+    "devices.one.failed": "Noch angemeldet. Versuche es noch einmal.",
     "devices.confirm.password": "Bestätige mit deinem Passwort.",
 
     // Signing in a new device with the code it shows (GEL-266).
     "approve.title": "Gerät anmelden",
-    "approve.hint": "Mit dem Code, den das neue Gerät zeigt.",
+    "approve.row": "Neues Gerät",
     "approve.lead": "Gib den Code ein, den das neue Gerät zeigt.",
     "approve.code": "Code",
     "approve.scan": "Mit der Kamera scannen",
@@ -59,25 +58,23 @@ export const account = defineCatalog(
     "approve.passkeyCancelled":
       "Die Bestätigung mit dem Passkey wurde abgebrochen.",
     "approve.done": "Das Gerät ist angemeldet.",
-
-    "data.title": "Kontodaten",
     "export.title": "Daten exportieren",
-    "export.loadFailed":
-      "Der Stand deines Exports konnte nicht geladen werden.",
-    "export.hint.none": "Deine Nachrichten, Dateien und Kontodaten als Archiv.",
-    "export.hint.mail": "Du bekommst eine E-Mail, sobald es bereitsteht.",
+    "export.loadFailed": "Export nicht geladen.",
+    "export.hint.none": "Nachrichten, Dateien und Kontodaten.",
+    "export.hint.mail": "E-Mail folgt, sobald er fertig ist.",
     "export.hint.noMail":
       "Du kannst es hier herunterladen, sobald es bereitsteht.",
     "export.hint.building": "Wird erstellt. Das kann eine Weile dauern.",
     "export.hint.ready": "Bereit bis {date}, {size}.",
     "export.hint.next":
       "Einen neuen Export kannst du ab {date}, {time} anfordern.",
-    "export.hint.failed": "Etwas ist schiefgelaufen. Versuche es erneut.",
+    "export.hint.failed": "Export fehlgeschlagen. Versuche es noch einmal.",
     "export.hint.tooLarge":
       "Das Archiv wäre größer als {size}. Lass deine Dateien weg und versuche es erneut.",
     "export.hint.tooLargeWithoutFiles":
       "Das Archiv wäre größer als {size}. Wähle weniger aus und versuche es erneut.",
     "export.request": "Export anfordern",
+    "export.ask": "Anfordern",
     "export.building": "Wird erstellt…",
     "export.download": "Herunterladen",
     "export.retry": "Erneut anfordern",
@@ -92,28 +89,25 @@ export const account = defineCatalog(
 
     // Deactivating confirms with the texts of deleting (GEL-287).
     "deactivate.title": "Konto deaktivieren",
-    "deactivate.hint":
-      "Verbirgt dein Konto, bis du dich wieder anmeldest. Nachrichten und Mitgliedschaften bleiben.",
-    "deactivate.owned.lead":
-      "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto deaktivierst.",
+    "deactivate.hint": "Verborgen, bis du dich wieder anmeldest.",
+    "deactivate.owned.lead": "Übergib oder lösche zuerst diese Server:",
     "deactivate.confirm.title": "Konto deaktivieren?",
     "deactivate.confirm.lead":
-      "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen.",
+      "Du wirst überall abgemeldet. Beim nächsten Anmelden ist alles wieder da.",
     "deactivate.submit": "Deaktivieren",
     "deactivate.deactivating": "Deaktivieren…",
 
     "delete.title": "Konto löschen",
-    "delete.hint":
-      "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher.",
-    "delete.owned.lead":
-      "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto löschst.",
+    "delete.hint": "Lässt sich nicht rückgängig machen.",
+    "delete.submit": "Löschen",
+    "delete.owned.lead": "Übergib oder lösche zuerst diese Server:",
     "delete.owned.members": {
       one: "{count} Mitglied",
       other: "{count} Mitglieder",
     },
     "delete.confirm.title": "Konto endgültig löschen?",
     "delete.confirm.lead":
-      "Wenn dein Konto gelöscht ist, verlässt du alle Server, und deine Freundschaften, Dateien und Reaktionen werden entfernt. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, je nachdem, was du unten wählst. Wer mit dir Direktnachrichten geschrieben hat, behält seine eigenen Nachrichten.",
+      "Löscht Profil, Dateien und Mitgliedschaften. Lässt sich nicht rückgängig machen.",
     // GEL-291: the operator's grace period, or none.
     "delete.confirm.grace": {
       one: "Einen Tag lang, bis zum {date}, ist dein Konto nur deaktiviert und alles bleibt erhalten. Meldest du dich vorher an, stellst du es wieder her.",
@@ -123,31 +117,29 @@ export const account = defineCatalog(
     "delete.confirm.now":
       "Dein Konto wird sofort gelöscht. Das lässt sich nicht rückgängig machen.",
     "delete.messages.legend": "Deine Nachrichten",
-    "delete.messages.keep":
-      "Meine Nachrichten für andere behalten, ohne meinen Namen",
+    "delete.messages.keep": "Nachrichten ohne meinen Namen behalten",
     "delete.messages.delete": "Meine Nachrichten auch löschen",
     "delete.confirm.exportHint":
       "Exportiere deine Daten vorher, wenn du sie behalten willst.",
     "delete.password": "Passwort",
     "delete.email": "E-Mail-Adresse",
-    "delete.emailHint":
-      "Dein Konto hat kein Passwort. Gib zur Bestätigung seine E-Mail-Adresse ein.",
+    "delete.emailHint": "Gib zur Bestätigung deine E-Mail-Adresse ein.",
     "delete.emailWrong": "Das ist nicht die Adresse deines Kontos.",
     "delete.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
     "delete.deleting": "Löschen…",
   },
   {
-    "devices.title": "Signed-in devices",
-    "devices.loadFailed": "Your devices could not be loaded.",
+    "devices.loadFailed": "Devices not loaded.",
     "devices.current": "This device",
+    "devices.otherTitle": "Other devices",
     "devices.new": "New",
     "devices.desktop": "{app} for {os}",
     "devices.browserOn": "{browser} on {os}",
     "devices.browser": "Browser",
     "devices.unknown": "Unknown device",
-    "devices.signedIn": "Signed in {date}",
     "devices.lastActive": "Last active: {when}",
+    "devices.line": "{active}, signed in {date}",
     "devices.lastActive.now": "just now",
     "devices.lastActive.today": "today",
     "devices.lastActive.yesterday": "yesterday",
@@ -157,18 +149,18 @@ export const account = defineCatalog(
     },
     "devices.signOut": "Sign out",
     "devices.signingOut": "Signing out…",
+    "devices.others": "All other devices",
     "devices.unknownHint":
-      "Don't recognise a device? Sign it out and change your password.",
-    "devices.others": "Sign out all other devices",
+      "Unknown device? Sign it out and change your password.",
+    "devices.others.title": "Sign out all other devices?",
     "devices.others.hint": "This device stays signed in.",
-    "devices.others.failed":
-      "The other devices are still signed in. Try again.",
+    "devices.others.failed": "Still signed in. Try again.",
     "devices.one.title": "Sign out {device}?",
-    "devices.one.failed": "The device is still signed in. Try again.",
+    "devices.one.failed": "Still signed in. Try again.",
     "devices.confirm.password": "Confirm with your password.",
 
     "approve.title": "Sign in a device",
-    "approve.hint": "With the code the new device shows.",
+    "approve.row": "New device",
     "approve.lead": "Enter the code the new device shows.",
     "approve.code": "Code",
     "approve.scan": "Scan with the camera",
@@ -189,22 +181,21 @@ export const account = defineCatalog(
     "approve.passkeyWaiting": "Waiting for the passkey…",
     "approve.passkeyCancelled": "Confirming with the passkey was cancelled.",
     "approve.done": "The device is signed in.",
-
-    "data.title": "Account data",
     "export.title": "Export data",
-    "export.loadFailed": "The state of your export could not be loaded.",
-    "export.hint.none": "Your messages, files and account data as an archive.",
-    "export.hint.mail": "You will get an email as soon as it is ready.",
+    "export.loadFailed": "Export not loaded.",
+    "export.hint.none": "Messages, files and account data.",
+    "export.hint.mail": "You get an email once it is ready.",
     "export.hint.noMail": "You can download it here as soon as it is ready.",
     "export.hint.building": "Being prepared. This can take a while.",
     "export.hint.ready": "Ready until {date}, {size}.",
     "export.hint.next": "You can request a new export from {date}, {time}.",
-    "export.hint.failed": "Something went wrong. Try again.",
+    "export.hint.failed": "Export failed. Try again.",
     "export.hint.tooLarge":
       "The archive would be larger than {size}. Leave out your files and try again.",
     "export.hint.tooLargeWithoutFiles":
       "The archive would be larger than {size}. Choose less and try again.",
     "export.request": "Request export",
+    "export.ask": "Request",
     "export.building": "Being prepared…",
     "export.download": "Download",
     "export.retry": "Request again",
@@ -218,28 +209,25 @@ export const account = defineCatalog(
     "export.part.servers": "Servers I own",
 
     "deactivate.title": "Deactivate account",
-    "deactivate.hint":
-      "Hides your account until you sign in again. Messages and memberships stay.",
-    "deactivate.owned.lead":
-      "You still own these servers. Hand them over to another member or delete them before you deactivate your account.",
+    "deactivate.hint": "Hidden until you sign in again.",
+    "deactivate.owned.lead": "Hand over or delete these servers first:",
     "deactivate.confirm.title": "Deactivate your account?",
     "deactivate.confirm.lead":
-      "You will be signed out everywhere. Nobody can message you or send you a friend request. Your messages, files and memberships stay. Sign in again to restore your account.",
+      "You are signed out everywhere. Everything is back when you next sign in.",
     "deactivate.submit": "Deactivate",
     "deactivate.deactivating": "Deactivating…",
 
     "delete.title": "Delete account",
-    "delete.hint":
-      "Final. Hand over or delete the servers you own before you do this.",
-    "delete.owned.lead":
-      "You still own these servers. Hand them over to another member or delete them before you delete your account.",
+    "delete.hint": "This cannot be undone.",
+    "delete.submit": "Delete",
+    "delete.owned.lead": "Hand over or delete these servers first:",
     "delete.owned.members": {
       one: "{count} member",
       other: "{count} members",
     },
     "delete.confirm.title": "Delete your account for good?",
     "delete.confirm.lead":
-      "Once your account is deleted, you leave every server, and your friends, files and reactions are removed. Your messages stay without your name or are deleted, as you choose below. People you wrote direct messages with keep their own messages.",
+      "Deletes your profile, files and memberships. This cannot be undone.",
     "delete.confirm.grace": {
       one: "For one day, until {date}, your account is only deactivated and everything stays. Sign in before then to restore it.",
       other:
@@ -248,14 +236,13 @@ export const account = defineCatalog(
     "delete.confirm.now":
       "Your account is deleted right away. This cannot be undone.",
     "delete.messages.legend": "Your messages",
-    "delete.messages.keep": "Keep my messages for others, without my name",
+    "delete.messages.keep": "Keep messages without my name",
     "delete.messages.delete": "Delete my messages too",
     "delete.confirm.exportHint":
       "Export your data first if you want to keep it.",
     "delete.password": "Password",
     "delete.email": "Email address",
-    "delete.emailHint":
-      "Your account has no password. Enter its email address to confirm.",
+    "delete.emailHint": "Enter your email address to confirm.",
     "delete.emailWrong": "That is not your account’s address.",
     "delete.reauthLead":
       "First confirm with {provider} that it’s you. This dialog then opens again.",

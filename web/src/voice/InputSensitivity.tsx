@@ -4,6 +4,7 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 
+import { SettingRow, StripRow } from "../components/SettingsRows.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
@@ -19,7 +20,7 @@ import {
   GATE_THRESHOLD_MIN,
   useMediaSettings,
 } from "./settings.ts";
-import { SettingRow, Slider, SwitchLine } from "./settingsLayout.tsx";
+import { useVoicePolicy } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
 
 /** A report older than this belongs to a gate that stopped. */
@@ -101,101 +102,89 @@ export function InputSensitivity() {
   const t = useT(voiceSettings);
   const gateAuto = useMediaSettings((s) => s.gateAuto);
   const threshold = useMediaSettings((s) => s.gateThresholdDb);
-  const voiceInput = useMediaSettings((s) => s.voiceInput);
   const mode = useMediaSettings((s) => s.processingMode);
   const patch = useMediaSettings((s) => s.patch);
   const joined = useVoice((s) => s.status === "joined");
+  const input = useVoicePolicy().input;
   const [checking, setChecking] = useState(false);
-  const off = voiceInput === "ptt" || mode === "original";
-  const failed = useLevelCheck(checking && !joined && !off);
+  // By a key, or without a filter: nothing opens the microphone by itself.
+  const off = input === "ptt" || mode === "original";
+  const failed = useLevelCheck(checking && !joined && !off && !gateAuto);
   const report = useLiveReport();
+  if (off) return null;
   const db = (value: number) =>
     t("gate.db", { db: formatNumber(Math.round(value)) });
-
-  if (off)
-    return (
-      <SettingRow label={t("gate.title")}>
-        <p className="media-hint media-row-text">
-          {voiceInput === "ptt" ? t("gate.pttOff") : t("gate.originalOff")}
-        </p>
-      </SettingRow>
-    );
-
   const live = report && report.mode !== "off" ? report : null;
-  const shownThreshold = gateAuto ? (live?.thresholdDb ?? null) : threshold;
   return (
-    <SettingRow label={t("gate.title")} htmlFor="gate-auto">
-      <SwitchLine
-        id="gate-auto"
-        checked={gateAuto}
-        onChange={(value) => patch({ gateAuto: value })}
-      >
-        {t("gate.autoHint")}
-      </SwitchLine>
-      <div className="media-gate">
-        <div
-          className="media-gate-meter"
-          role="meter"
-          aria-label={t("gate.meter")}
-          aria-valuemin={GATE_THRESHOLD_MIN}
-          aria-valuemax={GATE_THRESHOLD_MAX}
-          aria-valuenow={live ? Math.round(live.levelDb) : GATE_THRESHOLD_MIN}
-          aria-valuetext={
-            live
-              ? `${db(live.levelDb)}, ${t(live.open ? "gate.open" : "gate.closed")}`
-              : t("gate.idle")
-          }
-          data-open={live?.open ? "true" : "false"}
-          style={
-            {
-              "--gate-level": `${live ? meterPosition(live.levelDb) : 0}%`,
-              "--gate-threshold": `${shownThreshold === null ? 0 : meterPosition(shownThreshold)}%`,
-            } as CSSProperties
-          }
+    <>
+      <StripRow<"auto" | "own">
+        setting="sensitivity"
+        label={t("gate.title")}
+        options={[
+          { value: "auto", label: t("gate.auto") },
+          { value: "own", label: t("gate.own") },
+        ]}
+        value={gateAuto ? "auto" : "own"}
+        onChange={(value) => patch({ gateAuto: value === "auto" })}
+      />
+      {gateAuto ? null : (
+        <SettingRow
+          label={t("gate.threshold")}
+          hint={failed ? t("gate.checkFailed") : t("gate.thresholdHint")}
+          htmlFor="gate-threshold"
         >
-          <span className="media-gate-level" />
-          {shownThreshold !== null && <span className="media-gate-threshold" />}
-        </div>
-        <output className="media-gate-value">
-          {live ? db(live.levelDb) : ""}
-        </output>
-        <p role="status" className="media-hint media-gate-state">
-          {live
-            ? `${t(live.open ? "gate.open" : "gate.closed")} · ${
-                gateAuto
-                  ? t("gate.autoAt", {
-                      db: formatNumber(Math.round(live.thresholdDb)),
-                    })
-                  : db(threshold)
-              }`
-            : failed
-              ? t("gate.checkFailed")
-              : t("gate.idle")}
-        </p>
-      </div>
-      {!gateAuto && (
-        <label htmlFor="gate-threshold" className="media-hint">
-          {t("gate.threshold")}
-        </label>
+          <div className="media-gate">
+            <div
+              className="media-gate-meter"
+              role="meter"
+              aria-label={t("gate.meter")}
+              aria-valuemin={GATE_THRESHOLD_MIN}
+              aria-valuemax={GATE_THRESHOLD_MAX}
+              aria-valuenow={
+                live ? Math.round(live.levelDb) : GATE_THRESHOLD_MIN
+              }
+              aria-valuetext={
+                live
+                  ? `${db(live.levelDb)}, ${t(live.open ? "gate.open" : "gate.closed")}`
+                  : t("gate.idle")
+              }
+              data-open={live?.open ? "true" : "false"}
+              style={
+                {
+                  "--gate-level": `${live ? meterPosition(live.levelDb) : 0}%`,
+                  "--gate-threshold": `${meterPosition(threshold)}%`,
+                } as CSSProperties
+              }
+            >
+              <span className="media-gate-level" />
+              <span className="media-gate-threshold" />
+            </div>
+            <input
+              id="gate-threshold"
+              type="range"
+              className="lr-range"
+              min={GATE_THRESHOLD_MIN}
+              max={GATE_THRESHOLD_MAX}
+              value={threshold}
+              aria-valuetext={db(threshold)}
+              style={
+                {
+                  "--lr-range-value": `${meterPosition(threshold)}%`,
+                } as CSSProperties
+              }
+              onChange={(event) =>
+                patch({ gateThresholdDb: Number(event.target.value) })
+              }
+            />
+            <output htmlFor="gate-threshold">{db(threshold)}</output>
+          </div>
+          {joined ? null : (
+            <Button size="sm" onClick={() => setChecking((on) => !on)}>
+              {checking ? t("gate.stopCheck") : t("gate.check")}
+            </Button>
+          )}
+        </SettingRow>
       )}
-      {!gateAuto && (
-        <Slider
-          id="gate-threshold"
-          min={GATE_THRESHOLD_MIN}
-          max={GATE_THRESHOLD_MAX}
-          value={threshold}
-          suffix={db(threshold)}
-          onChange={(value) => patch({ gateThresholdDb: value })}
-          hint={t("gate.thresholdHint")}
-        />
-      )}
-      {!joined && (
-        <div className="media-actions">
-          <Button size="sm" onClick={() => setChecking((on) => !on)}>
-            {checking ? t("gate.stopCheck") : t("gate.check")}
-          </Button>
-        </div>
-      )}
-    </SettingRow>
+    </>
   );
 }

@@ -118,7 +118,8 @@ export function FriendsPage({ tab, code }: FriendsSearch) {
         />
         <Link
           to="/settings/$area"
-          params={{ area: "blocked" }}
+          params={{ area: "privacy" }}
+          hash="blocked"
           className="friends-page__blocked"
         >
           {t("blocked.link")}

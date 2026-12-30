@@ -62,7 +62,7 @@ beforeEach(() => server.api.mockReset());
 describe("requesting an export", () => {
   it("asks for what is ticked, everything at first, and keeps focus on the row", async () => {
     await row(status(null), () => status({ state: "pending" }));
-    await userEvent.click(button("Export anfordern"));
+    await userEvent.click(button("Anfordern"));
     for (const part of [
       "Konto und Profil",
       "Nachrichten",
@@ -87,7 +87,7 @@ describe("requesting an export", () => {
 
   it("sends nothing while nothing is ticked", async () => {
     await row(status(null));
-    await userEvent.click(button("Export anfordern"));
+    await userEvent.click(button("Anfordern"));
     const submit = dialog().getByRole("button", { name: "Export anfordern" });
     await expect.element(submit).toBeEnabled();
     for (const box of dialog().getByRole("checkbox").elements())
@@ -100,7 +100,7 @@ describe("requesting an export", () => {
     await row(status(null), () => {
       throw new ApiError("export_pending", 409, "Pending.");
     });
-    await userEvent.click(button("Export anfordern"));
+    await userEvent.click(button("Anfordern"));
     await userEvent.click(
       dialog().getByRole("button", { name: "Export anfordern" }),
     );

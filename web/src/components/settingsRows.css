@@ -1,0 +1,264 @@
+/* The rows of the settings (SettingsRows.tsx). */
+.setting-group {
+  min-width: 0;
+}
+.setting-group + .setting-group,
+.setting-fold + .setting-group,
+.setting-group + .setting-fold {
+  margin-top: 32px;
+}
+.setting-group__head {
+  margin-bottom: 6px;
+}
+.setting-group__head h3 {
+  font: var(--lr-type-title-sm);
+}
+.setting-hint {
+  font: var(--lr-type-meta);
+  line-height: 1.45;
+  color: var(--lr-muted);
+}
+/* Empty, the line for how it went takes no room. */
+.setting-group > .ui-inline-status {
+  display: flex;
+}
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 24px;
+  min-height: 44px;
+  padding-block: 6px;
+}
+.setting-row__text {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font: var(--lr-type-ui);
+  overflow-wrap: anywhere;
+}
+.setting-row__text > label:not(:has(+ .setting-hint)) {
+  /* The name is the switch's other half: as tall as the row. */
+  padding-block: 6px;
+  margin-block: -6px;
+}
+.setting-row__control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.setting-row__control > .ui-select,
+.setting-row__control > .ui-field {
+  width: 220px;
+  max-width: 100%;
+}
+.setting-row__control select {
+  overflow: clip;
+  overflow-clip-margin: content-box;
+  white-space: nowrap;
+}
+.setting-row--wide {
+  flex-direction: column;
+  align-items: stretch;
+}
+.setting-row--wide > .setting-row__text {
+  flex: none;
+}
+.setting-row--wide > .setting-row__control {
+  justify-content: flex-start;
+}
+.setting-row .ui-switch:disabled {
+  cursor: default;
+}
+
+/* A setting an address or the search led to: lit for a moment. */
+[data-setting] {
+  scroll-margin-block: 24px;
+}
+[data-setting]:focus {
+  outline: none;
+}
+[data-setting].is-asked {
+  border-radius: var(--lr-radius-sm);
+  box-shadow: 0 0 0 8px var(--lr-selected);
+  background: var(--lr-selected);
+  animation: setting-asked 1.8s var(--lr-ease-standard) both;
+}
+@keyframes setting-asked {
+  0%,
+  60% {
+    background: var(--lr-selected);
+    box-shadow: 0 0 0 8px var(--lr-selected);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-setting].is-asked {
+    animation-timing-function: step-end;
+  }
+}
+
+.setting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px;
+}
+.setting-group > .setting-fold + .setting-fold {
+  margin-top: 0;
+}
+
+.setting-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 300px;
+  max-width: 100%;
+}
+.setting-slider__track {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+}
+.setting-slider__track .lr-range {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+}
+/* Where 100 % is; half a thumb in from each end. */
+.setting-slider__track > i {
+  position: absolute;
+  top: 50%;
+  left: calc(7px + var(--setting-mark) - 14px * 0.5);
+  width: 2px;
+  height: 10px;
+  translate: -1px -50%;
+  border-radius: 1px;
+  background: var(--lr-border-strong);
+}
+.setting-slider output {
+  min-width: 5ch;
+  font: var(--lr-type-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--lr-muted);
+}
+
+.setting-fold {
+  min-width: 0;
+}
+.setting-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  border-radius: var(--lr-radius-sm);
+  font: var(--lr-type-ui);
+  list-style: none;
+  cursor: pointer;
+}
+.setting-fold > summary small {
+  display: block;
+}
+.setting-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.setting-fold > summary > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  transition: rotate var(--lr-dur) var(--lr-ease-standard);
+}
+.setting-fold[open] > summary > svg {
+  rotate: 180deg;
+}
+.setting-fold > summary:focus-visible,
+.setting-page-row:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
+.setting-fold__body {
+  padding-bottom: 8px;
+}
+@media (hover: hover) {
+  .setting-fold > summary:hover > svg,
+  .setting-page-row:hover > svg {
+    color: var(--lr-text);
+  }
+}
+
+.setting-page-row {
+  flex-wrap: nowrap;
+  gap: 10px;
+  border-radius: var(--lr-radius-sm);
+  font: var(--lr-type-ui);
+  color: var(--lr-text);
+}
+.setting-page-row > span:first-child {
+  flex: 1;
+}
+.setting-page-row > svg {
+  flex-shrink: 0;
+  rotate: -90deg;
+  color: var(--lr-muted);
+}
+/* No room beside the name: the control has the next line to itself. */
+@container (max-width: 460px) {
+  .setting-row__control > .ui-select,
+  .setting-row__control > .ui-field,
+  .setting-slider {
+    width: 100%;
+  }
+  .setting-row__control:has(> .ui-select, > .ui-field, > .setting-slider) {
+    flex: 1 0 100%;
+  }
+}
+
+.setting-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+/* Saves a page of the settings (SaveBar.tsx): over the whole width at its
+   end, which it takes only while there is something to save. */
+.save-bar[data-open] {
+  position: sticky;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--lr-float-edge);
+  border-radius: var(--lr-float-radius);
+  background: var(--lr-float);
+  animation: save-bar-in var(--lr-dur) var(--lr-ease-standard);
+}
+.save-bar > :first-child {
+  flex: 1 1 12ch;
+}
+.save-bar__text {
+  font: var(--lr-type-ui);
+  color: var(--lr-muted);
+}
+@keyframes save-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

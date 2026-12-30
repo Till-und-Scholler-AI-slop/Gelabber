@@ -436,8 +436,8 @@ describe("a theme file (GEL-224)", () => {
   it("shows as the theme, with what to do with it", () => {
     const html = shows(nord, named("Nord.gelabber-theme.json"));
     expect(html).toContain('aria-label="Theme „Nord“"');
-    expect(html).toContain("Dunkel · Klar");
-    expect(html).toContain("theme-swatches");
+    expect(html).toContain("theme-swatch");
+    expect(html).toContain(">Nord<");
     expect(html).toContain("Anprobieren");
     expect(html).toContain("Behalten");
     expect(html).toContain('href="/api/attachments/t?download=1"');

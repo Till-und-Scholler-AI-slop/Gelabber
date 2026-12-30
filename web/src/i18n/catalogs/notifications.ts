@@ -7,26 +7,20 @@ import { defineCatalog } from "../catalog.ts";
 export const notifications = defineCatalog(
   "notifications",
   {
-    "alerts.title": "Nachrichten",
-    "alerts.toasts": "Popup bei neuen Nachrichten in anderen Unterhaltungen",
+    "alerts.system": "Benachrichtigungen vom Browser",
+    "column.notice": "Meldung",
+    "column.sound": "Ton",
+    "kind.server": "Server",
+    "kind.dm": "Direktnachrichten",
+    "kind.request": "Anfragen",
+    "kind.voice": "Anrufe und Live",
+    "inApp.title": "In der App",
+    "alerts.toasts": "Popup in der App",
     "alerts.voiceChat": "Chat-Vorschau im Sprachkanal",
-    "alerts.voiceChatHint":
-      "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist.",
-    "alerts.desktop":
-      "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
     "alerts.sound": "Ton bei neuen Nachrichten",
     "alerts.soundListen": "Anhören",
-    "alerts.soundHint":
-      "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.",
-    "alerts.soundHintPhone":
-      "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.",
-    "alerts.callSoundsLink": "Lautstärke und Signaltöne stehen unter Audio",
-    "alerts.systemDnd":
-      "„Nicht stören“ deines Systems schaltet Gelabbers Töne im Browser nicht stumm. Dafür wählst du im Benutzermenü „Nicht stören“.",
     "alerts.openSound": "Ton für die geöffnete Unterhaltung",
-    "alerts.openSoundHint":
-      "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
-    "alerts.unreadDot": "Punkt für ungelesene Nachrichten anzeigen",
+    "alerts.unreadDot": "Punkt für Ungelesenes",
     "alerts.unreadDotHint":
       "Im Tab-Titel und auf dem Tab-Symbol. Erwähnungen und Direktnachrichten zählen weiter.",
     "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
@@ -45,9 +39,6 @@ export const notifications = defineCatalog(
       "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.",
     "offer.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
-
-    "permission.pushOn":
-      "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist.",
     "permission.pushNotSetUp":
       "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet.",
     "permission.pushAfterAllow":
@@ -55,33 +46,22 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft.",
     "permission.allow": "Benachrichtigungen erlauben",
-    "push.device": "Push auf diesem Gerät",
-    "push.deviceHint": "Ausschalten behält die Erlaubnis des Browsers.",
-    "push.kind.server": "Servernachrichten",
-    "push.kind.dm": "Direktnachrichten",
-    "push.kind.request": "Freundschafts- und Nachrichtenanfragen",
-    "push.kind.voice": "Anrufe und Live",
-    "push.needsPermission":
-      "Geht erst, wenn der Browser Benachrichtigungen erlaubt.",
+    "push.device": "Auch bei geschlossenem Gelabber",
     "push.unavailable": "Dieser Browser bekommt hier keinen Push.",
     "push.failed":
       "Push konnte gerade nicht eingerichtet werden. Öffne die Einstellungen später noch einmal.",
     "permission.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
-    "privacy.title": "Sperrbildschirm",
+    "privacy.title": "Meldungen",
     "privacy.hideContent": "Inhalt in Benachrichtigungen verbergen",
-    "privacy.hideContentHint":
-      "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Chat. Gilt für alle Geräte deines Kontos.",
-    "privacy.failed":
-      "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
+    "privacy.hideContentHint": "Zeigt nur „Neue Nachricht von …“.",
+    "privacy.failed": "Nicht gespeichert. Versuche es noch einmal.",
 
-    "reactions.title": "Reaktionen auf meine Nachrichten",
+    "reactions.title": "Reaktionen auf deine Nachrichten",
     "reactions.off": "Aus",
     "reactions.dms": "In Direktnachrichten",
     "reactions.all": "Überall",
-    "reactions.hint":
-      "Pro Nachricht höchstens alle 10 Minuten; weitere Reaktionen werden mitgezählt.",
     "reminder.sentence": "Erinnerung: Nachricht von {author}",
     "reminder.hidden": "Erinnerung an eine gespeicherte Nachricht",
     // An event the user is going to (GEL-280), as the push says it
@@ -108,15 +88,12 @@ export const notifications = defineCatalog(
     "dialog.levelLegend": "Benachrichtigen bei",
     "voice.call": "Push, wenn ein Anruf beginnt",
     "dialog.markRead": "Als gelesen markieren",
-    "live.title": "Live",
     "live.notices": "Live-Hinweise",
-    "live.account.hint": "Für Server, bei denen du nichts gewählt hast.",
     "mentions.suppressEveryone": "@everyone und @here ignorieren",
     "dialog.channelsLegend": "Ausnahmen",
     "dialog.allSettings": "Alle Benachrichtigungseinstellungen",
     "servers.title": "Server",
-    "servers.none":
-      "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest.",
+    "servers.none": "Noch keine Ausnahmen.",
     "servers.change": "Ändern",
     "servers.changeLabel": "Benachrichtigungen von {name} ändern",
     "channels.reset": "Zurücksetzen",
@@ -160,25 +137,20 @@ export const notifications = defineCatalog(
     undo: "Rückgängig",
   },
   {
-    "alerts.title": "Messages",
-    "alerts.toasts": "Pop-up for new messages in other conversations",
+    "alerts.system": "Notifications from the browser",
+    "column.notice": "Notice",
+    "column.sound": "Sound",
+    "kind.server": "Servers",
+    "kind.dm": "Direct messages",
+    "kind.request": "Requests",
+    "kind.voice": "Calls and Live",
+    "inApp.title": "In the app",
+    "alerts.toasts": "Pop-up in the app",
     "alerts.voiceChat": "Chat preview in voice channels",
-    "alerts.voiceChatHint":
-      "Shows new messages briefly on the voice channel’s page while its chat is closed.",
-    "alerts.desktop": "Browser notification when the tab is in the background",
     "alerts.sound": "Sound for new messages",
     "alerts.soundListen": "Listen",
-    "alerts.soundHint":
-      "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.",
-    "alerts.soundHintPhone":
-      "On a phone, notifications sound the way the device is set up.",
-    "alerts.callSoundsLink": "Volume and call sounds are under Audio",
-    "alerts.systemDnd":
-      "Your system’s Do Not Disturb does not mute Gelabber’s sounds in the browser. To mute them, choose “Do not disturb” in the user menu.",
     "alerts.openSound": "Sound for the open conversation",
-    "alerts.openSoundHint":
-      "Messages in the conversation you are reading play the sound too.",
-    "alerts.unreadDot": "Show a dot for unread messages",
+    "alerts.unreadDot": "Dot for unread messages",
     "alerts.unreadDotHint":
       "In the tab title and on the tab icon. Mentions and direct messages still count.",
     "alerts.soundBlocked": "Click anywhere to allow sounds",
@@ -196,8 +168,6 @@ export const notifications = defineCatalog(
     "offer.blocked":
       "Your browser blocks notifications. Settings → Notifications explains how to allow them.",
     "offer.failed": "Could not ask for permission. Try again.",
-
-    "permission.pushOn": "Notifications arrive even when Gelabber is closed.",
     "permission.pushNotSetUp":
       "Notifications when Gelabber is closed are not set up on this instance.",
     "permission.pushAfterAllow":
@@ -205,30 +175,21 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "On this device, notifications only arrive while Gelabber runs in the background.",
     "permission.allow": "Allow notifications",
-    "push.device": "Push on this device",
-    "push.deviceHint": "Turning it off keeps the browser permission.",
-    "push.kind.server": "Server messages",
-    "push.kind.dm": "Direct messages",
-    "push.kind.request": "Friend and message requests",
-    "push.kind.voice": "Calls and Live",
-    "push.needsPermission": "Works once the browser allows notifications.",
+    "push.device": "Also while Gelabber is closed",
     "push.unavailable": "This browser gets no push here.",
     "push.failed":
       "Push could not be set up right now. Open the settings again later.",
     "permission.failed": "Could not ask for permission. Try again.",
 
-    "privacy.title": "Lock screen",
+    "privacy.title": "Notifications",
     "privacy.hideContent": "Hide content in notifications",
-    "privacy.hideContentHint":
-      "Notifications only show “New message from …”, without text or chat. Applies to all devices on your account.",
-    "privacy.failed": "The setting could not be saved. Try again.",
+    "privacy.hideContentHint": "Only shows “New message from …”.",
+    "privacy.failed": "Not saved. Try again.",
 
-    "reactions.title": "Reactions to my messages",
+    "reactions.title": "Reactions to your messages",
     "reactions.off": "Off",
     "reactions.dms": "In direct messages",
     "reactions.all": "Everywhere",
-    "reactions.hint":
-      "At most once every 10 minutes per message; later reactions are counted in.",
     "reminder.sentence": "Reminder: message from {author}",
     "reminder.hidden": "Reminder of a saved message",
     "event.started": "{title} is starting",
@@ -252,15 +213,12 @@ export const notifications = defineCatalog(
     "dialog.levelLegend": "Notify me about",
     "voice.call": "Push when a call begins",
     "dialog.markRead": "Mark as read",
-    "live.title": "Live",
     "live.notices": "Live notices",
-    "live.account.hint": "For servers where you have not chosen.",
     "mentions.suppressEveryone": "Ignore @everyone and @here",
     "dialog.channelsLegend": "Exceptions",
     "dialog.allSettings": "All notification settings",
     "servers.title": "Servers",
-    "servers.none":
-      "No server has its own setting yet. Set one in a server's menu.",
+    "servers.none": "No exceptions yet.",
     "servers.change": "Change",
     "servers.changeLabel": "Change notifications of {name}",
     "channels.reset": "Reset",

@@ -200,13 +200,13 @@ it("says why the server refuses a conversation and stays open", async () => {
 it("opens the settings at the section on Enter", async () => {
   await paste("microphone");
   await expect
-    .element(page.getByRole("option", { name: /Mikrofon.*Einstellungen/ }))
+    .element(page.getByRole("option", { name: /^Mikrofon\b/ }))
     .toHaveAttribute("aria-selected", "true");
   await userEvent.keyboard("{Enter}");
   expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       to: "/settings/$area",
-      params: { area: "audio" },
+      params: { area: "media" },
       hash: "input",
     }),
   );

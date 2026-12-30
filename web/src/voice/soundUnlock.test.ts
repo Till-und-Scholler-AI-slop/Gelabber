@@ -96,7 +96,7 @@ describe("a blocked message sound while the offer is up", () => {
       const { useNotificationOffer } =
         await import("../pwa/notificationOffer.ts");
       if (offerUp) useNotificationOffer.setState({ userId: "ada" });
-      playMessageSound();
+      playMessageSound("dm");
       // Handled: the page waits for the click that unlocks.
       await vi.waitFor(() =>
         expect(listening).toHaveBeenCalledWith(

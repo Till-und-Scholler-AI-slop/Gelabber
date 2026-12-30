@@ -32,8 +32,8 @@ function Page() {
 }
 
 const pictures = () =>
-  [".settings-app-icon", ".auth-brand", ".app-placeholder"].map((place) =>
-    document.querySelector(`${place} img`)?.getAttribute("src"),
+  ['[data-setting="app-icon"]', ".auth-brand", ".app-placeholder"].map(
+    (place) => document.querySelector(`${place} img`)?.getAttribute("src"),
   );
 
 afterEach(() => {
@@ -47,6 +47,7 @@ describe("the app icon", () => {
       history: createMemoryHistory(),
     });
     const screen = await render(<RouterProvider router={router as never} />);
+    await screen.getByText("Erweitert", { exact: true }).click();
     const choice = screen.getByRole("combobox", { name: /^App-Symbol/ });
     await expect.element(choice).toHaveValue("amber");
     expect(pictures()).toEqual(Array(3).fill(APP_ICONS.amber));

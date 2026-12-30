@@ -35,7 +35,7 @@ import {
 } from "./liveNotices.ts";
 import { announcesLives } from "./liveNoticeServers.ts";
 import { useVoiceRoster } from "./roster.ts";
-import { useMediaSettings } from "./settings.ts";
+import { announces, useMediaSettings } from "./settings.ts";
 import { useVoice } from "./voiceStore.ts";
 
 export function useLiveNotices(): void {
@@ -106,7 +106,7 @@ export function useLiveNotices(): void {
           const settings = useMediaSettings.getState();
           return {
             toasts: settings.messageToasts,
-            desktop: settings.desktopNotify,
+            desktop: announces("voice"),
             hidden: document.hidden,
             focused: document.hasFocus(),
             viewingChannelId: viewing.current,

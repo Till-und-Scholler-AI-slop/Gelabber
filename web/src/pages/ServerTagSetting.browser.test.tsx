@@ -1,5 +1,6 @@
 // Einstellungen → Profil: which server's tag the account wears (GEL-98).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -57,13 +58,29 @@ afterEach(() => {
   server.api.mockReset();
 });
 
+/** As the profile's form holds what is picked until it is saved. */
+function Held({ onPick }: { onPick: (server: Pick) => void }) {
+  const [picked, setPicked] = useState<Pick>();
+  return (
+    <ServerTagSetting
+      picked={picked}
+      onPick={(next) => {
+        setPicked(next);
+        onPick(next);
+      }}
+    />
+  );
+}
+type Pick = string | null | undefined;
+const picks = vi.fn<(server: Pick) => void>();
+
 const show = () =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ServerTagSetting />
+      <Held onPick={picks} />
     </QueryClientProvider>,
   );
-const choice = () => page.getByRole("combobox", { name: /Tag hinter/ });
+const choice = () => page.getByRole("combobox", { name: "Server-Tag" });
 
 it("wears no tag until one is chosen, and says who sees the membership", async () => {
   await show();
@@ -73,21 +90,18 @@ it("wears no tag until one is chosen, and says who sees the membership", async (
     .toBeVisible();
 
   await userEvent.selectOptions(choice(), "🎬 FILM · Filmclub");
-  await expect.poll(() => stored.server_id).toBe("s-film");
   await expect.element(choice()).toHaveValue("s-film");
+  expect(picks).toHaveBeenLastCalledWith("s-film");
 
+  // Back at what is saved: nothing is picked.
   await userEvent.selectOptions(choice(), "Kein Tag");
-  await expect.poll(() => stored.server_id).toBeNull();
-});
-
-it("goes back to what is worn when the choice is refused", async () => {
-  await show();
-  refuse = true;
-  await userEvent.selectOptions(choice(), "🎬 FILM · Filmclub");
-  await expect
-    .element(page.getByRole("alert"))
-    .toHaveTextContent("Die Auswahl konnte nicht gespeichert werden.");
   await expect.element(choice()).toHaveValue("");
+  expect(picks).toHaveBeenLastCalledWith(undefined);
+  // It is saved with the rest of the profile (ProfileForm).
+  expect(server.api).not.toHaveBeenCalledWith(
+    "/me/server-tag",
+    expect.objectContaining({ method: "PUT" }),
+  );
 });
 
 it("says that a chosen tag does not show at the moment", async () => {

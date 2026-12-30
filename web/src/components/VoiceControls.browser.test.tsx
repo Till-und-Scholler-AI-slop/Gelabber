@@ -110,8 +110,8 @@ describe("the call settings from the call bar", () => {
       [...(filter.element() as HTMLSelectElement).options].map(
         (option) => option.text,
       ),
-    ).toEqual(["Standard", "Stark", "Browserfilter", "Aus (Original / Musik)"]);
-    await userEvent.selectOptions(filter, "Aus (Original / Musik)");
+    ).toEqual(["Standard", "Stark", "Browserfilter", "Aus"]);
+    await userEvent.selectOptions(filter, "Aus");
     expect(useMediaSettings.getState().processingMode).toBe("original");
 
     // The same arrow closes them again.

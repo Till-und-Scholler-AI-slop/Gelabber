@@ -284,7 +284,7 @@ describe("where a signed-in visitor of the login page goes", () => {
 
 describe("settings routes", () => {
   it("gives every settings area its own address inside the workspace", () => {
-    for (const { id } of SETTINGS_AREAS) {
+    for (const id of SETTINGS_AREAS) {
       const matches = router.matchRoutes(`/settings/${id}`, {});
       expect(matches.map((match) => match.routeId)).toEqual([
         "__root__",
@@ -302,34 +302,14 @@ describe("settings routes", () => {
     ).toBe(true);
   });
 
-  it("has English addresses", () => {
-    expect(SETTINGS_AREAS.map(({ id }) => id)).toEqual([
-      "profile",
-      "security",
-      "feedback",
-      "blocked",
-      "appearance",
-      "chat",
-      "themes",
-      "audio",
-      "video",
-      "shortcuts",
-      "notifications",
-      "privacy",
-      "advanced",
-      "app",
-      "about",
-    ]);
-  });
-
-  it("opens a scanned device code in Sicherheit, the code kept in the fragment (GEL-266)", () => {
+  it("opens a scanned device code in Geräte, the code kept in the fragment (GEL-266)", () => {
     expect(
       redirectedTo(guard("/approve-device", {}, { hash: "abcd-2345" })),
-    ).toBe("/settings/security#device=ABCD2345");
-    // Anything else still opens Sicherheit, with nothing to approve.
+    ).toBe("/settings/devices#device=ABCD2345");
+    // Anything else still opens the page, with nothing to approve.
     expect(
       redirectedTo(guard("/approve-device", {}, { hash: "<script>" })),
-    ).toBe("/settings/security");
+    ).toBe("/settings/devices");
   });
 
   it("asks for a sign-in at /share and comes back to it (GEL-348)", async () => {
@@ -350,17 +330,17 @@ describe("settings routes", () => {
     const workspace = router.routesById["/workspace"].options.beforeLoad;
     await expect(
       workspace?.({
-        location: { href: "/settings/security#device=ABCD2345" },
+        location: { href: "/settings/devices#device=ABCD2345" },
       } as never),
     ).rejects.toMatchObject({
       options: {
         to: "/login",
-        search: { redirect: "/settings/security#device=ABCD2345" },
+        search: { redirect: "/settings/devices#device=ABCD2345" },
       },
     });
   });
 
-  it("sends old profile links to the profile area", () => {
+  it("sends old profile links to the profile page", () => {
     expect(redirectedTo(guard("/profile"))).toBe("/settings/profile");
   });
 
@@ -370,7 +350,7 @@ describe("settings routes", () => {
       ["profil", "profile"],
       ["profilkarte", "profile"],
       ["konto", "security"],
-      ["blockiert", "blocked"],
+      ["blockiert", "privacy#blocked"],
       ["darstellung", "appearance"],
       ["benachrichtigungen", "notifications"],
     ]) {
@@ -393,10 +373,10 @@ describe("settings routes", () => {
         guard(
           "/workspace/settings/$area",
           { area: "konto" },
-          { search: { oidc_error: "cancelled" }, hash: "devices" },
+          { search: { oidc_error: "cancelled" }, hash: "export" },
         ),
       ),
-    ).toBe("/settings/security?oidc_error=cancelled#devices");
+    ).toBe("/settings/security?oidc_error=cancelled#export");
     // Names an object's own keys do not count as old areas.
     expect(
       isNotFound(guard("/workspace/settings/$area", { area: "constructor" })),
@@ -762,10 +742,8 @@ describe("the feedback settings area", () => {
   });
 
   it("waits for nothing in the other areas", () => {
-    const beforeLoad =
-      router.routesById["/workspace/settings/$area"].options.beforeLoad;
     expect(
-      beforeLoad?.({ params: { area: "security" } } as never),
+      guard("/workspace/settings/$area", { area: "security" }),
     ).toBeUndefined();
   });
 });

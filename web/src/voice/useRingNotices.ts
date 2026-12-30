@@ -35,7 +35,7 @@ import { applyCallStatus, forgetLeftCallRing } from "./callRing.ts";
 import { acceptCall, joinCall } from "./joinChannel.ts";
 import { createRings, useRings } from "./ring.ts";
 import { useVoiceRoster } from "./roster.ts";
-import { useMediaSettings } from "./settings.ts";
+import { announces } from "./settings.ts";
 import { useVoice } from "./voiceStore.ts";
 
 export function useRingNotices(): void {
@@ -64,7 +64,7 @@ export function useRingNotices(): void {
         return seat?.channelId === channelId ? "elsewhere" : null;
       },
       device: () => ({
-        desktop: useMediaSettings.getState().desktopNotify,
+        desktop: announces("voice"),
         hidden: document.hidden,
         focused: document.hasFocus(),
         mobile: useInstallation.getState().mobile,
@@ -77,7 +77,7 @@ export function useRingNotices(): void {
       holds: () => stampHolds(stamp),
       notify: showMessageNotification,
       withdraw: closeMessageNotifications,
-      sound: () => void oneCue(me, playMessageSound),
+      sound: () => void oneCue(me, () => playMessageSound("voice")),
       answer: answerRing,
       join: ({ serverId, channelId, channelName }) => {
         window.focus();

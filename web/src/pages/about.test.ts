@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  aboutCopyText,
-  releaseNotesUrl,
-  WEB_LICENCES,
-  webPlatform,
-} from "./about.ts";
+import { supportText, WEB_LICENCES, webPlatform } from "./about.ts";
 
 // Only the names: nothing of them is loaded.
 const served = Object.keys(import.meta.glob("../../public/**/*.txt"));
@@ -24,16 +19,11 @@ describe("about this app", () => {
       expect(webPlatform(agent, "Web"), agent).toBe(platform);
   });
 
-  it("writes one line for a bug report", () => {
-    expect(aboutCopyText("0.15.0", "Web · Windows")).toBe(
-      "Gelabber 0.15.0 (Web · Windows)",
-    );
-  });
-
-  it("links the release notes of this version", () => {
-    expect(releaseNotesUrl("0.15.0")).toBe(
-      "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/tag/v0.15.0",
-    );
+  // GEL-269: the account's id goes along.
+  it("writes what support asks for, one fact a line", () => {
+    expect(
+      supportText("0.15.0", "Web · Windows", { label: "Konto-ID", id: "u1" }),
+    ).toBe("Gelabber 0.15.0\nWeb · Windows\nKonto-ID: u1");
   });
 
   it("every licence text it links is in the image", () => {

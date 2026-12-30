@@ -30,6 +30,7 @@ export type MenuIcon =
   | "file"
   | "flag"
   | "hash"
+  | "image"
   | "info"
   | "keyboard"
   | "more"

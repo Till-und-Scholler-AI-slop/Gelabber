@@ -1,9 +1,8 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { formatTime, formatWholeBytes } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
-import { quotaLine, UploadQuotaRows } from "./uploadQuota.tsx";
+import { quotaLine } from "./uploadQuota.tsx";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -32,14 +31,6 @@ describe("upload quota (GEL-227)", () => {
     expect(quotaLine({ used: 0, limit: null, ...base })).toBe(
       "Uploaded today: 0 MB. No daily limit.",
     );
-  });
-
-  it("says deleting files does not give the quota back", () => {
-    setLocale("en", { persist: false });
-    const html = renderToStaticMarkup(
-      <UploadQuotaRows quota={{ used: 0, limit: GIB, ...base }} />,
-    );
-    expect(html).toContain("Deleting files does not free up the quota.");
   });
 
   it("rounds sizes to whole units below a gigabyte", () => {

@@ -54,6 +54,7 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  ...(await import("../components/settingsLink.testing.tsx")),
   useSearch: () => ({}),
   useNavigate: () => navigate,
 }));
@@ -64,7 +65,8 @@ import { sessionsKey, type DeviceSession } from "../auth/devices.ts";
 import { signInMethodsKey } from "../auth/signInMethods.ts";
 import type { SignInMethods } from "../auth/types.ts";
 import {
-  AccountDataSection,
+  DataSection,
+  LeaveSection,
   LeaveAccountDialog,
   SignInSection,
 } from "./SecurityArea.tsx";
@@ -123,8 +125,9 @@ async function security(
   });
   return render(
     <QueryClientProvider client={client}>
-      <SignInSection userId={USER} />
-      <AccountDataSection userId={USER} />
+      <SignInSection userId={USER} email="lena@example.test" />
+      <DataSection userId={USER} />
+      <LeaveSection userId={USER} />
     </QueryClientProvider>,
   );
 }
@@ -173,7 +176,7 @@ describe("Festlegen on an account without a password", () => {
 describe("Konto löschen on an account without a password", () => {
   it("asks for the fresh sign-in before the address when this one is old", async () => {
     await security(signedIn(60));
-    await userEvent.click(page.getByRole("button", { name: "Konto löschen" }));
+    await userEvent.click(page.getByRole("button", { name: "Löschen" }));
     const dialog = page.getByRole("dialog", {
       name: "Konto endgültig löschen?",
     });
@@ -234,9 +237,7 @@ describe("Konto deaktivieren", () => {
 
   it("deactivates with the password and lands on the sign-in page", async () => {
     await security(signedIn(60), WITH_PASSWORD);
-    await userEvent.click(
-      page.getByRole("button", { name: "Konto deaktivieren" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Deaktivieren" }));
     await userEvent.fill(
       confirmDialog().getByLabelText("Passwort", { exact: true }),
       "geheimgeheim",
@@ -254,9 +255,7 @@ describe("Konto deaktivieren", () => {
 
   it("deactivates an account without a password with its address", async () => {
     await security(signedIn(1));
-    await userEvent.click(
-      page.getByRole("button", { name: "Konto deaktivieren" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Deaktivieren" }));
     await userEvent.fill(
       confirmDialog().getByLabelText("E-Mail-Adresse"),
       " lena@example.test ",
@@ -274,9 +273,7 @@ describe("Konto deaktivieren", () => {
 
   it("confirms through the provider first on an old sign-in, and comes back here", async () => {
     await security(signedIn(60));
-    await userEvent.click(
-      page.getByRole("button", { name: "Konto deaktivieren" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Deaktivieren" }));
     await userEvent.click(
       confirmDialog().getByRole("button", { name: "Mit Google bestätigen" }),
     );
@@ -296,7 +293,7 @@ describe("Konto löschen with a grace period", () => {
 
   it("states the date, sends the choice and lands on the sign-in page with it", async () => {
     await security(signedIn(60), WITH_PASSWORD);
-    await userEvent.click(page.getByRole("button", { name: "Konto löschen" }));
+    await userEvent.click(page.getByRole("button", { name: "Löschen" }));
     await expect
       .element(
         confirmDialog().getByText(
@@ -308,7 +305,7 @@ describe("Konto löschen with a grace period", () => {
     await expect
       .element(
         confirmDialog().getByRole("radio", {
-          name: "Meine Nachrichten für andere behalten, ohne meinen Namen",
+          name: "Nachrichten ohne meinen Namen behalten",
         }),
       )
       .toBeChecked();
@@ -322,7 +319,7 @@ describe("Konto löschen with a grace period", () => {
       "geheimgeheim",
     );
     await userEvent.click(
-      confirmDialog().getByRole("button", { name: "Konto löschen" }),
+      confirmDialog().getByRole("button", { name: "Löschen" }),
     );
 
     expect(ended).toHaveBeenCalledWith(
@@ -339,13 +336,13 @@ describe("Konto löschen with a grace period", () => {
 
   it("keeps the messages when nothing else is chosen", async () => {
     await security(signedIn(60), WITH_PASSWORD);
-    await userEvent.click(page.getByRole("button", { name: "Konto löschen" }));
+    await userEvent.click(page.getByRole("button", { name: "Löschen" }));
     await userEvent.fill(
       confirmDialog().getByLabelText("Passwort", { exact: true }),
       "geheimgeheim",
     );
     await userEvent.click(
-      confirmDialog().getByRole("button", { name: "Konto löschen" }),
+      confirmDialog().getByRole("button", { name: "Löschen" }),
     );
     expect(ended).toHaveBeenCalledWith(
       { end: "deleted", keepMessages: true },

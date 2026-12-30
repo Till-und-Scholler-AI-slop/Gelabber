@@ -42,6 +42,7 @@ export function StatusEditor({
   savedUntil,
   errors,
   autoFocus,
+  placeholder,
   action,
 }: {
   /** The text field's; the others' derive from it. */
@@ -57,6 +58,9 @@ export function StatusEditor({
   errors: StatusErrors;
   /** Focus starts in the text field, not on the emoji button before it. */
   autoFocus?: boolean;
+  /** In place on the profile card: what an empty text is for, and "Clear
+   * after" only once there is a status. */
+  placeholder?: string;
   /** Next to "Clear after", such as a save button. */
   action?: ReactNode;
 }) {
@@ -82,7 +86,11 @@ export function StatusEditor({
   const ends: readonly StatusEnd[] = kept ? ["kept", ...ENDS] : ENDS;
 
   return (
-    <div className="status-editor">
+    <div
+      className={
+        placeholder ? "status-editor status-editor--placed" : "status-editor"
+      }
+    >
       <label htmlFor={id} className={hideLabel ? "sr-only" : "ui-label"}>
         {label}
       </label>
@@ -96,6 +104,7 @@ export function StatusEditor({
           id={id}
           autoFocus={autoFocus}
           value={value.text}
+          placeholder={placeholder}
           maxLength={STATUS_TEXT_MAX}
           invalid={Boolean(textError)}
           aria-describedby={fieldDescription(id, { error: textError, hint })}
@@ -111,27 +120,33 @@ export function StatusEditor({
           {hint}
         </p>
       ) : null}
-      <label htmlFor={endId} className="ui-label">
-        {t("status.end")}
-      </label>
-      <div className="status-editor__end">
-        <Select
-          id={endId}
-          value={value.end}
-          invalid={Boolean(errors.status_until)}
-          aria-describedby={errors.status_until ? `${endId}-error` : undefined}
-          onChange={(event) =>
-            onChange({ ...value, end: event.target.value as StatusEnd })
-          }
-        >
-          {ends.map((end) => (
-            <option key={end} value={end}>
-              {endLabel(end)}
-            </option>
-          ))}
-        </Select>
-        {action}
-      </div>
+      {placeholder && !value.text && !value.emoji ? null : (
+        <>
+          <label htmlFor={endId} className="ui-label">
+            {t("status.end")}
+          </label>
+          <div className="status-editor__end">
+            <Select
+              id={endId}
+              value={value.end}
+              invalid={Boolean(errors.status_until)}
+              aria-describedby={
+                errors.status_until ? `${endId}-error` : undefined
+              }
+              onChange={(event) =>
+                onChange({ ...value, end: event.target.value as StatusEnd })
+              }
+            >
+              {ends.map((end) => (
+                <option key={end} value={end}>
+                  {endLabel(end)}
+                </option>
+              ))}
+            </Select>
+            {action}
+          </div>
+        </>
+      )}
       {errors.status_until ? (
         <p id={`${endId}-error`} className="ui-field-error">
           {errors.status_until}

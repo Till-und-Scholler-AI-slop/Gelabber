@@ -16,7 +16,7 @@ import { safeRedirect } from "./auth/redirect.ts";
 import { deletionDate } from "./auth/restore.ts";
 import { isOidcError, type OidcError } from "./auth/rules.ts";
 import { currentUserId, takeStamp } from "./auth/scope.ts";
-import { SECURITY_PATH } from "./auth/signInMethods.ts";
+import { DEVICES_PATH, SECURITY_PATH } from "./auth/signInMethods.ts";
 import {
   ensureSession,
   isSessionEndReason,
@@ -50,9 +50,8 @@ import { SignInCodePage } from "./pages/SignInCodePage.tsx";
 import { SignInNamePage } from "./pages/SignInNamePage.tsx";
 import {
   DEFAULT_SETTINGS_AREA,
-  isSettingsArea,
-  settingsAreaAlias,
   settingsListFirst,
+  settingsPlace,
 } from "./pages/settingsAreas.ts";
 import { recordSettingsOrigin } from "./pages/settingsClose.ts";
 import {
@@ -198,10 +197,10 @@ export function signedInTarget(search: AuthSearch): string {
   if (!search.oidc_error) return target;
   // Also from the Konto löschen dialog, which comes back with `?delete=1`.
   const [path, query] = target.split("?", 2);
-  if (path !== SECURITY_PATH) return target;
+  if (path !== SECURITY_PATH && path !== DEVICES_PATH) return target;
   const params = new URLSearchParams(query);
   params.set("oidc_error", search.oidc_error);
-  return `${SECURITY_PATH}?${params}`;
+  return `${path}?${params}`;
 }
 
 // The profile became the first settings area; old links and bookmarks land
@@ -439,20 +438,20 @@ const userSettingsAreaRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/settings/$area",
   beforeLoad: ({ params, location }) => {
+    const place = settingsPlace(params.area, location.hash);
+    if (!place) throw notFound();
     // Old ids forward with what the link carries, such as
     // `?connected=google` after linking a provider.
-    const alias = settingsAreaAlias(params.area);
-    if (alias)
+    if (place.area !== params.area || place.part !== location.hash)
       throw redirect({
         to: "/settings/$area",
-        params: { area: alias },
+        params: { area: place.area },
         search: location.search,
-        hash: location.hash,
+        hash: place.part || undefined,
         replace: true,
       });
-    if (!isSettingsArea(params.area)) throw notFound();
     // Only Feedback waits: it exists while the instance takes feedback.
-    if (params.area === "feedback") return requireFeedback();
+    if (place.area === "feedback") return requireFeedback();
   },
   component: UserSettingsPage,
 });

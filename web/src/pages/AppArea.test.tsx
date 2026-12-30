@@ -9,7 +9,7 @@ import { setLocale } from "../i18n/locale.ts";
 import { NO_PUBLIC_PAGES, type PublicPages } from "../public/pages.ts";
 import { APP_VERSION } from "../version.ts";
 import { entriesUpTo, WHATS_NEW } from "../whatsNew/whatsNew.ts";
-import { AboutArea } from "./AboutArea.tsx";
+import { About } from "./AppArea.tsx";
 
 const PUBLISHED: PublicPages = {
   landing: false,
@@ -24,24 +24,16 @@ function area(pages: PublicPages = PUBLISHED) {
   client.setQueryData(["instance", "public-pages"], pages);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <AboutArea
-        agent="Mozilla/5.0 (Windows NT 10.0)"
-        instance="https://gelabber.example"
-      />
+      <About instance="https://gelabber.example" />
     </QueryClientProvider>,
   );
 }
 
-describe("the About area", () => {
-  it("shows version, platform and the instance address", () => {
+describe("Über", () => {
+  it("shows the version and the instance's address", () => {
     const html = area();
-    for (const text of [
-      `>${APP_VERSION}<`,
-      ">Web · Windows<",
-      ">https://gelabber.example<",
-      ">Version kopieren<",
-    ])
-      expect(html).toContain(text);
+    expect(html).toContain(`>Version ${APP_VERSION}<`);
+    expect(html).toContain(">https://gelabber.example<");
   });
 
   it("links the legal pages the instance published, in the interface language", () => {
@@ -53,21 +45,21 @@ describe("the About area", () => {
       html.indexOf(">Nutzungsbedingungen<"),
     );
     expect(html).not.toContain(">Datenschutz<");
-    expect(html).not.toContain("Diese Instanz hat kein Impressum");
   });
 
-  it("says so when the instance published none", () => {
-    const html = area(NO_PUBLIC_PAGES);
-    expect(html).toContain("Diese Instanz hat kein Impressum");
-    expect(html).not.toContain('aria-label="Rechtliches"');
+  it("links none when the instance published none", () => {
+    expect(area(NO_PUBLIC_PAGES)).not.toContain(">Impressum<");
   });
 
-  it("links licences and release notes, each in a new tab", () => {
+  it("links the page on keyboard use and accessibility (GEL-255)", () => {
+    expect(area()).toMatch(
+      /<a href="\/de\/barrierefreiheit"[^>]*>Tastatur und Barrierefreiheit</,
+    );
+  });
+
+  it("opens its links in a new tab", () => {
     const html = area();
     expect(html).toContain('href="/audio/DEEPFILTERNET-LICENSE.txt"');
-    expect(html).toContain(
-      `href="https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/tag/v${APP_VERSION}"`,
-    );
     // In this tab, a link would end a running call.
     const links = html.match(/<a [^>]*>/g) ?? [];
     expect(links.length).toBeGreaterThan(0);
@@ -82,15 +74,12 @@ describe("the About area", () => {
     if (!newest) throw new Error("notes.json has no entry for this version");
     const escaped = (text: string) => renderToStaticMarkup(<>{text}</>);
     const german = area();
-    expect(german).toContain('id="whats-new"');
-    expect(german).toContain(">Was ist neu<");
     expect(german).toContain(`>Version ${newest.version}<`);
     expect(german).toContain(escaped(newest.de));
     expect(german).not.toContain(escaped(newest.en));
     setLocale("en", { persist: false });
     try {
       const english = area();
-      expect(english).toContain(">What&#x27;s new<");
       expect(english).toContain(escaped(newest.en));
       expect(english).not.toContain(escaped(newest.de));
     } finally {
@@ -103,8 +92,8 @@ describe("the About area", () => {
     try {
       const html = area();
       for (const text of [
-        "This app",
-        "Copy version",
+        "About",
+        "Older versions",
         "Third-party licences",
         'href="/en/imprint"',
       ])

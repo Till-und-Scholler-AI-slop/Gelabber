@@ -10,6 +10,7 @@ export const language = defineCatalog(
   "language",
   {
     "section.title": "Sprache",
+    choice: "Sprache der App",
     // Each language is named in its own language on its option.
     "option.de": "Deutsch",
     "option.en": "English",
@@ -32,6 +33,7 @@ export const language = defineCatalog(
   },
   {
     "section.title": "Language",
+    choice: "App language",
     "option.de": "Deutsch",
     "option.en": "English",
     "name.de": "German",

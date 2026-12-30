@@ -18,7 +18,7 @@ import { dmNoticeDecision } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import type { FriendPerson } from "./types.ts";
 
@@ -104,7 +104,7 @@ export function announceRequest(
   const settings = useMediaSettings.getState();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify,
+    desktop: announces("request"),
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -114,7 +114,7 @@ export function announceRequest(
     announcedElsewhere: announcedElsewhere(channelId) !== null,
   });
   const text = requestText(notice);
-  if (decision.sound) noticeCue(stamp.userId);
+  if (decision.sound) noticeCue(stamp.userId, "request");
   if (decision.toast)
     useMessageToasts.getState().push({
       channelId: `${notice.kind}-request:${notice.user.id}`,
@@ -143,6 +143,7 @@ export function announceRequest(
       icon: notice.user.avatar_url,
     },
     () => context.open(path),
+    "request",
   );
 }
 

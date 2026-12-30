@@ -10,14 +10,17 @@ import {
   useNotificationOffer,
 } from "../pwa/notificationOffer.ts";
 import { refreshNotificationPermission } from "../pwa/permission.ts";
+import { DeviceAlerts } from "../pages/NotificationSettings.tsx";
 import { useMediaSettings } from "../voice/settings.ts";
 import { useVoice } from "../voice/voiceStore.ts";
-import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
 
 vi.mock("@tanstack/react-router", () => import("./settingsLink.testing.tsx"));
 // No push service in a test browser.
-vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
+vi.mock("../pwa/push.ts", () => ({
+  syncPush: async () => "off",
+  resyncPush: async () => undefined,
+}));
 vi.mock("../auth/scope.ts", async (original) => ({
   ...(await original<typeof import("../auth/scope.ts")>()),
   useUserId: () => "ada",
@@ -273,14 +276,14 @@ describe("the offer to turn notifications on", () => {
     await render(
       <>
         <NotificationOffer userId={ADA} />
-        <MessageAlertSettings />
+        <DeviceAlerts />
       </>,
     );
     offerNotifications(ADA);
     await expect.element(offer()).toBeVisible();
     await userEvent.click(
       page.getByRole("switch", {
-        name: "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
+        name: "Benachrichtigungen vom Browser",
       }),
     );
     await expect.element(offer()).not.toBeInTheDocument();

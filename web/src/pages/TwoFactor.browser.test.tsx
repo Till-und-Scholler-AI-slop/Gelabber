@@ -18,6 +18,7 @@ vi.mock("../pwa/push.ts", () => ({ syncPush: () => Promise.resolve("off") }));
 const search = vi.hoisted(() => ({ now: {} as Record<string, unknown> }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  ...(await import("../components/settingsLink.testing.tsx")),
   useSearch: () => search.now,
   useNavigate: () => () => Promise.resolve(),
 }));
@@ -26,7 +27,7 @@ import { exportKey } from "../account/export.ts";
 import { ApiError } from "../api/client.ts";
 import type { SignInMethods } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
-import { AccountDataSection, SignInSection } from "./SecurityArea.tsx";
+import { DataSection, LeaveSection, SignInSection } from "./SecurityArea.tsx";
 
 const USER = "00000000-0000-0000-0000-000000000001";
 const CODES = Array.from({ length: 10 }, (_, i) => `abcd-efgh-ijkl-mnp${i}`);
@@ -103,8 +104,9 @@ async function security() {
   client.setQueryData(exportKey(USER), { export: null, mail: true });
   await render(
     <QueryClientProvider client={client}>
-      <SignInSection userId={USER} />
-      <AccountDataSection userId={USER} />
+      <SignInSection userId={USER} email="lena@example.test" />
+      <DataSection userId={USER} />
+      <LeaveSection userId={USER} />
     </QueryClientProvider>,
   );
   await expect.element(page.getByText("Passwort").first()).toBeVisible();
@@ -239,7 +241,7 @@ describe("while two-factor sign-in is on", () => {
   it("a new password needs a code", async () => {
     methods.two_factor = ON;
     await security();
-    await userEvent.click(button("Ändern"));
+    await userEvent.click(button("Ändern").last());
     const change = dialog("Passwort ändern");
     await userEvent.fill(
       change.getByLabelText("Aktuelles Passwort", { exact: true }),
@@ -271,13 +273,13 @@ describe("while two-factor sign-in is on", () => {
     await security();
     await expect.element(button("Einrichten")).toBeVisible();
     methods = { ...methods, two_factor: ON };
-    await userEvent.click(button("Konto löschen"));
+    await userEvent.click(button("Löschen"));
     const remove = dialog("Konto endgültig löschen?");
     await userEvent.fill(
       remove.getByLabelText("Passwort", { exact: true }),
       "geheimgeheim",
     );
-    const submit = remove.getByRole("button", { name: "Konto löschen" });
+    const submit = remove.getByRole("button", { name: "Löschen" });
     await userEvent.click(submit);
     await userEvent.fill(
       remove.getByLabelText("Code aus der Authenticator-App"),

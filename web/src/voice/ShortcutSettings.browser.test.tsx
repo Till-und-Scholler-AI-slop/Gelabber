@@ -11,9 +11,9 @@ const mac = isMac();
 const mod = mac ? "Meta" : "Control";
 const row = (name: string) => page.getByRole("group", { name, exact: true });
 const assign = (name: string) =>
-  userEvent.click(row(name).getByRole("button", { name: "Belegen" }));
+  userEvent.click(row(name).getByRole("button", { name: `${name}: ` }));
 const stored = () => useMediaSettings.getState().shortcuts;
-/** The row shows this text, as its keys, "Keine" or its recording note. */
+/** The row shows this text, as its keys, "Keine Taste" or that it records. */
 const shows = (name: string, text: string) =>
   expect.element(row(name).getByText(text, { exact: true })).toBeVisible();
 
@@ -32,8 +32,9 @@ it("lists the seven call actions with their keys and where they work", async () 
   await renderPage();
   const rows = page.getByRole("group").elements();
   expect(
-    rows.map((group) => group.querySelector(".media-row-label")?.textContent),
+    rows.map((group) => group.querySelector(".setting-row__text")?.textContent),
   ).toEqual([
+    undefined,
     "Push-to-Talk",
     "Stummschalten",
     "Taub schalten",
@@ -43,16 +44,16 @@ it("lists the seven call actions with their keys and where they work", async () 
     "Sprachübertragung wechseln",
   ]);
   await shows("Stummschalten", mac ? "⌘⇧M" : "Strg+Umschalt+M");
-  await shows("Kamera", "Keine");
+  await shows("Kamera", "Keine Taste");
   await expect
-    .element(row("Kamera").getByRole("status"))
-    .toHaveTextContent("Nur solange Gelabber den Fokus hat");
+    .element(page.getByText("Nur solange Gelabber den Fokus hat"))
+    .toBeVisible();
 });
 
 it("records a combination and keeps it on this device", async () => {
   await renderPage();
   await assign("Kamera");
-  await shows("Kamera", "Taste oder Maustaste drücken … (Esc bricht ab)");
+  await shows("Kamera", "Taste drücken");
   await userEvent.keyboard("{Alt>}{k}{/Alt}");
   await shows("Kamera", mac ? "⌥K" : "Alt+K");
   expect(stored().camera).toEqual({ key: "Alt+KeyK", label: "" });
@@ -73,7 +74,7 @@ it("cancels with Esc", async () => {
   await renderPage();
   await assign("Kamera");
   await userEvent.keyboard("{Escape}");
-  await shows("Kamera", "Keine");
+  await shows("Kamera", "Keine Taste");
   expect(stored().camera).toBeUndefined();
 });
 
@@ -86,7 +87,7 @@ it("refuses a key that would fire while writing, and says why", async () => {
     .toHaveTextContent(
       "Dazu gehört Strg, Alt oder Super, sonst löst die Taste beim Schreiben aus. Allein geht nur eine Taste, die nichts schreibt, etwa F1 bis F24 oder Maustaste 4 und 5.",
     );
-  await shows("Kamera", "Keine");
+  await shows("Kamera", "Keine Taste");
   expect(stored().camera).toBeUndefined();
   // And the keys Gelabber uses, by what for.
   await assign("Kamera");
@@ -118,7 +119,7 @@ it("moves keys another action has, after asking", async () => {
   await userEvent.keyboard(muteKeys);
   await userEvent.click(question.getByRole("button", { name: "Verschieben" }));
   await shows("Kamera", mac ? "⌘⇧M" : "Strg+Umschalt+M");
-  await shows("Stummschalten", "Keine");
+  await shows("Stummschalten", "Keine Taste");
   expect(stored()).toEqual({
     camera: { key: `${mac ? "Shift+Meta" : "Control+Shift"}+KeyM`, label: "M" },
     mute: null,
@@ -127,9 +128,11 @@ it("moves keys another action has, after asking", async () => {
 
 it("clears an action's keys, the default's too", async () => {
   await renderPage();
-  const clear = row("Taub schalten").getByRole("button", { name: "Leeren" });
+  const clear = row("Taub schalten").getByRole("button", {
+    name: /löschen|entfernen|leeren/i,
+  });
   await userEvent.click(clear);
-  await shows("Taub schalten", "Keine");
-  await expect.element(clear).toBeDisabled();
+  await shows("Taub schalten", "Keine Taste");
+  expect(clear.query()).toBeNull();
   expect(stored()).toEqual({ deafen: null });
 });

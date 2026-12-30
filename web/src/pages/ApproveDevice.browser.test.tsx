@@ -41,7 +41,7 @@ async function security() {
 const dialog = () => page.getByRole("dialog", { name: "Gerät anmelden" });
 
 async function enter(code: string) {
-  await userEvent.click(page.getByRole("button", { name: "Gerät anmelden" }));
+  await userEvent.click(page.getByRole("button", { name: "Anmelden" }));
   await userEvent.fill(dialog().getByLabelText("Code", { exact: true }), code);
   await userEvent.click(dialog().getByRole("button", { name: "Weiter" }));
 }
@@ -175,7 +175,7 @@ it("leaves the camera off when a typed code comes back", async () => {
   api.lookup.mockResolvedValue(FIREFOX);
   api.approve.mockRejectedValueOnce(refused({ device_code: "wrong" }));
   await security();
-  await userEvent.click(page.getByRole("button", { name: "Gerät anmelden" }));
+  await userEvent.click(page.getByRole("button", { name: "Anmelden" }));
   await userEvent.click(
     dialog().getByRole("button", { name: "Mit der Kamera scannen" }),
   );
