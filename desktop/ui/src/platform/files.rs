@@ -1179,8 +1179,7 @@ mod tests {
     fn without_choosers_the_window_asks() {
         #[cfg(target_os = "linux")]
         {
-            let Some((_daemon, address)) = crate::platform::testing::private_bus("files-none")
-            else {
+            let Some((_daemon, address)) = gelabber_testing::private_bus("files-none") else {
                 return gelabber_testing::missing("dbus-daemon");
             };
             let choosers = Choosers {
@@ -1427,7 +1426,7 @@ mod tests {
                 zbus::zvariant::ObjectPath::try_from(path).unwrap().into()
             }
         }
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("files-portal") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("files-portal") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let _service = zbus::blocking::connection::Builder::address(address.as_str())
