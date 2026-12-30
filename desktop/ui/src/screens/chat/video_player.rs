@@ -482,11 +482,6 @@ fn stage(ui: &mut Ui, video: &Video, rect: Rect, id: egui::Id, full: bool) {
     }
     if area.has_focus() {
         list_keys::takes_sideways(&ctx, area_id);
-        let sideways = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(area_id, sideways));
         let (back, on) = ui.input(|i| {
             (
                 i.num_presses(egui::Key::ArrowLeft) as u64,
@@ -695,11 +690,6 @@ fn volume_slider(ui: &Ui, rect: Rect, id: egui::Id, volume: f32) -> Option<f32> 
     }
     if response.has_focus() {
         list_keys::takes_sideways(ui.ctx(), id);
-        let sideways = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(id, sideways));
         let (down, up) = ui.input(|i| {
             (
                 i.num_presses(egui::Key::ArrowLeft),

@@ -1,5 +1,5 @@
 // The list of a forum's posts (GEL-272) on the real channel page.
-import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
@@ -243,19 +243,22 @@ it("counts the unread replies of followed posts at the forum, as they come and a
     .not.toBeInTheDocument();
 });
 
-it("keeps the server's overview from saying that everything was read", async () => {
+it("keeps the server's overview from saying that nothing is there", async () => {
+  // Alone in the server: the hint shows while nothing else waits.
+  world.server.members = world.server.members.slice(0, 1);
+  world.allow("create_invites");
   const post = card("frage", 1, { following: true });
   world.rows = [followed(post, 1)];
   await world.open(null);
   await expect.element(page.getByTestId("forum-badge")).toHaveTextContent("1");
-  const read = page.getByText("Alles gelesen");
+  const alone = page.getByText("Noch keine weiteren Mitglieder.");
   await expect
     .element(page.getByRole("heading", { name: /Lena/ }))
     .toBeVisible();
-  await expect.element(read).not.toBeInTheDocument();
+  await expect.element(alone).not.toBeInTheDocument();
   world.rows = [followed(post, 0)];
   world.says({ op: "fp" });
-  await expect.element(read).toBeVisible();
+  await expect.element(alone).toBeVisible();
 });
 
 /** Answers the server's search for "karten" with `posts` and one message of
@@ -295,6 +298,52 @@ it("searches the forum: posts by their title, and messages with their post", asy
     .getByRole("button", { name: /karten/ })
     .click();
   await expect.poll(at).toBe("karten");
+});
+
+// GEL-1010: only a pause in typing waits.
+it("searches at once on Enter, and only once", async () => {
+  await world.open("hilfe");
+  const asked: string[] = [];
+  world.instead = ({ path, search }) => {
+    if (path.endsWith("/messages/search")) asked.push(search.get("q") ?? "");
+    return undefined;
+  };
+  const field = page.getByRole("searchbox");
+  await expect.element(field).toBeVisible();
+  const input = field.element() as HTMLInputElement;
+  const enter = (init: KeyboardEventInit = {}) =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }),
+    );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  /** Lets `ms` pass, and the page draw what came of it. */
+  const pass = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let frame = 0; frame < 3; frame++)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+  };
+
+  enter();
+  await field.fill("karten");
+  enter({ isComposing: true });
+  await pass(200);
+  expect(asked).toEqual([]);
+  enter();
+  await pass(0);
+  expect(asked).toEqual(["karten"]);
+  enter();
+  await pass(1_000);
+  enter();
+  await pass(1_000);
+  expect(asked).toEqual(["karten"]);
+
+  // Typing on waits again, and does not go back to an older text.
+  await field.fill("karten fünf");
+  await pass(249);
+  expect(asked).toEqual(["karten"]);
+  await pass(1);
+  expect(asked).toEqual(["karten", "karten fünf"]);
 });
 
 // GEL-264: someone wrote the titles, so they are content too.

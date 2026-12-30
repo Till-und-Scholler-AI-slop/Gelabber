@@ -47,8 +47,9 @@ export const useShownTheme = create<{
 const SIDEBARS =
   ":where(.workspace-drawer, .server-rail, .channel-sidebar, .member-panel, .user-panel)";
 /** What opens from a sidebar or stands in it as a card of its own keeps the
- * page's colours. */
-const APART = `${SIDEBARS} :where(dialog, .ui-popover, .ui-tooltip, .shell-menu, .profile-card)`;
+ * page's colours, in a layer below ui.css: what floats takes its own from
+ * them there. */
+const APART = `${SIDEBARS} :where(dialog, .ui-popover, .ui-tooltip, .ui-float, .profile-card)`;
 
 function rule(
   selector: string,
@@ -69,7 +70,7 @@ export function sidebarCss(
 ): string {
   const sidebars = sidebarPalette(theme);
   return sidebars
-    ? `${rule(SIDEBARS, sidebars, saturation)}\n${rule(APART, chatPalette(theme), saturation)}`
+    ? `${rule(SIDEBARS, sidebars, saturation)}\n@layer base{${rule(APART, chatPalette(theme), saturation)}}`
     : "";
 }
 

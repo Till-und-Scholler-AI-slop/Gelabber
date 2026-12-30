@@ -1,4 +1,4 @@
-// What the settings area "About" says about this copy of the web app.
+// What "App & Hilfe" says about this copy of the web app.
 
 import { OS_NAMES } from "../auth/devices.ts";
 import { osFromUserAgent } from "../feedback/context.ts";
@@ -6,20 +6,24 @@ import { osFromUserAgent } from "../feedback/context.ts";
 export const REPOSITORY_URL =
   "https://github.com/Till-und-Scholler-AI-slop/Gelabber";
 
-export function releaseNotesUrl(version: string): string {
-  return `${REPOSITORY_URL}/releases/tag/v${version}`;
-}
+export const RELEASES_URL = `${REPOSITORY_URL}/releases`;
 
-/** `Web · Windows`, or just `web` (the catalog's word) when the system is
+/** `Web, Windows`, or just `web` (the catalog's word) when the system is
  * unknown. */
 export function webPlatform(agent: string, web: string): string {
   const os = osFromUserAgent(agent);
-  return os === "other" ? web : `${web} · ${OS_NAMES[os]}`;
+  return os === "other" ? web : `${web}, ${OS_NAMES[os]}`;
 }
 
-/** One line that pastes into a bug report. */
-export function aboutCopyText(version: string, platform: string): string {
-  return `Gelabber ${version} (${platform})`;
+/** What support asks for, one fact a line. */
+export function supportText(
+  version: string,
+  platform: string,
+  account: { label: string; id: string },
+): string {
+  return `Gelabber ${version}
+${platform}
+${account.label}: ${account.id}`;
 }
 
 /** This instance's origin, without a trailing slash. */

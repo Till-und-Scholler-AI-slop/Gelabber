@@ -613,19 +613,6 @@ fn own_setting(s: &gelabber_client::State, target: Target) -> Option<OwnSetting>
     })
 }
 
-/// A reset from a server's dialog: the category or channel follows what is
-/// above it again.
-fn reset_body() -> NotificationSettingBody {
-    NotificationSettingBody {
-        level: None,
-        muted: false,
-        mute_minutes: None,
-        voice: None,
-        live: None,
-        suppress_everyone: None,
-    }
-}
-
 pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -750,7 +737,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let sent = choice
         .save
         .map(|body| (setting_target(target.scope, target.id), body))
-        .or_else(|| choice.reset.map(|to| (to, reset_body())));
+        // A reset follows what is above the category or channel again.
+        .or_else(|| {
+            choice
+                .reset
+                .map(|to| (to, NotificationSettingBody::default()))
+        });
     if let Some((to, body)) = sent {
         app.client.set_notifications(to, body);
         d.saving = Some((time, false));
@@ -1044,15 +1036,7 @@ mod tests {
                 }
                 _ => {}
             }
-            let mut reply = workspace(method, path)?;
-            match (method, path) {
-                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
-                ("GET", p) if p == format!("/servers/{HOME}") => {
-                    reply.body["default_notify_level"] = "mentions".into();
-                }
-                _ => {}
-            }
-            Some(reply)
+            workspace_with_mentions(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "Suche");
@@ -1114,15 +1098,7 @@ mod tests {
                 }
                 _ => {}
             }
-            let mut reply = workspace(method, path)?;
-            match (method, path) {
-                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
-                ("GET", p) if p == format!("/servers/{HOME}") => {
-                    reply.body["default_notify_level"] = "mentions".into();
-                }
-                _ => {}
-            }
-            Some(reply)
+            workspace_with_mentions(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "Suche");
@@ -1343,20 +1319,25 @@ mod tests {
     fn a_channel_follows_the_servers_default() {
         let _config = TempConfig::new("notify-channel-default");
         let api = FakeApi::start(true, |method, path, _| {
-            let mut reply = workspace(method, path)?;
-            match (method, path) {
-                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
-                ("GET", p) if p == format!("/servers/{HOME}") => {
-                    reply.body["default_notify_level"] = "mentions".into();
-                }
-                _ => {}
-            }
-            Some(reply)
+            workspace_with_mentions(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         open_channel(&mut harness);
         wait_for_label(&mut harness, "Nur @Erwähnungen");
         assert_eq!(standard(&harness), ["Nur @Erwähnungen"]);
+    }
+
+    /// The workspace, whose server notifies of mentions only by default.
+    fn workspace_with_mentions(method: &str, path: &str) -> Option<Reply> {
+        let mut reply = workspace(method, path)?;
+        match (method, path) {
+            ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+            ("GET", p) if p == format!("/servers/{HOME}") => {
+                reply.body["default_notify_level"] = "mentions".into();
+            }
+            _ => {}
+        }
+        Some(reply)
     }
 
     /// The read row of #allgemein: `unread` unread messages.

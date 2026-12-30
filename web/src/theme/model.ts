@@ -506,7 +506,9 @@ export function derivedColors(
   const elevated = dark
     ? mix(c.panel, c.text, 0.04)
     : mix(c.background, "#ffffff", 0.6);
-  const selected = mix(c.panel, c.accent, 0.18);
+  // A choice is a band of its own, never the accent: that is for what waits
+  // for someone and for the one main action.
+  const selected = mix(c.panel, c.text, 0.13);
   const hover = mix(c.panel, c.text, 0.08);
   const online = ensureContrast(
     own(dark ? "#85d69b" : "#287a45"),
@@ -520,7 +522,7 @@ export function derivedColors(
   );
   const muted = ensureContrast(
     c.muted,
-    [...panel, c.surface, hover],
+    [...panel, c.surface, hover, selected],
     floor.text,
   );
   // On air: a warm coral, apart from the danger red and the accent. The
@@ -600,6 +602,48 @@ export function derivedColors(
       }
       return c.background;
     }),
+  };
+}
+/**
+ * The colours of what floats over the page: menus, popovers, dialogs, lists,
+ * toasts and tooltips. As dark as the sidebars, or as light as the page can
+ * be, with one band for a row under the pointer or chosen, and an edge
+ * clearly brighter than the lines inside. The desktop app draws the same
+ * (desktop/ui/src/theme.rs `Layer::Raised`).
+ */
+function floatColors(theme: ThemeDefinition, saturation: Saturation) {
+  const c = theme.colors,
+    dark = theme.mode === "dark",
+    floor = contrastFloors(theme);
+  const d = derivedColors(theme, saturation);
+  const surface = dark ? c.panel : d.elevated;
+  const steps = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => (from + i) / 100);
+  // Where the theme's own surface lies too close, a little more of the text.
+  const band =
+    [c.surface, ...steps(4, 20).map((step) => mix(surface, c.text, step))].find(
+      (color) => contrast(color, surface) >= 1.12,
+    ) ?? c.surface;
+  const edge =
+    floor === HIGH
+      ? d.borderStrong
+      : (steps(14, 60)
+          .map((step) => mix(c.border, c.text, step))
+          .find((color) => contrast(color, surface) >= (dark ? 2.1 : 1.7)) ??
+        d.borderStrong);
+  const read = (color: string) =>
+    ensureContrast(color, [surface, band], floor.text);
+  const muted = read(c.muted);
+  return {
+    surface,
+    band,
+    edge,
+    muted,
+    subtle: read(mix(muted, c.background, 0.25)),
+    accentText: read(c.accent),
+    danger: read(d.danger),
+    onlineText: read(d.onlineText),
+    warning: read(d.warning),
   };
 }
 /** Where a theme's text sits: `text` on the chat's areas, and on the
@@ -846,6 +890,12 @@ export function withSidebarColors(
     theme.gradients ?? {},
   );
 }
+/** Radius of what floats, and of the fields and buttons in it. */
+const FLOAT_RADII: Record<ThemeStyle, [number, number]> = {
+  clear: [6, 4],
+  soft: [10, 8],
+  terminal: [0, 0],
+};
 const RADII: Record<ThemeStyle, number[]> = {
   clear: [3, 5, 7, 10, 14],
   soft: [6, 8, 12, 16, 20],
@@ -861,6 +911,7 @@ export function themeVariables(
   const theme = chatPalette(given);
   const c = theme.colors,
     d = derivedColors(theme, saturation),
+    float = floatColors(theme, saturation),
     dark = theme.mode === "dark";
   /** `hex` faded, as `rgb(r g b / alpha)`. */
   const veil = (hex: string, alpha: number) =>
@@ -875,6 +926,7 @@ export function themeVariables(
       ? `linear-gradient(${gradient.angle}deg, ${from}, ${gradient.to}) border-box`
       : "initial";
   };
+  const [floatRadius, floatControl] = FLOAT_RADII[theme.style];
   const [xs, sm, md, lg, xl] = RADII[theme.style].map((r) => `${r}px`);
   return {
     ...Object.fromEntries(
@@ -938,7 +990,7 @@ export function themeVariables(
     "--lr-live": d.live,
     "--lr-on-live": d.onLive,
     "--lr-live-text": d.liveText,
-    "--lr-backdrop": dark ? veil("#090c0d", 0.72) : veil("#252829", 0.45),
+    "--lr-backdrop": veil("#0b0d0e", dark ? 0.55 : 0.4),
     "--lr-font":
       theme.style === "terminal"
         ? 'ui-monospace, "Cascadia Code", monospace'
@@ -952,11 +1004,27 @@ export function themeVariables(
     "--lr-radius": md,
     "--lr-radius-small": sm,
     // Every text field (#561, ui.css .ui-field/.ui-field-shell): the panel
-    // colour, the 3:1 border, the focus colour, the medium radius.
+    // colour, the 3:1 border, brighter while someone writes (the accent is
+    // the keyboard's), the medium radius.
     "--lr-field-bg": c.panel,
     "--lr-field-border": d.borderStrong,
-    "--lr-field-border-focus": d.accentText,
+    "--lr-field-border-focus": mix(d.borderStrong, c.text, 0.5),
     "--lr-field-radius": md,
+    // What floats takes these in place of the page's own (ui.css).
+    "--lr-float": float.surface,
+    "--lr-float-band": float.band,
+    "--lr-float-edge": float.edge,
+    "--lr-float-muted": float.muted,
+    "--lr-float-subtle": float.subtle,
+    "--lr-float-accent-text": float.accentText,
+    "--lr-float-danger": float.danger,
+    "--lr-float-online-text": float.onlineText,
+    "--lr-float-warning": float.warning,
+    "--lr-float-radius": `${floatRadius}px`,
+    "--lr-float-control-radius": `${floatControl}px`,
+    "--lr-float-shadow": dark
+      ? "0 8px 24px rgb(0 0 0 / 0.4)"
+      : `0 8px 24px ${veil("#3c2d14", 0.18)}`,
     "--lr-shadow-1": dark
       ? "0 8px 24px rgb(0 0 0 / 0.32)"
       : `0 8px 24px ${veil("#3c2d14", 0.12)}`,

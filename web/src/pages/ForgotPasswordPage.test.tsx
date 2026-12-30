@@ -68,13 +68,13 @@ describe("forgot password page", () => {
     const html = render(<ForgotPasswordPage />, knowingMail(false));
     expect(html).toContain(">Passwort vergessen</h1>");
     expect(html).toContain(
-      "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
+      "Bitte deinen Betreiber, das Passwort zurückzusetzen.",
     );
     expect(html).not.toContain("<form");
     expect(html).toContain('<a href="/login">Zurück zur Anmeldung</a>');
     setLocale("en", { persist: false });
     expect(render(<ForgotPasswordPage />, knowingMail(false))).toContain(
-      "This instance sends no email. Ask the person who runs it to reset your password.",
+      "Ask your operator to reset the password.",
     );
   });
 

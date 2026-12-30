@@ -689,7 +689,7 @@ fn a_failed_question_for_the_providers_is_asked_again() {
 /// A stand-in for the system browser: it notes the provider's page and,
 /// when `follow`, goes to it on a thread of its own (the app's loopback
 /// receiver accepts only once `open` has returned).
-fn browser(
+pub(crate) fn browser(
     harness: &egui_kittest::Harness<'_, crate::Launcher>,
     follow: bool,
 ) -> std::sync::Arc<parking_lot::Mutex<Vec<String>>> {
@@ -723,7 +723,7 @@ fn get(url: &str) {
 
 /// `start`'s answer: the "provider" sends the browser straight back to the
 /// app's loopback port with `code`, as the API's callback would.
-fn back_to_the_app(body: &str, code: &str) -> Reply {
+pub(crate) fn back_to_the_app(body: &str, code: &str) -> Reply {
     let start: serde_json::Value = serde_json::from_str(body).expect("start body");
     let desktop = &start["desktop"];
     let url = format!(
@@ -2932,4 +2932,25 @@ fn the_login_page_names_the_deletion_day() {
         wait_for_label(&mut harness, "E-Mail-Adresse");
         wait_for_label(&mut harness, &said);
     }
+}
+
+#[test]
+fn an_invite_shows_the_servers_picture() {
+    const ICON: &str = "/api/invites/k7xm2pqrstuv/public/icon";
+    let _config = TempConfig::new("auth-invite-icon");
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {"name": "Spieleabend", "icon_url": ICON, "member_count": 3},
+            "expires_at": null,
+        }))),
+        ("GET", "/invites/k7xm2pqrstuv/public/icon") => {
+            Some(Reply::file(crate::images::tests::png(64, 64)))
+        }
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for(&mut harness, "the picture", |h| {
+        crate::images::tests::pictured(h, ICON).is_some_and(|at| at.width() == 56.0)
+    });
 }

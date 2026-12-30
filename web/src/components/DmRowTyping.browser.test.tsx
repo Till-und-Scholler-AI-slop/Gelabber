@@ -67,7 +67,7 @@ describe("typing in a conversation's row", () => {
     const height = link().element().getBoundingClientRect().height;
     applyTyping("dm-2", "u-cy", true, 1_000);
     applyTyping("dm-1", "u-jonas", true, 1_000);
-    await expect.element(link()).toHaveAccessibleName(/Jonas tippt…/);
+    await expect.element(link()).toHaveAccessibleName(/Jonas tippt …/);
     expect(dots()).toHaveLength(3);
     expect(link().element().getBoundingClientRect().height).toBe(height);
     applyTyping("dm-1", "u-jonas", false, 2_000);

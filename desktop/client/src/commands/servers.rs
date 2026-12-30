@@ -1,3 +1,4 @@
+use super::PendingOp;
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
@@ -208,11 +209,7 @@ impl Client {
             ..Default::default()
         };
         let http = self.http().clone();
-        let op = format!("member_permissions:{id}:{seq}");
-        let epoch = self.write(|s| {
-            s.ops.insert(op, OpState::Pending);
-            s.epoch
-        });
+        let epoch = self.begin(format!("member_permissions:{id}:{seq}")).epoch;
         let this = self.clone();
         self.spawn(async move {
             let result = http.update_server(id, &patch).await;
@@ -841,13 +838,14 @@ impl Client {
     }
 
     /// Revokes an invite link in the background (one a dialog made and
-    /// nobody got). Op key `revoke:<code>`.
-    pub fn revoke_invite(&self, code: &str) {
+    /// nobody got), unless someone joined through it. Op key
+    /// `revoke:<code>`.
+    pub fn revoke_unused_invite(&self, server: Uuid, code: &str) {
         let http = self.http().clone();
         let code = code.to_owned();
         self.run(
             format!("revoke:{code}"),
-            async move { http.revoke_invite(&code).await },
+            async move { http.revoke_unused_invite(server, &code).await },
             |_, ()| {},
         );
     }
@@ -859,11 +857,7 @@ impl Client {
     /// again. Op key `transfer:<server>`.
     pub fn transfer_server(&self, server: Uuid, user: Uuid) {
         let http = self.http().clone();
-        let op = format!("transfer:{server}");
-        let epoch = self.write(|s| {
-            s.ops.insert(op.clone(), OpState::Pending);
-            s.epoch
-        });
+        let PendingOp { key: op, epoch } = self.begin(format!("transfer:{server}"));
         let this = self.clone();
         self.spawn(async move {
             match http.transfer_server(server, user).await {
@@ -893,11 +887,7 @@ impl Client {
     /// list and the unread counts are read again. Op key
     /// `join_listing:<server>`.
     pub fn join_listing(&self, server: Uuid) {
-        let key = format!("join_listing:{server}");
-        let epoch = self.write(|s| {
-            s.ops.insert(key.clone(), OpState::Pending);
-            s.epoch
-        });
+        let PendingOp { key, epoch } = self.begin(format!("join_listing:{server}"));
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();

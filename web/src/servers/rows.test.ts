@@ -261,7 +261,7 @@ describe("a member's own list (GEL-182)", () => {
 
   it("shows pinned channels at the top, in their order, and only there", () => {
     expect(lines(server, ["dev", "gone", "lounge"])).toEqual([
-      "(Angeheftet)",
+      "(Angepinnt)",
       "dev",
       "Lounge",
       "divider",
@@ -278,7 +278,7 @@ describe("a member's own list (GEL-182)", () => {
 
   it("needs no line above a heading", () => {
     expect(lines(server, ["loose"]).slice(0, 3)).toEqual([
-      "(Angeheftet)",
+      "(Angepinnt)",
       "loose",
       "[Textkanäle]",
     ]);
@@ -306,7 +306,7 @@ describe("a member's own list (GEL-182)", () => {
     };
     expect(lines(loose, [])).toEqual(["t", "(Sprachkanäle)", "v"]);
     expect(lines(loose, [], ["v"])).toEqual(["t"]);
-    expect(lines(loose, ["v"])).toEqual(["(Angeheftet)", "v", "divider", "t"]);
+    expect(lines(loose, ["v"])).toEqual(["(Angepinnt)", "v", "divider", "t"]);
   });
 
   it("folds a category without its pinned channels", () => {

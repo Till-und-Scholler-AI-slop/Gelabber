@@ -555,7 +555,7 @@ describe("useReorderRoles (GEL-317)", () => {
     await observer.mutate(["r-reg", "r-mod"]).catch(() => null);
     expect(cachedDetail()).toEqual(detail);
     expect(useToasts.getState().toasts.map((t) => t.message)).toEqual([
-      "Rollen nicht gespeichert. Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+      "Rollen nicht gespeichert. Geht nur unter deiner höchsten Rolle.",
     ]);
   });
 });
@@ -565,18 +565,12 @@ describe("role hierarchy refusals (GEL-317)", () => {
 
   it("name what the server refused when a role is not saved", async () => {
     const refusals = [
-      [
-        "permission_not_held",
-        "Du kannst nur Rechte vergeben, die du selbst hast.",
-      ],
+      ["permission_not_held", "Du kannst nur deine eigenen Rechte vergeben."],
       [
         "own_manage_server",
         "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
       ],
-      [
-        "role_hierarchy",
-        "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
-      ],
+      ["role_hierarchy", "Geht nur unter deiner höchsten Rolle."],
       [
         "administrator_owner_only",
         "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
@@ -616,7 +610,7 @@ describe("a role deleted in the meantime (GEL-135)", () => {
   const toasts = () =>
     useToasts.getState().toasts.map((toast) => toast.message);
   const told = (failed: string) => [
-    `${failed} Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.`,
+    `${failed} Eine Rolle wurde gelöscht. Prüfe die Auswahl.`,
   ];
 
   beforeEach(() => {

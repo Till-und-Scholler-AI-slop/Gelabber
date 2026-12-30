@@ -177,7 +177,7 @@ describe("Mit Passkey anmelden on /login", () => {
     await userEvent.click(button("Mit Passkey anmelden"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent("Die Anmeldung mit dem Passkey wurde abgebrochen.");
+      .toHaveTextContent("Anmeldung abgebrochen.");
   });
 
   it("says when no account here has the passkey", async () => {
@@ -187,9 +187,7 @@ describe("Mit Passkey anmelden on /login", () => {
     await userEvent.click(button("Mit Passkey anmelden"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Dieser Passkey gehört zu keinem Konto hier oder wurde entfernt.",
-      );
+      .toHaveTextContent("Dieser Passkey gehört zu keinem Konto.");
   });
 
   // GEL-287: a deactivated account comes back only when its owner asks.
@@ -234,9 +232,7 @@ describe("Mit Passkey anmelden on /login", () => {
     });
     await expect
       .element(
-        dialog.getByText(
-          "Am 1. Januar 2027 wird es endgültig gelöscht. Stellst du es jetzt wieder her, ist alles wie vorher.",
-        ),
+        dialog.getByText("Am 1. Januar 2027 wird es endgültig gelöscht."),
       )
       .toBeVisible();
 
@@ -333,7 +329,7 @@ describe("/passkey-sign-in for the desktop app", () => {
     await userEvent.click(button("Mit Passkey anmelden"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent("Die Anmeldung mit dem Passkey wurde abgebrochen.");
+      .toHaveTextContent("Anmeldung abgebrochen.");
 
     get.mockResolvedValue(SIGNED as unknown as Credential);
     await userEvent.click(button("Erneut versuchen"));
@@ -345,7 +341,7 @@ describe("/passkey-sign-in for the desktop app", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent(
-        "Dieser Link ist unvollständig. Starte die Anmeldung in der App noch einmal.",
+        "Link unvollständig. Melde dich in der App noch einmal an.",
       );
     expect(button("Mit Passkey anmelden").elements()).toHaveLength(0);
   });

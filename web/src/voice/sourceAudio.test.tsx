@@ -96,7 +96,7 @@ import {
   useMediaSettings,
   type MediaSettings,
 } from "./settings.ts";
-import { MediaSettingsForm } from "./VoiceSettings.tsx";
+import { LiveSettings, MediaSettingsForm } from "./VoiceSettings.tsx";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 import type { ServerDetail } from "../servers/types.ts";
 
@@ -221,7 +221,7 @@ function pressSoundControl(): void {
 /** Sets the switch in the settings form. */
 function setSoundSetting(on: boolean): void {
   const toggle = propsOf(
-    elements(() => MediaSettingsForm({})),
+    elements(() => LiveSettings()),
     (props) => props.id === "share-source-audio",
   );
   (toggle.onChange as (on: boolean) => void)(on);
@@ -287,7 +287,6 @@ describe("stream sound switch", () => {
     expect(soundControlHint()).toBe(
       "Wähle den Ton im Freigabedialog des Browsers aus.",
     );
-    expect(form()).toContain("im Browserdialog aus");
   });
 
   it("follows Live gehen in the Live menu", async () => {

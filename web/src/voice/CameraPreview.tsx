@@ -9,6 +9,7 @@ import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { useBackgroundProblem } from "./background.ts";
 import { useCameraPreview, type CameraPreview } from "./cameraPreview.ts";
 import { closeCameraPreview, turnCameraOn, useVoice } from "./session.ts";
@@ -53,6 +54,32 @@ export function CameraPicture({ preview }: { preview: CameraPreview }) {
 export function CameraPreviewHost() {
   const open = useVoice((s) => s.cameraPreview);
   return open ? <CameraPreviewDialog /> : null;
+}
+
+/** Settings › Ton & Video: the camera as it is chosen there. */
+export function CameraTest({ onClose }: { onClose: () => void }) {
+  const t = useT(voiceSettings);
+  const tc = useT(common);
+  const { preview, retry } = useCameraPreview(true);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("camera.test")}
+      footer={
+        <>
+          {preview.phase === "failed" ? (
+            <Button onClick={retry}>{tc("tryAgain")}</Button>
+          ) : null}
+          <Button variant="primary" onClick={onClose}>
+            {tc("close")}
+          </Button>
+        </>
+      }
+    >
+      <CameraPicture preview={preview} />
+    </Modal>
+  );
 }
 
 function CameraPreviewDialog() {

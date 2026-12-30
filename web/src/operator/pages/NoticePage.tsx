@@ -11,7 +11,7 @@ import { LoadError } from "../../components/LoadError.tsx";
 import { notify } from "../../components/toasts.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { Button } from "../../components/ui/Button.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { fieldDescription } from "../../components/ui/fieldDescription.ts";
 import { FormField } from "../../components/ui/FormField.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
@@ -198,7 +198,7 @@ export function NoticeEditor({
           <span className="ui-label" aria-hidden="true">
             {t("notice.form.kindLabel")}
           </span>
-          <ChipGroup
+          <Strip
             label={t("notice.form.kindLabel")}
             options={NOTICE_KINDS.map((value) => ({
               value,

@@ -334,7 +334,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
         status: "failed",
         stage: "presign",
         // The answer names no limit, so the text invents none (GEL-614).
-        error: "Die Datei ist größer, als dieser Server erlaubt.",
+        error: "Die Datei ist größer als erlaubt.",
         retry: false,
       },
     ]);
@@ -873,7 +873,7 @@ describe("mention limits (GEL-154)", () => {
       if (key.startsWith("PUT")) return new Response(null, { status: 200 });
       return json(422, {
         error: "too_many_mentions",
-        message: "This server allows at most 20 mentions per message.",
+        message: "At most 20 mentions per message.",
         limit: 20,
       });
     });
@@ -890,7 +890,7 @@ describe("mention limits (GEL-154)", () => {
         files,
         status: "failed",
         retry: false,
-        error: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.",
+        error: "Höchstens 20 Erwähnungen pro Nachricht.",
       },
     ]);
   });

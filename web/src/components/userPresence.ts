@@ -47,5 +47,5 @@ export function panelSubtitle(
   presence: string,
   statusText: string | null | undefined,
 ): string {
-  return statusText ? `${presence} · ${statusText}` : presence;
+  return statusText ? `${presence}, ${statusText}` : presence;
 }

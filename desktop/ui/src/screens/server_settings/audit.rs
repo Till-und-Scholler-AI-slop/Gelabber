@@ -711,12 +711,10 @@ pub(super) fn describe(
     // in their sentence, not lines of their own.
     let new = |field: &str| changes.and_then(|c| c.get(field)?.new.as_ref());
     let end = |field: &str| match new(field) {
-        Some(AuditValue::Text(end)) => {
-            Some(end.parse::<chrono::DateTime<chrono::Utc>>().map_or_else(
-                |_| end.clone(),
-                crate::screens::settings::feedback::message_time,
-            ))
-        }
+        Some(AuditValue::Text(end)) => Some(
+            end.parse::<chrono::DateTime<chrono::Utc>>()
+                .map_or_else(|_| end.clone(), super::dates::medium_date_time),
+        ),
         _ => None,
     };
     let pause = e.action == "server.joins_pause";
@@ -1386,7 +1384,7 @@ mod tests {
     fn a_timeout_says_its_end() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let end = "2026-12-17T09:30:00Z";
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         let bob = json!({"id": Uuid::from_u128(2), "name": "Bob", "avatar_url": null});
         let e = entry(json!({
             "action": "member.timeout", "user": bob, "reason": "Spam",
@@ -1410,7 +1408,7 @@ mod tests {
             )
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         assert_eq!(
             describe(&e, None, &[]).sentence,
             format!("Ada gave Bob a timeout until {local}")
@@ -1484,7 +1482,7 @@ mod tests {
     fn a_pause_of_joins_says_its_end() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let end = "2026-12-17T09:30:00Z";
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         let pause = |until: serde_json::Value, dms: bool| {
             entry(json!({
                 "action": "server.joins_pause",
@@ -1517,7 +1515,7 @@ mod tests {
             ("Ada hat Beitritte fortgesetzt".into(), vec![], None)
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         assert_eq!(
             describe(&pause(json!(end), true), None, &[]).sentence,
             format!("Ada paused joins and new direct messages until {local}")

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::small_row::testing;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click_role, focused_label, launcher, query, wait_for,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_role, focused_label, launcher, query, wait_for,
     wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -423,4 +423,32 @@ fn a_pressed_hit_stays_after_the_look_up_closes() {
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Nachricht 41").is_some());
     harness.get_by_role_and_label(Role::Button, "Zurück zur vorherigen Stelle");
+}
+
+/// In a context a reaction of one's own says so, as in the list.
+#[test]
+fn a_context_knows_the_readers_own_reaction() {
+    let _config = TempConfig::new("jump-own-reaction");
+    let api = FakeApi::start(true, |method, path, _| {
+        let messages = format!("/channels/{ALLGEMEIN}/messages");
+        if method == "GET" && path == format!("{messages}/{}/context", id(40)) {
+            let mut there = row("", 40, &[]);
+            there["reactions"] = json!([{"emoji": "👍", "user_ids": [LENA]}]);
+            return Some(Reply::json(json!({
+                "target_id": id(40), "messages": [there], "before": "", "after": ""
+            })));
+        }
+        if method == "GET" && path == messages {
+            return Some(Reply::json(
+                json!({"messages": [row("", NEWEST, &[])], "has_more": true}),
+            ));
+        }
+        workspace(method, path)
+    });
+    let at = format!("/s/{HOME}/c/{ALLGEMEIN}?m={}", id(40));
+    let mut harness = launcher(&api, &at);
+    wait_for_label(&mut harness, "Nachricht 40");
+    assert!(context_open(&harness));
+    let mine = harness.query_by_label_contains("1 Reaktion, du hast reagiert");
+    assert!(mine.is_some());
 }

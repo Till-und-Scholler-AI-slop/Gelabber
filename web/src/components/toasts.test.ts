@@ -76,8 +76,8 @@ describe("error toasts", () => {
       "Änderung nicht gespeichert.",
     );
     expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
-      "Nachricht nicht gelöscht. Keine Verbindung zum Server.",
-      "Änderung nicht gespeichert. Keine Verbindung zum Server.",
+      "Nachricht nicht gelöscht. Keine Verbindung zu Gelabber.",
+      "Änderung nicht gespeichert. Keine Verbindung zu Gelabber.",
     ]);
   });
 
@@ -94,21 +94,19 @@ describe("error toasts", () => {
     );
     expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
       "Reaktion nicht gespeichert. Die Nachricht gibt es nicht mehr.",
-      "Reaktion nicht gespeichert. Keine Verbindung zum Server.",
+      "Reaktion nicht gespeichert. Keine Verbindung zu Gelabber.",
     ]);
   });
 
   it("keeps the ApiError text and caps a stack of different errors", () => {
-    notifyError(
-      new ApiError("forbidden", 403, "Dafür fehlt dir die Berechtigung."),
-    );
+    notifyError(new ApiError("forbidden", 403, "Dafür fehlt dir das Recht."));
     notifyError(new Error("erster"));
     notifyError(new Error("zweiter"));
     notifyError(new Error("dritter"));
     notifyError(new Error("vierter"));
     const messages = useToasts.getState().toasts.map((toast) => toast.message);
     expect(messages).toEqual([
-      "Dafür fehlt dir die Berechtigung.",
+      "Dafür fehlt dir das Recht.",
       "erster",
       "zweiter",
     ]);
@@ -124,7 +122,7 @@ describe("error toasts", () => {
     );
     const [toast] = useToasts.getState().toasts;
     expect(toast?.message).toBe(
-      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+      "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
     );
     expect(toast?.action?.label).toBe("Referenz kopieren");
     toast?.action?.onClick();
@@ -153,8 +151,7 @@ describe("error toasts", () => {
       expect(useToasts.getState().toasts).toMatchObject([
         {
           tone: "error",
-          message:
-            "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+          message: "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
         },
       ]),
     );

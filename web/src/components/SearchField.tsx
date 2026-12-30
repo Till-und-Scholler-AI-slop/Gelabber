@@ -30,7 +30,7 @@ import { Avatar } from "./Avatar.tsx";
 import { SearchIcon } from "./Icons.tsx";
 import { isMac, keyNames } from "./shellShortcuts.ts";
 import { Button } from "./ui/Button.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Input } from "./ui/Input.tsx";
 
@@ -40,6 +40,7 @@ export function SearchField({
   field,
   value,
   onChange,
+  onEnter,
   people,
   label,
   onLeaveEmpty,
@@ -47,6 +48,8 @@ export function SearchField({
   field: RefObject<HTMLInputElement | null>;
   value: string;
   onChange: (text: string) => void;
+  /** Enter, unless it took a suggestion or ended a composition. */
+  onEnter: () => void;
   /** Whom `from:` and `mentions:` can name. */
   people: readonly MentionMember[];
   label: string;
@@ -153,6 +156,7 @@ export function SearchField({
       take(option.text());
       return;
     }
+    if (event.key === "Enter") onEnter();
     if (event.key !== "Escape") return;
     // Not also "mark as read" (#245).
     event.preventDefault();
@@ -284,7 +288,7 @@ function DayPicker({
         onEscape();
       }}
     >
-      <ChipGroup
+      <Strip
         label={t("search.dateKind")}
         options={DATE_KEYS.map((key) => ({
           value: key,

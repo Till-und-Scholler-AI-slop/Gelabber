@@ -22,11 +22,11 @@ import { useWelcomeCollapsed } from "../servers/welcome.ts";
 import { ServerText } from "./ServerText.tsx";
 
 /** The server's text; without one, the way to write it for those who may,
- * unless "Erste Schritte" offers it already. */
+ * not among the first steps. */
 export function Welcome({ server }: { server: ServerDetail }) {
-  const { steps } = useFirstSteps(server);
+  const { shown } = useFirstSteps(server);
   if (server.welcome) return <Block server={server} welcome={server.welcome} />;
-  return !steps && can(server, "manage_server") ? (
+  return !shown && can(server, "manage_server") ? (
     <Prompt serverId={server.id} />
   ) : null;
 }
@@ -44,7 +44,7 @@ function Prompt({ serverId }: { serverId: string }) {
         void navigate({
           to: "/s/$serverId/settings",
           params: { serverId },
-          hash: "server-settings-allgemein",
+          hash: "server-settings-auftritt",
         })
       }
     >

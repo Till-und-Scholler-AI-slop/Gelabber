@@ -157,7 +157,7 @@ it("uploads a cropped picture at once, and goes back to the account's", async ()
   const { dialog, account } = await open();
   await expect.element(account("Profilbild")).toBeDisabled();
   await userEvent.upload(
-    dialog.getByLabelText("Avatar-Bild auswählen"),
+    dialog.getByLabelText("Profilbild auswählen"),
     await picture(),
   );
   await page
@@ -190,10 +190,9 @@ it("says at the field why the server refused the nickname, and stays open", asyn
 
   await expect
     .element(
-      dialog.getByText(
-        "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
-        { exact: true },
-      ),
+      dialog.getByText("Auf „(Operator)“ enden nur Namen der Betreiber.", {
+        exact: true,
+      }),
     )
     .toBeVisible();
   await expect.element(field).toHaveAttribute("aria-invalid", "true");

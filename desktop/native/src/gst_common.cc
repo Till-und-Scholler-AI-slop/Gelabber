@@ -84,6 +84,14 @@ namespace gelabber::gst
 		return true;
 	}
 
+	std::string FirstElement(std::initializer_list<const char*> candidates)
+	{
+		for (const char* candidate : candidates)
+			if (HasElement(candidate))
+				return candidate;
+		return {};
+	}
+
 	bool SetArg(GstElement* element, const char* name, const char* value)
 	{
 		auto* object      = G_OBJECT(element);
@@ -125,5 +133,24 @@ namespace gelabber::gst
 			error = true;
 		}
 		return error;
+	}
+
+	void Teardown(GstElement*& pipeline, GstBus*& bus, std::initializer_list<GstElement**> elements)
+	{
+		const auto& gst = Gst();
+		if (pipeline)
+			gst.element_set_state(pipeline, kStateNull);
+		for (GstElement** element : elements)
+		{
+			if (*element)
+				gst.object_unref(*element);
+			*element = nullptr;
+		}
+		if (bus)
+			gst.object_unref(bus);
+		bus = nullptr;
+		if (pipeline)
+			gst.object_unref(pipeline);
+		pipeline = nullptr;
 	}
 } // namespace gelabber::gst

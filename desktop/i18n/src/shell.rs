@@ -354,7 +354,7 @@ crate::strings! {
     /// The desktop app's own: an older page of history had nothing readable.
     error_unreadable_page = "ältere Seite nicht lesbar" | "older page not readable";
     /// The user menu's way to the operator area (operators only).
-    user_panel_operator = "Betreiberbereich" | "Operator area";
+    user_panel_operator = "Betrieb" | "Operator area";
     /// The rail's tile to the directory, while the instance runs one.
     rail_discover = "Entdecken" | "Discover";
     /// The user menu's item to the feedback dialog, while the instance

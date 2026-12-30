@@ -29,9 +29,9 @@ export function UsagePage() {
       ) : (
         <>
           <p className="operator-notice">
-            <strong>{t(`invitations.mode.${data.registration}`)}</strong>
+            <strong>{t(`invitations.mode.${data.registration}`)}.</strong>
             <span className="operator-muted">
-              {" · "}
+              {" "}
               {t("usage.generatedAt", {
                 time: formatDateTime(data.generated_at),
               })}

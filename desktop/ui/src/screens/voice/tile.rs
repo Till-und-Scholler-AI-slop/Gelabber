@@ -844,7 +844,7 @@ pub fn outside_live(
     let painter = ui.painter().clone();
     painter.rect_filled(rect, corner(radius), VIDEO_BG);
     if let Some(texture) = preview {
-        super::live_preview::cover(&painter, rect, radius, texture);
+        crate::images::paint_cover(&painter, rect, corner(radius), texture);
         painter.rect_filled(rect, corner(radius), Color32::from_black_alpha(96));
     }
     live_caption(ui, &painter, rect, pic, person, small, None);

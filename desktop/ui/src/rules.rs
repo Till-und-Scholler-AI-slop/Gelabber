@@ -614,17 +614,8 @@ fn relative_wait(seconds: f64) -> String {
 
 /// `formatDate(at)`: the local day, "18. November 2026".
 pub fn format_day(at: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::{Datelike, Timelike};
-    let at = at.with_timezone(&chrono::Local);
-    let fields = gelabber_i18n::intl::DateTime {
-        year: at.year(),
-        month: at.month(),
-        day: at.day(),
-        weekday: at.weekday().num_days_from_monday(),
-        hour: at.hour(),
-        minute: at.minute(),
-    };
-    gelabber_i18n::intl::format_date(&fields, gelabber_i18n::intl::DateStyle::Long)
+    let day = crate::screens::chat::time::local_fields(at);
+    gelabber_i18n::intl::format_date(&day, gelabber_i18n::intl::DateStyle::Long)
 }
 
 /// `OIDC_ERRORS`: why a provider sign-in came back without signing in

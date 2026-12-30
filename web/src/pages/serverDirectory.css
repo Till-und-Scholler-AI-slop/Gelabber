@@ -8,36 +8,21 @@
   font: var(--lr-type-body);
   color: var(--lr-text);
 }
-.server-directory-modes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.server-directory-modes legend {
-  margin-bottom: 8px;
-}
-.server-directory-tag {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.server-directory-tag > .ui-field {
-  width: 10ch;
-}
 .server-directory-preview {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+  margin-block: 8px 12px;
 }
 .server-directory-preview .discover-list {
+  width: 100%;
   border-top: 1px solid var(--lr-border);
 }
 .server-directory-requests {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 12px;
 }
 .server-directory-requests__head {
   display: flex;
@@ -48,13 +33,9 @@
 .server-directory-requests__head h3 {
   font: var(--lr-type-ui);
   font-weight: 600;
-  /* Under the anchor row, as the sections' headings (settings.css). */
-  scroll-margin-top: 64px;
-}
-.server-directory-requests__head h3:focus {
-  outline: none;
 }
 .server-directory-requests__when {
+  margin-left: 8px;
   font: var(--lr-type-ui);
   font-weight: 400;
   color: var(--lr-muted);
@@ -88,8 +69,4 @@
 }
 .server-directory-requests .server-settings-row__actions {
   flex-wrap: wrap;
-}
-/* The anchor row's count of open requests. */
-.server-settings-nav a .ui-badge {
-  margin-left: 6px;
 }

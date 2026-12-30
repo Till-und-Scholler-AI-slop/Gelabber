@@ -5,6 +5,8 @@
 #include "background_filter.h"
 
 #include <api/scoped_refptr.h>
+#include <api/video/i420_buffer.h>
+#include <api/video/video_frame_buffer.h>
 #include <media/base/adapted_video_track_source.h>
 
 #include <atomic>
@@ -72,23 +74,48 @@ namespace gelabber
 			return std::chrono::microseconds(1'000'000 / fps);
 		}
 
-		// The track source's own, which this hides, and false as well where
-		// the alignment leaves nothing of the frame: a window a few pixels
-		// high comes out with no rows at all.
-		bool AdaptFrame(
-		  int width,
-		  int height,
-		  int64_t timeUs,
-		  int* outWidth,
-		  int* outHeight,
-		  int* cropWidth,
-		  int* cropHeight,
-		  int* cropX,
-		  int* cropY)
+		// What the track's consumers want of a frame: its size, and the part
+		// of the source it shows.
+		struct Adapted
 		{
-			return webrtc::AdaptedVideoTrackSource::AdaptFrame(
-			         width, height, timeUs, outWidth, outHeight, cropWidth, cropHeight, cropX, cropY) &&
-			       *outWidth > 0 && *outHeight > 0;
+			int width;
+			int height;
+			int cropWidth;
+			int cropHeight;
+			int cropX;
+			int cropY;
+		};
+
+		// None where nobody wants the frame, and as well where the alignment
+		// leaves nothing of it: a window a few pixels high comes out with no
+		// rows at all.
+		std::optional<Adapted> Adapt(int width, int height, int64_t timeUs)
+		{
+			Adapted to{};
+			if (
+			  !AdaptFrame(
+			    width,
+			    height,
+			    timeUs,
+			    &to.width,
+			    &to.height,
+			    &to.cropWidth,
+			    &to.cropHeight,
+			    &to.cropX,
+			    &to.cropY) ||
+			  to.width <= 0 || to.height <= 0)
+				return std::nullopt;
+			return to;
+		}
+
+		static webrtc::scoped_refptr<webrtc::VideoFrameBuffer> Scaled(
+		  webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer, const Adapted& to)
+		{
+			if (to.width == buffer->width() && to.height == buffer->height())
+				return buffer;
+			auto scaled = webrtc::I420Buffer::Create(to.width, to.height);
+			scaled->CropAndScaleFrom(*buffer->ToI420(), to.cropX, to.cropY, to.cropWidth, to.cropHeight);
+			return scaled;
 		}
 
 	private:

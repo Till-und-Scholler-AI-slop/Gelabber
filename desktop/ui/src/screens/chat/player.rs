@@ -161,11 +161,6 @@ pub(super) fn seek(
     }
     if response.has_focus() {
         list_keys::takes_sideways(ui.ctx(), id);
-        let sideways = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(id, sideways));
         if response.gained_focus() {
             // egui and the list read it from the next pass on.
             ui.ctx().request_repaint();

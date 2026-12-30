@@ -17,7 +17,7 @@ describe("invite terms", () => {
       expires_in_hours: 168,
     });
     expect(termsSummary(DEFAULT_INVITE_TERMS)).toBe(
-      "gültig 7 Tage · unbegrenzt nutzbar",
+      "gültig 1 Woche, unbegrenzt nutzbar",
     );
   });
 
@@ -30,10 +30,10 @@ describe("invite terms", () => {
       max_uses: 5,
     });
     expect(termsSummary({ expiry: "never", uses: "1", roles: [] })).toBe(
-      "unbegrenzt gültig · 1-mal nutzbar",
+      "unbegrenzt gültig, 1-mal nutzbar",
     );
     expect(termsSummary({ expiry: "24h", uses: "25", roles: [] })).toBe(
-      "gültig 24 Stunden · 25-mal nutzbar",
+      "gültig 1 Tag, 25-mal nutzbar",
     );
   });
 });
@@ -47,7 +47,7 @@ describe("the roles a link gives (GEL-127)", () => {
       role_ids: ["r1", "r2"],
     });
     expect(termsSummary(giving)).toBe(
-      "gültig 7 Tage · unbegrenzt nutzbar · vergibt 2 Rollen",
+      "gültig 1 Woche, unbegrenzt nutzbar, vergibt 2 Rollen",
     );
   });
 });
@@ -58,13 +58,13 @@ describe("invite terms in English", () => {
   it("sums them up", () => {
     setLocale("en", { persist: false });
     expect(termsSummary(DEFAULT_INVITE_TERMS)).toBe(
-      "valid for 7 days · unlimited uses",
+      "valid for 1 week, unlimited uses",
     );
     expect(termsSummary({ expiry: "never", uses: "1", roles: [] })).toBe(
-      "never expires · 1 use",
+      "never expires, 1 use",
     );
     expect(termsSummary({ expiry: "1h", uses: "25", roles: [] })).toBe(
-      "valid for 1 hour · 25 uses",
+      "valid for 1 h, 25 uses",
     );
   });
 });

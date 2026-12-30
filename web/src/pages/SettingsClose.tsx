@@ -11,18 +11,21 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import { modalOpen } from "../voice/stage.ts";
 import { escapeClosesSettings, settingsOrigin } from "./settingsClose.ts";
 
-/**
- * Closes settings: to where they were opened from, else to `fallback`. An
- * ordinary navigation, so unsaved changes ask first. Esc does the same while
- * mounted, unless anything else used the key: the decision waits until it has
- * passed every listener, as in useShellShortcuts.ts.
- */
-function useSettingsClose(fallback: string): () => void {
+/** Closes settings: to where they were opened from, else to `fallback`. An
+ * ordinary navigation, so unsaved changes ask first. */
+export function useSettingsClose(fallback: string): () => void {
   const navigate = useNavigate();
-  const close = useCallback(
+  return useCallback(
     () => void navigate({ href: settingsOrigin() ?? fallback }),
     [navigate, fallback],
   );
+}
+
+/**
+ * Esc closes settings while this is mounted, unless anything else used the key: the decision waits until it has
+ * passed every listener, as in useShellShortcuts.ts.
+ */
+function useEscapeCloses(close: () => void): void {
   useEffect(() => {
     // The listener of a press that never bubbled this far (something
     // stopped it) goes with the next press or with the page.
@@ -49,13 +52,13 @@ function useSettingsClose(fallback: string): () => void {
       drop();
     };
   }, [close]);
-  return close;
 }
 
 /** The header's close button; Esc works while it is mounted. */
 export function SettingsCloseButton({ fallback }: { fallback: string }) {
   const t = useT(settings);
   const close = useSettingsClose(fallback);
+  useEscapeCloses(close);
   return (
     <IconButton
       className="settings-close"

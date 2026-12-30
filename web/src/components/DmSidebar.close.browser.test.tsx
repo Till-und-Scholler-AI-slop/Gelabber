@@ -31,7 +31,7 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 }));
 vi.mock("../friends/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../friends/queries.ts")>()),
-  usePendingRequests: () => ({ friends: 0, messages: 0 }),
+  usePendingRequestCount: () => 0,
 }));
 vi.mock("./UserPanel.tsx", () => ({ UserPanel: () => null }));
 
@@ -108,10 +108,10 @@ describe("closing a conversation from its row", () => {
     await expect.poll(names).toEqual(["Mara", "Bo", "Jonas"]);
     await expect
       .element(page.getByRole("link", { name: /Mara/ }))
-      .toHaveAccessibleName(/Angeheftet/);
+      .toHaveAccessibleName(/Angepinnt/);
     await expect
       .element(page.getByRole("link", { name: /Bo/ }))
-      .not.toHaveAccessibleName(/Angeheftet/);
+      .not.toHaveAccessibleName(/Angepinnt/);
   });
 
   it("takes the open one out of the list, leads to the overview, and Rückgängig opens it again in its place", async () => {

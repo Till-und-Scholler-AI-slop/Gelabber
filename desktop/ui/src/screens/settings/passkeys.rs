@@ -10,13 +10,12 @@ use gelabber_i18n::settings as texts;
 
 use super::controls::{RowButton, Status, action_row};
 use super::sign_in::{
-    Request, SECURITY_PATH, confirm_flow, dialog_actions, dialog_error, reauth_note,
-    signed_in_afresh,
+    Request, SECURITY_PATH, confirm_flow, dialog_actions, dialog_error, reauth_note, take_confirm,
 };
 use super::two_factor::{Change, StepUpCode};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, error_message, field_message, format_day};
-use crate::screens::auth::oidc::{self, Flow, poll_flow};
+use crate::screens::auth::oidc::{self, Flow};
 use crate::task::{Pending, poll};
 use crate::widgets::{Button, Modal, TextField};
 
@@ -176,17 +175,7 @@ fn remove_dialog(
             }
         }
     }
-    if let Some(result) = poll_flow(&mut d.confirm) {
-        match result {
-            Ok(done) => {
-                if signed_in_afresh(app, done) {
-                    d.reauth = false;
-                    d.errors = FormErrors::default();
-                }
-            }
-            Err(error) => oidc::fail(&mut d.errors, &error, &ORDER),
-        }
-    }
+    take_confirm(app, &mut d.confirm, &mut d.reauth, &mut d.errors, &ORDER);
     // The code stands for the owner while two-factor sign-in is on.
     let password = has_password && !d.code.is_asked();
     let ctx = ui.ctx().clone();

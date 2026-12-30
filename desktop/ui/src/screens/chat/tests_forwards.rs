@@ -337,3 +337,26 @@ fn the_up_key_skips_a_forwarded_message() {
             .any(|text| text == "Selbst geschrieben")
     });
 }
+
+/// The way to the original and the dialog's link name the message itself.
+#[test]
+fn a_forward_leads_and_links_to_the_message() {
+    use super::page_tests::{copied, record_copies};
+    let origin = json!({
+        "server_id": HOME, "channel_id": MUSIK, "channel_name": "musik", "message_id": id(40),
+    });
+    let history = vec![forwarded(message(1, MIA, "Aus dem Kanal"), origin)];
+    let (_config, api, mut h, _) = open("forward-address", history, takes_all);
+    record_copies(&h.ctx);
+    forward(&mut h, "Aus dem Kanal");
+    click(&mut h, "Link kopieren");
+    wait_for(&mut h, "the copy", |h| copied(&h.ctx).is_some());
+    let link = format!("{}/s/{HOME}/c/{ALLGEMEIN}?m={}", api.origin, id(1));
+    assert_eq!(copied(&h.ctx), Some(link));
+    h.key_press(Key::Escape);
+    wait_for(&mut h, "the dialog closed", |h| !dialog_open(h));
+    click(&mut h, "Zum Original");
+    wait_for(&mut h, "the page asking for the message", |_| {
+        api.seen.lock().iter().any(|line| line.contains(&id(40)))
+    });
+}

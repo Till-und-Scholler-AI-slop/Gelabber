@@ -84,14 +84,14 @@ describe("sessionLine", () => {
 
   it("says when the device signed in and when it was last active", () => {
     expect(sessionLine(session, now)).toBe(
-      "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gestern",
+      "Zuletzt aktiv: gestern, angemeldet am 3. Mai 2026",
     );
     expect(sessionLine({ ...session, current: true }, now)).toBe(
-      "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gerade eben",
+      "Zuletzt aktiv: gerade eben, angemeldet am 3. Mai 2026",
     );
     setLocale("en", { persist: false });
     expect(sessionLine(session, now)).toBe(
-      "Signed in 3 May 2026 · Last active: yesterday",
+      "Last active: yesterday, signed in 3 May 2026",
     );
   });
 });

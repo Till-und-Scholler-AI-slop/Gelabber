@@ -58,6 +58,7 @@ const GERMAN: &[Word] = &[
     word("anprobieren", "Vorschau"),
     word("hierher holen", "Hierher wechseln"),
     word("leute holen", "Mitglieder anrufen"),
+    word("betreiberbereich", "Betrieb"),
     word("nachlaufzeit", "Senden nach dem Loslassen"),
     word("dichte", "Abstände"),
     word("domain*", "Webseite"),

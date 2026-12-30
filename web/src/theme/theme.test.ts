@@ -141,9 +141,8 @@ describe("applied theme", () => {
     expect(changed.sort()).toEqual([
       "--lr-accent",
       "--lr-accent-text",
-      "--lr-field-border-focus",
+      "--lr-float-accent-text",
       "--lr-focus",
-      "--lr-selected",
     ]);
     const paint: unknown = JSON.parse(stored.get("gelabber.theme.paint")!);
     expect(paint).toEqual({ theme: own, system: false, saturation: "100" });
@@ -172,7 +171,7 @@ describe("applied theme", () => {
     expect(inside).toContain(`--lr-text:${theme.colors.sidebarText}`);
     // A dialog or menu opened from a sidebar reads like any other.
     expect(apart).toContain("dialog");
-    expect(apart).toContain(".shell-menu");
+    expect(apart).toContain(".ui-float");
     expect(apart).toContain(`--lr-text:${theme.colors.text}`);
   });
 });

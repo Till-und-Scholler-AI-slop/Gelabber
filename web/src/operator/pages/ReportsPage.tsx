@@ -18,7 +18,7 @@ import { Avatar } from "../../components/Avatar.tsx";
 import { CloseIcon } from "../../components/Icons.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
 import { Badge } from "../../components/ui/Badge.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { topicName } from "../../discover/topics.ts";
@@ -26,7 +26,7 @@ import { postName } from "../../forums/postName.ts";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { reports as reportTexts } from "../../i18n/catalogs/reports.ts";
-import { formatDate, formatFromNow } from "../../i18n/format.ts";
+import { formatDateTime, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import { PreferenceSwitch } from "../PreferenceSwitch.tsx";
 import {
@@ -138,7 +138,7 @@ export function ReportsPage({ server }: { server?: string }) {
     <OperatorPageFrame page="reports">
       <ReportMailSwitch />
       <div className="operator-toolbar">
-        <ChipGroup
+        <Strip
           label={t("reports.filterLabel")}
           options={REPORT_FILTERS.map((value) => ({
             value,
@@ -274,10 +274,7 @@ export function ReportTable({
             <td data-label={column.when}>
               <time
                 dateTime={report.created_at}
-                title={formatDate(report.created_at, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                })}
+                title={formatDateTime(report.created_at)}
               >
                 {formatFromNow(report.created_at)}
               </time>
@@ -413,9 +410,6 @@ function TargetSnapshot({ report }: { report: Report }) {
   }
 }
 
-const atMinute = (iso: string) =>
-  formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
-
 /**
  * The message when it was reported: when it was sent, its text and the
  * names of its files, and the way to its conversation.
@@ -431,21 +425,23 @@ export function MessageSnapshot({
   return (
     <div className="operator-snapshot">
       <p className="operator-snapshot-title">
-        {t("reports.messageSnapshot.title", { when: atMinute(reportedAt) })}
+        {t("reports.messageSnapshot.title", {
+          when: formatDateTime(reportedAt),
+        })}
       </p>
       <dl>
         <div>
           <dt>{t("reports.messageSnapshot.sent")}</dt>
           <dd>
             <time dateTime={snapshot.created_at}>
-              {atMinute(snapshot.created_at)}
+              {formatDateTime(snapshot.created_at)}
             </time>
             {snapshot.edited_at ? (
               <>
                 {" "}
                 <span
                   className="operator-muted"
-                  title={atMinute(snapshot.edited_at)}
+                  title={formatDateTime(snapshot.edited_at)}
                 >
                   ({t("reports.messageSnapshot.edited")})
                 </span>
@@ -492,7 +488,9 @@ export function AccountSnapshot({
   return (
     <div className="operator-snapshot">
       <p className="operator-snapshot-title">
-        {t("reports.accountSnapshot.title", { when: atMinute(reportedAt) })}
+        {t("reports.accountSnapshot.title", {
+          when: formatDateTime(reportedAt),
+        })}
       </p>
       <dl>
         {rows.map(([label, value]) => (
@@ -586,13 +584,10 @@ function Resolution({
         {report.resolved_by?.name ?? t("reports.resolverGone")}
         {report.resolved_at ? (
           <>
-            {" · "}
+            {", "}
             <time
               dateTime={report.resolved_at}
-              title={formatDate(report.resolved_at, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
+              title={formatDateTime(report.resolved_at)}
             >
               {formatFromNow(report.resolved_at)}
             </time>
@@ -695,7 +690,7 @@ export function ServerSnapshot({
           snapshot.language
             ? "reports.snapshot.title"
             : "reports.serverSnapshot.title",
-          { when: atMinute(reportedAt) },
+          { when: formatDateTime(reportedAt) },
         )}
       </p>
       <dl>

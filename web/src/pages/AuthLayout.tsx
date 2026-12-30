@@ -101,7 +101,7 @@ function LegalLinks({ legal }: { legal: PublicPages["legal"] }) {
 }
 
 /**
- * "Deutsch · English", each in its own language. Signed out it switches
+ * "Deutsch English", each in its own language. Signed out it switches
  * this device (remembered for the next visit, and a new account takes it);
  * signed in, as on an invite or a mailed link, it changes the account's
  * language like the "Sprache" setting.
@@ -117,30 +117,18 @@ function LanguageSwitch() {
   };
   return (
     <div role="group" className="auth-language" aria-label={t("section.title")}>
-      {LOCALES.map((locale, i) => (
-        <span key={locale}>
-          {i > 0 ? <span aria-hidden="true">{/* i18n-ok */}·</span> : null}
-          <button
-            type="button"
-            lang={locale}
-            aria-pressed={locale === current}
-            onClick={() => choose(locale)}
-          >
-            {t(`option.${locale}`)}
-          </button>
-        </span>
+      {LOCALES.map((locale) => (
+        <button
+          key={locale}
+          type="button"
+          lang={locale}
+          aria-pressed={locale === current}
+          onClick={() => choose(locale)}
+        >
+          {t(`option.${locale}`)}
+        </button>
       ))}
     </div>
-  );
-}
-
-/** Shown above the heading when the visitor came from an invite link. */
-export function InviteContextBanner() {
-  const t = useT(auth);
-  return (
-    <p className="auth-banner auth-banner--invite">
-      {t("layout.inviteBanner")}
-    </p>
   );
 }
 

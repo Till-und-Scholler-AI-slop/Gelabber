@@ -710,7 +710,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     expect(processor.info).toMatchObject({
       requested: "strong",
       actual: "strong",
-      message: "Starke Rauschunterdrückung aktiv (DeepFilterNet3)",
+      message: "Starker Rauschfilter aktiv (DeepFilterNet3)",
       addedBufferMs: 30,
       gate: "auto",
       strong: { dfnMs: null, fallback: null, clock: "performance" },
@@ -835,7 +835,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
     expect(nodes.map((node) => node.name)).toEqual(["gelabber-rnnoise"]);
     expect(processor.info.actual).toBe("enhanced");
     expect(processor.info.message).toBe(
-      "Starker Filter nicht verfügbar (Starker Filter startet nicht); Standard aktiv",
+      "Starker Filter nicht verfügbar (Starker Filter startet nicht), Standard aktiv",
     );
     expect(processor.info.strong?.fallback).toBe("load");
     processor.dispose();

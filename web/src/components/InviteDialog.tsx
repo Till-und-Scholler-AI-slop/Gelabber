@@ -48,7 +48,7 @@ import { Modal } from "./Modal.tsx";
 import { RoleDot } from "./RoleDot.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { CopyButton } from "./ui/CopyButton.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
 import { Input } from "./ui/Input.tsx";
@@ -118,11 +118,19 @@ export function InvitePromptHost() {
  * Shows a link ready to copy as it mounts: the caller's own link from
  * before with the chips' terms, else a new one. Changing the terms does the
  * same, "Neuer Link" always makes one. A link made here is revoked when it is
- * replaced or the dialog closes unless a copy, share or send of it was started,
- * since someone may be holding it; a link from before is never revoked
+ * replaced or the dialog closes unless a copy, share or send of it was started
+ * or someone joined through it, since others may be holding it; a link from
+ * before is never revoked
  * (inviteSession.ts).
  */
-export function InviteLinkPanel({ server }: { server: InviteServer }) {
+export function InviteLinkPanel({
+  server,
+  bare = false,
+}: {
+  server: InviteServer;
+  /** The link and its copy button alone, on a page of other things. */
+  bare?: boolean;
+}) {
   const t = useT(servers);
   const userId = useUserId();
   const detail = useRawServer(server.id).data;
@@ -163,7 +171,17 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
       own: () =>
         revokesSettled(server.id).then(() => listOwnInvites(server.id)),
       create: (next) => mutations.current.create(inviteInput(next)),
-      revoke: (code) => trackRevoke(server.id, mutations.current.revoke(code)),
+      // Someone may have joined through it without a copy made here: the
+      // overview's first steps go as the first member comes.
+      revoke: (code) =>
+        trackRevoke(
+          server.id,
+          listOwnInvites(server.id).then((own) =>
+            own.some((link) => link.code === code && link.uses > 0)
+              ? undefined
+              : mutations.current.revoke(code),
+          ),
+        ),
       shown: (link, next, replaced, made) => {
         setCurrent({ invite: link, terms: next, made });
         if (replaced && made)
@@ -208,7 +226,7 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     current && !current.made
       ? [inviteLine(current.invite, now), rolesNote(current.terms)]
           .filter(Boolean)
-          .join(" · ")
+          .join(", ")
       : termsSummary(current?.terms ?? terms);
 
   const copy = async (): Promise<boolean> => {
@@ -244,28 +262,32 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     );
   }
 
+  const row = (
+    <div className="invite-panel__link">
+      <Input
+        readOnly
+        value={making ? t("invite.making") : link}
+        aria-label={t("invite.linkLabel")}
+        aria-busy={making || undefined}
+        onFocus={(event) => event.currentTarget.select()}
+        onCopy={() => session.current?.handOut()}
+        className="invite-panel__url"
+      />
+      {/* The status line below says it, with the link's terms. */}
+      <CopyButton
+        variant={bare ? "secondary" : "primary"}
+        onCopy={copy}
+        announce={bare}
+        initialFocus={!bare}
+      >
+        {t("invite.copy")}
+      </CopyButton>
+    </div>
+  );
+  if (bare) return row;
   return (
     <div className="invite-panel">
-      <div className="invite-panel__link">
-        <Input
-          readOnly
-          value={making ? t("invite.making") : link}
-          aria-label={t("invite.linkLabel")}
-          aria-busy={making || undefined}
-          onFocus={(event) => event.currentTarget.select()}
-          onCopy={() => session.current?.handOut()}
-          className="invite-panel__url"
-        />
-        {/* The status line below says it, with the link's terms. */}
-        <CopyButton
-          variant="primary"
-          onCopy={copy}
-          announce={false}
-          initialFocus
-        >
-          {t("invite.copy")}
-        </CopyButton>
-      </div>
+      {row}
       <div className="invite-panel__status">
         <InlineStatus status={status} />
         {status ? null : <span className="invite-panel__terms">{summary}</span>}
@@ -313,14 +335,14 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
         </summary>
         <div className="invite-panel__chips">
           <span className="invite-panel__caps">{t("invite.expiresAfter")}</span>
-          <ChipGroup
+          <Strip
             label={t("invite.expiresAfter")}
             options={expiryOptions()}
             value={terms.expiry}
             onChange={(expiry) => changeTerms({ expiry })}
           />
           <span className="invite-panel__caps">{t("invite.usesLabel")}</span>
-          <ChipGroup
+          <Strip
             label={t("invite.usesLabel")}
             options={usesOptions()}
             value={terms.uses}

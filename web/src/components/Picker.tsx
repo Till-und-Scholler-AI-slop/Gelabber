@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { CheckIcon } from "./Icons.tsx";
+import { CheckIcon, SearchIcon } from "./Icons.tsx";
 import { Input } from "./ui/Input.tsx";
 import "./shell.css";
 
@@ -11,9 +11,9 @@ export type PickerOption<T> = {
   value: T;
   /** Read out and shown as the option's name. */
   label: string;
-  /** A second, quieter line: where it is. */
+  /** Where it is, muted at the end of the row. */
   detail?: string | null;
-  /** A third line: what picking it means. */
+  /** A second line: what picking it means. */
   note?: string | null;
   icon: ReactNode;
   /** Badges after the name. */
@@ -32,7 +32,7 @@ export type PickerOption<T> = {
 export function Picker<T>({
   label,
   placeholder,
-  hint,
+  filters,
   query,
   onQuery,
   options,
@@ -43,8 +43,9 @@ export function Picker<T>({
 }: {
   label: string;
   placeholder: string;
-  /** A line under the field: what else it understands. */
-  hint?: string;
+  /** What the search can be kept to: a button in the field each, which
+   * puts its sign before the words, as typing it does. */
+  filters?: readonly { sign: string; label: string }[];
   query: string;
   onQuery: (query: string) => void;
   options: readonly PickerOption<T>[];
@@ -82,46 +83,65 @@ export function Picker<T>({
       <label htmlFor={`${id}-field`} className="sr-only">
         {label}
       </label>
-      <Input
-        id={`${id}-field`}
-        type="search"
-        autoFocus={autoFocus}
-        role="combobox"
-        aria-expanded={options.length > 0}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={
-          activeOption ? optionId(activeOption) : undefined
-        }
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        aria-busy={busy || undefined}
-        autoComplete="off"
-        spellCheck={false}
-        enterKeyHint="go"
-        placeholder={placeholder}
-        value={query}
-        onChange={(event) => {
-          onQuery(event.target.value);
-          setActive(0);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            const step = event.key === "ArrowDown" ? 1 : -1;
-            setActive(
-              Math.max(0, Math.min(options.length - 1, current + step)),
-            );
-          } else if (event.key === "Enter") {
-            event.preventDefault();
-            pick(activeOption);
+      <div className="shell-picker-field">
+        <SearchIcon size={18} />
+        <Input
+          id={`${id}-field`}
+          type="search"
+          autoFocus={autoFocus}
+          role="combobox"
+          aria-expanded={options.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            activeOption ? optionId(activeOption) : undefined
           }
-        }}
-      />
-      {hint ? (
-        <p id={`${id}-hint`} className="shell-picker-field-hint">
-          {hint}
-        </p>
-      ) : null}
+          aria-busy={busy || undefined}
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          placeholder={placeholder}
+          value={query}
+          onChange={(event) => {
+            onQuery(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setActive(
+                Math.max(0, Math.min(options.length - 1, current + step)),
+              );
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              pick(activeOption);
+            }
+          }}
+        />
+        {filters?.map(({ sign, label: name }) => {
+          const on = query.startsWith(sign);
+          return (
+            <button
+              key={sign}
+              type="button"
+              aria-pressed={on}
+              aria-label={name}
+              title={name}
+              onClick={() => {
+                const words = filters.some((f) => query.startsWith(f.sign))
+                  ? query.slice(1)
+                  : query;
+                onQuery(on ? words : sign + words);
+                setActive(0);
+                document.getElementById(`${id}-field`)?.focus();
+              }}
+            >
+              {sign}
+            </button>
+          );
+        })}
+      </div>
       {options.length > 0 ? (
         <ul
           id={listId}
@@ -150,7 +170,7 @@ export function Picker<T>({
                   <span className="shell-picker-detail">{option.detail}</span>
                 ) : null}
                 {option.note ? (
-                  <span className="shell-picker-detail">{option.note}</span>
+                  <span className="shell-picker-note">{option.note}</span>
                 ) : null}
               </span>
               {option.trailing}

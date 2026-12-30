@@ -788,15 +788,8 @@ fn server_place(s: &State, server: Uuid, channel: Uuid) -> (String, bool) {
 /// A request stacks on its DM, a friend request on the person.
 fn request_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
     app.client.with_state(|s| {
-        // A new account counts anew.
-        if s.request_arrived.last().is_none_or(|a| a.seq < *seen) {
-            *seen = 0;
-        }
-        let arrived: Vec<_> = s.request_arrived.iter().filter(|a| a.seq > *seen).collect();
-        if let Some(last) = arrived.last() {
-            *seen = last.seq;
-        }
-        arrived
+        s.request_arrived
+            .since(seen)
             .into_iter()
             .map(|arrival| Incoming {
                 channel: match arrival.kind {
@@ -827,20 +820,9 @@ fn request_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
 fn operator_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
     let host = crate::platform::title::instance_host(app.client.http().base()).unwrap_or_default();
     app.client.with_state(|s| {
-        // A new account counts anew.
-        if s.operator_arrived.last().is_none_or(|a| a.seq < *seen) {
-            *seen = 0;
-        }
-        let arrived: Vec<_> = s
-            .operator_arrived
-            .iter()
-            .filter(|a| a.seq > *seen)
-            .collect();
-        if let Some(last) = arrived.last() {
-            *seen = last.seq;
-        }
         let author = gelabber_i18n::dms::operator_title(s.operator_instance(&host));
-        arrived
+        s.operator_arrived
+            .since(seen)
             .into_iter()
             .map(|arrival| Incoming {
                 channel: OPERATOR,
@@ -853,7 +835,7 @@ fn operator_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
                 person: None,
                 mentioned: false,
                 preview: preview_text(
-                    &crate::screens::chat::markdown::plain_text(&arrival.message.content),
+                    &crate::screens::chat::markdown::plain_text(&arrival.content),
                     &[],
                     false,
                 ),

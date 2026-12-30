@@ -8,6 +8,7 @@ import { chromium, firefox } from "playwright";
 import { api, until, safeTarget } from "./harness.mjs";
 import { browserLaunchOptions } from "./browser-options.mjs";
 import { settle } from "./expected-failures.mjs";
+import { register } from "../page-flows.mjs";
 
 // Known failures, each under the issue that ends it (expected-failures.mjs).
 const EXPECTED_FAILURES = {};
@@ -64,14 +65,12 @@ async function actor(label) {
     password,
   };
   await page.goto(`${base}/register`);
-  await page.getByLabel("Name", { exact: true }).fill(`A11y ${label}`);
-  await page
-    .getByLabel("Benutzername")
-    .fill(`a11y.${randomBytes(6).toString("hex")}`);
-  await page.getByLabel("E-Mail-Adresse").fill(who.email);
-  await page.getByLabel("Passwort", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Registrieren", exact: true }).click();
-  await page.waitForURL((url) => !/(login|register)$/.test(url.pathname));
+  await register(page, {
+    name: `A11y ${label}`,
+    username: `a11y.${randomBytes(6).toString("hex")}`,
+    email: who.email,
+    password,
+  });
   return who;
 }
 
@@ -414,6 +413,8 @@ try {
         const link = page.locator(`a.channel-row-link[href="${chatPath}"]`);
         const entry = (name) =>
           page.getByRole("menuitem", { name, exact: true });
+        const level = (name) =>
+          page.getByRole("menuitemradio", { name, exact: true });
         const menu = page.getByRole("menu", { name: /^#/ });
         await link.focus();
         await page.keyboard.press("Shift+F10");
@@ -424,20 +425,20 @@ try {
           "row-menu-first-entry",
         );
         await page.keyboard.press("ArrowDown");
-        const mute = entry("Stummschalten");
-        assert.ok(await focused(mute), "↓ did not reach Stummschalten");
+        const notify = entry("Benachrichtigungen");
+        assert.ok(await focused(notify), "↓ did not reach Benachrichtigungen");
         await page.keyboard.press("ArrowRight");
         await until(
-          () => focused(entry("15 Minuten")),
+          () => focused(level("Alle Nachrichten (Standard)")),
           Boolean,
           "row-submenu-first-entry",
         );
         await page.keyboard.press("ArrowDown");
-        assert.ok(await focused(entry("1 Stunde")), "↓ in the submenu");
+        assert.ok(await focused(level("Nur @Erwähnungen")), "↓ in the submenu");
         // Beside the menu, not held and clipped by it while it still grows.
         const [box, sub] = await Promise.all([
           menu.boundingBox(),
-          page.getByRole("menu", { name: "Stummschalten" }).boundingBox(),
+          page.getByRole("menu", { name: "Benachrichtigungen" }).boundingBox(),
         ]);
         assert.ok(
           box && sub && sub.x >= box.x + box.width,
@@ -447,13 +448,13 @@ try {
           path: `${output}/06c-row-submenu-keyboard.png`,
         });
         // Esc closes the submenu first, back on its entry; Ende and ↓ wrap.
-        // A member's channel menu ends with "Kanal anheften" (GEL-182).
+        // A member's channel menu ends with "Link kopieren".
         await page.keyboard.press("Escape");
-        await entry("15 Minuten").waitFor({ state: "hidden" });
-        assert.ok(await focused(mute), "Esc lost the submenu's entry");
+        await level("Nur @Erwähnungen").waitFor({ state: "hidden" });
+        assert.ok(await focused(notify), "Esc lost the submenu's entry");
         await page.keyboard.press("End");
         assert.ok(
-          await focused(entry("Kanal anheften")),
+          await focused(entry("Link kopieren")),
           "Ende did not reach the last entry",
         );
         await page.keyboard.press("ArrowDown");
@@ -527,16 +528,14 @@ try {
     "settings areas are reachable with native Tab/Enter at short height",
     async () => {
       await page.goto(`${base}/settings`);
-      await page
-        .getByRole("heading", { name: "Einstellungen", exact: true })
-        .waitFor();
       const nav = page.getByRole("navigation", {
         name: "Einstellungsbereiche",
         exact: true,
       });
       await matrix("10-settings", () =>
+        // A phone starts with the areas, a wider window with the first one.
         page
-          .getByRole("heading", { name: "Darstellung", exact: true })
+          .getByRole("heading", { name: /^(Einstellungen|Darstellung)$/ })
           .waitFor(),
       );
       // A phone: the areas are a list, each area a page of its own with a
@@ -547,7 +546,7 @@ try {
         name: "Alle Einstellungen",
         exact: true,
       });
-      for (const area of ["Themes", "Audio", "Video", "Benachrichtigungen"]) {
+      for (const area of ["Darstellung", "Ton & Video", "Benachrichtigungen"]) {
         const link = nav.getByRole("link", { name: area, exact: true });
         await link.waitFor();
         await tabTo(link);
@@ -935,68 +934,43 @@ try {
         "true",
       );
       await page.keyboard.press("Enter");
-      // #570: the avatar opens one account popover, a menu for the keys:
-      // ↓ from the status field to the entries, round the ends, Esc back
-      // to the avatar. The call goes on. Beside the sidebar: on a phone the
-      // popover is a sheet that starts on its title.
+      // The avatar opens the account menu: its first entry has the focus,
+      // Ende and ↓ go round, Esc leads back to the avatar. The call goes on.
+      // Beside the sidebar: on a phone the menu is a sheet.
       await page.setViewportSize({ width: 1280, height: 720 });
       const profile = page.locator(".user-panel-profile");
       await tabTo(profile);
       await page.keyboard.press("Enter");
-      const account = page.getByRole("dialog", {
-        name: "Benutzerkonto",
+      const account = page.getByRole("menu", {
+        name: "Benutzermenü",
         exact: true,
       });
       await account.waitFor();
-      const field = account.locator("#user-status-text");
-      if (touch) {
-        // A touch screen gets the bottom sheet, which starts on its title;
-        // Tab leads over the emoji button into the status field. Elsewhere
-        // it is the popover, which starts in the field.
-        assert.ok(
-          await focused(
-            account.getByRole("heading", {
-              name: "Benutzerkonto",
-              exact: true,
-            }),
-          ),
-          "the account sheet does not start on its title",
-        );
-        await page.keyboard.press("Tab");
-        assert.ok(
-          await focused(account.locator(".status-editor button").first()),
-          "Tab from the title does not reach the emoji button",
-        );
-        await page.keyboard.press("Tab");
-      }
-      assert.ok(await focused(field), "the status field has no focus");
-      // The entries: the presence modes (#590), then the account's own.
-      const first = account
-        .locator('[role="menuitem"], [role="menuitemradio"]')
-        .first();
-      await page.keyboard.press("ArrowDown");
-      assert.ok(await focused(first), "↓ from the status field");
-      await page.keyboard.press("End");
-      assert.ok(
-        await focused(
-          account.getByRole("menuitem", { name: "Abmelden", exact: true }),
-        ),
-        "End",
+      const entry = (name) =>
+        account.getByRole("menuitem", { name, exact: true });
+      // On a touch screen it is a sheet, which starts on its title.
+      if (touch) await tabTo(entry("Status setzen"));
+      await until(
+        () => focused(entry("Status setzen")),
+        Boolean,
+        "account-menu-first-entry",
       );
+      await page.keyboard.press("End");
+      assert.ok(await focused(entry("Abmelden")), "End");
       await page.keyboard.press("ArrowDown");
-      assert.ok(await focused(first), "↓ round the end");
-      await capture("14-account-popover");
+      assert.ok(await focused(entry("Status setzen")), "↓ round the end");
+      await capture("14-account-menu");
       await page.keyboard.press("Escape");
       await account.waitFor({ state: "hidden" });
       assert.ok(await focused(profile));
-      // The gear opens the call's settings, Audio; the call bar stays.
+      // The gear opens the call's settings, Ton & Video; the call bar stays.
       const gear = page.locator(".user-panel").getByRole("link", {
         name: "Einstellungen",
         exact: true,
       });
       await tabTo(gear);
       await page.keyboard.press("Enter");
-      await page.waitForURL((url) => url.pathname === "/settings/audio");
+      await page.waitForURL((url) => url.pathname === "/settings/media");
       await dock.waitFor();
       await page.goBack();
       const leave = dock.getByRole("button", {

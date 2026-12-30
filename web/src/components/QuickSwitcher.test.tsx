@@ -124,11 +124,11 @@ describe("quick switcher", () => {
       <ShortcutSheet open onClose={() => {}} />,
     );
     expect(html).toContain(
-      "<dt><kbd>⌘</kbd><kbd>K</kbd></dt><dd>Server, Kanal oder Unterhaltung öffnen</dd>",
+      "<dt><kbd>⌘</kbd><kbd>K</kbd></dt><dd>Schnell wechseln</dd>",
     );
     expect(html).toContain("<dt><kbd>⌥</kbd><kbd>⇧</kbd><kbd>↑ / ↓</kbd></dt>");
     expect(html).toContain(
-      "<dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>M</kbd></dt><dd>Stummschaltung ein oder aus</dd>",
+      "<dt><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></dt><dd>Stummschaltung ein oder aus</dd>",
     );
   });
 
@@ -139,7 +139,7 @@ describe("quick switcher", () => {
     );
     expect(html).toContain("Tastenkürzel");
     expect(html).toContain(
-      "<dt><kbd>Strg</kbd><kbd>K</kbd></dt><dd>Server, Kanal oder Unterhaltung öffnen</dd>",
+      "<dt><kbd>Strg</kbd><kbd>K</kbd></dt><dd>Schnell wechseln</dd>",
     );
     expect(html).toContain(
       "<dt><kbd>Alt</kbd><kbd>Umschalt</kbd><kbd>↑ / ↓</kbd></dt>",

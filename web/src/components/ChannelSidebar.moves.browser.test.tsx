@@ -215,6 +215,7 @@ describe("the menu", () => {
   it("moves a channel and dims what leads nowhere", async () => {
     await show(serverOf("t u"));
     await userEvent.click(channel("t"), { button: "right" });
+    await entry("Kanal verwalten").click();
     await expect.element(entry("Nach oben")).toBeDisabled();
     await entry("Nach unten").click();
     await expect.poll(shown).toEqual(["u", "t"]);
@@ -224,6 +225,7 @@ describe("the menu", () => {
   it("moves a category", async () => {
     await show(serverOf("| X: a | Y:"));
     await userEvent.click(category("X"), { button: "right" });
+    await entry("Kategorie verwalten").click();
     await entry("Nach unten").click();
     await expect.poll(shown).toEqual(["[Y]", "[X]", "a"]);
   });
@@ -345,6 +347,9 @@ describe("no moves", () => {
     await expect
       .element(page.getByRole("menuitem", { name: "Link kopieren" }))
       .toBeInTheDocument();
+    // Not under "Kanal verwalten" either.
+    const manage = page.getByRole("menuitem", { name: "Kanal verwalten" });
+    if (manage.query()) await manage.click();
     expect(
       page.getByRole("menuitem", { name: "Nach unten" }).elements(),
     ).toEqual([]);

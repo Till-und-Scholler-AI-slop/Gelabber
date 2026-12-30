@@ -147,13 +147,13 @@ describe("member actions", () => {
     const render = (s: typeof server, m: Member) =>
       renderToStaticMarkup(<MemberActions server={s} member={m} />);
     const owner = { ...server, owner_id: "self", role: "owner" as const };
-    expect(button(render(owner, member()), "Besitz übertragen")).not.toContain(
+    expect(button(render(owner, member()), "Server übergeben")).not.toContain(
       DISABLED,
     );
     expect(render(owner, member({ deactivated: true }))).not.toContain(
-      "Besitz übertragen",
+      "Server übergeben",
     );
-    expect(render(server, member())).not.toContain("Besitz übertragen");
+    expect(render(server, member())).not.toContain("Server übergeben");
   });
 
   it("reaches only members ranked below the caller's highest role (GEL-317)", () => {

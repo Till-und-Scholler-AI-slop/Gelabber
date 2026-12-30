@@ -31,7 +31,7 @@ import { conversationPath, dmNoticeDecision } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
 import { formatSendAt } from "../scheduled/times.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 
@@ -125,7 +125,7 @@ function announce(
   const now = serverNow();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify && !notice.quiet,
+    desktop: announces("server") && !notice.quiet,
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -134,7 +134,7 @@ function announce(
     ageMs: now - Date.parse(notice.at),
     announcedElsewhere: announcedElsewhere(notice.channelId) !== null,
   });
-  if (decision.sound && !notice.quiet) noticeCue(stamp.userId);
+  if (decision.sound && !notice.quiet) noticeCue(stamp.userId, "server");
   const text = eventNoticeText(notice, new Date(now));
   if (decision.toast)
     useMessageToasts.getState().push({
@@ -173,6 +173,7 @@ function announce(
       icon: null,
     },
     () => open(path),
+    "server",
   );
 }
 

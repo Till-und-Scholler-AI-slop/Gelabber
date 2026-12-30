@@ -1379,27 +1379,15 @@ mod tests {
     /// A manifest may name a body without end: the download stops at the cap.
     #[test]
     fn a_download_larger_than_the_cap_is_refused() {
-        use std::io::{Read as _, Write as _};
         // With its length said, and without (read until the server closes).
         let (addr, _) = serve(vec![("application/octet-stream", INSTALLER.to_vec())]);
         let sized = format!("http://{addr}/gelabber-setup.exe");
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let unsized_ = format!(
-            "http://{}/gelabber-setup.exe",
-            listener.local_addr().unwrap()
-        );
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut request = [0u8; 4096];
-                let _ = stream.read(&mut request);
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
-                for _ in 0..64 {
-                    if stream.write_all(&[0u8; 1024]).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
+        let endless = [
+            &b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"[..],
+            &[0; 64 * 1024],
+        ];
+        let addr = answer(endless.concat());
+        let unsized_ = format!("http://{addr}/gelabber-setup.exe");
         let dir = temp_dir("capped");
         let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
         let http = download_client().unwrap();

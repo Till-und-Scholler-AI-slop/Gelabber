@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-// The audio section links to the notification settings.
+// The page links to the diagnostics.
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
@@ -21,6 +21,11 @@ const field = () =>
   page.getByRole("spinbutton", {
     name: "Eigenes gemeinsames Video-Limit (Mbit/s)",
   });
+/** The page with "Videoqualität" unfolded. */
+async function openQuality() {
+  await render(<MediaSettingsForm />);
+  await userEvent.click(page.getByText(/^Videoqualität/));
+}
 const error = () => page.getByRole("alert");
 const RANGE =
   "Erlaubt sind 0,5 bis 100 Mbit/s. Bis dahin gilt weiter 10 Mbit/s.";
@@ -37,7 +42,7 @@ describe("custom video upload limit", () => {
   });
 
   it("says which values it accepts once the field is left, and keeps the stored limit", async () => {
-    await render(<MediaSettingsForm section="video" />);
+    await openQuality();
     await expect.element(field()).toHaveValue(10);
 
     // Typing "0" on the way to "0.5" is no error yet.
@@ -59,7 +64,7 @@ describe("custom video upload limit", () => {
   });
 
   it("says nothing while typing again after the field was left", async () => {
-    await render(<MediaSettingsForm section="video" />);
+    await openQuality();
     await userEvent.fill(field(), "0.4");
     await userEvent.tab();
     await expect.element(error()).toHaveTextContent(RANGE);
@@ -84,7 +89,7 @@ describe("custom video upload limit", () => {
   ] as const)
     it(`keeps a stored limit of ${shown} Mbit/s outside the range`, async () => {
       useMediaSettings.getState().patch({ videoUploadLimit: limit });
-      await render(<MediaSettingsForm section="video" />);
+      await openQuality();
       await expect.element(field()).toHaveValue(shown);
       await userEvent.click(field());
       await userEvent.tab();
@@ -96,7 +101,7 @@ describe("custom video upload limit", () => {
     });
 
   it("checks the value on Enter too", async () => {
-    await render(<MediaSettingsForm section="video" />);
+    await openQuality();
     await userEvent.fill(field(), "");
     await userEvent.keyboard("{Enter}");
     await expect.element(error()).toHaveTextContent(RANGE);
@@ -107,31 +112,27 @@ describe("custom video upload limit", () => {
 describe("lowering the Lives while someone speaks (GEL-215)", () => {
   afterEach(resetMediaSettingsForTests);
 
-  it("is off at first; switched on, its strength and the own voice can be chosen", async () => {
-    await render(<MediaSettingsForm section="audio" />);
-    const lower = page.getByRole("switch", {
+  it("is off at first; with a strength, it can go by the own voice too", async () => {
+    await render(<MediaSettingsForm />);
+    const lower = page.getByRole("combobox", {
       name: "Live-Ton absenken, wenn jemand spricht",
     });
     const own = page.getByRole("switch", {
       name: "Auch wenn du selbst sprichst",
     });
-    const strong = page.getByRole("radio", { name: "Stark" });
-    await expect.element(lower).not.toBeChecked();
-    await expect.element(strong).toBeDisabled();
-    await expect.element(own).toBeDisabled();
+    await expect.element(lower).toHaveValue("off");
+    expect(own.query()).toBeNull();
 
-    await lower.click();
-    await expect
-      .element(page.getByRole("radio", { name: "Mittel" }))
-      .toBeChecked();
+    await lower.selectOptions("strong");
     await expect.element(own).not.toBeChecked();
-    await strong.click();
     await own.click();
     expect(useMediaSettings.getState()).toMatchObject({
       liveDucking: true,
       liveDuckingStrength: "strong",
       liveDuckingOwn: true,
     });
+    await lower.selectOptions("off");
+    expect(useMediaSettings.getState().liveDucking).toBe(false);
   });
 });
 
@@ -148,7 +149,7 @@ describe("a phone whose browser cannot choose the speaker (GEL-350)", () => {
   it("is told that the phone decides where the sound goes", async () => {
     Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
     useInstallation.setState({ mobile: true });
-    await render(<MediaSettingsForm section="audio" />);
+    await render(<MediaSettingsForm />);
     await expect
       .element(
         page.getByText("Wo der Ton herauskommt, entscheidet dein Handy."),
@@ -173,7 +174,7 @@ describe("spatial audio (GEL-194)", () => {
   });
 
   it("is off at first and kept on this device once switched on", async () => {
-    await render(<MediaSettingsForm section="audio" />);
+    await render(<MediaSettingsForm />);
     await expect.element(spatial()).not.toBeChecked();
     await spatial().click();
     await expect.element(spatial()).toBeChecked();
@@ -185,7 +186,7 @@ describe("spatial audio (GEL-194)", () => {
 
   it("is disabled with a reason only while the browser cannot reach the chosen speaker", async () => {
     Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
-    await render(<MediaSettingsForm section="audio" />);
+    await render(<MediaSettingsForm />);
     await expect.element(spatial()).toBeEnabled();
     expect(page.getByText(reason).query()).toBeNull();
 
@@ -199,7 +200,7 @@ describe("watching new Lives automatically (GEL-222)", () => {
   afterEach(resetMediaSettingsForTests);
 
   it("is off until it is switched on", async () => {
-    await render(<MediaSettingsForm section="video" />);
+    await render(<MediaSettingsForm />);
     const watch = page.getByRole("switch", {
       name: "Neue Lives automatisch ansehen",
     });

@@ -2,6 +2,7 @@
 // those declined until a new one is possible. A place of its own: a request
 // outlives the server's listing and the directory.
 
+import { Link } from "@tanstack/react-router";
 import { useId, type CSSProperties } from "react";
 
 import { LoadError } from "../components/LoadError.tsx";
@@ -9,8 +10,14 @@ import { ServerIconFace } from "../components/ServerIcon.tsx";
 import { tileInitials, tileTint } from "../components/initials.ts";
 import { notifyError } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
+import { EmptyPage } from "../components/ui/EmptyPage.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
-import { useOwnJoinRequests, useWithdrawRequest } from "../discover/queries.ts";
+import {
+  useDirectoryStatus,
+  useOwnJoinRequests,
+  useWithdrawRequest,
+} from "../discover/queries.ts";
 import type { OwnJoinRequest } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
@@ -20,15 +27,14 @@ import "./discover.css";
 export function OwnRequestsPage() {
   const t = useT(discovery);
   const { data: requests, isError, isFetching, refetch } = useOwnJoinRequests();
+  const { data: directory } = useDirectoryStatus();
   return (
     <div className="discover-screen">
-      <div className="page-header-line" aria-hidden="true" />
+      <header className="page-header-line discover-head">
+        <h1 id="own-requests-title">{t("own.title")}</h1>
+      </header>
       <div className="discover-scroll">
         <section className="discover-page" aria-labelledby="own-requests-title">
-          <header className="discover-page-head">
-            <h1 id="own-requests-title">{t("own.title")}</h1>
-            <p>{t("own.lead")}</p>
-          </header>
           {!requests ? (
             isError ? (
               <LoadError
@@ -40,7 +46,16 @@ export function OwnRequestsPage() {
               <SkeletonRows count={2} className="discover-skeleton" />
             )
           ) : requests.length === 0 ? (
-            <p className="discover-empty">{t("own.empty")}</p>
+            <EmptyPage title={t("own.empty")}>
+              {directory?.enabled ? (
+                <Link
+                  to="/discover"
+                  className={buttonClass({ variant: "primary" })}
+                >
+                  {t("own.emptyDiscover")}
+                </Link>
+              ) : null}
+            </EmptyPage>
           ) : (
             <ul className="discover-list" aria-label={t("own.listLabel")}>
               {requests.map((request) => (

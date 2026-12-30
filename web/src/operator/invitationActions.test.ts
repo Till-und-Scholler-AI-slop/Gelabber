@@ -113,11 +113,11 @@ describe("invitation form", () => {
         expires_in_days: "invalid",
       }),
     ).toEqual({
-      email: "Diese E-Mail-Adresse ist schon registriert.",
+      email: "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
       note: "Nur eine Zeile Text, keine Steuerzeichen.",
       send_mail:
         "Per E-Mail geht nur mit einer Adresse und wenn diese Instanz E-Mails verschickt.",
-      expires_in_days: "Bitte eine der Laufzeiten wählen.",
+      expires_in_days: "Wähle eine der Laufzeiten.",
     });
     expect(invitationFieldMessages({ note: "too_long" })).toEqual({
       note: "Höchstens 200 Zeichen.",

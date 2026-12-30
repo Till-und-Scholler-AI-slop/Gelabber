@@ -61,6 +61,7 @@ export function ProfileCardView({
   badges = [],
   serverProfile = false,
   preview = false,
+  editor,
   onLeave,
   children,
 }: {
@@ -81,6 +82,16 @@ export function ProfileCardView({
   serverProfile?: boolean;
   /** Of a form not saved yet: nothing to copy, and its effect rests. */
   preview?: boolean;
+  /** The card's parts as fields, in their places (ProfileForm). */
+  editor?: {
+    banner: ReactNode;
+    /** Around the drawn picture. */
+    avatar: (shown: ReactNode) => ReactNode;
+    name: ReactNode;
+    pronouns: ReactNode;
+    status: ReactNode;
+    about: ReactNode;
+  };
   /** A server tag was clicked (GEL-98): the dialog the card is on closes
    * for the listing card. */
   onLeave?: (() => void) | undefined;
@@ -158,6 +169,7 @@ export function ProfileCardView({
         {showImage ? (
           <img src={image} alt="" onError={() => setFailedBanner(image)} />
         ) : null}
+        {editor?.banner}
       </div>
       {effect ? (
         <CardEffect effect={effect} plays={!preview && !reducedMotion} />
@@ -173,7 +185,7 @@ export function ProfileCardView({
             {avatar}
           </button>
         ) : (
-          avatar
+          (editor?.avatar(avatar) ?? avatar)
         )}
       </div>
       {opens && enlarged ? (
@@ -195,44 +207,62 @@ export function ProfileCardView({
             {t("card.serverProfile")}
           </Badge>
         ) : null}
-        <div className="profile-card__identity">
-          <h3>
-            <StyledName style={style}>{shownName ?? person.name}</StyledName>
-            <BotLabel of={person} />
-            {style.tag ? (
-              <ServerTagChip tag={style.tag} onOpen={onLeave} />
-            ) : null}
-          </h3>
-          {shownName !== undefined ? (
-            <p className="profile-card__account-name">{person.name}</p>
-          ) : null}
-          {person.username ? (
-            <div className="profile-card__username">
-              <span>@{person.username}</span>
-              {preview ? null : <CopyUsername username={person.username} />}
+        {editor ? (
+          <>
+            <div className="profile-card__identity">
+              <StyledName style={style}>{editor.name}</StyledName>
+              {editor.pronouns}
+              <ProfileBadges badges={badges} />
             </div>
-          ) : null}
-          {person.pronouns ? (
-            <p className="profile-card__pronouns">{person.pronouns}</p>
-          ) : null}
-          {person.deactivated ? (
-            <p className="profile-card__presence">{t("deactivated")}</p>
-          ) : presence && !person.bot ? (
-            <p className="profile-card__presence">{presenceLabel(presence)}</p>
-          ) : null}
-          <ProfileBadges badges={badges} />
-        </div>
-        {statusLine(person) ? (
-          <p className="profile-card__status">{statusLine(person)}</p>
-        ) : null}
-        {person.bio ? (
-          <section className="profile-card__about">
-            <h4>{t("card.about")}</h4>
-            <p>
-              <MessageContent content={person.bio} reading="profile" />
-            </p>
-          </section>
-        ) : null}
+            {editor.status}
+            {editor.about}
+          </>
+        ) : (
+          <>
+            <div className="profile-card__identity">
+              <h3>
+                <StyledName style={style}>
+                  {shownName ?? person.name}
+                </StyledName>
+                <BotLabel of={person} />
+                {style.tag ? (
+                  <ServerTagChip tag={style.tag} onOpen={onLeave} />
+                ) : null}
+              </h3>
+              {shownName !== undefined ? (
+                <p className="profile-card__account-name">{person.name}</p>
+              ) : null}
+              {person.username ? (
+                <div className="profile-card__username">
+                  <span>@{person.username}</span>
+                  {preview ? null : <CopyUsername username={person.username} />}
+                </div>
+              ) : null}
+              {person.pronouns ? (
+                <p className="profile-card__pronouns">{person.pronouns}</p>
+              ) : null}
+              {person.deactivated ? (
+                <p className="profile-card__presence">{t("deactivated")}</p>
+              ) : presence && !person.bot ? (
+                <p className="profile-card__presence">
+                  {presenceLabel(presence)}
+                </p>
+              ) : null}
+              <ProfileBadges badges={badges} />
+            </div>
+            {statusLine(person) ? (
+              <p className="profile-card__status">{statusLine(person)}</p>
+            ) : null}
+            {person.bio ? (
+              <section className="profile-card__about">
+                <h4>{t("card.about")}</h4>
+                <p>
+                  <MessageContent content={person.bio} reading="profile" />
+                </p>
+              </section>
+            ) : null}
+          </>
+        )}
         {children}
       </div>
     </div>

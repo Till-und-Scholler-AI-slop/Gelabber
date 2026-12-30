@@ -991,7 +991,7 @@ impl Http {
         seconds: u32,
         reason: Option<&str>,
     ) -> Result<TimeoutSet> {
-        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        let reason = given(reason);
         self.send(
             Method::PUT,
             &format!("/servers/{server}/members/{user}/timeout"),
@@ -1518,6 +1518,16 @@ impl Http {
     pub async fn invite_preview(&self, code: &str) -> Result<InvitePreview> {
         self.get(&format!("/invites/{}", encode_component(code.trim())))
             .await
+    }
+
+    /// Revokes a link nobody was given, unless someone joined through it:
+    /// others may be holding it then.
+    pub async fn revoke_unused_invite(&self, server: Uuid, code: &str) -> Result<()> {
+        let own = self.own_invites(server).await?;
+        if own.iter().any(|i| i.code == code && i.uses > 0) {
+            return Ok(());
+        }
+        self.revoke_invite(code).await
     }
 
     pub async fn revoke_invite(&self, code: &str) -> Result<()> {
