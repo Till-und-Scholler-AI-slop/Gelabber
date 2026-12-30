@@ -3323,9 +3323,6 @@ video.lr-preview-media {
 }
 
 /* Reactions under a message; adding one lives in the hover toolbar. */
-.lr-message-reaction-slot {
-  display: contents;
-}
 .lr-reactions {
   display: flex;
   flex-wrap: wrap;
@@ -3367,10 +3364,6 @@ video.lr-preview-media {
 .lr-reaction[aria-disabled="true"],
 .lr-message-action[aria-disabled="true"] {
   opacity: 0.5;
-}
-.lr-reactions > .lr-reaction:last-child:not([aria-pressed]) {
-  /* The inline add chip (no toolbar slot yet) stays quiet. */
-  color: var(--lr-muted);
 }
 
 /* "View reactions" (GEL-100): the emoji on the left, their people beside. */

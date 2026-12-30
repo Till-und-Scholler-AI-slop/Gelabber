@@ -73,7 +73,7 @@ import { AvatarFrame } from "./AvatarFrame.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
 import { FileSummary } from "./FileSummary.tsx";
-import { ReactionBar } from "./ReactionBar.tsx";
+import { AddReactionButton, ReactionBar } from "./ReactionBar.tsx";
 import { EmojiTray } from "./Tray.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
@@ -510,9 +510,7 @@ function MessageRowContent({
     mine && !pending && !readOnly && !message.forward
       ? { messageId: message.id, channelId: message.channel_id }
       : undefined;
-  const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
-    null,
-  );
+  const addReaction = useRef<HTMLButtonElement>(null);
 
   const conversation = useContext(ConversationPath);
   const counts = useContext(CountsUnread);
@@ -810,7 +808,9 @@ function MessageRowContent({
             },
           )
         : null}
-      <span ref={setReactionSlot} className="lr-message-reaction-slot" />
+      {offerReactions && reaction.userId ? (
+        <AddReactionButton buttonRef={addReaction} reaction={reaction} />
+      ) : null}
       {canReply ? (
         <IconButton
           label={t("row.reply")}
@@ -940,7 +940,7 @@ function MessageRowContent({
             canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
-            addSlot={reactionSlot}
+            addButton={addReaction}
           />
         </div>
         {actions}
@@ -1023,7 +1023,7 @@ function MessageRowContent({
             canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
-            addSlot={reactionSlot}
+            addButton={addReaction}
           />
           {status ? <p className="lr-message-status-line">{status}</p> : null}
           {failure}
@@ -1225,7 +1225,7 @@ function MessageRowContent({
             canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
-            addSlot={reactionSlot}
+            addButton={addReaction}
           />
         )}
         {failure}
