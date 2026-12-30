@@ -12,7 +12,9 @@ use sqlx::PgPool;
 use common::Client;
 
 async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
-    let shared = common::state(pool);
+    let mut shared = common::state(pool);
+    // A finished thumbnail is a new revision, which these tests count.
+    shared.workers.pictures = None;
     let mut owner = registered(&shared, "owner@example.com", "Ada").await;
     let mut member = registered(&shared, "member@example.com", "Bob").await;
 

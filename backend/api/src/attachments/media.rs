@@ -194,7 +194,9 @@ pub async fn prepare(
     Ok(Prepared::Ready)
 }
 
-/// How often the worker looks for pictures to prepare.
+/// How often the worker looks for pictures to prepare without being woken:
+/// retries, the backfill, and pictures of a process that ended before its
+/// own worker got to them.
 pub(crate) const TICK: Duration = Duration::from_secs(2);
 
 pub fn start(state: AppState) {
@@ -208,7 +210,10 @@ pub fn start(state: AppState) {
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tick.tick().await;
+            tokio::select! {
+                _ = tick.tick() => {}
+                () = state.pictures_due.notified() => {}
+            }
             if state.db.is_closed() {
                 break;
             }
@@ -228,6 +233,14 @@ pub fn start(state: AppState) {
             }
         }
     });
+}
+
+/// Tells this process's worker that a message with these files was
+/// committed. A wake during a pass is kept for the next one.
+pub fn wake(state: &AppState, files: &[super::Attachment]) {
+    if files.iter().any(|file| is_picture(&file.content_type)) {
+        state.pictures_due.notify_one();
+    }
 }
 
 #[derive(FromRow)]
