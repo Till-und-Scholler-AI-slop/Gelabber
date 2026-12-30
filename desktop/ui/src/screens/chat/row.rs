@@ -2815,7 +2815,8 @@ mod tests {
                     author: None,
                     reply_author: None,
                 };
-                heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
+                let row = layout(ui, &cx, 600.0);
+                heights.push((row.height, row.edit.expect("editor").1));
             }
         });
         output.textures_delta.clear();
@@ -2823,7 +2824,8 @@ mod tests {
         assert_eq!(short.1, 50.75);
         // 400 characters in a column about 500 wide: several lines.
         assert!(long.1 > short.1 + 2.0 * EDIT.line_px(), "{long:?}");
-        assert_eq!(with_error.1, short.1);
+        // The error's line and the gap below it, under an editor as tall.
+        assert_eq!(with_error, (short.0 + 18.0 + 6.0, short.1));
     }
 
     const ME: Uuid = Uuid::from_u128(1);
