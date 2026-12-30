@@ -29,7 +29,7 @@ use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::{Theme, space};
 use crate::widgets::{
-    Button, Checkbox, Modal, ModalWidth, TextField, field, float, modal, tabs::tabs, unfold,
+    Button, Checkbox, Modal, ModalWidth, TextField, field, filled, float, modal, tabs::tabs, unfold,
 };
 
 const CATEGORY: &str = "channel-category";
@@ -269,8 +269,8 @@ struct Pressed {
 
 impl Pressed {
     /// "Abbrechen" and the main action, and at the left `delete`.
-    fn footer(&self, ui: &mut Ui, submit: &str, disabled: bool, delete: Option<&str>) {
-        let submit = Button::new(submit).primary().disabled(disabled);
+    fn footer(&self, ui: &mut Ui, submit: &str, ready: bool, delete: Option<&str>) {
+        let submit = Button::new(submit).primary().needs(ready);
         if ui.add(submit).clicked() {
             self.submit.set(true);
         }
@@ -350,6 +350,7 @@ pub(super) fn channel(ui: &mut Ui, app: &mut AppCtx, form: &mut ChannelForm) -> 
         .dirty(dirty)
         .covered(form.topic.text.takes_esc() || form.tags.picking(&ctx) || webhooks_open);
     let modal = if edited { modal.tabs() } else { modal };
+    let ready = filled(&[&form.name]) && (!edited || dirty);
     let pressed = Pressed::default();
     let mut done = false;
     let submit = match edited {
@@ -357,7 +358,7 @@ pub(super) fn channel(ui: &mut Ui, app: &mut AppCtx, form: &mut ChannelForm) -> 
         false => servers::form_create(),
     };
     let delete = edited.then(servers::channel_delete_open);
-    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, edited && !dirty, delete);
+    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, ready, delete);
     let output = modal.show(
         &ctx,
         |ui| {
@@ -729,7 +730,7 @@ fn voice_settings(ui: &mut Ui, edit: &mut VoiceEdit, pressed: &Pressed) {
     });
 }
 
-/// "Als AFK-Kanal nutzen": idle members are moved here, after the time
+/// "Für Abwesende nutzen": idle members are moved here, after the time
 /// under it.
 fn afk_settings(ui: &mut Ui, detail: &ServerDetail, own: Option<Uuid>, afk: &mut Afk) {
     ui.vertical(|ui| {
@@ -886,10 +887,11 @@ pub(super) fn category(ui: &mut Ui, app: &mut AppCtx, form: &mut CategoryForm) -
         false => (servers::category_create_title(), servers::form_create()),
     };
     let dirty = form.dirty();
+    let ready = filled(&[&form.name]) && (!edited || dirty);
     let pressed = Pressed::default();
     let mut done = false;
     let delete = edited.then(servers::category_delete_open);
-    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, edited && !dirty, delete);
+    let mut footer = |ui: &mut Ui| pressed.footer(ui, submit, ready, delete);
     // The channels the lists would change, offered only on edit.
     let differing: Vec<(Uuid, String)> = form.editing.map_or_else(Vec::new, |id| {
         access::differing(&detail, id, &form.access, &form.talk)

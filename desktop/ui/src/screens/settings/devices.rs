@@ -18,7 +18,7 @@ use super::{op_pending, settled};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, format_day};
 use crate::screens::auth::oidc::{self, Flow, poll_flow};
-use crate::widgets::{Button, Modal, StatusTone, TextField};
+use crate::widgets::{Button, Modal, StatusTone, TextField, filled};
 
 /// The page's state for one visit.
 #[derive(Default)]
@@ -376,6 +376,7 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                         .add(
                             Button::new(texts::devices_sign_out())
                                 .danger()
+                                .needs(!has_password || filled(&[&dialog.value]))
                                 .pending(pending.then_some(texts::devices_signing_out())),
                         )
                         .clicked();

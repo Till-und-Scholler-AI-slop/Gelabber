@@ -1571,10 +1571,7 @@ mod tests {
             |_, _| {},
         ));
         let forged = forged.unwrap_err();
-        assert_eq!(
-            forged.text,
-            "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
-        );
+        assert_eq!(forged.text, "Update ungültig, nicht installiert.");
         assert!(!forged.detail.is_empty());
         assert!(!path.exists());
         let missing = client.block_on(download(

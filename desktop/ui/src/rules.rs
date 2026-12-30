@@ -923,7 +923,7 @@ mod tests {
         );
         assert_eq!(
             errors.form.as_deref(),
-            Some("Zu viele Versuche. Bitte 8 Sekunden warten.")
+            Some("Zu viele Versuche. Warte 8 Sekunden.")
         );
         assert_eq!(errors.cooldown(), 8);
         // Wrong two-factor codes block for a quarter of an hour.
@@ -937,7 +937,7 @@ mod tests {
         );
         assert_eq!(
             errors.form.as_deref(),
-            Some("Zu viele Versuche. Bitte 15 Minuten warten.")
+            Some("Zu viele Versuche. Warte 15 Minuten.")
         );
         // Without one, the generic line.
         let mut plain = FormErrors::default();
@@ -999,7 +999,7 @@ mod tests {
         );
         assert_eq!(
             field_message("email", "taken"),
-            "Diese E-Mail-Adresse ist schon registriert."
+            "Mit dieser E-Mail-Adresse gibt es schon ein Konto."
         );
         assert_eq!(
             field_message("roles", "too_many"),
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(oidc_error_message("cancelled"), "Anmeldung abgebrochen.");
         assert_eq!(
             oidc_error_message("invitation_required"),
-            "Zum Registrieren brauchst du eine Einladung."
+            "Ohne Einladung kannst du kein Konto anlegen."
         );
     }
 
@@ -1084,7 +1084,7 @@ mod tests {
         );
         assert_eq!(
             error_message("invitation_required"),
-            "Zum Registrieren brauchst du eine Einladung."
+            "Ohne Einladung kannst du kein Konto anlegen."
         );
         assert_eq!(
             error_message("invitation_invalid"),
@@ -1126,8 +1126,8 @@ mod tests {
             ),
             (
                 "permission_not_held",
-                "Du kannst nur Rechte vergeben, die du selbst hast.",
-                "You can only grant permissions you hold yourself.",
+                "Du kannst nur deine eigenen Rechte vergeben.",
+                "You can only grant permissions you have.",
             ),
             (
                 "own_manage_server",
@@ -1246,7 +1246,7 @@ mod tests {
         );
         assert_eq!(
             field_message("code", "unknown"),
-            "No account has this code. Check that it is right."
+            "This friend code doesn’t exist."
         );
     }
 
@@ -1331,7 +1331,7 @@ mod tests {
             (field_message("limit", "invalid"), "List not loaded."),
             (
                 field_message("user_id", "required"),
-                "This person could not be found.",
+                "Person not found.",
             ),
             (
                 field_message("nonsense", "invalid"),
@@ -1573,7 +1573,7 @@ mod tests {
                 &api(422, "validation_failed", json!({ "gif": "unavailable" })),
                 true
             ),
-            ("Your operator has switched GIFs off.".into(), false)
+            ("GIFs are switched off here.".into(), false)
         );
         let mut busy = api(429, "rate_limited", json!({}));
         assert_eq!(
@@ -1654,7 +1654,7 @@ mod tests {
         );
         assert!(upload.retry);
         let without = send_failure(Presign, &api(500, "internal", json!({})), false, Utc::now());
-        assert_eq!(without.text, "Preparing the upload failed.");
+        assert_eq!(without.text, "File not uploaded.");
         assert!(without.retry);
         let lost = send_failure(
             Upload,
@@ -1662,7 +1662,7 @@ mod tests {
             false,
             Utc::now(),
         );
-        assert_eq!(lost.text, "File upload failed.");
+        assert_eq!(lost.text, "File not uploaded.");
         assert!(lost.retry);
     }
 
@@ -1804,10 +1804,7 @@ mod tests {
             false,
             at,
         );
-        assert_eq!(
-            no_wait.text,
-            "Upload-Limit erreicht. Versuch es später noch mal."
-        );
+        assert_eq!(no_wait.text, "Zu viele Dateien. Versuche es später.");
         assert!(no_wait.retry);
         // Another limit keeps its own words, in seconds.
         let messages = send_failure(Bind, &limited("rate_limited", None, Some(5.0)), false, at);

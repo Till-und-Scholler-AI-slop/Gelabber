@@ -876,7 +876,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_until_idle(&mut harness);
         open_card(&mut harness);
-        choose(&mut harness, "Besitz übertragen");
+        choose(&mut harness, "Server übergeben");
         wait_for_label(&mut harness, "Jonas @jonas");
         assert!(
             harness

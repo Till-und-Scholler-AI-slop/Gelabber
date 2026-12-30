@@ -214,8 +214,7 @@ fn speaking(ui: &mut Ui, app: &mut AppCtx, s: &mut State, p: &mut Prefs) {
         let action = CallAction::PushToTalk;
         shortcuts::row(ui, &mut s.keys, p, action, texts::media_ptt_key());
         let shown = format!("{} ms", p.ptt_release_delay.round() as i64);
-        let name = Named::new(texts::media_ptt_release_delay())
-            .hint(texts::media_ptt_release_delay_hint());
+        let name = Named::new(texts::media_ptt_release_delay());
         let slide = Slide {
             shown: &shown,
             range: (0.0, 1000.0, 50.0),

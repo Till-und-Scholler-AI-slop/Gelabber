@@ -255,7 +255,7 @@ fn call_name(app: &AppCtx, (server, channel): (Uuid, Uuid)) -> String {
 }
 
 /// Starts `join`; `move_here` takes the call from the account's other
-/// devices ("Hierher holen").
+/// devices ("Auf dieses Gerät wechseln").
 pub(super) fn start(ctx: &egui::Context, app: &mut AppCtx, join: Join, move_here: bool) {
     let (server, channel) = (join.server, join.channel);
     match join.way {
@@ -513,7 +513,7 @@ impl Room {
         conversation_call(self.server, self.channel)
     }
 
-    /// "Leute holen" is there: in the call, and not in a preview.
+    /// "Mitglieder anrufen" is there: in the call, and not in a preview.
     pub fn can_ring(&self) -> bool {
         self.here && !self.preview && !self.conversation()
     }

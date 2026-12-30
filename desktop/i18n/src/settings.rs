@@ -38,6 +38,7 @@ crate::strings! {
     privacy_requests_title = "Wer dich erreicht" | "Who can reach you";
     privacy_requests_messages = "Nachrichtenanfragen von Servermitgliedern"
         | "Message requests from server members";
+    /// Prevents: expecting friends to be shut out too.
     privacy_requests_messages_hint = "Aus: Nur Freunde können dir neu schreiben."
         | "Off: only friends can start a chat with you.";
     privacy_requests_friends = "Freundschaftsanfragen von" | "Friend requests from";
@@ -47,8 +48,8 @@ crate::strings! {
     privacy_requests_friends_none = "Niemandem" | "Nobody";
     /// Who sees the whole profile card (GEL-102).
     privacy_card_friends_only = "Ganzes Profil nur Freunden" | "Full profile for friends only";
-    privacy_card_friends_only_hint = "Andere sehen nur Name, Bild, Online-Status, Rollen und Alter des Kontos."
-        | "Others only see name, picture, presence, roles and account age.";
+    /// Prevents: expecting the card to be hidden altogether.
+    privacy_card_friends_only_hint = "Andere sehen Name, Bild, Status, Rollen und Kontoalter." | "Others see name, picture, status, roles and account age.";
     privacy_requests_failed = "Nicht gespeichert. Versuche es noch einmal."
         | "Not saved. Try again.";
 
@@ -78,13 +79,13 @@ crate::strings! {
     appearance_message_display_compact = "Kompakt" | "Compact";
     appearance_message_scale = "Textgröße der Nachrichten" | "Message text size";
     appearance_scale_87 = "87,5 %" | "87.5%";
-    appearance_density = "Dichte" | "Density";
+    appearance_density = "Abstände" | "Spacing";
     appearance_density_compact = "Kompakt" | "Compact";
     appearance_density_comfortable = "Komfortabel" | "Comfortable";
     appearance_density_spacious = "Geräumig" | "Spacious";
     appearance_participant_names = "Teilnehmernamen immer anzeigen" | "Always show participant names";
-    appearance_participant_names_hint = "Sonst ab 9 Personen im Sprachkanal nur Avatare."
-        | "Otherwise only avatars from 9 people in a voice channel.";
+    /// Prevents: looking for the names in a full channel.
+    appearance_participant_names_hint = "Sonst ab 9 Personen im Sprachkanal nur Profilbilder." | "Otherwise only profile pictures from 9 people.";
     appearance_saturation = "Farbsättigung" | "Colour saturation";
     appearance_saturation_s100 = "100 %" | "100%";
     appearance_saturation_s75 = "75 %" | "75%";
@@ -96,6 +97,7 @@ crate::strings! {
     appearance_motion_full = "Aus" | "Off";
     appearance_messages = "Nachrichten" | "Messages";
     appearance_autoplay_gifs = "GIFs automatisch abspielen" | "Play GIFs automatically";
+    /// Prevents: expecting GIFs never to play.
     appearance_autoplay_gifs_hint = "Aus: GIFs spielen beim Darüberzeigen."
         | "Off: GIFs play when you point at them.";
     appearance_link_previews = "Link-Vorschauen anzeigen" | "Show link previews";
@@ -104,7 +106,7 @@ crate::strings! {
     appearance_app_icon_amber = "Bernstein" | "Amber";
     appearance_app_icon_light = "Hell" | "Light";
     appearance_app_icon_dark = "Dunkel" | "Dark";
-    appearance_dm_preview = "Nachrichtenvorschau in der DM-Liste" | "Message preview in the DM list";
+    appearance_dm_preview = "Vorschau in Direktnachrichten" | "Preview in direct messages";
 
     chat_emoticons = "Emoticons wie :) in Emojis umwandeln" | "Convert emoticons like :) to emoji";
     chat_typing_style = "Meine Tippanzeige" | "My typing indicator";
@@ -115,19 +117,22 @@ crate::strings! {
     chat_spoilers_click = "Beim Anklicken" | "On click";
     chat_spoilers_moderated = "Auf Servern, die ich moderiere" | "On servers I moderate";
     chat_spoilers_always = "Immer" | "Always";
+    /// Prevents: expecting it to work on every server.
     chat_spoilers_hint = "Server, auf denen du Nachrichten anderer löschen darfst."
         | "Servers where you may delete other people’s messages.";
 
     profile_upload = "Bild hochladen" | "Upload picture";
-    profile_uploading = "Lädt hoch…" | "Uploading…";
-    profile_saving = "Speichern…" | "Saving…";
+    profile_uploading = "Wird hochgeladen …" | "Uploading…";
+    profile_saving = "Wird gespeichert …" | "Saving…";
     profile_from_address = "Von Webadresse" | "From web address";
     profile_address = "Webadresse des Bildes" | "Web address of the picture";
     profile_address_placeholder = "https://…" | "https://…";
+    /// Prevents: giving away one's visitors to a foreign page unknowingly.
     profile_address_hint = "Andere laden das Bild direkt von dieser Seite."
         | "Others load the picture straight from this site.";
-    profile_pick_label = "Avatar-Bild auswählen" | "Choose avatar picture";
+    profile_pick_label = "Profilbild auswählen" | "Choose profile picture";
     profile_name = "Name" | "Name";
+    /// Prevents: using up the changes on a try.
     profile_username_hint = "Zweimal in 7 Tagen änderbar." | "Can change twice in 7 days.";
     profile_picture = "Profilbild" | "Profile picture";
     /// The earlier uploads under the picture (GEL-332).
@@ -145,32 +150,32 @@ crate::strings! {
     animated_avatar_fits = "Animierte Bilder müssen quadratisch sein."
         | "Animated pictures must be square.";
     animated_avatar_upload = "Hochladen" | "Upload";
-    animated_avatar_outside = "Animierte Bilder: quadratisch, höchstens 512 × 512 Pixel, 2 MB und 200 Einzelbilder."
-        | "Animated pictures: square, at most 512 × 512 pixels, 2 MB and 200 frames.";
+    animated_avatar_outside = "Quadratisch, höchstens 512 × 512 Pixel, 2 MB, 200 Bilder." | "Square, at most 512 × 512 pixels, 2 MB, 200 frames.";
     animated_avatar_first_frame = "Erstes Bild verwenden" | "Use first frame";
 
     security_current_password = "Aktuelles Passwort" | "Current password";
     security_new_password = "Neues Passwort" | "New password";
+    /// Prevents: wondering why the other devices are signed out.
     security_new_password_hint = "Andere Geräte werden dabei abgemeldet."
         | "This signs out your other devices.";
     security_change = "Passwort ändern" | "Change password";
     security_email_label = "E-Mail" | "Email";
-    security_changing = "Ändern…" | "Changing…";
+    security_changing = "Ändern …" | "Changing…";
     security_changed = "Geändert. Andere Geräte sind abgemeldet."
         | "Changed. Your other devices are signed out.";
     /// `security.email.*` (GEL-273): the address stays masked until
     /// "Anzeigen".
     security_email_show = "Anzeigen" | "Show";
     security_email_hide = "Verbergen" | "Hide";
-    security_email_title = "E-Mail-Adresse ändern" | "Change email address";
+    security_email_title = "E-Mail ändern" | "Change email";
     security_email_new = "Neue E-Mail-Adresse" | "New email address";
-    security_email_lead_mail = "Deine Adresse ändert sich, sobald du den Link in der E-Mail öffnest."
-        | "Your address changes once you open the link in the email.";
-    security_email_send_link = "Link senden" | "Send link";
+    security_email_lead_mail = "Wir schicken einen Bestätigungslink an die neue Adresse." | "We send a confirmation link to the new address.";
+    security_email_send_link = "Bestätigungslink senden" | "Send confirmation link";
     /// Without account mail, over the new address in full before it is sent.
+    /// Prevents: losing the account to a typing error.
     security_email_check_lead = "Diese Adresse wird nicht bestätigt. Stimmt sie?"
         | "This address is not confirmed. Is it right?";
-    security_email_submit = "Adresse ändern" | "Change address";
+    security_email_submit = "E-Mail ändern" | "Change email";
     /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
     security_email_sent = "Link an <b>{email}</b> gesendet. Er gilt 24 Stunden."
         | "Link sent to <b>{email}</b>. It is valid for 24 hours.";
@@ -190,7 +195,7 @@ crate::strings! {
     card_accent_color = "Akzentfarbe" | "Accent colour";
     card_accent_color_reset_label = "Akzentfarbe zurücksetzen" | "Reset accent colour";
     card_color_unset = "Standard" | "Default";
-    card_decoration = "Avatar-Rahmen" | "Avatar frame";
+    card_decoration = "Bildrahmen" | "Picture frame";
     card_decoration_none = "Keiner" | "None";
     /// The decorations' names (web shell decoration.*).
     card_decoration_ring = "Ring" | "Ring";
@@ -207,7 +212,7 @@ crate::strings! {
     card_frame_none = "Keiner" | "None";
     card_frame_line = "Linie" | "Line";
     card_frame_double = "Doppellinie" | "Double line";
-    card_frame_gradient = "Verlauf" | "Gradient";
+    card_frame_gradient = "Farbverlauf" | "Gradient";
     card_tint = "Karte einfärben" | "Colour my card";
     card_tint_no_accent = "Wähle zuerst eine Akzentfarbe." | "Choose an accent colour first.";
     /// How one's name is drawn (GEL-82).
@@ -218,14 +223,16 @@ crate::strings! {
     card_name_font_light = "Leicht" | "Light";
     card_name_color = "Farbe des Namens" | "Name colour";
     card_name_color_none = "Keine" | "None";
+    /// Prevents: expecting the colour on servers.
     card_name_color_hint = "Auf Servern gilt die Rollenfarbe."
         | "On servers your role’s colour applies.";
     /// The server tag after the account's name (GEL-98).
     card_tag_title = "Server-Tag" | "Server tag";
-    card_tag_hint = "Alle sehen damit, dass du auf diesem Server bist."
-        | "Everyone sees that you are on this server.";
+    /// Prevents: showing a membership by accident.
+    card_tag_hint = "Zeigt allen, dass du auf diesem Server bist." | "Shows everyone that you are on this server.";
     card_tag_none = "Kein Tag" | "No tag";
     card_tag_hidden = "Zurzeit nicht sichtbar" | "Not visible at the moment";
+    /// Prevents: looking for why nobody sees the tag.
     card_tag_hidden_hint = "Gerade unsichtbar: Der Server zeigt kein Tag."
         | "Not visible now: the server shows no tag.";
     card_tag_failed = "Nicht gespeichert. Versuche es noch einmal." | "Not saved. Try again.";
@@ -255,37 +262,41 @@ crate::strings! {
     media_output_ducking_medium = "Mittel" | "Medium";
     media_output_ducking_strong = "Stark" | "Strong";
     media_output_ducking_own = "Auch wenn du selbst sprichst" | "Also when you speak yourself";
-    media_output_programs = "Andere Programme leiser, wenn jemand spricht"
-        | "Turn other programs down when someone speaks";
+    media_output_programs = "Andere Programme bei Stimmen absenken" | "Lower other programs during speech";
     media_output_programs_missing = "Unter Linux nur mit PipeWire."
         | "On Linux only with PipeWire.";
     media_output_spatial = "Räumlicher Klang" | "Spatial audio";
+    /// Prevents: taking voices from the side for a fault.
     media_output_spatial_hint = "Stimmen kommen aus der Richtung ihres Platzes."
         | "Voices come from the direction of their place.";
     media_output_live_float = "Live auf anderen Seiten" | "Live on other pages";
+    /// Prevents: expecting a live to end with its page.
     media_output_live_float_hint = "Lives bleiben in einer Ecke sichtbar."
         | "Lives stay visible in a corner.";
     media_output_call_sounds = "Töne im Anruf" | "Sounds in calls";
     media_output_call_sound_volume = "Lautstärke" | "Volume";
     media_advanced_title = "Weitere Filter" | "More filters";
     media_advanced_echo = "Echo" | "Echo";
+    /// Prevents: turning it off with speakers on.
     media_advanced_echo_hint = "Bei Lautsprechern anlassen." | "Leave on with speakers.";
-    media_advanced_system_echo = "Echo von Spielen und Musik entfernen"
-        | "Remove echo from games and music";
+    media_advanced_system_echo = "Echo von Programmen entfernen" | "Remove echo from programs";
     media_advanced_system_echo_failed = "Ton anderer Programme gerade nicht lesbar."
         | "Sound of other programs cannot be read right now.";
     media_advanced_raw = "System-Tonverarbeitung umgehen" | "Bypass system audio processing";
+    /// Prevents: hunting for a filter outside of Gelabber.
     media_advanced_raw_hint = "Schaltet die Filter von Windows und Hersteller aus."
         | "Turns off the filters of Windows and the manufacturer.";
     media_advanced_raw_missing = "Für dieses Mikrofon nicht verfügbar." | "Not available for this microphone.";
-    media_advanced_noise = "Rauschunterdrückung" | "Noise suppression";
+    media_advanced_noise = "Rauschfilter" | "Noise filter";
     media_advanced_auto_gain = "Lautstärke angleichen" | "Even out volume";
+    /// Prevents: taking it for the volume.
     media_advanced_auto_gain_hint = "Macht leise und laute Stimmen gleich laut."
         | "Makes quiet and loud voices equally loud.";
     media_camera_title = "Kamera" | "Camera";
     media_camera_quality = "Kameraqualität" | "Camera quality";
     media_camera_test = "Kamera testen" | "Test camera";
     media_camera_test_stop = "Kameratest beenden" | "Stop camera test";
+    /// Prevents: fearing that others are watching.
     media_camera_preview_hint = "Nur du siehst dieses Bild."
         | "Only you can see this picture.";
     /// What is behind one in the own camera's picture (GEL-184).
@@ -310,11 +321,13 @@ crate::strings! {
     media_live_quality = "Live-Qualität" | "Live quality";
     media_live_quality_waits = "Gilt ab dem nächsten Live." | "Applies from your next Live.";
     media_live_auto_watch = "Neue Lives automatisch ansehen" | "Watch new Lives automatically";
+    /// Prevents: expecting all of them in a large channel.
     media_live_auto_watch_hint = "Höchstens vier zugleich." | "At most four at once.";
     media_live_keep_sharp = "Text scharf" | "Sharp text";
     media_live_keep_smooth = "Bewegung flüssig" | "Smooth motion";
     media_live_weak = "Bei schwacher Verbindung" | "On a weak connection";
     media_live_share_sound = "Ton mitsenden" | "Share sound";
+    /// Prevents: fearing an echo of the call.
     media_live_share_sound_hint = "Nie dein Mikrofon oder der Anruf."
         | "Never your microphone or the call.";
     media_live_sound_from = "Ton von" | "Sound from";
@@ -332,13 +345,15 @@ crate::strings! {
     media_trouble_title = "Fehlerbehebung" | "Troubleshooting";
     media_trouble_software = "Video ohne Grafikkarte kodieren"
         | "Encode video without the graphics card";
+    /// Prevents: turning it on without need, and expecting it at once.
     media_trouble_software_hint = "Braucht mehr Rechenleistung. Gilt ab dem nächsten Live."
         | "Needs more processing power. Applies from the next Live.";
     media_trouble_codec = "Bevorzugter Codec" | "Preferred codec";
     media_trouble_codec_auto = "Automatisch" | "Automatic";
-    media_trouble_codec_hint = "Gilt ab dem nächsten Live, wenn alle ihn empfangen können."
-        | "Applies from the next Live if everyone can receive it.";
+    /// Prevents: expecting it at once.
+    media_trouble_codec_hint = "Ab dem nächsten Live, wenn alle ihn empfangen." | "From the next Live, if everyone can receive it.";
     media_trouble_reset = "Auf Standard zurücksetzen" | "Reset to defaults";
+    /// Prevents: fearing to set up everything again.
     media_trouble_reset_hint = "Gewählte Geräte und Push-to-Talk bleiben."
         | "Chosen devices and push-to-talk stay.";
     media_trouble_reset_title = "Audio und Video zurücksetzen?" | "Reset audio and video?";
@@ -347,11 +362,13 @@ crate::strings! {
         | "Audio and video settings reset.";
     media_mode_enhanced = "Standard" | "Standard";
     media_mode_strong = "Stark" | "Strong";
+    /// Prevents: choosing it for music.
     media_mode_strong_hint = "Filtert auch Tippen und Klicken."
         | "Filters typing and clicking too.";
-    media_mode_browser = "WebRTC-Filter" | "WebRTC filters";
-    media_mode_browser_on = "Der WebRTC-Filter läuft." | "The WebRTC filter is running.";
+    media_mode_browser = "Einfache Filter" | "Simple filters";
+    media_mode_browser_on = "Die einfachen Filter laufen." | "The simple filters are running.";
     media_mode_original = "Aus" | "Off";
+    /// Prevents: choosing it for speech.
     media_mode_original_hint = "Für Musik, in Stereo." | "For music, in stereo.";
     media_ptt_send = "Senden" | "Send";
     media_ptt_activity = "Sprachaktivierung" | "Voice activity";
@@ -360,23 +377,21 @@ crate::strings! {
     media_ptt_only = "Dieser Server erlaubt nur Push-to-Talk."
         | "This server only allows push-to-talk.";
     media_ptt_recording = "Taste drücken" | "Press a key";
+    /// Prevents: speaking while nobody hears it.
     media_ptt_no_key_hint = "Ohne Taste bleibst du stumm." | "Without a key you stay muted.";
-    media_ptt_release_delay = "Nachlaufzeit" | "Release delay";
-    media_ptt_release_delay_hint = "So lange sendet das Mikrofon nach dem Loslassen."
-        | "How long the microphone sends after you let go.";
+    media_ptt_release_delay = "Senden nach dem Loslassen" | "Keep sending after release";
     // Input sensitivity (GEL-27; web voiceSettings `gate.*`).
     media_gate_title = "Empfindlichkeit" | "Sensitivity";
     media_gate_auto = "Automatisch" | "Automatic";
     media_gate_own = "Eigene" | "Custom";
     media_gate_threshold = "Schwelle" | "Threshold";
-    media_gate_threshold_hint = "Der Balken soll nur beim Sprechen über die Linie."
-        | "Only speaking should take the bar past the line.";
+    /// Prevents: a line above the voice, which mutes it.
+    media_gate_threshold_hint = "Die Linie soll knapp unter deiner Stimme liegen." | "The line should lie just below your voice.";
     media_gate_open = "Wird gesendet" | "Sending";
     media_gate_closed = "Unter der Schwelle: Stille" | "Below the threshold: silence";
     media_gate_check = "Pegel prüfen" | "Check level";
     media_gate_stop_check = "Prüfen beenden" | "Stop checking";
-    media_gate_check_failed = "Das Mikrofon lässt sich gerade nicht prüfen."
-        | "The microphone cannot be checked right now.";
+    media_gate_check_failed = "Mikrofon nicht geprüft. Versuche es noch einmal." | "Microphone not checked. Try again.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
     media_ptt_global_setting_up = "Die globale Taste wird eingerichtet …" | "Setting up the global key…";
@@ -388,7 +403,7 @@ crate::strings! {
     shortcuts_camera = "Kamera" | "Camera";
     shortcuts_live = "Live gehen oder beenden" | "Go live or end Live";
     shortcuts_leave = "Anruf verlassen" | "Leave call";
-    shortcuts_voice_input = "Sprachübertragung wechseln" | "Switch voice input";
+    shortcuts_voice_input = "Push-to-Talk ein oder aus" | "Push to talk on or off";
     shortcuts_none = "Keine Taste" | "No key";
     shortcuts_move = "Verschieben" | "Move";
     shortcuts_in_call = "Im Anruf" | "In a call";
@@ -408,26 +423,27 @@ crate::strings! {
     app_help_title = "Hilfe" | "Help";
     app_support = "Angaben für den Support kopieren" | "Copy details for support";
     app_auto_check = "Automatisch nach Updates suchen" | "Check for updates automatically";
+    /// Prevents: losing the call to a restart.
     app_restart_note = "Zum Installieren startet die App neu." | "The app restarts to install.";
-    app_installing = "Wird installiert…" | "Installing…";
+    app_installing = "Wird installiert …" | "Installing…";
     app_check_updates = "Nach Updates suchen" | "Check for updates";
-    app_checking_updates = "Suche läuft…" | "Checking…";
+    app_checking_updates = "Suche läuft …" | "Checking…";
     app_close_to_tray = "Beim Schließen im Hintergrund weiterlaufen"
         | "Keep running in the background when closed";
+    /// Prevents: looking for how to quit.
     app_close_to_tray_hint = "Beenden über das Symbol im Infobereich."
         | "Quit from the icon in the notification area.";
     // Start and drawing (GEL-253).
     app_autostart = "Mit dem System starten" | "Start with the system";
     app_autostart_switched_off = "Im Task-Manager unter Autostart-Apps ausgeschaltet."
         | "Turned off in Task Manager under Startup apps.";
-    app_autostart_refused = "Das System lässt die App nicht mit dem System starten."
-        | "The system does not let the app start with it.";
+    app_autostart_refused = "Das System verbietet den Autostart." | "The system forbids the autostart.";
     /// The Background portal's question (Flatpak).
-    app_autostart_reason = "Gelabber startet mit dem System, auf Wunsch im Hintergrund."
-        | "Gelabber starts with the system, in the background if you like.";
+    app_autostart_reason = "Gelabber startet mit dem System." | "Gelabber starts with the system.";
     app_start_hidden = "Im Hintergrund starten" | "Start in the background";
     app_wayland_tray = "Unter Wayland nicht möglich." | "Not possible on Wayland.";
     app_software_render = "Ohne Grafikkarte zeichnen" | "Draw without the graphics card";
+    /// Prevents: turning it on without need.
     app_software_render_hint = "Hilft, wenn das Fenster schwarz bleibt oder flackert."
         | "Helps if the window stays black or flickers.";
     app_software_render_missing = "Es fehlt vulkan-swrast (Arch) oder ein ähnlicher Treiber."
@@ -439,6 +455,7 @@ crate::strings! {
     app_log_title = "Log" | "Log";
     app_log_open = "Log-Ordner öffnen" | "Open log folder";
     app_log_verbose = "Ausführliches Log" | "Verbose log";
+    /// Prevents: expecting it to stay on.
     app_log_verbose_hint = "Bis zum nächsten Start." | "Until the next start.";
     app_log_from_env = "Die Umgebungsvariable RUST_LOG bestimmt, was im Log steht."
         | "The environment variable RUST_LOG decides what the log holds.";
@@ -447,7 +464,7 @@ crate::strings! {
     // Über (GEL-197).
     about_app_title = "Diese App" | "This app";
     about_app_older = "Ältere Versionen" | "Older versions";
-    about_app_copy_failed = "Kopieren nicht möglich." | "Could not copy.";
+    about_app_copy_failed = "Nicht kopiert." | "Not copied.";
     // What changed for members in the latest versions (GEL-286).
     about_instance_address = "Adresse" | "Address";
     about_licences_title = "Lizenzen Dritter" | "Third-party licences";
@@ -461,20 +478,19 @@ crate::strings! {
     security_sign_in_password_set = "Festlegen" | "Set";
     security_sign_in_password_set_title = "Passwort festlegen" | "Set a password";
     security_sign_in_password_set_submit = "Passwort festlegen" | "Set password";
-    security_sign_in_password_setting = "Festlegen…" | "Setting…";
+    security_sign_in_password_setting = "Festlegen …" | "Setting…";
     security_sign_in_password_set_done = "Festgelegt. Andere Geräte sind abgemeldet."
         | "Set. Your other devices are signed out.";
     security_sign_in_provider_not_connected = "Nicht verbunden." | "Not connected.";
     security_sign_in_provider_connect = "Verbinden" | "Connect";
+    /// Prevents: typing the password of the other account.
     security_sign_in_connect_lead = "Bestätige mit deinem Passwort."
         | "Confirm with your password.";
     security_sign_in_provider_disconnect = "Trennen" | "Disconnect";
     security_sign_in_provider_disconnect_needs_password =
         "Erst ein Passwort festlegen" | "Set a password first";
-    security_sign_in_provider_disconnect_needs_password_or_passkey =
-        "Erst ein Passwort festlegen oder einen Passkey hinzufügen"
-        | "Set a password or add a passkey first";
-    security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
+    security_sign_in_provider_disconnect_needs_password_or_passkey = "Erst Passwort oder Passkey hinzufügen" | "Add a password or passkey first";
+    security_sign_in_provider_disconnecting = "Trennen …" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
 
@@ -484,13 +500,13 @@ crate::strings! {
         | "Also asks for a code when you sign in.";
     security_two_factor_set_up = "Einrichten" | "Set up";
     security_two_factor_new_codes = "Neue Codes" | "New codes";
-    security_two_factor_turn_off = "Abschalten" | "Turn off";
-    security_two_factor_turned_off = "Abgeschaltet." | "Turned off.";
+    security_two_factor_turn_off = "Ausschalten" | "Turn off";
+    security_two_factor_turned_off = "Ausgeschaltet." | "Turned off.";
     security_two_factor_set_up_title = "Authenticator-App einrichten" | "Set up authenticator app";
-    security_two_factor_set_up_lead = "Du brauchst eine App wie Aegis oder Google Authenticator."
-        | "You need an app such as Aegis or Google Authenticator.";
+    /// Prevents: waiting for a code by text message.
+    security_two_factor_set_up_lead = "Nimm eine App wie Aegis oder Google Authenticator." | "Use an app such as Aegis or Google Authenticator.";
     security_two_factor_set_up_next = "Weiter" | "Continue";
-    security_two_factor_set_up_loading = "Lädt…" | "Loading…";
+    security_two_factor_set_up_loading = "Wird geladen …" | "Loading…";
     security_two_factor_set_up_scan = "Scanne den Code oder gib den Schlüssel ein."
         | "Scan the code or enter the key.";
     security_two_factor_set_up_qr = "QR-Code für die Authenticator-App"
@@ -499,8 +515,9 @@ crate::strings! {
     security_two_factor_set_up_copy_secret = "Schlüssel kopieren" | "Copy key";
     security_two_factor_set_up_code = "Code aus der App" | "Code from the app";
     security_two_factor_set_up_submit = "Einrichten" | "Set up";
-    security_two_factor_set_up_submitting = "Einrichten…" | "Setting up…";
+    security_two_factor_set_up_submitting = "Einrichten …" | "Setting up…";
     security_two_factor_code = "Code aus der Authenticator-App" | "Code from the authenticator app";
+    /// Prevents: giving up without the phone.
     security_two_factor_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
         | "Without the app, a recovery code works too.";
     // "Gerät anmelden" under the signed-in devices (GEL-266): the code a new
@@ -508,50 +525,52 @@ crate::strings! {
     security_device_approve = "Gerät anmelden" | "Sign in a device";
     security_device_approve_row = "Neues Gerät" | "New device";
     security_device_approve_open = "Anmelden" | "Sign in";
+    /// Prevents: typing the code of the authenticator app.
     security_device_approve_hint = "Gib den Code vom neuen Gerät ein."
         | "Enter the code from the new device.";
     security_device_approve_code = "Code des Geräts" | "Device code";
     security_device_approve_continue = "Weiter" | "Continue";
-    security_device_approve_checking = "Prüfen…" | "Checking…";
+    security_device_approve_checking = "Prüfen …" | "Checking…";
     security_device_approve_question = "Dieses Gerät anmelden?" | "Sign in this device?";
-    security_device_approve_warning = "Gib nie einen Code ein, den dir jemand geschickt hat."
-        | "Never enter a code that someone sent you.";
+    security_device_approve_warning = "Gib nie Codes ein, die dir jemand schickt." | "Never enter codes that someone sends you.";
     security_device_approve_submit = "Anmelden" | "Sign in";
-    security_device_approve_submitting = "Anmelden…" | "Signing in…";
+    security_device_approve_submitting = "Anmelden …" | "Signing in…";
     security_device_approve_done = "Das Gerät ist angemeldet." | "The device is signed in.";
     security_two_factor_codes_title = "Wiederherstellungscodes" | "Recovery codes";
-    security_two_factor_codes_lead = "Speichere die Codes jetzt, du siehst sie nur hier. Jeder geht einmal."
-        | "Save the codes now, you only see them here. Each works once.";
+    /// Prevents: closing the dialog without the codes.
+    security_two_factor_codes_lead = "Nur jetzt sichtbar. Jeder Code geht einmal." | "Visible only now. Each code works once.";
     security_two_factor_codes_download = "Herunterladen" | "Download";
     security_two_factor_codes_copy = "Kopieren" | "Copy";
     security_two_factor_codes_done = "Fertig" | "Done";
     security_two_factor_codes_file_name = "gelabber-wiederherstellungscodes"
         | "gelabber-recovery-codes";
     security_two_factor_new_codes_title = "Neue Wiederherstellungscodes" | "New recovery codes";
+    /// Prevents: keeping the old printout.
     security_two_factor_new_codes_lead = "Die alten Codes gehen danach nicht mehr."
         | "The old codes stop working after that.";
     security_two_factor_new_codes_submit = "Codes erstellen" | "Create codes";
-    security_two_factor_new_codes_submitting = "Codes werden erstellt…" | "Creating codes…";
-    security_two_factor_turn_off_title = "Authenticator-App abschalten"
-        | "Turn off authenticator app";
+    security_two_factor_new_codes_submitting = "Codes werden erstellt …" | "Creating codes…";
+    security_two_factor_turn_off_title = "Authenticator-App ausschalten" | "Turn off authenticator app";
+    /// Prevents: taking it for a pause.
     security_two_factor_turn_off_lead = "Beim Anmelden reicht dann dein Passwort."
         | "Your password is then enough to sign in.";
-    security_two_factor_turn_off_submitting = "Abschalten…" | "Turning off…";
+    security_two_factor_turn_off_submitting = "Ausschalten …" | "Turning off…";
 
     // Sicherheit → Anmeldung → Passkeys (`security.passkeys.*`, GEL-262).
     // The app adds them in the browser, which asks the authenticator.
     security_passkeys = "Passkeys" | "Passkeys";
+    /// Prevents: passing over a word nobody knows.
     security_passkeys_lead = "Anmelden ohne Passwort, etwa mit Fingerabdruck."
         | "Sign in without a password, for example with a fingerprint.";
     security_passkeys_add_in_browser = "Im Browser hinzufügen" | "Add in the browser";
     security_passkey_remove = "Entfernen" | "Remove";
-    security_passkey_removing = "Entfernen…" | "Removing…";
+    security_passkey_removing = "Entfernen …" | "Removing…";
     security_passkey_removed = "Entfernt." | "Removed.";
 
     /// Today's uploads against the daily limit (`uploadQuota.*`, GEL-227).
-    upload_quota_title = "Uploads" | "Uploads";
+    upload_quota_title = "Hochgeladene Dateien" | "Uploaded files";
     upload_quota_kept = "Gelöschte Dateien zählen weiter mit." | "Deleted files still count.";
-    upload_quota_load_failed = "Heutige Uploads nicht geladen." | "Today’s uploads not loaded.";
+    upload_quota_load_failed = "Tageslimit nicht geladen." | "Daily limit not loaded.";
     media_ptt_press = "Taste drücken" | "Press a key";
 }
 
@@ -648,6 +667,7 @@ pub fn security_sign_in_provider_just_connected(provider: &str) -> String {
 
 /// When a passkey was used last, else since when it is there; the dates as
 /// `formatDate` writes them.
+/// Prevents: removing the passkey still in use.
 pub fn security_passkey_hint(added: &str, last_used: Option<&str>) -> String {
     match (get(), last_used) {
         (Locale::De, Some(used)) => format!("Zuletzt verwendet am {used}"),
@@ -791,7 +811,7 @@ pub fn shortcuts_refused_reserved(key: &str) -> String {
 /// The recorded keys do something fixed in Gelabber.
 pub fn shortcuts_refused_fixed(keys: &str, function: &str) -> String {
     match get() {
-        Locale::De => format!("{keys} gehört in Gelabber schon zu „{function}“."),
+        Locale::De => format!("{keys} gehört schon zu „{function}“."),
         Locale::En => format!("{keys} already does “{function}” in Gelabber."),
     }
 }
@@ -807,8 +827,8 @@ pub fn shortcuts_taken(keys: &str, action: &str) -> String {
 /// A key that types was recorded alone: what to hold with it.
 pub fn shortcuts_refused_modifier(ctrl: &str, alt: &str, meta: &str) -> String {
     match get() {
-        Locale::De => format!("Nimm {ctrl}, {alt} oder {meta} dazu, sonst löst Tippen sie aus."),
-        Locale::En => format!("Add {ctrl}, {alt} or {meta}, or typing sets it off."),
+        Locale::De => format!("Nimm {ctrl}, {alt} oder {meta} dazu."),
+        Locale::En => format!("Add {ctrl}, {alt} or {meta}."),
     }
 }
 
@@ -829,6 +849,7 @@ pub fn shortcuts_desktop_key(trigger: &str) -> String {
 }
 
 /// No global shortcuts here (no portal, hook refused), and why.
+/// Prevents: expecting the keys to work in a game.
 pub fn shortcuts_window_only_note(reason: &str) -> String {
     match get() {
         Locale::De => format!("Tastenkürzel wirken hier nur im Fenster: {reason}"),
@@ -885,7 +906,7 @@ pub fn mbit(value: f64) -> String {
 /// App › Start: the autostart entry could not be written or removed.
 pub fn app_autostart_failed(detail: &str) -> String {
     match get() {
-        Locale::De => format!("Der Autostart-Eintrag ließ sich nicht ändern: {detail}"),
-        Locale::En => format!("The autostart entry could not be changed: {detail}"),
+        Locale::De => format!("Autostart nicht geändert: {detail}"),
+        Locale::En => format!("Autostart not changed: {detail}"),
     }
 }

@@ -333,7 +333,7 @@ fn the_list_shows_the_channel_that_is_being_made() {
 /// 99 is refused.
 #[test]
 fn a_voice_channel_takes_a_limit_and_a_quality() {
-    const INVALID: &str = "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer.";
+    const INVALID: &str = "1 bis 99 oder leer.";
     let _config = TempConfig::new("channel-voice-settings");
     let (api, sent) = server(|_| {});
     let mut h = open(&api);
@@ -353,7 +353,7 @@ fn a_voice_channel_takes_a_limit_and_a_quality() {
     });
     fill(&mut h, "Benutzerlimit", "5");
     assert_ne!(described(&h, Role::TextInput, "Benutzerlimit"), INVALID);
-    choose(&mut h, "Audioqualität", "Musik, 256 kbit/s");
+    choose(&mut h, "Audioqualität", "Musik");
     let body = send(&mut h, &sent, "Speichern", &patch);
     assert_eq!(body["user_limit"], 5, "{body}");
     assert_eq!(body["audio_quality"], "music", "{body}");
@@ -377,8 +377,8 @@ fn a_voice_channel_becomes_the_afk_channel() {
     let patch = format!("PATCH /servers/{HOME}");
     edit(&mut h, &lounge(json!({})));
     assert!(h.query_by_label("Verschieben nach").is_none());
-    flip(&mut h, "Als AFK-Kanal nutzen");
-    choose(&mut h, "Verschieben nach", "5 Minuten");
+    flip(&mut h, "Für Abwesende nutzen");
+    choose(&mut h, "Verschieben nach", "5 Min.");
     assert_eq!(count(&sent, &patch), 0, "saved with the dialog");
     click_role(&mut h, Role::Button, "Speichern");
     wait_for(&mut h, "both saves", |_| count(&sent, &patch) == 2);
@@ -412,21 +412,21 @@ fn the_afk_switch_names_the_channel_it_replaces_and_takes_it_back() {
     let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut h, "Bühne");
     edit(&mut h, &lounge(json!({"id": MUSIK, "name": "Bühne"})));
-    flip(&mut h, "Als AFK-Kanal nutzen");
+    flip(&mut h, "Für Abwesende nutzen");
     wait_for(&mut h, "the replaced channel", |h| {
-        h.query_all_by_role_and_label(Role::Switch, "Als AFK-Kanal nutzen")
+        h.query_all_by_role_and_label(Role::Switch, "Für Abwesende nutzen")
             .any(|n| {
                 n.accesskit_node()
                     .description()
                     .is_some_and(|d| d.contains("Wohnzimmer"))
             })
     });
-    flip(&mut h, "Als AFK-Kanal nutzen");
+    flip(&mut h, "Für Abwesende nutzen");
     click_role(&mut h, Role::Button, "Abbrechen");
     wait_until_idle(&mut h);
 
     edit(&mut h, &lounge(json!({})));
-    flip(&mut h, "Als AFK-Kanal nutzen");
+    flip(&mut h, "Für Abwesende nutzen");
     let patch = format!("PATCH /servers/{HOME}");
     let body = send(&mut h, &sent, "Speichern", &patch);
     assert_eq!(count(&sent, &patch), 1);
@@ -692,11 +692,11 @@ fn the_dialogs_can_be_used_in_a_small_window() {
         for tab in ["Zugriff", "Übersicht"] {
             click_role(&mut h, Role::Tab, tab);
         }
-        let delete = h.get_by_role_and_label(Role::Button, "Kanal löschen…");
+        let delete = h.get_by_role_and_label(Role::Button, "Kanal löschen …");
         delete.scroll_to_me();
         h.run_steps(2);
         wait_until_idle(&mut h);
-        click(&mut h, "Kanal löschen…");
+        click(&mut h, "Kanal löschen …");
         wait_until_idle(&mut h);
         click_role(&mut h, Role::Button, "Abbrechen");
         wait_until_idle(&mut h);

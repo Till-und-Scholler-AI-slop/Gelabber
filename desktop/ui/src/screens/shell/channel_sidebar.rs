@@ -38,7 +38,7 @@ use crate::widgets::{
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
-    /// "Angeheftet" (GEL-182).
+    /// "Angepinnt" (GEL-182).
     Pinned,
     /// The line that ends the pinned channels where no heading follows.
     Divider,

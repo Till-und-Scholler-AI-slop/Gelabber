@@ -9,17 +9,15 @@ crate::strings! {
     // Form-level API error codes (rules.rs `error_message`).
     error_invalid_credentials = "E-Mail oder Passwort ist falsch." | "Wrong email or password.";
     error_theme_conflict = "Auf einem anderen Gerät geändert." | "Changed on another device.";
-    error_email_taken = "Diese E-Mail-Adresse ist schon registriert."
-        | "This email address is already registered.";
-    error_email_unverified = "Bestätige zuerst deine E-Mail-Adresse. Ein neuer Link ist unterwegs."
-        | "Confirm your email address first. A new link is on its way.";
+    error_email_taken = "Mit dieser E-Mail-Adresse gibt es schon ein Konto." | "An account with this email address already exists.";
+    error_email_unverified = "Bestätige zuerst deine E-Mail-Adresse. Neuer Link gesendet." | "Confirm your email address first. New link sent.";
     error_token_invalid = "Dieser Link ist abgelaufen oder wurde schon benutzt."
         | "This link has expired or has already been used.";
-    error_unauthenticated = "Bitte melde dich erneut an." | "Please sign in again.";
-    error_csrf_invalid = "Versuche es noch einmal." | "Please try again.";
+    error_unauthenticated = "Melde dich noch einmal an." | "Sign in again.";
+    error_csrf_invalid = "Versuche es noch einmal." | "Try again.";
     error_insecure_transport = "Öffne Gelabber mit https://." | "Open Gelabber with https://.";
-    error_forbidden = "Dafür fehlt dir die Berechtigung." | "You don’t have permission for that.";
-    error_not_found = "Das gibt es nicht (mehr)." | "That doesn’t exist (any more).";
+    error_forbidden = "Dafür fehlt dir das Recht." | "You don’t have the permission for this.";
+    error_not_found = "Das gibt es nicht mehr." | "This no longer exists.";
     error_invite_invalid = "Diese Einladung ist abgelaufen oder aufgebraucht."
         | "This invite has expired or been used up.";
     /// Whatever the reason: the server tells none (GEL-142).
@@ -27,13 +25,12 @@ crate::strings! {
         | "This template link does not work.";
     error_banned = "Du bist auf diesem Server gesperrt." | "You are banned from this server.";
     error_rate_limited = "Zu viele Anfragen. Warte kurz." | "Too many requests. Wait a moment.";
-    error_quota_exceeded = "Tageslimit für Uploads erreicht." | "Daily upload limit reached.";
+    error_quota_exceeded = "Tageslimit für Dateien erreicht." | "Daily limit for files reached.";
     error_upstream_unavailable = "GIFs gehen gerade nicht. Versuche es später."
         | "GIFs aren’t working right now. Try again later.";
     error_upstream_quota = "GIFs gehen gerade nicht. Versuche es später."
         | "GIFs aren’t working right now. Try again later.";
-    error_validation_failed = "Bitte die markierten Felder prüfen."
-        | "Please check the highlighted fields.";
+    error_validation_failed = "Prüfe die markierten Felder." | "Check the marked fields.";
     error_timeout = "Gelabber antwortet nicht." | "Gelabber isn’t responding.";
     error_network = "Keine Verbindung zu Gelabber." | "No connection to Gelabber.";
     error_internal = "Etwas ist schiefgelaufen." | "Something went wrong.";
@@ -47,7 +44,7 @@ crate::strings! {
     field_label_code = "Code" | "Code";
     field_label_name = "Name" | "Name";
     field_label_username = "Benutzername" | "Username";
-    field_label_avatar_url = "Avatar-URL" | "Avatar URL";
+    field_label_avatar_url = "Adresse des Profilbilds" | "Profile picture address";
     field_label_bio = "Über mich" | "About me";
     field_label_pronouns = "Pronomen" | "Pronouns";
     field_label_status_text = "Statustext" | "Status text";
@@ -56,7 +53,7 @@ crate::strings! {
     field_label_accent_color = "Akzentfarbe" | "Accent colour";
     field_label_banner_color = "Bannerfarbe" | "Banner colour";
     field_label_banner_url = "Banner" | "Banner";
-    field_label_avatar_decoration = "Avatar-Rahmen" | "Avatar frame";
+    field_label_avatar_decoration = "Bildrahmen" | "Picture frame";
     field_label_profile_effect = "Effekt" | "Effect";
     field_label_card_frame = "Kartenrahmen" | "Card frame";
     field_label_card_tinted = "Karte einfärben" | "Colour my card";
@@ -85,7 +82,7 @@ crate::strings! {
 
     // Fields no form shows: what failed, not the field (GEL-216).
     field_error_list = "Liste nicht geladen." | "List not loaded.";
-    field_error_person = "Diese Person wurde nicht gefunden." | "This person could not be found.";
+    field_error_person = "Diese Person wurde nicht gefunden." | "Person not found.";
     field_error_request = "Die Anfrage war ungültig." | "The request was not valid.";
 
     // Field codes without a parameter (rules.rs `field_message`).
@@ -98,24 +95,19 @@ crate::strings! {
         | "Image too large, 64 megapixels at most.";
     field_error_too_large_for_server = "Alle Dateien zusammen sind größer als erlaubt."
         | "All files together are larger than this server allows.";
-    field_error_mismatch = "Der Inhalt der Datei passt nicht zu ihrem Typ."
-        | "The file’s content doesn’t match its type.";
-    field_error_taken = "Diese E-Mail-Adresse ist schon registriert."
-        | "This email address is already registered.";
+    field_error_mismatch = "Dateiinhalt und Dateityp passen nicht zusammen." | "The file’s content and type don’t match.";
+    field_error_taken = "Mit dieser E-Mail-Adresse gibt es schon ein Konto." | "An account with this email address already exists.";
     field_error_wrong = "Das Passwort stimmt nicht." | "The password is wrong.";
     field_error_code_wrong = "Der Code stimmt nicht." | "The code is wrong.";
-    field_error_code_used = "Diesen Code hast du schon benutzt. Warte auf den nächsten."
-        | "You have already used this code. Wait for the next one.";
+    field_error_code_used = "Code schon benutzt. Warte auf den nächsten." | "Code already used. Wait for the next one.";
     // The code of a device waiting for approval (GEL-266).
     field_error_device_code_invalid = "Ein Code hat 8 Zeichen, zum Beispiel ABCD-2345."
         | "A code has 8 characters, for example ABCD-2345.";
-    field_error_device_code_wrong = "Diesen Code gibt es nicht oder er ist abgelaufen."
-        | "This code does not exist or has expired.";
+    field_error_device_code_wrong = "Dieser Code ist falsch oder abgelaufen." | "This code is wrong or has expired.";
     field_error_stale = "Bild woanders geändert. Öffne die Seite neu."
         | "Image changed elsewhere. Open the page again.";
     /// Rules of a round the owner has replaced since (GEL-160).
-    field_error_rules_outdated = "Die Regeln gelten neu. Lies und akzeptiere sie noch einmal."
-        | "The rules apply anew. Read and accept them once more.";
+    field_error_rules_outdated = "Die Regeln sind neu. Akzeptiere sie noch einmal." | "The rules have changed. Accept them again.";
     field_error_exclusive = "Ein GIF wird ohne Dateien gesendet." | "A GIF is sent without files.";
     field_error_unavailable = "GIFs sind hier nicht eingerichtet."
         | "GIFs aren’t set up on this server.";
@@ -125,8 +117,7 @@ crate::strings! {
     /// A new address that is the account's own already (GEL-273).
     field_error_email_unchanged = "Das ist schon deine E-Mail-Adresse."
         | "That is already your email address.";
-    field_error_avatar_url_invalid = "Bitte eine vollständige https-URL angeben."
-        | "Please enter a full https URL.";
+    field_error_avatar_url_invalid = "Gib eine vollständige Adresse mit https:// ein." | "Enter a full address with https://.";
     field_error_color_invalid = "Zum Beispiel #e3a13c." | "For example #e3a13c.";
     field_error_bio_invalid = "Nur Text und Zeilenumbrüche." | "Only text and line breaks.";
     field_error_line_invalid = "Nur eine Zeile Text." | "Only one line of text.";
@@ -136,8 +127,7 @@ crate::strings! {
         | "A role already has this name.";
     // A display name ending in "(Operator)" (GEL-191): only the operators'
     // official messages carry it.
-    field_error_name_reserved = "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten."
-        | "Names ending in “(Operator)” are reserved for the operators.";
+    field_error_name_reserved = "Auf „(Operator)“ enden nur Namen der Betreiber." | "Only operators’ names end in “(Operator)”.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
     /// A server saved as a template link (GEL-142).
@@ -151,16 +141,15 @@ crate::strings! {
         | "A role was deleted. Check the selection.";
 
     // Problems the sign-out strip shows (auth/session.ts).
-    session_logout_unconfirmed = "Abmelden nicht bestätigt. Versuche es noch einmal."
-        | "Sign-out not confirmed. Please try again.";
+    session_logout_unconfirmed = "Abmelden nicht bestätigt. Versuche es noch einmal." | "Sign-out not confirmed. Try again.";
 
     // The auth frame.
     layout_invite_banner = "Melde dich an, um beizutreten." | "Sign in to join.";
     /// The placeholder while the session is checked.
-    layout_connecting = "Verbinde…" | "Connecting…";
+    layout_connecting = "Verbinde …" | "Connecting…";
 
     // Shared by the auth pages.
-    page_sending = "Wird gesendet…" | "Sending…";
+    page_sending = "Wird gesendet …" | "Sending…";
     page_new_link_sent = "Neuer Link gesendet." | "New link sent.";
     page_check_inbox = "Postfach prüfen" | "Check your inbox";
     page_no_mail = "Keine E-Mail? Schau im Spam-Ordner nach." | "No email? Check your spam folder.";
@@ -174,19 +163,16 @@ crate::strings! {
         | "This link has expired or has already been used.";
 
     // /login
-    login_session_expired = "Sitzung abgelaufen. Melde dich erneut an."
-        | "Session expired. Please sign in again.";
-    login_signed_out = "Du wurdest abgemeldet. Melde dich neu an."
-        | "You were signed out. Sign in again.";
-    login_password_changed = "Passwort geändert. Melde dich neu an."
-        | "Password changed. Sign in again.";
+    login_session_expired = "Sitzung abgelaufen. Melde dich noch einmal an." | "Session expired. Sign in again.";
+    login_signed_out = "Du wurdest abgemeldet. Melde dich noch einmal an." | "You were signed out. Sign in again.";
+    login_password_changed = "Passwort geändert. Melde dich noch einmal an." | "Password changed. Sign in again.";
     login_account_disabled = "Dein Konto wurde vom Betreiber gesperrt."
         | "The operator has disabled your account.";
     login_account_deleted = "Dein Konto wurde gelöscht." | "Your account has been deleted.";
-    login_account_deactivated = "Dein Konto ist deaktiviert. Anmelden stellt es wieder her."
-        | "Your account is deactivated. Signing in restores it.";
+    login_account_deactivated = "Konto deaktiviert. Anmelden stellt es wieder her." | "Account deactivated. Signing in restores it.";
     /// A sign-in of a deactivated account asks first (GEL-287).
     restore_title = "Dein Konto ist deaktiviert" | "Your account is deactivated";
+    /// Prevents: fearing that something is lost.
     restore_lead = "Danach ist alles wie vorher." | "Everything will be as before.";
     restore_submit = "Konto wiederherstellen" | "Restore account";
     restore_cancel = "Abbrechen" | "Cancel";
@@ -197,33 +183,33 @@ crate::strings! {
     login_new_here = "Neu bei Gelabber?" | "New to Gelabber?";
     login_create_account = "Konto anlegen" | "Create account";
     login_no_account = "Noch kein Konto?" | "No account yet?";
-    login_register = "Registrieren" | "Register";
+    login_register = "Konto anlegen" | "Create account";
     login_submit = "Anmelden" | "Sign in";
-    login_submitting = "Anmelden…" | "Signing in…";
+    login_submitting = "Anmelden …" | "Signing in…";
     // An address that was never confirmed (GEL-40), with account mail on.
     login_oidc_account_unverified = "Bestätige zuerst die E-Mail-Adresse deines Kontos."
         | "Confirm your account’s email address first.";
+    /// Prevents: waiting for a mail that never comes.
     confirm_help_provider_lead = "Wir schicken dir einen Bestätigungslink."
         | "We’ll send you a confirmation link.";
-    confirm_help_send = "Bestätigungsmail senden" | "Send confirmation email";
-    confirm_help_sent = "Falls es das Konto gibt, ist ein Link unterwegs."
-        | "If the account exists, a link is on its way.";
+    confirm_help_send = "Bestätigungslink senden" | "Send confirmation link";
+    confirm_help_sent = "Falls das Konto existiert, ist ein Link unterwegs." | "If the account exists, a link is on its way.";
 
     // /register and the mail it sends
     register_title = "Konto anlegen" | "Create account";
-    register_have_account = "Schon registriert?" | "Already registered?";
+    register_have_account = "Schon ein Konto?" | "Already have an account?";
     register_sign_in = "Anmelden" | "Sign in";
+    /// Prevents: taking it for the display name.
     register_username_hint = "Damit finden dich andere." | "Others find you with it.";
     /// The second step: the name others see, and the username.
     register_name_title = "Wie heißt du?" | "What’s your name?";
-    register_submit = "Registrieren" | "Register";
-    register_submitting = "Konto wird angelegt…" | "Creating account…";
+    register_submit = "Konto anlegen" | "Create account";
+    register_submitting = "Konto wird angelegt …" | "Creating account…";
     register_mail_sent = "Bestätigungslink an <b>{email}</b> gesendet. Er gilt 24 Stunden."
         | "Confirmation link sent to <b>{email}</b>. It is valid for 24 hours.";
     // The "Postfach prüfen" card asks again whether the address is confirmed.
     register_confirmed = "Ich habe bestätigt" | "I’ve confirmed it";
-    register_not_confirmed = "Noch nicht bestätigt. Öffne den Link aus der Mail."
-        | "Not confirmed yet. Open the link in the email.";
+    register_not_confirmed = "Nicht bestätigt. Öffne den Link in der E-Mail." | "Not confirmed. Open the link in the email.";
 
     // /forgot-password
     forgot_title = "Passwort vergessen" | "Forgot password";
@@ -237,10 +223,11 @@ crate::strings! {
 
     // /reset-password
     reset_title = "Neues Passwort" | "New password";
+    /// Prevents: wondering why the other devices are signed out.
     reset_lead = "Alle anderen Geräte werden abgemeldet." | "All other devices are signed out.";
     reset_password_label = "Neues Passwort" | "New password";
     reset_submit = "Passwort speichern" | "Save password";
-    reset_submitting = "Wird gespeichert…" | "Saving…";
+    reset_submitting = "Wird gespeichert …" | "Saving…";
     reset_done = "Passwort geändert. Andere Geräte sind abgemeldet."
         | "Password changed. Other devices are signed out.";
     reset_providers_removed = "Verbinde deinen Anbieter unter Anmeldung & Sicherheit neu."
@@ -249,15 +236,16 @@ crate::strings! {
 
     // /verify-email
     verify_title = "E-Mail-Adresse bestätigen" | "Confirm email address";
+    /// Prevents: taking the page for a new sign-in.
     verify_lead = "Gib zur Bestätigung dein Passwort ein." | "Enter your password to confirm.";
     verify_submit = "Bestätigen" | "Confirm";
-    verify_submitting = "Wird bestätigt…" | "Confirming…";
+    verify_submitting = "Wird bestätigt …" | "Confirming…";
     verify_done = "E-Mail-Adresse bestätigt." | "Email address confirmed.";
     verify_sign_in_for_new = "Melde dich an, um einen neuen zu erhalten."
         | "Sign in to get a new one.";
 
     // /invite/{code}
-    invite_load_failed = "Einladung konnte nicht geladen werden" | "The invite couldn’t be loaded";
+    invite_load_failed = "Einladung nicht geladen" | "Invite not loaded";
     /// Without a session (GEL-123).
     invite_create_account = "Konto anlegen und beitreten" | "Create account to join";
     invite_create_account_to_request = "Konto anlegen und Beitritt anfragen"
@@ -271,7 +259,7 @@ crate::strings! {
     invite_to_servers = "Zu deinen Servern" | "Go to your servers";
     invite_to_server = "Zum Server" | "Go to server";
     invite_join = "Beitreten" | "Join";
-    invite_joining = "Beitreten…" | "Joining…";
+    invite_joining = "Beitreten …" | "Joining…";
     invite_invited_to = "Einladung zu" | "Invitation to";
     invite_banned_title = "Kein Zutritt" | "No entry";
     /// Under a ban's reason, if it has one (GEL-118).
@@ -303,8 +291,7 @@ crate::strings! {
         | "The provider isn’t responding. Try again later.";
     error_oidc_email_unverified = "Dein Anbieter hat deine E-Mail-Adresse nicht bestätigt."
         | "Your provider has not confirmed your email address.";
-    error_oidc_account_unverified = "Melde dich mit Passwort an und verbinde den Anbieter unter Sicherheit."
-        | "Sign in with your password and connect the provider under Security.";
+    error_oidc_account_unverified = "Melde dich zuerst mit deinem Passwort an." | "Sign in with your password first.";
     error_identity_taken = "Gehört schon zu einem anderen Gelabber-Konto."
         | "Already belongs to another Gelabber account.";
     error_password_required = "Lege zuerst ein Passwort fest." | "Set a password first.";
@@ -322,15 +309,11 @@ crate::strings! {
     error_passkey_limit = "Du hast schon 20 Passkeys. Entferne zuerst einen."
         | "You already have 20 passkeys. Remove one first.";
     oidc_error_cancelled = "Anmeldung abgebrochen." | "Sign-in cancelled.";
-    oidc_error_expired = "Anmeldung abgelaufen. Versuche es noch einmal."
-        | "Sign-in expired. Please try again.";
-    oidc_error_failed = "Anmeldung fehlgeschlagen. Versuche es noch einmal."
-        | "Sign-in failed. Please try again.";
+    oidc_error_expired = "Anmeldung abgelaufen. Versuche es noch einmal." | "Sign-in expired. Try again.";
+    oidc_error_failed = "Nicht angemeldet. Versuche es noch einmal." | "Not signed in. Try again.";
     // Native only: the system browser's page after the loopback callback.
-    oidc_loopback_done = "Du kannst dieses Fenster schließen und zu Gelabber zurückkehren."
-        | "You can close this window and return to Gelabber.";
-    error_invitation_required = "Zum Registrieren brauchst du eine Einladung."
-        | "You need an invitation to register.";
+    oidc_loopback_done = "Fertig. Geh zurück zu Gelabber." | "Done. Go back to Gelabber.";
+    error_invitation_required = "Ohne Einladung kannst du kein Konto anlegen." | "You can’t create an account without an invitation.";
     error_invitation_invalid = "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt."
         | "This invitation is unknown, expired or already used.";
     error_account_disabled = "Dieses Konto ist gesperrt." | "This account has been disabled.";
@@ -347,7 +330,7 @@ crate::strings! {
     /// A write, reaction or voice join during one's own timeout (GEL-113)
     /// that this client did not know of yet; once it does, the sentence
     /// names the end (`servers::timed_out_until`).
-    error_timed_out = "Du hast in diesem Server eine Auszeit." | "You have a timeout in this server.";
+    error_timed_out = "Du hast auf diesem Server eine Auszeit." | "You are timed out on this server.";
     /// A write, reaction or voice join during one's own waiting period as a
     /// new member (GEL-157) that this client did not know of yet; once it
     /// does, the sentence says when (`servers::waiting_until`).
@@ -404,14 +387,12 @@ crate::strings! {
         | "You already have 100 favourite GIFs. Remove one first.";
     error_role_hierarchy = "Geht nur unter deiner höchsten Rolle."
         | "Only works below your highest role.";
-    error_permission_not_held = "Du kannst nur Rechte vergeben, die du selbst hast."
-        | "You can only grant permissions you hold yourself.";
+    error_permission_not_held = "Du kannst nur deine eigenen Rechte vergeben." | "You can only grant permissions you have.";
     error_own_manage_server = "Du kannst dir „Server verwalten“ nicht selbst wegnehmen."
         | "You cannot take “Manage server” away from yourself.";
     error_administrator_owner_only = "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen."
         | "Only the owner can grant or take away “Administrator”.";
-    error_update_required = "Diese Version ist zu alt. Lade die neue herunter."
-        | "This version is too old. Download the new one.";
+    error_update_required = "Gelabber ist zu alt. Lade die neue Version." | "Gelabber is too old. Download the new version.";
     field_error_self = "Das bist du selbst." | "That is you.";
     field_error_request_link = "Noch keine Links, bis die Anfrage angenommen ist."
         | "No links until the request is accepted.";
@@ -421,8 +402,7 @@ crate::strings! {
         | "A message request takes text only.";
     field_error_friend_code_invalid = "Ein Freundescode hat acht Zeichen, etwa K7QX-M2PD."
         | "A friend code has eight characters, like K7QX-M2PD.";
-    field_error_friend_code_unknown = "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt."
-        | "No account has this code. Check that it is right.";
+    field_error_friend_code_unknown = "Diesen Freundescode gibt es nicht." | "This friend code doesn’t exist.";
 
     // Usernames (GEL-269), wherever one is typed: registration, the profile
     // form, the one-time dialog and "Freund hinzufügen".
@@ -432,14 +412,12 @@ crate::strings! {
     field_error_username_required = "Gib einen Benutzernamen ein." | "Enter a username.";
     field_error_username_too_short = "Mindestens 2 Zeichen." | "At least 2 characters.";
     field_error_username_too_long = "Höchstens 32 Zeichen." | "At most 32 characters.";
-    field_error_username_invalid = "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander)."
-        | "Use a–z, 0–9, _ and . (no two dots in a row).";
+    field_error_username_invalid = "Nur a–z, 0–9, _ und einzelne Punkte." | "Only a–z, 0–9, _ and single dots.";
     field_error_username_taken = "Dieser Benutzername ist vergeben." | "This username is taken.";
     field_error_username_unknown = "Niemand hat diesen Benutzernamen oder Freundescode."
         | "Nobody has this username or friend code.";
     /// `username_change_limit` without the answer's `retry_after`.
-    error_username_change_limit = "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert."
-        | "You changed your username twice in 7 days.";
+    error_username_change_limit = "Nur zweimal in 7 Tagen änderbar." | "Can change only twice in 7 days.";
     // The one-time dialog for an account whose username the server made up.
     username_prompt_title = "Wähle deinen Benutzernamen" | "Pick your username";
     username_prompt_text = "So finden dich andere." | "This is how others find you.";
@@ -450,7 +428,7 @@ crate::strings! {
     oidc_sign_in_with_google = "Über Google anmelden" | "Sign in with Google";
     oidc_sign_up_with_google = "Über Google registrieren" | "Sign up with Google";
     oidc_or = "oder" | "or";
-    oidc_waiting = "Weiter im Browser …" | "Continue in your browser …";
+    oidc_waiting = "Weiter im Browser …" | "Continue in your browser…";
     // Sign-in with a passkey on /login (GEL-262): the app cannot ask for
     // one itself, the system browser does.
     passkey_sign_in = "Mit Passkey anmelden" | "Sign in with a passkey";
@@ -459,29 +437,31 @@ crate::strings! {
     // Sign-in by approval from a signed-in device (GEL-266): /login shows a
     // code and its QR code until another device approves it.
     device_sign_in = "Mit anderem Gerät anmelden" | "Sign in with another device";
+    /// Prevents: looking for the code on this device.
     device_sign_in_lead = "Auf einem angemeldeten Gerät: Einstellungen › Anmeldung & Sicherheit › Geräte"
         | "On a signed-in device: Settings › Sign-in & security › Devices";
     device_sign_in_qr = "QR-Code zum Anmelden dieses Geräts" | "QR code to sign in this device";
-    device_sign_in_creating = "Code wird erstellt …" | "Creating a code …";
+    device_sign_in_creating = "Code wird erstellt …" | "Creating a code…";
     // /sign-in/code: the second step for an account with two-factor sign-in.
     sign_in_code_title = "Code eingeben" | "Enter code";
+    /// Prevents: waiting for a code by email.
     sign_in_code_lead = "Code aus deiner Authenticator-App" | "Code from your authenticator app";
+    /// Prevents: giving up without the phone.
     sign_in_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
         | "Without the app, a recovery code works too.";
-    sign_in_code_expired = "Zu viel Zeit vergangen. Melde dich noch einmal an."
-        | "Too much time has passed. Sign in again.";
+    sign_in_code_expired = "Zeit abgelaufen. Melde dich noch einmal an." | "Time is up. Sign in again.";
     // /sign-in/name: a first sign-in through a provider picks its name.
     sign_in_name_title = "Name wählen" | "Choose your name";
+    /// Prevents: typing the username.
     sign_in_name_lead = "So sehen dich andere." | "This is how others see you.";
     /// Split with [`crate::pieces`]; `{provider}` and `{email}` are filled
     /// in afterwards.
     sign_in_name_signed_in_as = "Angemeldet mit {provider} als <b>{email}</b>"
         | "Signed in with {provider} as <b>{email}</b>";
     sign_in_name_submit = "Konto anlegen" | "Create account";
-    sign_in_name_submitting = "Konto wird angelegt…" | "Creating account…";
+    sign_in_name_submitting = "Konto wird angelegt …" | "Creating account…";
     sign_in_name_expired_title = "Anmeldung abgelaufen" | "Sign-in expired";
-    sign_in_name_expired = "Melde dich noch einmal an, um dein Konto anzulegen."
-        | "Sign in again to create your account.";
+    sign_in_name_expired = "Melde dich noch einmal an." | "Sign in again.";
     // /register on an invitation-only instance (#517).
     field_label_invitation = "Einladungscode" | "Invitation code";
     register_invitation_only = "Gelabber ist gerade nur mit Einladung offen."
@@ -521,7 +501,7 @@ pub fn oidc_sign_in_with(provider: &str) -> String {
 /// /register.
 pub fn oidc_sign_up_with(provider: &str) -> String {
     match get() {
-        Locale::De => format!("Mit {provider} registrieren"),
+        Locale::De => format!("Konto mit {provider} anlegen"),
         Locale::En => format!("Sign up with {provider}"),
     }
 }
@@ -529,7 +509,7 @@ pub fn oidc_sign_up_with(provider: &str) -> String {
 /// `oidc.redirecting`: a provider button while the flow starts.
 pub fn oidc_redirecting(provider: &str) -> String {
     match get() {
-        Locale::De => format!("Weiter zu {provider}…"),
+        Locale::De => format!("Weiter zu {provider} …"),
         Locale::En => format!("Continuing to {provider}…"),
     }
 }
@@ -537,7 +517,7 @@ pub fn oidc_redirecting(provider: &str) -> String {
 /// `error.server`: a server fault with its reference (GEL-216).
 pub fn error_server(reference: &str) -> String {
     match get() {
-        Locale::De => format!("Da ist etwas schiefgelaufen. Referenz: {reference}"),
+        Locale::De => format!("Etwas ist schiefgelaufen. Referenz: {reference}"),
         Locale::En => format!("Something went wrong on the server. Reference: {reference}"),
     }
 }
@@ -604,11 +584,11 @@ pub fn field_error_invalid(label: &str) -> String {
 pub fn form_rate_limited(count: u64) -> String {
     match get() {
         Locale::De => format!(
-            "Zu viele Versuche. Bitte {count} {} warten.",
+            "Zu viele Versuche. Warte {count} {}.",
             plural(count, "Sekunde", "Sekunden")
         ),
         Locale::En => format!(
-            "Too many attempts. Please wait {count} {}.",
+            "Too many attempts. Wait {count} {}.",
             plural(count, "second", "seconds")
         ),
     }
@@ -618,11 +598,11 @@ pub fn form_rate_limited(count: u64) -> String {
 pub fn form_rate_limited_minutes(count: u64) -> String {
     match get() {
         Locale::De => format!(
-            "Zu viele Versuche. Bitte {count} {} warten.",
+            "Zu viele Versuche. Warte {count} {}.",
             plural(count, "Minute", "Minuten")
         ),
         Locale::En => format!(
-            "Too many attempts. Please wait {count} {}.",
+            "Too many attempts. Wait {count} {}.",
             plural(count, "minute", "minutes")
         ),
     }
@@ -741,6 +721,7 @@ pub fn error_join_request_declined_until(date: &str) -> String {
 
 /// The restore question of an account whose deletion is due on `date`
 /// (GEL-291).
+/// Prevents: waiting until it is too late.
 pub fn restore_deletion_lead(date: &str) -> String {
     match get() {
         Locale::De => format!("Am {date} wird es endgültig gelöscht."),

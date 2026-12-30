@@ -146,7 +146,7 @@ fn submit_label(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<
     harness
         .query_all_by_role(Role::Button)
         .filter_map(|n| n.accesskit_node().label())
-        .find(|l| l == "Senden" || l == "Wird gesendet…")
+        .find(|l| l == "Senden" || l == "Wird gesendet …")
 }
 
 /// What goes along is shown as it is sent: the app, this build's system,
@@ -433,9 +433,9 @@ fn a_send_finishes_after_the_dialog_closed() {
     type_text(&mut harness, "Bitte dunkler.");
     click_role(&mut harness, Role::Button, "Senden");
     wait_for(&mut harness, "the send", |_| api.saw("POST /feedback"));
-    // "Wird gesendet…" is wider: "Abbrechen" moves once it shows.
+    // "Wird gesendet …" is wider: "Abbrechen" moves once it shows.
     wait_for(&mut harness, "pending", |h| {
-        submit_label(h).as_deref() == Some("Wird gesendet…")
+        submit_label(h).as_deref() == Some("Wird gesendet …")
     });
     // The send stays on its way (held by the stand-in) from here on.
     click_role_now(&mut harness, Role::Button, "Abbrechen");
@@ -443,11 +443,11 @@ fn a_send_finishes_after_the_dialog_closed() {
         h.query_by_label(ALONG).is_none()
     });
 
-    // Opened again while it sends: "Wird gesendet…", and a press sends
+    // Opened again while it sends: "Wird gesendet …", and a press sends
     // nothing more.
     open_dialog_while_sending(&mut harness);
-    assert_eq!(submit_label(&harness).as_deref(), Some("Wird gesendet…"));
-    click_role_now(&mut harness, Role::Button, "Wird gesendet…");
+    assert_eq!(submit_label(&harness).as_deref(), Some("Wird gesendet …"));
+    click_role_now(&mut harness, Role::Button, "Wird gesendet …");
     harness.run_steps(5);
     click_role_now(&mut harness, Role::Button, "Abbrechen");
     wait_for(&mut harness, "closed again", |h| {

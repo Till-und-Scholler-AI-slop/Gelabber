@@ -6,10 +6,11 @@
 
 use egui::text::CCursorRange;
 use egui::{Pos2, Rect, Sense, Ui, ViewportCommand};
-use gelabber_i18n::{common, shell};
+use gelabber_i18n::common;
 
 use super::draft_field::Shown;
 use crate::screens::shell::row_menu;
+use crate::shortcuts::System;
 use crate::widgets::Popover;
 use crate::widgets::float::Row;
 
@@ -52,7 +53,8 @@ impl Entry {
             Self::Paste => "V",
             Self::SelectAll => "A",
         };
-        format!("{}+{key}", shell::keys_ctrl())
+        let system = System::current();
+        system.written(system.mods(egui::Modifiers::COMMAND), key)
     }
 }
 

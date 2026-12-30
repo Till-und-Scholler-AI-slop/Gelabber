@@ -207,7 +207,10 @@ impl Portal<'_> {
         match answer {
             Some((0, results)) => Ok(results),
             Some((1, _)) => Err(texts::ptt_cancelled().into()),
-            Some((code, _)) => Err(texts::ptt_portal_refuses(method, code)),
+            Some((code, _)) => {
+                tracing::warn!(method, code, "the portal refuses");
+                Err(texts::ptt_portal_refuses().into())
+            }
             None => Err("stopped".into()),
         }
     }
@@ -266,7 +269,7 @@ fn run(
         let _ = portal.call(
             PATH,
             REGISTRY,
-            "Register",
+            "Create account",
             &(
                 crate::platform::app_id(),
                 HashMap::<String, OwnedValue>::new(),

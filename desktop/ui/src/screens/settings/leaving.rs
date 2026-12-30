@@ -24,7 +24,7 @@ use crate::screens::server_settings::typed_name::{DeleteAnswer, DeleteDialog};
 use crate::task::Pending;
 use crate::text;
 use crate::theme::{Theme, space};
-use crate::widgets::{Button, ButtonVariant, Link, Modal, TextField, float};
+use crate::widgets::{Button, ButtonVariant, Link, Modal, TextField, filled, float};
 
 /// The open dialog of one of the two rows.
 #[derive(Default)]
@@ -518,6 +518,7 @@ fn confirm_dialog(
                         .add(
                             Button::new(wording.submit)
                                 .danger()
+                                .needs(filled(&[&dialog.value]) && dialog.code.there())
                                 .disabled(waiting)
                                 .pending(pending.then_some(wording.submitting)),
                         )

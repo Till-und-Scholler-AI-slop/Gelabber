@@ -48,7 +48,7 @@ pub fn dm_gone(s: &State, dm: Uuid) -> bool {
 }
 
 /// `LoadError`: a 3px danger bar on the left, the message, then "Erneut
-/// versuchen" ("Wird geladen…" while it runs). `width` is the box's, from
+/// versuchen" ("Wird geladen …" while it runs). `width` is the box's, from
 /// `at`; true when the retry was pressed.
 pub fn load_error(ui: &mut Ui, at: egui::Pos2, width: f32, message: &str, pending: bool) -> bool {
     let theme = Theme::of(ui.ctx());
@@ -186,7 +186,7 @@ mod tests {
     }
 
     /// The server's detail failed: the channel page shows the load error,
-    /// its retry asks again and reads "Wird geladen…" until the answer.
+    /// its retry asks again and reads "Wird geladen …" until the answer.
     #[test]
     fn a_failed_load_shows_the_error_and_its_retry() {
         let server = Uuid::from_u128(5);

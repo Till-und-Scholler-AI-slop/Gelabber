@@ -20,7 +20,7 @@ use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, ButtonVariant, Modal, TextField};
+use crate::widgets::{Button, ButtonVariant, Modal, TextField, filled};
 
 /// The gap of the dialog's column.
 const GAP: f32 = 20.0;
@@ -276,7 +276,10 @@ fn show_dialog(
                         } else {
                             common::next()
                         };
-                        let (cancel, clicked) = actions(ui, label, pending, &d.errors);
+                        let there = filled(&[&d.email])
+                            && (!has_password || filled(&[&d.current]))
+                            && d.code.there();
+                        let (cancel, clicked) = actions(ui, label, there, pending, &d.errors);
                         return (cancel, clicked || submitted);
                     }
                 };
@@ -484,7 +487,7 @@ mod tests {
         let (api, sent) = server(Instance::Mail, false);
         let mut h = security(&api);
         change_to(&mut h, NEW);
-        click_role(&mut h, Role::Button, "Link senden");
+        click_role(&mut h, Role::Button, "Bestätigungslink senden");
         wait_for_text(
             &mut h,
             "Link an neu@example.test gesendet. Er gilt 24 Stunden.",
@@ -517,7 +520,7 @@ mod tests {
         click_role(&mut h, Role::Button, "Zurück");
         wait_for_label(&mut h, "Neue E-Mail-Adresse");
         click_role(&mut h, Role::Button, "Weiter");
-        click_role(&mut h, Role::Button, "Adresse ändern");
+        click_role(&mut h, Role::Button, "E-Mail ändern");
         wait_for_text(&mut h, "Deine E-Mail-Adresse ist jetzt neu@example.test.");
         assert_eq!(
             *sent.lock(),
@@ -538,10 +541,10 @@ mod tests {
         let mut h = security(&api);
         change_to(&mut h, NEW);
         assert!(h.query_by_label("Code aus der Authenticator-App").is_none());
-        click_role(&mut h, Role::Button, "Link senden");
+        click_role(&mut h, Role::Button, "Bestätigungslink senden");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Code aus der Authenticator-App", "123456");
-        click_role(&mut h, Role::Button, "Link senden");
+        click_role(&mut h, Role::Button, "Bestätigungslink senden");
         wait_for_text(&mut h, "Link an neu@example.test gesendet.");
         assert_eq!(
             sent.lock()[1],
@@ -558,17 +561,17 @@ mod tests {
         let mut h = security(&api);
         change_to(&mut h, "lena@example.test");
         click_role(&mut h, Role::Button, "Weiter");
-        click_role(&mut h, Role::Button, "Adresse ändern");
+        click_role(&mut h, Role::Button, "E-Mail ändern");
         wait_for_painted(&mut h, "Das ist schon deine E-Mail-Adresse.");
 
         let (api, sent_taken) = server(Instance::NoMail, false);
         let mut h = security(&api);
         change_to(&mut h, "taken@example.test");
         click_role(&mut h, Role::Button, "Weiter");
-        click_role(&mut h, Role::Button, "Adresse ändern");
-        wait_for_painted(&mut h, "Diese E-Mail-Adresse ist schon registriert.");
+        click_role(&mut h, Role::Button, "E-Mail ändern");
+        wait_for_painted(&mut h, "Mit dieser E-Mail-Adresse gibt es schon ein Konto.");
         assert!(h.query_by_label("Weiter").is_none(), "checked already");
-        click_last(&mut h, Role::Button, "Adresse ändern");
+        click_last(&mut h, Role::Button, "E-Mail ändern");
         wait_until(&mut h, "sent again", |_| sent_taken.lock().len() == 2);
         assert_eq!(sent.lock().len(), 1);
     }

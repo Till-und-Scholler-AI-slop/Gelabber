@@ -404,7 +404,7 @@ mod tests {
         seated(&api, 2, &[]);
         wait_for(&mut h, "2 names", |h| named(h) == 2);
         click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-        crate::app::testkit::choose(&mut h, &["Ansicht", "Leute nur als Gesichter"]);
+        crate::app::testkit::choose(&mut h, &["Ansicht", "Nur Profilbilder"]);
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
         h.key_press(egui::Key::Escape);

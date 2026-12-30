@@ -26,6 +26,7 @@ crate::strings! {
     operator_official = "Offiziell" | "Official";
     /// After the instance's name: "{instance} (Operator)".
     operator_suffix = "(Operator)" | "(Operator)";
+    /// Prevents: writing to an account that does not read.
     operator_note = "Antworten geht hier nicht." | "You can’t reply here.";
     operator_reply_mail = "Per E-Mail antworten" | "Reply by email";
     operator_contact = "Betreiber kontaktieren" | "Contact the operators";
@@ -47,19 +48,20 @@ crate::strings! {
     // A conversation's row (GEL-282): the mark of a pinned one, its
     // menu's entries, the toast once closed (with "Rückgängig") and what a
     // failure says.
-    row_pinned = "Angeheftet" | "Pinned";
-    row_pin = "Anheften" | "Pin";
-    row_unpin = "Lösen" | "Unpin";
+    row_pinned = "Angepinnt" | "Pinned";
+    row_pin = "Anpinnen" | "Pin";
+    row_unpin = "Abpinnen" | "Unpin";
     row_close = "Unterhaltung schließen" | "Close conversation";
     row_closed = "Unterhaltung geschlossen." | "Conversation closed.";
     row_not_closed = "Unterhaltung nicht geschlossen." | "Conversation not closed.";
-    row_not_pinned = "Unterhaltung nicht angeheftet." | "Conversation not pinned.";
-    row_not_unpinned = "Unterhaltung nicht gelöst." | "Conversation not unpinned.";
+    row_not_pinned = "Unterhaltung nicht angepinnt." | "Conversation not pinned.";
+    row_not_unpinned = "Unterhaltung nicht abgepinnt." | "Conversation not unpinned.";
 
     // Groups of friends (GEL-311): "Neue Nachricht" picks up to nine,
     // a group's header and its row menu.
     new_message_people = "Personen" | "People";
     new_message_write = "Nachricht schreiben" | "Write message";
+    /// Prevents: choosing more people than fit.
     new_message_group_hint = "Bis zu neun Freunde." | "Up to nine friends.";
     new_message_limit = "Höchstens neun Personen." | "Nine people at most.";
     group_create = "Gruppe erstellen" | "Create group";
@@ -74,6 +76,7 @@ crate::strings! {
     group_add_confirm = "Hinzufügen" | "Add";
     group_full = "Eine Gruppe hat höchstens zehn Mitglieder." | "A group has ten members at most.";
     group_leave = "Gruppe verlassen" | "Leave group";
+    /// Prevents: expecting the messages to go too.
     group_leave_note = "Deine Nachrichten bleiben." | "Your messages stay.";
     group_not_left = "Gruppe nicht verlassen." | "Group not left.";
 

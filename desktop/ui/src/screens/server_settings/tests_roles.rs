@@ -320,7 +320,7 @@ fn a_failed_second_switch_is_not_saved() {
     // refusal, an order the panel's own tests in roles.rs cover too.)
     wait_for(&mut harness, "the first answer", |_| api.answering() == 1);
     release.store(true, Ordering::SeqCst);
-    wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+    wait_for_label(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
     // Both answers taken, in whichever order the client did.
     crate::app::testkit::wait_until_idle(&mut harness);
     // The newer write sends the whole list, the older change too: what
@@ -372,13 +372,13 @@ fn a_refused_second_switch_is_not_saved_by_the_first_answer() {
         flag(h, "Kanäle verwalten").map(id_of)
     });
     // The refusal answered and shown, the first held: then the first.
-    wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+    wait_for_label(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
     wait_for(&mut harness, "the first held", |_| api.answering() == 1);
     release.store(true, Ordering::SeqCst);
     crate::app::testkit::wait_until_idle(&mut harness);
     assert!(
         harness
-            .query_by_label("Nicht gespeichert – erneut versuchen")
+            .query_by_label("Nicht gespeichert. Versuche es noch einmal.")
             .is_some()
     );
     assert!(harness.query_by_label("Gespeichert.").is_none());

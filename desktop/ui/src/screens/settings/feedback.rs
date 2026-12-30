@@ -24,7 +24,7 @@ use crate::screens::settings::controls::{self, TextareaExtras};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
-use crate::widgets::{Badge, BadgeTone, Button, FormError, focus_ring, keyboard_focus};
+use crate::widgets::{Badge, BadgeTone, Button, FormError, filled, focus_ring, keyboard_focus};
 
 /// A `<p>` in the page's own type: 16px with the root's 1.5.
 const TEXT: TextStyle = crate::text::BODY;
@@ -726,6 +726,7 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
                 .add(
                     Button::new(texts::submit())
                         .primary()
+                        .needs(filled(&[&form.text]))
                         .pending(pending.then_some(texts::sending())),
                 )
                 .clicked()
@@ -940,7 +941,7 @@ mod tests {
             Arc::default(),
         );
         let mut harness = launcher(&api, "/settings/feedback");
-        wait_for_label(&mut harness, "Feedback konnte nicht geladen werden.");
+        wait_for_label(&mut harness, "Feedback nicht geladen.");
         click_role(
             &mut harness,
             Role::Button,
@@ -1103,7 +1104,7 @@ mod tests {
             click_role(harness, Role::Button, "Senden");
         };
         write(&mut harness, 0);
-        wait_for_label(&mut harness, "Dieser Verlauf ist voll (200 Nachrichten).");
+        wait_for_label(&mut harness, "Voll. Höchstens 200 Nachrichten.");
         click_role(&mut harness, Role::Button, "Abbrechen");
         wait_for(&mut harness, "the form closes", |h| {
             h.query_by_label("Deine Antwort").is_none()

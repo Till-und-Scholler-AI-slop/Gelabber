@@ -726,11 +726,11 @@ fn a_server_that_did_not_load_offers_a_retry() {
         crate::screens::shell::overview::show(ui, app, rect, SERVER);
     });
     h.run_steps(6);
-    h.get_by_label("Der Server konnte nicht geladen werden.");
+    h.get_by_label("Server nicht geladen.");
     h.get_by_label("Erneut versuchen").click();
     h.step();
     // The retry runs with the error in place, then fails again.
-    h.get_by_label("Der Server konnte nicht geladen werden.");
+    h.get_by_label("Server nicht geladen.");
 }
 
 #[test]
@@ -785,7 +785,7 @@ fn the_microphone_test_says_silence_under_the_input_level() {
         ..MicTest::default()
     });
     h.run_steps(4);
-    let silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
+    let silent = "Dein Mikrofon ist still. Wähle ein anderes.";
     assert_eq!(
         h.get_by_label(silent).accesskit_node().role(),
         egui::accesskit::Role::Status
@@ -1539,7 +1539,7 @@ fn the_people_fill_the_stage_without_pictures() {
     assert!(first.right() < second.left() && second.right() < third.left());
     assert_eq!(first.top(), third.top());
     // With the plus after them in the page's middle, under the header.
-    let plus = h.get_by_label("Leute holen").rect();
+    let plus = h.get_by_label("Mitglieder anrufen").rect();
     assert!(third.right() < plus.left());
     let middle = (second.center().x + plus.width() / 2.0 - (288.0 + 372.0)).abs();
     assert!(middle < 12.0, "{second:?} {plus:?}");
@@ -2036,7 +2036,7 @@ fn the_own_lives_menu_switches_the_source() {
     assert!(h.query_by_label("Quelle wechseln").is_none(), "closed");
 }
 
-/// GEL-32: a watched Live's menu has "Bei schlechter Verbindung" with its
+/// GEL-32: a watched Live's menu has "Bei schwacher Verbindung" with its
 /// three choices, the current one chosen; another one comes back once.
 #[test]
 fn a_watched_live_offers_its_picture_quality() {
@@ -2080,10 +2080,10 @@ fn a_watched_live_offers_its_picture_quality() {
         [
             ("Automatisch".to_owned(), false),
             ("Text scharf".to_owned(), true),
-            ("Flüssig".to_owned(), false),
+            ("Bewegung flüssig".to_owned(), false),
         ]
     );
-    h.get_by_label("Flüssig").click();
+    h.get_by_label("Bewegung flüssig").click();
     h.run_steps(6);
     assert_eq!(*chosen.lock().unwrap(), [Some(false)]);
 }

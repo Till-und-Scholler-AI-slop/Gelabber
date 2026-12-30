@@ -661,7 +661,7 @@ pub fn links_line(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
     clicked
 }
 
-/// `AppPlaceholder`: icon, wordmark and "Verbinde…" while the session is
+/// `AppPlaceholder`: icon, wordmark and "Verbinde …" while the session is
 /// being checked.
 pub fn placeholder(ui: &mut Ui) {
     let ctx = ui.ctx().clone();

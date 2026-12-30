@@ -350,7 +350,7 @@ mod tests {
         show_setup(&harness.ctx, Some(offer(Offer::Restart, downloading)));
         harness.run_steps(3);
         harness.get_by_label("Update wird geladen … 25 %");
-        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert…");
+        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert …");
         assert!(busy.accesskit_node().is_disabled());
         let check = harness.get_by_role_and_label(Role::Button, "Nach Updates suchen");
         assert!(check.accesskit_node().is_disabled());

@@ -645,9 +645,7 @@ mod tests {
         open_link(&ctx, "https://example.com/");
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [Notice::Failed(
-                "Der Browser ließ sich nicht öffnen.".to_owned()
-            )]
+            [Notice::Failed("Browser nicht geöffnet.".to_owned())]
         );
     }
 

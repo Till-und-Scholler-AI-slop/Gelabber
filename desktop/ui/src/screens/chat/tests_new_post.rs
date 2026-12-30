@@ -148,7 +148,7 @@ fn a_refused_post_stays_and_is_sent_again_as_the_same_one() {
     write_title(&mut harness, "Frage");
     write_text(&mut harness, "Wie?");
     click(&mut harness, POST);
-    wait_for_label(&mut harness, "Dafür fehlt dir die Berechtigung.");
+    wait_for_label(&mut harness, "Dafür fehlt dir das Recht.");
     let first = sent(&board).expect("the first try");
     board.lock().writes.clear();
 
@@ -332,7 +332,7 @@ fn a_post_waits_for_a_file_that_is_still_read() {
     write_title(&mut harness, "Meine Liste");
     write_text(&mut harness, "Hier ist sie");
     assert!(harness.query_by_label(POST).is_none());
-    let busy = harness.get_by_role_and_label(Role::Button, "Wird geladen…");
+    let busy = harness.get_by_role_and_label(Role::Button, "Wird geladen …");
     assert!(busy.accesskit_node().is_disabled());
     // Enter in the title publishes, too.
     harness
@@ -366,7 +366,7 @@ fn what_the_server_has_against_the_files_is_said() {
         ),
         (
             json!({"attachment_ids": "invalid"}),
-            "Dateiübertragung fehlgeschlagen.",
+            "Datei nicht hochgeladen.",
         ),
         (json!({"attachment_ids.0": "mismatch"}), "liste.txt: "),
     ] {

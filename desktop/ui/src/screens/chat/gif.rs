@@ -13,8 +13,8 @@ use crate::images::{Fit, ImageState, Images, cover_uv};
 use crate::task::{Pending, poll};
 use crate::text::Block;
 use crate::theme::{Theme, corner};
-use crate::widgets::scroll;
 use crate::widgets::tooltip::{Side, Tooltip};
+use crate::widgets::scroll;
 
 const DEBOUNCE: f64 = 0.55;
 const TILE_H: f32 = 112.0;

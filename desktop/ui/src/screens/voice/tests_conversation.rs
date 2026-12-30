@@ -291,7 +291,7 @@ fn a_conversations_call_has_the_stage_and_its_chat() {
     let state = |state: &str| h.query_all_by_label_contains(state).count();
     assert_eq!((state(", Im Anruf"), state(", Im Raum")), (2, 0));
     for server_only in [
-        "Leute holen",
+        "Mitglieder anrufen",
         "Mitgliederliste ausblenden",
         "Mitgliederliste einblenden",
     ] {

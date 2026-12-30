@@ -1285,7 +1285,7 @@ mod tests {
         wait_until_idle(&mut h);
         click_role(&mut h, Role::Button, "Freund hinzufügen");
         wait_for_label(&mut h, "K7QX-M2PD");
-        h.get_by_role_and_label(Role::Image, "QR-Code mit dem Link zu deinem Freundescode");
+        h.get_by_role_and_label(Role::Image, "QR-Code zu deinem Freundescode");
         click_role(&mut h, Role::Button, "Link kopieren");
         wait_for_label(&mut h, "Kopiert");
         assert_eq!(
@@ -1418,10 +1418,7 @@ mod tests {
     fn an_invalid_username_is_said_without_a_request() {
         let answer = serde_json::json!({"status": "outgoing"});
         let (_config, mut h, sent) = send("friends-bad-name", lena(), "jo..nas", 200, answer);
-        wait_for_error(
-            &mut h,
-            "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
-        );
+        wait_for_error(&mut h, "Nur a–z, 0–9, _ und einzelne Punkte.");
         assert!(sent.lock().is_empty());
     }
 
@@ -1455,10 +1452,7 @@ mod tests {
             "fields": {"code": "unknown"}
         });
         let (_config, mut h, _) = send("friends-unknown-code", lena(), "ZZZZ-ZZZZ", 422, refusal);
-        wait_for_error(
-            &mut h,
-            "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
-        );
+        wait_for_error(&mut h, "Diesen Freundescode gibt es nicht.");
         wait_until_idle(&mut h);
         assert!(
             h.query_by_label_contains("Die Anfrage wurde nicht gesendet")

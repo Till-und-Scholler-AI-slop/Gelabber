@@ -301,7 +301,7 @@ mod tests {
         wait_for_label(&mut harness, "Angaben für den Support kopieren");
         clipboard::set_copier(&harness.ctx, |_, _| false);
         click_role(&mut harness, Role::Button, "Kopieren");
-        wait_for_label(&mut harness, "Kopieren nicht möglich.");
+        wait_for_label(&mut harness, "Nicht kopiert.");
 
         clipboard::set_copier(&harness.ctx, |_, text| {
             COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));

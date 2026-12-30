@@ -17,14 +17,14 @@ crate::strings! {
     list_empty_filtered = "Keine Beiträge mit diesen Tags" | "No posts with these tags";
     list_failed = "Beiträge nicht geladen." | "Posts not loaded.";
     list_more = "Weitere Beiträge laden" | "Load more posts";
-    list_loading_more = "Lädt…" | "Loading…";
+    list_loading_more = "Wird geladen …" | "Loading…";
     card_pinned = "Angepinnt" | "Pinned";
     card_closed = "Geschlossen" | "Closed";
     card_blocked = "Beitrag einer blockierten Person" | "Post by someone you blocked";
     post_follow = "Folgen" | "Follow";
     post_unfollow = "Nicht mehr folgen" | "Stop following";
     post_here = "Dieser Beitrag" | "This post";
-    post_saving = "Speichert…" | "Saving…";
+    post_saving = "Wird gespeichert …" | "Saving…";
     post_menu = "Aktionen für den Beitrag" | "Post actions";
     post_edit_title = "Titel ändern" | "Edit title";
     post_edit_tags = "Tags ändern" | "Edit tags";
@@ -51,10 +51,11 @@ crate::strings! {
     new_tags_required = "Wähle mindestens einen Tag." | "Choose at least one tag.";
     new_text_required = "Schreib einen Text oder hänge eine Datei an."
         | "Write something or attach a file.";
+    /// Prevents: sending the post without a picture.
     new_file_hint = "Mindestens eine Datei." | "At least one file.";
     new_file_required = "Hänge mindestens eine Datei an." | "Attach at least one file.";
     new_submit = "Veröffentlichen" | "Post";
-    new_submitting = "Wird veröffentlicht…" | "Posting…";
+    new_submitting = "Wird veröffentlicht …" | "Posting…";
     kind = "Forum" | "Forum";
     kind_media = "Medien" | "Media";
     guideline = "Leitfaden" | "Guidelines";
@@ -71,7 +72,7 @@ crate::strings! {
     tags_not_saved = "Tags nicht gespeichert." | "Tags not saved.";
     error_post_closed = "Dieser Beitrag ist geschlossen." | "This post is closed.";
     error_tags_full = "Höchstens 20 Tags. Lösche zuerst einen." | "20 tags at most. Delete one first.";
-    error_pins_full = "Höchstens 50 angepinnt. Löse zuerst einen." | "50 pinned at most. Unpin one first.";
+    error_pins_full = "Höchstens 50 angepinnt. Pinne zuerst einen ab." | "At most 50 pinned. Unpin one first.";
 }
 
 /// A number of replies; 1000 stands for 1000 or more.
@@ -139,6 +140,7 @@ pub fn post_gone(title: &str) -> String {
 }
 
 /// What tags are for, and how many a forum has room for.
+/// Prevents: using tags as headings.
 pub fn tags_hint(max: usize) -> String {
     match get() {
         Locale::De => format!("Zum Filtern, höchstens {max}."),

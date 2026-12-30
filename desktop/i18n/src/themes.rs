@@ -41,7 +41,7 @@ crate::strings! {
     gradient_angle_90 = "Rechts" | "Right";
     gradient_angle_135 = "Unten rechts" | "Down and right";
     gradient_angle_180 = "Unten" | "Down";
-    gradient_high_contrast = "Bei hohem Kontrast ohne Verlauf." | "No gradient with high contrast.";
+    gradient_high_contrast = "Bei hohem Kontrast ohne Farbverlauf." | "No gradients with high contrast.";
     gradient_blocked = "Noch nicht lesbar genug zum Speichern." | "Not readable enough to save yet.";
 
     // The system asks for more contrast (GEL-248).
@@ -73,7 +73,7 @@ crate::strings! {
     action_export = "Exportieren" | "Export";
     action_retry_apply = "Erneut anwenden" | "Apply again";
     action_load_saved = "Gespeicherten Stand laden" | "Load saved version";
-    action_try_on = "Anprobieren" | "Try on";
+    action_try_on = "Vorschau" | "Preview";
     action_keep = "Behalten" | "Keep";
     action_random = "Zufällige Farben" | "Random colours";
     action_send = "Senden an …" | "Send to…";
@@ -88,7 +88,7 @@ crate::strings! {
     contrast_fix = "Kontraste verbessern" | "Improve contrast";
     editor_title = "Eigenes Theme" | "Your own theme";
     editor_menu = "Weitere Aktionen" | "More actions";
-    editor_gradients = "Verläufe" | "Gradients";
+    editor_gradients = "Farbverläufe" | "Gradients";
     gradient_second = "Zweite Farbe" | "Second colour";
     gradient_direction = "Richtung" | "Direction";
     editor_name = "Name" | "Name";
@@ -109,12 +109,11 @@ crate::strings! {
     error_invalid_json = "Das ist keine Theme-Datei." | "This is not a theme file.";
     error_invalid_format = "Diese Theme-Datei passt nicht zu dieser Version."
         | "This theme file does not fit this version.";
-    error_too_many = "Du kannst höchstens 50 eigene Themes speichern." | "You can save up to 50 custom themes.";
+    error_too_many = "Höchstens 50 eigene Themes." | "At most 50 themes of your own.";
     error_unavailable = "Das ausgewählte Theme ist nicht mehr verfügbar."
         | "The selected theme is no longer available.";
     error_server_format = "Unbekanntes Theme-Format vom Server." | "Unknown theme format from the server.";
-    error_load_failed = "Themes konnten nicht geladen werden. Bitte erneut versuchen."
-        | "Themes could not be loaded. Please try again.";
+    error_load_failed = "Themes nicht geladen. Versuche es noch einmal." | "Themes not loaded. Try again.";
     error_conflict = "Auf einem anderen Gerät geändert. Deine Änderung anwenden?"
         | "Changed on another device. Apply your change?";
     error_offline = "Hier gespeichert, noch nicht im Konto." | "Saved here, not in your account yet.";
@@ -179,11 +178,11 @@ pub fn gradient_angle(name: &str) -> String {
     }
 }
 
-/// A copied preset's name: "{name} – Eigene".
+/// A copied preset's name: "{name} (Eigene)".
 pub fn copy_name(name: &str) -> String {
     match get() {
-        Locale::De => format!("{name} – Eigene"),
-        Locale::En => format!("{name} – Custom"),
+        Locale::De => format!("{name} (Eigene)"),
+        Locale::En => format!("{name} (Custom)"),
     }
 }
 

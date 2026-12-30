@@ -236,7 +236,7 @@ impl ForwardDialog {
                     let label = texts::composer_notifies_send();
                     let button = Button::new(label)
                         .primary()
-                        .disabled(!ready)
+                        .needs(ready)
                         .pending(sending.then_some(texts::row_sending()));
                     send |= ui.add(button).clicked() && !sending;
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

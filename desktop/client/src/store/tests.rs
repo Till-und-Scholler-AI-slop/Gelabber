@@ -681,10 +681,7 @@ fn a_live_echo_settles_a_queued_send() {
 #[test]
 fn a_pending_send_names_its_stage_and_its_uploads() {
     let none = serde_json::Value::Null;
-    assert_eq!(
-        SendStage::Bind.failed(),
-        "Nachricht speichern fehlgeschlagen."
-    );
+    assert_eq!(SendStage::Bind.failed(), "Nachricht nicht gespeichert.");
 
     let mut p = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
     p.files = vec![
@@ -1068,7 +1065,7 @@ fn typing_text_in_english() {
         "A, B and 2 others are typing…"
     );
     assert_eq!(failure_text("kick:1"), Some("Member not removed."));
-    assert_eq!(SendStage::Upload.failed(), "File upload failed.");
+    assert_eq!(SendStage::Upload.failed(), "File not uploaded.");
 }
 
 #[test]

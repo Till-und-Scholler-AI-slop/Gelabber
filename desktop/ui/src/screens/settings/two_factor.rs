@@ -21,7 +21,7 @@ use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, ButtonVariant, Modal, TextField, copy_button};
+use crate::widgets::{Button, ButtonVariant, Modal, TextField, copy_button, filled};
 
 /// The gap of a dialog's column.
 const GAP: f32 = 20.0;
@@ -63,6 +63,11 @@ impl StepUpCode {
 
     pub fn is_dirty(&self) -> bool {
         !self.value.is_empty()
+    }
+
+    /// Whether no code is asked, or one is typed.
+    pub fn there(&self) -> bool {
+        !self.asked || filled(&[&self.value])
     }
 
     /// The error of a field left empty.
@@ -228,15 +233,20 @@ pub(super) fn lead(ui: &mut Ui, lead: &str) {
     ui.add_space(GAP);
 }
 
-/// A dialog's actions, its submit waiting out a rate limit.
+/// A dialog's actions, its submit waiting for what it needs (`ready`) and
+/// waiting out a rate limit.
 pub(super) fn actions(
     ui: &mut Ui,
     label: &str,
+    ready: bool,
     pending: Option<&str>,
     errors: &FormErrors,
 ) -> (bool, bool) {
     match errors.cooldown() {
-        0 => dialog_actions(ui, Button::new(label).primary().pending(pending)),
+        0 => {
+            let submit = Button::new(label).primary().needs(ready);
+            dialog_actions(ui, submit.pending(pending))
+        }
         seconds => {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
@@ -326,6 +336,7 @@ fn confirm_dialog(
                 let (cancel, clicked) = actions(
                     ui,
                     texts::security_two_factor_set_up_next(),
+                    filled(&[&s.current]),
                     pending.then_some(texts::security_two_factor_set_up_loading()),
                     &s.errors,
                 );
@@ -410,7 +421,7 @@ impl<T: Send + 'static> CodeForm<T> {
         );
         dialog_error(ui, &self.errors);
         let pending = self.request.is_some().then_some(submitting);
-        let (cancel, clicked) = actions(ui, submit, pending, &self.errors);
+        let (cancel, clicked) = actions(ui, submit, filled(&[&self.code]), pending, &self.errors);
         (cancel, clicked || submitted)
     }
 
@@ -684,7 +695,7 @@ fn new_codes_dialog(
     Next::Stay
 }
 
-/// "Abschalten", with a code.
+/// "Ausschalten", with a code.
 fn turn_off_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -974,14 +985,14 @@ mod tests {
         let (api, _) = server(ON);
         let mut h = security(&api);
         wait_for_text(&mut h, "Noch 3 Wiederherstellungscodes");
-        click_role(&mut h, Role::Button, "Abschalten");
+        click_role(&mut h, Role::Button, "Ausschalten");
         wait_for_label(&mut h, "Code aus der Authenticator-App");
         type_into(&mut h, "Code aus der Authenticator-App", "000000");
-        click_last_button(&mut h, "Abschalten");
+        click_last_button(&mut h, "Ausschalten");
         wait_for_painted(&mut h, "Der Code stimmt nicht.");
         type_over(&mut h, "Code aus der Authenticator-App", "123456");
-        click_last_button(&mut h, "Abschalten");
-        wait_for_text(&mut h, "Abgeschaltet.");
+        click_last_button(&mut h, "Ausschalten");
+        wait_for_text(&mut h, "Ausgeschaltet.");
         wait_for_label(&mut h, "Einrichten");
     }
 
@@ -1001,7 +1012,7 @@ mod tests {
             ..ON
         });
         let mut h = security(&api);
-        wait_for_label(&mut h, "Abschalten");
+        wait_for_label(&mut h, "Ausschalten");
     }
 
     /// A new password and deleting the account send the code; a server that
@@ -1037,10 +1048,7 @@ mod tests {
         assert!(bodies.lock().is_empty(), "nothing was sent without it");
         type_into(&mut h, "Code aus der Authenticator-App", "123456");
         click_last_button(&mut h, "Löschen");
-        wait_for_painted(
-            &mut h,
-            "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
-        );
+        wait_for_painted(&mut h, "Code schon benutzt. Warte auf den nächsten.");
         assert_eq!(
             *bodies.lock(),
             vec![(

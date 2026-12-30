@@ -13,7 +13,7 @@ use crate::platform::paths::testing::TempConfig;
 const WOHNZIMMER: &str = "00000000-0000-4000-8000-0000000000c2";
 const MUTE: &str = "Stummschalten";
 const CAMERA: &str = "Kamera";
-const MAY_NOT_SPEAK: &str = "Du darfst in diesem Server nicht sprechen.";
+const MAY_NOT_SPEAK: &str = "Du darfst auf diesem Server nicht sprechen.";
 
 /// In the Wohnzimmer's call, with `flags`: the microphone's control is
 /// locked or not, the camera's shown or not, and push-to-talk holds
@@ -217,7 +217,10 @@ fn the_afk_channel_locks_the_microphone_until_the_call_moves_on() {
         locked(h, true).is_some() && locked(h, false).is_some()
     });
     let why = locked(&harness, true).unwrap().1;
-    assert_eq!(why.as_deref(), Some("Im AFK-Kanal kann niemand sprechen."));
+    assert_eq!(
+        why.as_deref(),
+        Some("Im Kanal für Abwesende kann niemand sprechen.")
+    );
     for toggled in [
         egui::accesskit::Toggled::False,
         egui::accesskit::Toggled::True,

@@ -118,10 +118,10 @@ fn accent(harness: &egui_kittest::Harness<'_, Launcher>) -> egui::Color32 {
     Theme::of(&harness.ctx).definition.colors.accent
 }
 
-/// "Anprobieren" in the editor's menu.
+/// "Vorschau" in the editor's menu.
 fn try_on(harness: &mut Harness) {
     click_role(harness, Role::Button, "Weitere Aktionen");
-    click_role(harness, Role::MenuItem, "Anprobieren");
+    click_role(harness, Role::MenuItem, "Vorschau");
 }
 
 #[test]

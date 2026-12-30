@@ -127,11 +127,11 @@ mod tests {
         let server = HOME.parse().expect("id");
         overlays::ask(&h.ctx, overlays::Question::pause_joins(server));
         wait_for_label(&mut h, "Beitritte pausieren");
-        click_role(&mut h, A11y::RadioButton, "6 Stunden");
+        click_role(&mut h, A11y::RadioButton, "6 Std.");
         click_role(
             &mut h,
             A11y::CheckBox,
-            "Auch neue Direktnachrichten unter Nicht-Freunden pausieren",
+            "Auch Direktnachrichten unter Nicht-Freunden pausieren",
         );
         click_role(&mut h, A11y::Button, "Pausieren");
         wait_for(&mut h, "the pause", |_| !sent.lock().is_empty());

@@ -824,7 +824,7 @@ mod tests {
     fn error_texts_follow_the_web() {
         assert_eq!(
             error_text(&api("forbidden", serde_json::Value::Null)).as_deref(),
-            Some("Dafür fehlt dir die Berechtigung.")
+            Some("Dafür fehlt dir das Recht.")
         );
         assert_eq!(
             error_text(&api("unauthenticated", serde_json::Value::Null)),

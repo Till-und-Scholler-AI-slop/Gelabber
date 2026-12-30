@@ -5,10 +5,11 @@
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};
 use egui::{Context, Id, Key, Modifiers, Rect, Sense, StrokeKind, Ui, pos2, vec2};
-use gelabber_i18n::{chat as texts, shell};
+use gelabber_i18n::chat as texts;
 
 use super::formatting::{Draft, Format};
 use crate::icons::{self, Icon};
+use crate::shortcuts::System;
 use crate::theme::{Theme, corner};
 use crate::widgets::tooltip::{Side, Tooltip};
 
@@ -221,7 +222,11 @@ fn buttons(ui: &mut Ui, bar: Id, draft: &Draft) -> Option<Format> {
         }
         let key = KEYS.iter().find(|(_, f)| *f == format);
         let tip = match key {
-            Some((key, _)) => format!("{name} ({}+{})", shell::keys_ctrl(), key.name()),
+            Some((key, _)) => {
+                let system = System::current();
+                let held = system.mods(egui::Modifiers::COMMAND);
+                format!("{name} ({})", system.written(held, system.printed(*key)))
+            }
             None => name.to_owned(),
         };
         Tooltip::new(&tip).on_hover(&response, Side::Above);

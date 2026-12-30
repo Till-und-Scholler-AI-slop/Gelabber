@@ -1,4 +1,4 @@
-//! "Leute holen" (voice/RingDialog.tsx, GEL-202): whoever may still join
+//! "Mitglieder anrufen" (voice/RingDialog.tsx, GEL-202): whoever may still join
 //! the call, to ring them into it. And "Beitreten" on a ring, from its card
 //! (shell/overlays/message_toasts.rs) or its system notification.
 
@@ -233,7 +233,7 @@ impl Candidates {
     }
 }
 
-/// Opens "Leute holen" for the call in `channel`.
+/// Opens "Mitglieder anrufen" for the call in `channel`.
 pub fn open(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) {
     let slot: Slot = Arc::new(Mutex::new(Dialog::new(app, server, channel)));
     ctx.data_mut(|d| d.insert_temp(dialog_id(), Some(slot)));

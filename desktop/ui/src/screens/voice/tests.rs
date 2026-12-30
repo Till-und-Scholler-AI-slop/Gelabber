@@ -292,7 +292,7 @@ mod rights;
 #[path = "tests_stage_options.rs"]
 mod stage_options;
 
-// "Hierher holen" before a join (GEL-304).
+// "Auf dieses Gerät wechseln" before a join (GEL-304).
 #[path = "tests_move.rs"]
 mod moving;
 
@@ -308,7 +308,7 @@ mod moderation;
 #[path = "tests_picture_hint.rs"]
 mod picture_hint;
 
-// "Leute holen" and a ring's card (GEL-202).
+// "Mitglieder anrufen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]
 mod ring;
 

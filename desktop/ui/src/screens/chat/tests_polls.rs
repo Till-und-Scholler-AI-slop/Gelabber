@@ -451,8 +451,7 @@ fn a_poll_is_made_in_the_dialog() {
     server.refuse(403, json!({"error": "forbidden"}));
     click_role(&mut harness, Role::Button, "Erstellen");
     wait_for(&mut harness, "the error", |h| {
-        h.query_by_label("Dafür fehlt dir die Berechtigung.")
-            .is_some()
+        h.query_by_label("Dafür fehlt dir das Recht.").is_some()
     });
     wait_until_idle(&mut harness);
     click_role(&mut harness, Role::Button, "Erstellen");

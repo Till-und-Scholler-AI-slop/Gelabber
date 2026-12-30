@@ -370,7 +370,7 @@ mod tests {
                 "Aktive Mitglieder, Woche ab 21.12.2026: 3",
                 "allgemein: 1.284 Nachrichten",
                 "spiele: weniger als 3 Nachrichten",
-                "Noch keine Gespräche.",
+                "Noch keine Anrufe.",
             ] {
                 wait_for_label(&mut h, said);
             }

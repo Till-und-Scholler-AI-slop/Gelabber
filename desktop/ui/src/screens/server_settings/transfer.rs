@@ -227,7 +227,7 @@ impl Dialog {
                 .add(
                     Button::new(texts::transfer_submit())
                         .danger()
-                        .disabled(!ready)
+                        .needs(ready)
                         .pending(pending.then_some(texts::transfer_pending())),
                 )
                 .clicked();
@@ -392,8 +392,8 @@ mod tests {
 
     /// Opens the danger zone's dialog.
     fn open_dialog(harness: &mut Harness<'_, Launcher>) {
-        wait_for_label(harness, "Übergeben…");
-        click_role(harness, Role::Button, "Übergeben…");
+        wait_for_label(harness, "Übergeben …");
+        click_role(harness, Role::Button, "Übergeben …");
         wait_for_label(harness, "Neuer Inhaber");
     }
 
@@ -431,7 +431,7 @@ mod tests {
         let others = vec![member(JONAS, "Jonas", "member"), mira, gone];
         let api = api("owner", others, Arc::clone(&sent));
         let mut harness = launcher(&api, &route());
-        wait_for_label(&mut harness, "Übergeben…");
+        wait_for_label(&mut harness, "Übergeben …");
         harness.get_by_label("Du bleibst Mitglied.");
         open_dialog(&mut harness);
         harness.get_by_role_and_label(Role::ListBoxOption, "Jonas");
@@ -484,12 +484,12 @@ mod tests {
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Aktionen für Tom");
         wait_for_label(&mut harness, "Auszeit …");
-        assert!(harness.query_by_label("Besitz übertragen").is_none());
+        assert!(harness.query_by_label("Server übergeben").is_none());
         harness.key_press(egui::Key::Escape);
         wait_until_idle(&mut harness);
 
         click_role(&mut harness, Role::Button, "Aktionen für Jonas");
-        click_role(&mut harness, Role::Button, "Besitz übertragen");
+        click_role(&mut harness, Role::Button, "Server übergeben");
         wait_for_label(&mut harness, "Jonas @jonas");
         assert!(harness.query_by_label("Neuen Inhaber suchen").is_none());
         assert!(harness.query_by_label("Ändern").is_none());
@@ -514,9 +514,9 @@ mod tests {
         let _config = TempConfig::new("transfer-alone");
         let api = api("owner", Vec::new(), Arc::default());
         let mut harness = launcher(&api, &route());
-        wait_for_label(&mut harness, "Übergeben…");
+        wait_for_label(&mut harness, "Übergeben …");
         harness.get_by_label("Lade zuerst jemanden ein.");
-        let open = harness.get_by_role_and_label(Role::Button, "Übergeben…");
+        let open = harness.get_by_role_and_label(Role::Button, "Übergeben …");
         assert!(open.accesskit_node().is_disabled());
         harness.get_by_role_and_label(Role::Button, "Server löschen");
         harness.get_by_label("Lässt sich nicht rückgängig machen.");
@@ -530,7 +530,7 @@ mod tests {
         let mut harness = launcher(&api, &route());
         wait_for_label(&mut harness, "Mitglieder");
         wait_until_idle(&mut harness);
-        assert!(harness.query_by_label("Übergeben…").is_none());
+        assert!(harness.query_by_label("Übergeben …").is_none());
         assert!(harness.query_by_label("Server übergeben").is_none());
     }
 }

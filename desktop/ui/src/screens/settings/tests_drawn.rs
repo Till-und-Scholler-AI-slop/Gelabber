@@ -133,7 +133,7 @@ fn notifications_lead_to_the_call_sounds_and_to_the_tray() {
             harness("/settings/notifications", settings_page("notifications"));
         h.set_size(vec2(1280.0, 2400.0));
         let href = |world: &Rc<RefCell<World>>| world.borrow().nav.location().href();
-        let tray_hint = "Kommen nur, solange Gelabber im Hintergrund läuft.";
+        let tray_hint = "Nur, solange Gelabber im Hintergrund läuft.";
         let tray_switch = "Beim Schließen im Hintergrund weiterlaufen";
         h.run_steps(4);
         assert!(!painted(&h, tray_hint));
@@ -1192,7 +1192,7 @@ fn lowering_the_lives_is_chosen_with_its_strength() {
 fn turning_other_programs_down_is_offered_where_it_works() {
     use egui::accesskit::Role;
     use gelabber_call::logic::DuckingStrength;
-    const NAME: &str = "Andere Programme leiser, wenn jemand spricht";
+    const NAME: &str = "Andere Programme bei Stimmen absenken";
     const MISSING: &str = "Unter Linux nur mit PipeWire.";
     with_config("program-ducking", || {
         let (mut h, _world, _client, call) = harness("/settings/media", settings_page("media"));
@@ -1231,7 +1231,7 @@ fn turning_other_programs_down_is_offered_where_it_works() {
 #[test]
 fn the_systems_sound_processing_is_chosen_on_windows() {
     use egui::accesskit::Role;
-    const ECHO: &str = "Echo von Spielen und Musik entfernen";
+    const ECHO: &str = "Echo von Programmen entfernen";
     const RAW: &str = "System-Tonverarbeitung umgehen";
     const NO_ECHO: &str = "Ton anderer Programme gerade nicht lesbar.";
     const NO_RAW: &str = "Für dieses Mikrofon nicht verfügbar.";

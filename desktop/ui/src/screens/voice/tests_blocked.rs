@@ -15,7 +15,7 @@ use crate::platform::paths::testing::TempConfig;
 /// The voice channel "Wohnzimmer" of the stand-in's server.
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const MAX: &str = "00000000-0000-4000-8000-0000000000a9";
-const QUESTION: &str = "Eine Person, die du blockiert hast, ist in diesem Kanal.";
+const QUESTION: &str = "In diesem Kanal ist jemand, den du blockierst.";
 const ELSEWHERE: &str = "Du bist auf einem anderen Gerät im Sprachkanal Wohnzimmer.";
 
 /// Lena blocks Max, who sits in the channel: "Abbrechen" joins nowhere and

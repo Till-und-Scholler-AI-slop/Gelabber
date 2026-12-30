@@ -70,7 +70,7 @@ pub struct Terms {
 
 impl Default for Terms {
     fn default() -> Self {
-        // "7 Tage", "Unbegrenzt".
+        // "1 Woche", "Unbegrenzt".
         Self {
             expiry: 2,
             uses: 3,

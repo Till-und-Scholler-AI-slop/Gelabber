@@ -1172,7 +1172,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         out.push(BarButton {
             item: BarItem::Reply,
             label: texts::row_reply().to_owned(),
-            tooltip: texts::row_reply_hint().to_owned(),
+            tooltip: texts::row_reply_hint(crate::shortcuts::System::current().shift()),
         });
     }
     if offers.edit && !cx.narrow {
@@ -2240,7 +2240,12 @@ fn paint_editor(
         vec2(36.0, 26.0),
     );
     // Only where it fits beside the buttons.
-    let hint = Block::single(ui, texts::row_edit_hint(), META, c.muted);
+    let hint = Block::single(
+        ui,
+        &texts::row_edit_hint(crate::shortcuts::System::current().printed(egui::Key::Enter)),
+        META,
+        c.muted,
+    );
     if rect.left() + hint.width() + 12.0 <= emoji_rect.left() {
         hint.paint(ui.painter(), pos2(rect.left(), y));
     }
@@ -2707,7 +2712,7 @@ mod tests {
             .find(|b| b.item == BarItem::Reply)
             .expect("reply");
         assert_eq!(reply.label, "Antworten");
-        assert_eq!(reply.tooltip, "Antworten (Umschalt: ohne Benachrichtigung)");
+        assert_eq!(reply.tooltip, "Antworten ({shift}: ohne Benachrichtigung)");
         for button in &buttons {
             if !matches!(
                 button.item,
@@ -3398,7 +3403,7 @@ mod tests {
             "timeout",
         ));
         let failure = failure_line(&p);
-        assert_eq!(failure.text, "Dateiübertragung fehlgeschlagen.");
+        assert_eq!(failure.text, "Datei nicht hochgeladen.");
         assert!(failure.retry);
         // Files a restart lost are named; sending without them cannot help.
         p.status =
@@ -3415,7 +3420,7 @@ mod tests {
         // GEL-307: stopped, and the composer had no room for it.
         p.status = gelabber_client::SendStatus::Failed(gelabber_client::SendError::Stopped);
         let failure = failure_line(&p);
-        assert_eq!(failure.text, "Der Upload wurde abgebrochen.");
+        assert_eq!(failure.text, "Hochladen abgebrochen.");
         assert!(failure.retry);
     }
 
@@ -3572,7 +3577,7 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(
             SendState::Queued.status(),
-            "Wird gesendet, sobald du online bist"
+            "Wartet auf die Verbindung"
         );
         assert_eq!(SendState::Queued.failure(), None);
         for gone in ["Erneut senden", "Bearbeiten", "Verwerfen"] {

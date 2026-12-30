@@ -98,14 +98,14 @@ fn channels_are_pinned_moved_and_unpinned_from_their_menu() {
     let (api, _) = listed_server(member_workspace);
     let mut h = open(&api);
     open_menu(&mut h, "planung");
-    pick(&mut h, "Anheften");
+    pick(&mut h, "Anpinnen");
     let pinned = "planung regeln [Texte] allgemein musik [Lounge] kino [Leitung]";
     wait_for(&mut h, "the pinned channel", |h| shown(h) == pinned);
     assert!(says(&h, "Position 1 von 1 in Angeheftet"));
     wait_until_idle(&mut h);
     assert_eq!(focused_label(&h).as_deref(), Some("planung"));
     open_menu(&mut h, "musik");
-    pick(&mut h, "Anheften");
+    pick(&mut h, "Anpinnen");
     let pinned = "planung musik regeln [Texte] allgemein [Lounge] kino [Leitung]";
     wait_for(&mut h, "both pinned channels", |h| shown(h) == pinned);
     open_menu(&mut h, "musik");
@@ -124,7 +124,7 @@ fn channels_are_pinned_moved_and_unpinned_from_their_menu() {
     h.key_press(Key::Enter);
     h.run_steps(3);
     open_menu(&mut h, "planung");
-    pick(&mut h, "Lösen");
+    pick(&mut h, "Abpinnen");
     let after = "musik regeln [Texte] allgemein [Lounge] kino [Leitung] planung";
     wait_for(&mut h, "the unpinned channel", |h| shown(h) == after);
     assert!(!moved_for_everyone(&api));
@@ -139,7 +139,7 @@ fn the_keys_move_pinned_channels_among_themselves() {
     let mut h = open(&api);
     for name in ["allgemein", "kino"] {
         open_menu(&mut h, name);
-        pick(&mut h, "Anheften");
+        pick(&mut h, "Anpinnen");
         h.run_steps(3);
     }
     let pinned = "allgemein kino regeln [Texte] musik [Lounge] [Leitung] planung";
@@ -170,7 +170,7 @@ fn a_pinned_channel_is_dragged_inside_its_part_only() {
     let mut h = open(&api);
     for name in ["allgemein", "musik"] {
         open_menu(&mut h, name);
-        pick(&mut h, "Anheften");
+        pick(&mut h, "Anpinnen");
         h.run_steps(3);
     }
     let pinned = "allgemein musik regeln [Texte] [Lounge] kino [Leitung] planung";

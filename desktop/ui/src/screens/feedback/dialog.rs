@@ -23,8 +23,8 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
-    Button, Checkbox, FormError, IconButton, Link, Modal, float, focus_ring, keyboard_focus,
-    modal::ModalWidth,
+    Button, Checkbox, FormError, IconButton, Link, Modal, filled, float, focus_ring,
+    keyboard_focus, modal::ModalWidth,
 };
 
 /// From this many characters the dialog counts down (`COUNTER_FROM`).
@@ -617,6 +617,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
             .add(
                 Button::new(texts::submit())
                     .primary()
+                    .needs(filled(&[&d.draft.text]))
                     .pending(pending.then_some(texts::sending())),
             )
             .clicked()

@@ -219,7 +219,7 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
 }
 
 /// What a `not_found` means for a failed write by op key, where the
-/// generic "Das gibt es nicht (mehr)." says too little
+/// generic "Das gibt es nicht mehr." says too little
 /// (`notifyError(error, failed, gone)`).
 pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);

@@ -955,7 +955,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         };
         let button = Button::new(label)
             .primary()
-            .disabled(!ready)
+            .needs(ready)
             .pending(busy.then_some(label));
         go |= ui.add(button).clicked() && ready && !busy;
     };
@@ -1274,8 +1274,8 @@ mod tests {
         wait_for(&mut harness, "the first link", |_| served_now() == 1);
         harness.run_steps(3);
         click(&mut harness, "Link-Optionen ändern");
-        crate::app::testkit::wait_for_label(&mut harness, "1 Stunde");
-        click(&mut harness, "1 Stunde");
+        crate::app::testkit::wait_for_label(&mut harness, "1 Std.");
+        click(&mut harness, "1 Std.");
         wait_for(&mut harness, "the held request", |_| posts() == 2);
         crate::app::testkit::click_now(&mut harness, "24 Stunden", |h| {
             use egui_kittest::kittest::Queryable;

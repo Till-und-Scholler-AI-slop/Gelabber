@@ -1414,7 +1414,7 @@ mod tests {
         open_channel(&mut harness);
         wait_for_label(&mut harness, "Als gelesen markieren");
         click(&mut harness, "Als gelesen markieren");
-        wait_for_text(&mut harness, "Nicht gespeichert. Versuch es noch einmal.");
+        wait_for_text(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
         assert!(harness.query_by_label(OPEN).is_some());
         fail.store(false, Ordering::SeqCst);
         click(&mut harness, "Als gelesen markieren");

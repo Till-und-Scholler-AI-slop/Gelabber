@@ -17,7 +17,8 @@ crate::strings! {
     devices_last_active_today = "heute" | "today";
     devices_last_active_yesterday = "gestern" | "yesterday";
     devices_sign_out = "Abmelden" | "Sign out";
-    devices_signing_out = "Abmelden…" | "Signing out…";
+    devices_signing_out = "Abmelden …" | "Signing out…";
+    /// Prevents: leaving a stranger's device signed in.
     devices_unknown_hint = "Unbekanntes Gerät? Abmelden und Passwort ändern."
         | "Unknown device? Sign it out and change your password.";
     devices_others = "Alle anderen Geräte" | "All other devices";
@@ -36,14 +37,13 @@ crate::strings! {
     export_hint_mail = "E-Mail folgt, sobald er fertig ist." | "You get an email once it is ready.";
     export_hint_building = "Wird erstellt. Das kann eine Weile dauern."
         | "Being prepared. This can take a while.";
-    export_hint_failed = "Export fehlgeschlagen. Versuche es noch einmal."
-        | "Export failed. Try again.";
-    export_request = "Export anfordern" | "Request export";
-    export_ask = "Anfordern" | "Request";
-    export_building = "Wird erstellt…" | "Being prepared…";
+    export_hint_failed = "Nicht exportiert. Versuche es noch einmal." | "Not exported. Try again.";
+    export_request = "Daten exportieren" | "Export data";
+    export_ask = "Exportieren" | "Export";
+    export_building = "Wird erstellt …" | "Being prepared…";
     export_download = "Herunterladen" | "Download";
-    export_retry = "Erneut anfordern" | "Request again";
-    export_new = "Neuer Export" | "New export";
+    export_retry = "Erneut versuchen" | "Try again";
+    export_new = "Neu exportieren" | "Export again";
     export_dialog_replaces = "Das bisherige Archiv wird dabei gelöscht."
         | "This deletes the current archive.";
     export_part_account = "Konto und Profil" | "Account and profile";
@@ -55,18 +55,23 @@ crate::strings! {
     /// and its dialogs, which take the delete texts for the password,
     /// the address and a fresh sign-in.
     deactivate_title = "Konto deaktivieren" | "Deactivate account";
+    /// Prevents: taking it for a deletion.
     deactivate_hint = "Verborgen, bis du dich wieder anmeldest."
         | "Hidden until you sign in again.";
+    /// Prevents: looking for why the button is missing.
     deactivate_owned_lead = "Übergib oder lösche zuerst diese Server:"
         | "Hand over or delete these servers first:";
     deactivate_confirm_title = "Konto deaktivieren?" | "Deactivate your account?";
+    /// Prevents: fearing that everything is lost.
     deactivate_confirm_lead = "Du wirst überall abgemeldet. Beim nächsten Anmelden ist alles wieder da."
         | "You are signed out everywhere. Everything is back when you next sign in.";
     deactivate_submit = "Deaktivieren" | "Deactivate";
-    deactivate_deactivating = "Deaktivieren…" | "Deactivating…";
+    deactivate_deactivating = "Deaktivieren …" | "Deactivating…";
 
     delete_title = "Konto löschen" | "Delete account";
+    /// Prevents: taking it for something that can be undone.
     delete_hint = "Lässt sich nicht rückgängig machen." | "This cannot be undone.";
+    /// Prevents: looking for why the button is missing.
     delete_owned_lead = "Übergib oder lösche zuerst diese Server:"
         | "Hand over or delete these servers first:";
     delete_owned_settings = "Servereinstellungen" | "Server settings";
@@ -75,6 +80,7 @@ crate::strings! {
     delete_confirm_export = "Daten vorher exportieren" | "Export data first";
     /// Where the terms of the deletion could not be read: no choice, and
     /// the messages go too.
+    /// Prevents: expecting messages to stay.
     delete_confirm_lead = "Löscht Nachrichten, Dateien und Mitgliedschaften. Lässt sich nicht rückgängig machen."
         | "Deletes messages, files and memberships. This cannot be undone.";
     /// GEL-291: an instance that deletes at once (`grace_days` 0).
@@ -86,11 +92,12 @@ crate::strings! {
     delete_messages_delete = "Meine Nachrichten auch löschen" | "Delete my messages too";
     delete_password = "Passwort" | "Password";
     delete_email = "E-Mail-Adresse" | "Email address";
+    /// Prevents: typing something else into the field.
     delete_email_hint = "Gib zur Bestätigung deine E-Mail-Adresse ein."
         | "Enter your email address to confirm.";
     delete_email_wrong = "Das ist nicht die Adresse deines Kontos."
         | "That is not your account’s address.";
-    delete_deleting = "Löschen…" | "Deleting…";
+    delete_deleting = "Löschen …" | "Deleting…";
 }
 
 /// `devices.desktop`: "Gelabber 0.22 für Linux".

@@ -254,7 +254,7 @@ mod tests {
         let fail = Arc::new(AtomicBool::new(true));
         let api = failing(fail.clone());
         let mut harness = launcher(&api, "/");
-        let message = "Die Server konnten nicht geladen werden.";
+        let message = "Server nicht geladen.";
         wait_for_label(&mut harness, message);
         fail.store(false, Ordering::SeqCst);
         click_role(&mut harness, Role::Button, "Erneut versuchen");
@@ -270,7 +270,7 @@ mod tests {
         let _config = TempConfig::new("home-failed-idle");
         let api = failing(Arc::new(AtomicBool::new(true)));
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Die Server konnten nicht geladen werden.");
+        wait_for_label(&mut harness, "Server nicht geladen.");
         // Settled: the failure's toast and the window's first frames.
         crate::app::testkit::wait_for(&mut harness, "the app to stop repainting", |h| {
             !h.ctx.has_requested_repaint()
@@ -379,7 +379,7 @@ mod tests {
         click_node(&mut harness, "a retry button", |h| {
             h.query_all_by_label("Erneut versuchen").next().map(id_of)
         });
-        wait_for_label(&mut harness, "Wird geladen…");
+        wait_for_label(&mut harness, "Wird geladen …");
         harness.run_steps(5);
         // The page keeps its alert while the retry runs.
         let now = lefts(&harness);
@@ -530,7 +530,7 @@ mod tests {
         });
         let mut harness = launcher(&api, "/d");
         wait_for_label(&mut harness, "Navigation wird geladen");
-        wait_for_label(&mut harness, "Wird geladen…");
+        wait_for_label(&mut harness, "Wird geladen …");
         release.0.store(true, Ordering::SeqCst);
         wait_for(&mut harness, "the lists", |h| {
             h.query_by_label("Navigation wird geladen").is_none()

@@ -1552,7 +1552,7 @@ mod tests {
         );
         assert_eq!(
             row(NoiseFilterUsed::Strong, StrongFilterState::Active, 0.0),
-            "läuft; erste Messung nach einer Sekunde"
+            "läuft, erste Messung nach einer Sekunde"
         );
         assert_eq!(
             row(NoiseFilterUsed::Standard, StrongFilterState::Loading, 0.0),

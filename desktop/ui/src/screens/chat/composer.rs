@@ -2492,7 +2492,7 @@ mod tests {
         drop(wide);
 
         let mut h = run(320.0);
-        for gone in ["Senden", "GIF senden", "Planen…"] {
+        for gone in ["Senden", "GIF senden", "Planen …"] {
             assert!(h.query_by_label(gone).is_none(), "{gone}");
         }
         let pick = |h: &mut egui_kittest::Harness<'_>, entry: &str| {
@@ -2513,8 +2513,8 @@ mod tests {
         h.run_steps(3);
         state.borrow_mut().draft = "Hallo".into();
         h.run_steps(2);
-        pick(&mut h, "Planen…");
-        h.get_by_label("Datum und Uhrzeit wählen…");
+        pick(&mut h, "Planen …");
+        h.get_by_label("Datum und Uhrzeit wählen …");
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         assert_eq!(sent.get(), 0);

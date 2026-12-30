@@ -586,7 +586,10 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     let app = harness.state_mut().app().expect("app");
     // Any request now answers 401.
     app.client.load_gif_status();
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
     // The banner goes with the next page, as the query does.
@@ -597,7 +600,7 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     harness.run_steps(4);
     assert!(
         harness
-            .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
+            .query_by_label("Sitzung abgelaufen. Melde dich noch einmal an.")
             .is_none()
     );
 }
@@ -651,7 +654,10 @@ fn a_session_that_ends_between_two_frames_says_so_on_the_login_page() {
             && !client.busy()
             && client.with_state(|s| s.session_ended == Some(gelabber_client::SessionEnd::Expired))
     });
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
 
@@ -897,7 +903,7 @@ fn a_server_that_refuses_this_version_asks_for_an_update() {
     let _failing = crate::platform::open_testing::Recording::failing();
     harness.get_by_label("Update herunterladen").click();
     wait_for(&mut harness, "the toast", |h| {
-        h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+        h.query_by_label_contains("Browser nicht geöffnet.")
             .is_some()
     });
 }

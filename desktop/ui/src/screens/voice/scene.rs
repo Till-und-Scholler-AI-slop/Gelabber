@@ -757,7 +757,7 @@ impl Drawing<'_, '_> {
         }
     }
 
-    /// "Leute holen" after the last place.
+    /// "Mitglieder anrufen" after the last place.
     fn plus(&mut self, ui: &mut Ui, app: &AppCtx, plan: &Plan, offset: Vec2) {
         let Some(target) = plan.plus else { return };
         let ctx = ui.ctx().clone();
