@@ -1,0 +1,19 @@
+/* The picker a text field grows by (Tray.tsx). In a small window four rows
+   of emoji and the last message stay. */
+.lr-tray {
+  display: flex;
+  flex-direction: column;
+  height: clamp(204px, calc(var(--lr-100dvh, 100dvh) * 0.42), 320px);
+  min-height: 0;
+  padding: 8px 8px 0;
+  animation: lr-tray-in var(--lr-dur-fast) var(--lr-ease-enter);
+}
+.lr-tray > * {
+  flex: 1;
+  min-height: 0;
+}
+@keyframes lr-tray-in {
+  from {
+    opacity: 0;
+  }
+}

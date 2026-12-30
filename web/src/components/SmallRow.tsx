@@ -14,6 +14,7 @@ import "./smallRow.css";
 export type SmallRowAction = {
   label: string;
   icon: ReactNode;
+  disabled?: boolean;
   onSelect: () => void;
 };
 
@@ -40,7 +41,8 @@ export function SmallRow({
   actions?: readonly SmallRowAction[];
   /** The message's text. */
   children: ReactNode;
-  /** Its files, which open by themselves. */
+  /** Under the text: its files, which open by themselves, or what is to be
+   * said about it. */
   files?: ReactNode;
 }) {
   const body = (
@@ -91,6 +93,7 @@ export function SmallRow({
               size="xs"
               label={action.label}
               icon={action.icon}
+              disabled={action.disabled}
               onClick={action.onSelect}
             />
           ))}

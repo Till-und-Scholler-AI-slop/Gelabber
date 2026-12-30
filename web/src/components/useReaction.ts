@@ -113,7 +113,8 @@ export function useReaction(message: Message, canReact: boolean) {
     );
   };
   // The picker is the row's, so the action sheet can open it too.
-  const [picking, setPicking] = useState(false);
+  // First the usual ones in a row, then all of them.
+  const [picking, setPicking] = useState<"row" | "all" | null>(null);
   // So is "View reactions" (GEL-100): the emoji it shows the people of.
   const [viewing, setViewing] = useState<string | null>(null);
   if (viewing !== null && reactions.length === 0) setViewing(null);

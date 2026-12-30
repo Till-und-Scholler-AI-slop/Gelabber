@@ -177,7 +177,6 @@ export default function GifPicker({
 }) {
   const t = useT(chat);
   const tc = useT(common);
-  const id = useId();
   const searchField = useRef<HTMLInputElement>(null);
   const [input, setInput] = useState(() => search.slice(0, SEARCH_MAX));
   const [topic, setTopic] = useState("");
@@ -206,13 +205,10 @@ export default function GifPicker({
       />
     ));
   return (
-    <div className="lr-gif-picker flex flex-col gap-3">
-      <label htmlFor={`${id}-search`} className="text-sm font-medium">
-        {t("gif.search")}
-      </label>
+    <div className="lr-gif-picker">
       <Input
         ref={searchField}
-        id={`${id}-search`}
+        aria-label={t("gif.search")}
         type="search"
         value={input}
         onChange={(event) => setInput(event.target.value)}
@@ -222,7 +218,10 @@ export default function GifPicker({
         autoFocus
         enterKeyHint="search"
       />
-      <p role="status" className="text-xs text-lr-muted">
+      <p
+        role="status"
+        className={gifs.length > 0 ? "sr-only" : "text-xs text-lr-muted"}
+      >
         {status}
       </p>
       <p role="alert" className="lr-field-error lr-gif-star-failure">

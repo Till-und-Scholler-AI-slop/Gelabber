@@ -26,7 +26,7 @@ import {
 } from "../components/MessageTextField.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { PictureEditor } from "../components/PictureEditor.tsx";
-import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
+import { EmojiTray } from "../components/Tray.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { GhostButton } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -285,7 +285,8 @@ function NewPostForm({
             size="xs"
             label={tChat("composer.insertEmoji")}
             icon={<SmileIcon size={18} />}
-            onClick={() => setPicking(true)}
+            aria-expanded={picking}
+            onClick={() => setPicking(!picking)}
           />
           {mayAttach ? (
             <IconButton
@@ -307,6 +308,16 @@ function NewPostForm({
             }}
           />
         </div>
+        {picking ? (
+          <EmojiTray
+            label={tChat("composer.insertEmoji")}
+            onClose={() => {
+              setPicking(false);
+              text.input.current?.focus();
+            }}
+            onSelect={insert}
+          />
+        ) : null}
         {files.files.length > 0 ? (
           <AttachedFiles
             files={files.files}
@@ -399,14 +410,6 @@ function NewPostForm({
           onClose={() => setCropping(null)}
         />
       ) : null}
-      <Modal
-        open={picking}
-        onClose={() => setPicking(false)}
-        title={tChat("composer.insertEmoji")}
-        wide
-      >
-        {picking ? <EmojiPickerLoader onSelect={insert} /> : null}
-      </Modal>
     </>
   );
 }

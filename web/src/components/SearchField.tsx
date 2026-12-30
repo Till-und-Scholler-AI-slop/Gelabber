@@ -67,7 +67,7 @@ export function SearchField({
   const { marks, head, rest } = splitMarks(value, people);
   const at = caret.text === value ? caret.at : value.length;
   const asked =
-    focused && dismissed !== value ? askedAt(value, at, people) : null;
+    focused && value && dismissed !== value ? askedAt(value, at, people) : null;
 
   /** A filter as its mark says it: "Von Anna", "Enthält Bild". */
   const markName = (filter: Filter): string => {
@@ -282,7 +282,7 @@ export function SearchField({
         <ul
           id={listId}
           role="listbox"
-          className="lr-mention-list lr-search-suggestions"
+          className="ui-float lr-mention-list lr-search-suggestions"
           aria-label={t("search.suggestions")}
         >
           {options.map((option, index) => (
@@ -314,7 +314,10 @@ export function SearchField({
           }}
         />
       ) : asksValue && !asksValue.done && asksValue.key !== "has" ? (
-        <p role="status" className="lr-mention-note lr-search-suggestions">
+        <p
+          role="status"
+          className="ui-float lr-mention-note lr-search-suggestions"
+        >
           {t("search.noPeople")}
         </p>
       ) : null}
@@ -339,7 +342,7 @@ function DayPicker({
   const today = localDayOf(new Date());
   return (
     <div
-      className="lr-search-suggestions lr-search-day"
+      className="ui-float lr-search-suggestions lr-search-day"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();

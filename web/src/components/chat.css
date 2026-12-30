@@ -500,9 +500,6 @@ button.dm-peer-button:hover {
 [data-message-display="compact"] .lr-message-saved {
   top: 7px;
 }
-[data-message-display="compact"] .lr-message-actions {
-  top: -16px;
-}
 [data-message-display="compact"] .lr-message-avatar {
   visibility: hidden;
   width: 36px;
@@ -693,10 +690,6 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   gap: 8px;
   width: min(100%, 420px);
   margin-top: 4px;
-  padding: 12px;
-  border: 1px solid var(--lr-border);
-  border-radius: 7px;
-  background: var(--lr-panel);
 }
 .lr-poll-question {
   font-size: 15px;
@@ -717,18 +710,15 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
 .lr-poll-answers {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .lr-poll-answer {
   position: relative;
   display: flex;
-  min-height: 38px;
+  min-height: 32px;
   overflow: hidden;
-  border: 1px solid var(--lr-border);
-  border-radius: 5px;
-}
-.lr-poll-answer[data-mine] {
-  border-color: var(--lr-accent);
+  border-radius: var(--lr-radius-small);
+  background: color-mix(in srgb, var(--lr-text) 5%, transparent);
 }
 .lr-poll-answer[data-open]:hover {
   background: var(--lr-hover);
@@ -740,12 +730,11 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
 .lr-poll-bar {
   position: absolute;
   inset: 0 auto 0 0;
-  background: color-mix(in srgb, var(--lr-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--lr-text) 12%, transparent);
   transition: width 0.2s ease-out;
 }
-.lr-poll-answer[data-mine] > .lr-poll-bar,
 .lr-poll-answer[data-won] > .lr-poll-bar {
-  background: color-mix(in srgb, var(--lr-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--lr-text) 20%, transparent);
 }
 .lr-poll-vote {
   display: flex;
@@ -753,7 +742,7 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 5px 10px;
   font-size: 14px;
   color: var(--lr-text);
   text-align: left;
@@ -772,9 +761,11 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   position: relative;
   min-width: 0;
 }
+/* The own vote. */
 .lr-poll-vote > svg {
   position: relative;
   flex-shrink: 0;
+  color: var(--lr-accent-text);
 }
 .lr-poll-answer[data-won] > .lr-poll-vote {
   font-weight: 650;
@@ -1131,11 +1122,23 @@ span.lr-md-codeblock {
   cursor: pointer;
 }
 .lr-spoiler-cover :is(img, video) {
-  filter: blur(28px) brightness(0.7);
+  filter: blur(24px) brightness(0.6);
+  scale: 1.1;
   pointer-events: none;
 }
+/* Shown, it clears up. */
+:is(.lr-picture, .lr-spoiler-file, .lr-shared-cover):focus
+  > :not(.lr-spoiler-cover)
+  :is(img, video) {
+  animation: lr-spoiler-clear 200ms var(--lr-ease-enter);
+}
+@keyframes lr-spoiler-clear {
+  from {
+    filter: blur(24px) brightness(0.6);
+  }
+}
 .lr-spoiler-label {
-  font-weight: 700;
+  font-weight: 600;
 }
 :is(
     .lr-attachment-image,
@@ -1519,40 +1522,41 @@ video.lr-preview-media {
   max-height: 240px;
 }
 
-/* Actions float over the row's top edge and only show on hover or focus. */
+/* The actions stand in the row's own first line and only show on hover or
+   focus. */
 .lr-message-actions {
   position: absolute;
-  top: -14px;
+  top: 0;
   right: 16px;
   z-index: 2;
   display: flex;
-  gap: 2px;
-  padding: 2px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius);
   background: var(--lr-panel);
-  box-shadow: 0 4px 14px #00000029;
   opacity: 0;
-  /* Hidden toolbars reach over the previous row; they must not catch its
-     clicks. Keyboard focus still reaches them and reveals them. */
+  /* Hidden, they must not catch clicks on the text. Keyboard focus still
+     reaches them and reveals them. */
   pointer-events: none;
   transition: opacity 0.12s;
 }
-.lr-message-row:hover .lr-message-actions,
-.lr-message-row:focus-within .lr-message-actions {
+.lr-message-row:is(:hover, :focus-within) .lr-message-actions,
+.lr-message-actions:has([aria-expanded="true"]) {
   opacity: 1;
   pointer-events: auto;
-}
-.lr-message-continued .lr-message-actions {
-  top: -16px;
 }
 .lr-message-action {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 28px;
+  width: 28px;
+  height: 22px;
   border-radius: var(--lr-radius-small);
   color: var(--lr-muted);
+}
+@container app (max-width: 800px) {
+  /* Only reacting, answering and "Mehr". */
+  .lr-message-action:is(.lr-message-quick, .is-wide-only) {
+    display: none;
+  }
 }
 .lr-message-action:hover {
   background: var(--lr-hover);
@@ -1617,21 +1621,19 @@ video.lr-preview-media {
 }
 .lr-message-menu-reactions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 2px 2px 8px;
+  justify-content: space-between;
+  padding: 0 6px 4px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--lr-border);
 }
 .lr-message-menu-emoji {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--lr-radius-full);
-  background: var(--lr-surface);
+  width: 30px;
+  height: 28px;
+  border-radius: var(--lr-radius-sm);
   color: var(--lr-muted);
-  font-size: 18px;
+  font-size: 17px;
 }
 .lr-message-menu-emoji:hover,
 .lr-message-menu-emoji:focus-visible {
@@ -1639,7 +1641,6 @@ video.lr-preview-media {
   color: var(--lr-text);
 }
 .lr-message-menu-emoji.is-mine {
-  box-shadow: inset 0 0 0 1px var(--lr-accent);
   background: var(--lr-selected);
 }
 .lr-message-menu-address {
@@ -1647,38 +1648,10 @@ video.lr-preview-media {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
-  margin: 4px 10px 8px;
+  margin: 4px 12px;
   font: var(--lr-type-meta);
   color: var(--lr-muted);
   overflow-wrap: anywhere;
-}
-.lr-message-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: var(--lr-control-sm);
-  padding: 0 10px;
-  border-radius: var(--lr-radius-sm);
-  color: var(--lr-text);
-  font: var(--lr-type-ui);
-  text-align: left;
-}
-.lr-message-menu-item > svg {
-  flex-shrink: 0;
-  color: var(--lr-muted);
-}
-.lr-message-menu-item:hover,
-.lr-message-menu-item:focus-visible {
-  background: var(--lr-hover);
-}
-.lr-message-menu-item.is-danger,
-.lr-message-menu-item.is-danger > svg {
-  color: var(--lr-danger);
-}
-.lr-message-menu-divider {
-  margin: 4px 0;
-  border: 0;
-  border-top: 1px solid var(--lr-border);
 }
 @media (pointer: coarse) {
   .lr-message-menu-reactions {
@@ -1690,10 +1663,6 @@ video.lr-preview-media {
     width: 44px;
     height: 44px;
     font-size: 22px;
-  }
-  .lr-message-menu-item {
-    min-height: 48px;
-    font-size: 16px;
   }
 }
 
@@ -1969,11 +1938,17 @@ video.lr-preview-media {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
-.lr-gif-scroll {
+.lr-gif-picker {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  max-height: calc(var(--lr-100dvh) * 0.5);
+  gap: 8px;
+}
+.lr-gif-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
   overflow-y: auto;
 }
 .lr-gif-heading {
@@ -1986,16 +1961,11 @@ video.lr-preview-media {
 }
 .lr-gif-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 6px;
 }
-@container app (min-width: 480px) {
-  .lr-gif-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 .lr-gif-tile {
-  height: 112px;
+  height: 96px;
   overflow: hidden;
   border-radius: var(--lr-radius);
   background: var(--lr-panel);
@@ -2058,25 +2028,16 @@ video.lr-preview-media {
   }
 }
 .lr-gif-topics {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
-@container app (min-width: 480px) {
-  .lr-gif-topics {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
 .lr-gif-topic {
-  min-height: 44px;
-  padding: 0 12px;
-  overflow: hidden;
-  border-radius: var(--lr-radius);
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--lr-radius-full);
   background: var(--lr-surface);
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: var(--lr-type-ui);
 }
 .lr-gif-topic:hover {
   background: var(--lr-hover);
@@ -3803,45 +3764,11 @@ button.lr-md-time:hover {
   opacity: 0.6;
 }
 
-/* The paperclip's menu on touch screens (#574), above the composer. */
 .lr-composer-attach {
-  position: relative;
   display: inline-flex;
 }
 .lr-composer-attach-menu {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
-  /* Over the floating view (floating.css `.live-float-area`), which may sit
-     in the corner above the composer. */
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  min-width: 200px;
-  padding: 6px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius);
-  background: var(--lr-panel);
-  box-shadow: var(--lr-shadow-popover, 0 8px 24px rgb(0 0 0 / 0.2));
-}
-.lr-composer-attach-menu > button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--lr-radius-small);
-  font-size: 15px;
-  color: var(--lr-text);
-  text-align: left;
-}
-.lr-composer-attach-menu > button:hover,
-.lr-composer-attach-menu > button:focus-visible {
-  background: var(--lr-hover);
-}
-.lr-composer-attach-menu > button > :first-child {
-  width: 20px;
-  text-align: center;
+  min-width: 180px;
 }
 
 /* A picture and its alt text badge (#575). The badge sits outside the

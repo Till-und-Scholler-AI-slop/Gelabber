@@ -1,26 +1,23 @@
 import { serverNow } from "../api/client.ts";
-import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
-import { FriendButton } from "../friends/FriendButton.tsx";
-import { NicknameActions } from "../people/NicknameActions.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { badgesOf } from "../profile/badges.ts";
-import { ReportButton } from "../reports/ReportButton.tsx";
 import { personCall } from "../voice/activeCalls.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
+import { PersonActions } from "./PersonProfile.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
 import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
 import { useUserCard } from "./userCard.ts";
-import { Button, GhostButton } from "./ui/Button.tsx";
+import { Button } from "./ui/Button.tsx";
 
 /**
  * The body of a DM peer's profile: card, voice place and actions. The
  * profile dialog shows it, and the profile column next to a direct message
- * (GEL-324). `onClose`: the dialog's, with its "Schließen" button.
+ * (GEL-324). `onClose`: the dialog's.
  */
 export function UserProfilePanel({
   userId,
@@ -36,11 +33,7 @@ export function UserProfilePanel({
   active: boolean;
   onClose?: () => void;
 }) {
-  const { query, person, self, nickname, shown } = useUserCard(
-    userId,
-    known,
-    active,
-  );
+  const { query, person, nickname } = useUserCard(userId, known, active);
   const card = query.data;
   const blocked = useBlockedIds().has(userId);
   const place = personCall(
@@ -69,6 +62,14 @@ export function UserProfilePanel({
           {tc("tryAgain")}
         </Button>
       ) : null}
+      <PersonActions
+        person={{ id: userId, name: person.name, bot: person.bot }}
+        card={card}
+        onLeave={onClose}
+      />
+      {place ? (
+        <ProfilePlace userId={userId} place={place} named onLeave={onClose} />
+      ) : null}
       {card ? (
         <dl className="member-profile__details">
           <ProfileDate label={t("profile.created")} at={card.created_at} />
@@ -78,31 +79,7 @@ export function UserProfilePanel({
           />
         </dl>
       ) : null}
-      {place ? (
-        <ProfilePlace userId={userId} place={place} named onLeave={onClose} />
-      ) : null}
       <ProfileShared card={card} onLeave={onClose} />
-      <div className="member-profile__actions">
-        {self ? null : (
-          <>
-            {person.bot ? null : (
-              <FriendButton
-                userId={userId}
-                name={shown}
-                canFriend={card?.can_friend}
-              />
-            )}
-            <NicknameActions userId={userId} name={person.name} />
-            <BlockButton userId={userId} name={shown} />
-            {person.bot ? null : (
-              <ReportButton userId={userId} name={person.name} />
-            )}
-          </>
-        )}
-        {onClose ? (
-          <GhostButton onClick={onClose}>{tc("close")}</GhostButton>
-        ) : null}
-      </div>
     </div>
   );
 }

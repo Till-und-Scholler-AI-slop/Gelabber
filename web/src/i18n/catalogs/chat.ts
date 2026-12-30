@@ -35,12 +35,6 @@ export const chat = defineCatalog(
     "list.newDividerLabel": "Neue Nachrichten",
     "list.newDivider": "Neu",
     "list.empty": "Noch keine Nachrichten. Schreib die erste.",
-    "list.startOfDm": "Anfang der Unterhaltung.",
-    "list.startOfChannel": "Anfang des Kanals.",
-    "list.startOfVoiceChat": "Anfang des Chats.",
-    "start.for": "Dieser Kanal ist für {summary}.",
-    "start.ownerOnly": "Dieser Kanal ist nur für den Inhaber.",
-    "start.edit": "Kanal bearbeiten",
     "start.invite": "Leute einladen",
     // The start of a DM (GEL-289): how the viewer stands to the person.
     "dmStart.anniversary": {
@@ -139,10 +133,11 @@ export const chat = defineCatalog(
     "forward.refused": "Diese Nachricht lässt sich nicht weiterleiten.",
     "forward.gone": "Diese Nachricht gibt es nicht mehr.",
     "menu.copyText": "Text kopieren",
+    "menu.more": "Mehr",
+    "menu.shift": "Umschalt",
     // Beside "Link kopieren" of the picture that was clicked (GEL-132).
     "menu.copyMessageLink": "Nachrichtenlink kopieren",
-    "menu.report": "Melden",
-    "menu.flag": "An Moderation melden",
+    "menu.report": "An Betreiber melden",
     "menu.pin": "Anpinnen",
     "menu.unpin": "Nachricht abpinnen",
     "menu.markUnread": "Als ungelesen markieren",
@@ -205,10 +200,10 @@ export const chat = defineCatalog(
     "format.quote": "Zitat",
     "composer.insertEmoji": "Emoji einfügen",
     "composer.sendGif": "GIF senden",
-    "composer.gifsOff": "Dein Betreiber hat GIFs ausgeschaltet.",
     // A GIF and files do not go in one message (GEL-351): on the GIF button,
     // and where files were to join a GIF.
     "composer.gifWithFiles": "Entferne zuerst die Dateien.",
+    "composer.gifsOff": "Dein Betreiber hat GIFs ausgeschaltet.",
     "composer.filesWithGif": "Entferne zuerst das GIF.",
     // "Bearbeiten" on an unsent message whose GIF or files have no room.
     "composer.takeBackBlocked":
@@ -298,8 +293,8 @@ export const chat = defineCatalog(
 
     // Scheduled messages (GEL-96): the menu at the send button, the dialog
     // with the time, the line above the composer and the list.
-    "schedule.open": "Planen…",
     "schedule.menu": "Nachricht planen",
+    "schedule.entry": "Planen…",
     "schedule.inHour": "In 1 Stunde",
     "schedule.tomorrow": "Morgen um {time}",
     "schedule.monday": "Montag um {time}",
@@ -320,6 +315,7 @@ export const chat = defineCatalog(
       one: "Geplant: {count} Nachricht konnte nicht gesendet werden",
       other: "Geplant: {count} Nachrichten konnten nicht gesendet werden",
     },
+    "schedule.tab": "Geplant",
     "schedule.title": "Geplante Nachrichten",
     "schedule.empty": "Keine geplanten Nachrichten.",
     "schedule.isReply": "Antwort",
@@ -384,6 +380,7 @@ export const chat = defineCatalog(
     "attachment.previewLoading": "Vorschau wird geladen…",
     "attachment.uploadProgress": "Wird hochgeladen … {percent} %",
     "attachment.more": "{count} weitere Bilder",
+    "attachment.showSpoiler": "Spoiler anzeigen",
     "attachment.spoiler": "Spoiler",
     "attachment.markSpoiler": "Als Spoiler markieren",
     "attachment.animated": "GIF",
@@ -436,7 +433,6 @@ export const chat = defineCatalog(
 
     // Polls (GEL-90).
     "poll.line": "Umfrage: {question}",
-    "poll.chooseOne": "Wähle eine Antwort",
     "poll.chooseSeveral": "Mehrere Antworten möglich",
     "poll.votesShare": {
       one: "{count} Stimme · {share}",
@@ -446,7 +442,6 @@ export const chat = defineCatalog(
       one: "{text}, {count} Stimme, {share}",
       other: "{text}, {count} Stimmen, {share}",
     },
-    "poll.noVotes": "Noch keine Stimmen",
     "poll.voters": {
       one: "{count} Person hat abgestimmt",
       other: "{count} Personen haben abgestimmt",
@@ -779,12 +774,6 @@ export const chat = defineCatalog(
     "list.newDividerLabel": "New messages",
     "list.newDivider": "New",
     "list.empty": "No messages yet. Write the first one.",
-    "list.startOfDm": "Start of the conversation.",
-    "list.startOfChannel": "Start of the channel.",
-    "list.startOfVoiceChat": "Start of the chat.",
-    "start.for": "This channel is for {summary}.",
-    "start.ownerOnly": "This channel is only for the owner.",
-    "start.edit": "Edit channel",
     "start.invite": "Invite people",
     "dmStart.anniversary": {
       one: "You became friends a year ago today.",
@@ -878,9 +867,10 @@ export const chat = defineCatalog(
     "forward.refused": "This message can’t be forwarded.",
     "forward.gone": "This message no longer exists.",
     "menu.copyText": "Copy text",
+    "menu.more": "More",
+    "menu.shift": "Shift",
     "menu.copyMessageLink": "Copy message link",
-    "menu.report": "Report",
-    "menu.flag": "Flag to moderators",
+    "menu.report": "Report to operators",
     "menu.pin": "Pin",
     "menu.unpin": "Unpin message",
     "menu.markUnread": "Mark unread",
@@ -932,8 +922,8 @@ export const chat = defineCatalog(
     "format.quote": "Quote",
     "composer.insertEmoji": "Insert emoji",
     "composer.sendGif": "Send GIF",
-    "composer.gifsOff": "Your operator has switched GIFs off.",
     "composer.gifWithFiles": "Remove the files first.",
+    "composer.gifsOff": "Your operator has switched GIFs off.",
     "composer.filesWithGif": "Remove the GIF first.",
     "composer.takeBackBlocked": "Send or remove what is attached here first.",
     "composer.send": "Send",
@@ -1003,8 +993,8 @@ export const chat = defineCatalog(
     "upload.timedOut": "The upload took too long and was cancelled.",
     "upload.aborted": "The upload was cancelled.",
     "upload.failed": "The upload failed.",
-    "schedule.open": "Schedule…",
     "schedule.menu": "Schedule message",
+    "schedule.entry": "Schedule…",
     "schedule.inHour": "In 1 hour",
     "schedule.tomorrow": "Tomorrow at {time}",
     "schedule.monday": "Monday at {time}",
@@ -1024,6 +1014,7 @@ export const chat = defineCatalog(
       one: "Scheduled: {count} message could not be sent",
       other: "Scheduled: {count} messages could not be sent",
     },
+    "schedule.tab": "Scheduled",
     "schedule.title": "Scheduled messages",
     "schedule.empty": "No scheduled messages.",
     "schedule.isReply": "Reply",
@@ -1084,6 +1075,7 @@ export const chat = defineCatalog(
     "attachment.previewLoading": "Loading preview…",
     "attachment.uploadProgress": "Uploading … {percent} %",
     "attachment.more": "{count} more pictures",
+    "attachment.showSpoiler": "Show spoiler",
     "attachment.spoiler": "Spoiler",
     "attachment.markSpoiler": "Mark as spoiler",
     "attachment.animated": "GIF",
@@ -1133,7 +1125,6 @@ export const chat = defineCatalog(
     "composer.attachDocument": "File",
 
     "poll.line": "Poll: {question}",
-    "poll.chooseOne": "Choose one answer",
     "poll.chooseSeveral": "You can choose several answers",
     "poll.votesShare": {
       one: "{count} vote · {share}",
@@ -1143,7 +1134,6 @@ export const chat = defineCatalog(
       one: "{text}, {count} vote, {share}",
       other: "{text}, {count} votes, {share}",
     },
-    "poll.noVotes": "No votes yet",
     "poll.voters": {
       one: "{count} person voted",
       other: "{count} people voted",

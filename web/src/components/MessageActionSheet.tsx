@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type RefObject } from "react";
+import { useId, useState, type ReactNode, type RefObject } from "react";
 
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -20,20 +20,19 @@ import {
   PinIcon,
   PlusIcon,
   ReplyIcon,
+  MoreIcon,
+  ChevronIcon,
   ShareIcon,
-  ShieldIcon,
   SmileIcon,
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
 import type { Copied, ImageActions, Share } from "./imageActions.ts";
+import { QUICK_REACTIONS } from "../messages/quickReactions.ts";
 import { moveFocus } from "./menuKeys.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { Popover } from "./ui/Popover.tsx";
 import { useSharing } from "./useSharing.ts";
-
-/** The quick row of the sheet, in this order. */
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
 
 /** What can be done with one message; a missing entry is not offered. */
 export type MessageActions = {
@@ -67,7 +66,6 @@ export type MessageActions = {
   markUnread?: () => void;
   /** To the server's moderators (GEL-136): someone else's message in a
    * server channel. */
-  flag?: () => void;
   /** To the operator: only someone else's message. */
   report?: () => void;
   /** A moderator bans the account of an author who left (GEL-121). */
@@ -98,21 +96,22 @@ function ShareEntry({ share, onDone }: { share: Share; onDone: () => void }) {
     <button
       type="button"
       role="menuitem"
-      className="lr-message-menu-item"
+      className="shell-menu-item"
       aria-disabled={state === "loading" || undefined}
       onClick={() => void run()}
     >
-      <ShareIcon size={18} />
-      <span aria-live="polite">{t(label[state])}</span>
+      <ShareIcon size={16} />
+      <span className="shell-menu-label" aria-live="polite">
+        {t(label[state])}
+      </span>
     </button>
   );
 }
 
 /**
  * The entries: a row of quick reactions, what the pressed picture offers
- * (`image`, GEL-132), then reply, forward, edit, view the reactions, copy
- * the text and the link, pin, save, remind, mark unread, then flag, report,
- * ban the author and delete last. `mine` marks the reactions the viewer
+ * (`image`, GEL-132), then reply, forward, edit, copy and save, the rest
+ * behind "Mehr", and delete last. `mine` marks the reactions the viewer
  * already gave; picking one of those takes it back. `held`: a finger opened
  * the menu (GEL-343). What it was on then comes first, the picture before
  * the `link` it stands for, and a picture can be shared. Every entry closes
@@ -146,17 +145,19 @@ export function MessageActionItems({
     icon: ReactNode,
     action?: (shift: boolean) => void,
     title?: string,
+    danger = false,
   ) =>
     action ? (
       <button
+        key={label}
         type="button"
         role="menuitem"
-        className="lr-message-menu-item"
+        className={`shell-menu-item${danger ? " is-danger" : ""}`}
         title={title}
         onClick={(event) => run(() => action(event.shiftKey))()}
       >
         {icon}
-        {label}
+        <span className="shell-menu-label">{label}</span>
       </button>
     ) : null;
   const pressed =
@@ -166,20 +167,20 @@ export function MessageActionItems({
           <>
             {row(
               t("image.copy"),
-              <CopyIcon size={18} />,
+              <CopyIcon size={16} />,
               image.copy && (() => void image.copy?.().then(toast)),
             )}
             {row(
               t("link.copy"),
-              <LinkIcon size={18} />,
+              <LinkIcon size={16} />,
               image.copyLink && (() => void image.copyLink?.().then(toast)),
             )}
             {row(
               t("lightbox.openOriginal"),
-              <ExternalIcon size={18} />,
+              <ExternalIcon size={16} />,
               image.open,
             )}
-            {row(t("image.save"), <DownloadIcon size={18} />, image.save)}
+            {row(t("image.save"), <DownloadIcon size={16} />, image.save)}
             {held && image.share ? (
               <ShareEntry share={image.share} onDone={onDone} />
             ) : null}
@@ -192,17 +193,51 @@ export function MessageActionItems({
             </p>
             {row(
               t("link.copy"),
-              <LinkIcon size={18} />,
+              <LinkIcon size={16} />,
               () => void copyAddress(link),
             )}
-            {row(t("link.open"), <ExternalIcon size={18} />, () =>
+            {row(t("link.open"), <ExternalIcon size={16} />, () =>
               openLink(link, openInApp),
             )}
           </div>
         ) : null}
-        <hr className="lr-message-menu-divider" />
+        <hr className="shell-menu-separator" />
       </>
     ) : null;
+  // What is wanted less often, behind "Mehr".
+  const [unfolded, setUnfolded] = useState(false);
+  const onRest = (group: HTMLDivElement | null) => {
+    if (unfolded) group?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  };
+  const rest = [
+    row(
+      t("menu.viewReactions"),
+      <SmileIcon size={16} />,
+      actions.viewReactions,
+    ),
+    row(
+      image || link ? t("menu.copyMessageLink") : t("link.copy"),
+      <LinkIcon size={16} />,
+      actions.copyLink,
+    ),
+    row(t("bookmarks.remindMe"), <ClockIcon size={16} />, actions.remind),
+    row(
+      t("bookmarks.changeReminder"),
+      <ClockIcon size={16} />,
+      actions.changeReminder,
+    ),
+    row(t("menu.markUnread"), <UnreadIcon size={16} />, actions.markUnread),
+    row(t("menu.pin"), <PinIcon size={16} />, actions.pin),
+    row(t("menu.unpin"), <PinIcon size={16} />, actions.unpin),
+    row(t("menu.report"), <FlagIcon size={16} />, actions.report),
+    row(
+      t("menu.banAccount"),
+      <BanIcon size={16} />,
+      actions.banAuthor,
+      undefined,
+      true,
+    ),
+  ].filter((entry) => entry !== null);
   return (
     <div className="lr-message-menu" onKeyDown={moveFocus}>
       {held ? pressed : null}
@@ -240,7 +275,7 @@ export function MessageActionItems({
               className="lr-message-menu-emoji"
               onClick={run(actions.moreReactions)}
             >
-              <PlusIcon size={18} />
+              <PlusIcon size={16} />
             </button>
           ) : null}
         </div>
@@ -248,60 +283,46 @@ export function MessageActionItems({
       {held ? null : pressed}
       {row(
         t("row.reply"),
-        <ReplyIcon size={18} />,
+        <ReplyIcon size={16} />,
         actions.reply,
         t("row.replyHint"),
       )}
-      {row(t("forward.action"), <ForwardIcon size={18} />, actions.forward)}
-      {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
-      {row(
-        t("menu.viewReactions"),
-        <SmileIcon size={18} />,
-        actions.viewReactions,
-      )}
-      {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
-      {row(
-        image || link ? t("menu.copyMessageLink") : t("link.copy"),
-        <LinkIcon size={18} />,
-        actions.copyLink,
-      )}
-      {row(t("menu.pin"), <PinIcon size={18} />, actions.pin)}
-      {row(t("menu.unpin"), <PinIcon size={18} />, actions.unpin)}
-      {row(t("bookmarks.save"), <BookmarkIcon size={18} />, actions.save)}
-      {row(t("bookmarks.unsave"), <BookmarkIcon size={18} />, actions.unsave)}
-      {row(t("bookmarks.remindMe"), <ClockIcon size={18} />, actions.remind)}
-      {row(
-        t("bookmarks.changeReminder"),
-        <ClockIcon size={18} />,
-        actions.changeReminder,
-      )}
-      {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
-      {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
-        <hr className="lr-message-menu-divider" />
-      ) : null}
-      {row(t("menu.flag"), <ShieldIcon size={18} />, actions.flag)}
-      {row(t("menu.report"), <FlagIcon size={18} />, actions.report)}
-      {actions.banAuthor ? (
+      {row(t("forward.action"), <ForwardIcon size={16} />, actions.forward)}
+      {row(t("row.edit"), <PencilIcon size={16} />, actions.edit)}
+      {row(t("menu.copyText"), <CopyIcon size={16} />, actions.copy)}
+      {row(t("bookmarks.save"), <BookmarkIcon size={16} />, actions.save)}
+      {row(t("bookmarks.unsave"), <BookmarkIcon size={16} />, actions.unsave)}
+      {rest.length === 0 ? null : unfolded || rest.length < 3 ? (
+        <div ref={onRest} role="none">
+          {rest}
+        </div>
+      ) : (
         <button
           type="button"
           role="menuitem"
-          className="lr-message-menu-item is-danger"
-          onClick={run(actions.banAuthor)}
+          aria-expanded={false}
+          className="shell-menu-item"
+          onClick={() => setUnfolded(true)}
         >
-          <BanIcon size={18} />
-          {t("menu.banAccount")}
+          <MoreIcon size={16} />
+          <span className="shell-menu-label">{t("menu.more")}</span>
+          <ChevronIcon size={14} />
         </button>
-      ) : null}
+      )}
+      {actions.remove ? <hr className="shell-menu-separator" /> : null}
       {actions.remove ? (
         <button
           type="button"
           role="menuitem"
-          className="lr-message-menu-item is-danger"
+          className="shell-menu-item is-danger"
           title={t("menu.deleteHint")}
           onClick={(event) => run(() => actions.remove?.(event.shiftKey))()}
         >
-          <TrashIcon size={18} />
-          {tc("delete")}
+          <TrashIcon size={16} />
+          <span className="shell-menu-label">
+            {tc("delete")}
+            {held ? null : <small>{t("menu.shift")}</small>}
+          </span>
         </button>
       ) : null}
     </div>

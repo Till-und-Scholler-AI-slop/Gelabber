@@ -74,3 +74,16 @@
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-md);
 }
+
+.report-form {
+  display: grid;
+  gap: 8px;
+}
+.report-form__quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}

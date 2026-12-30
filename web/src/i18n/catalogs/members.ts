@@ -74,7 +74,9 @@ export const members = defineCatalog(
     "profile.inRoom": "In {channel}",
     "profile.liveIn": "Live in {channel}",
     "profile.edit": "Profil bearbeiten",
-    "profile.message": "Nachricht senden",
+    "profile.message": "Nachricht",
+    "profile.whole": "Ganzes Profil",
+    "profile.more": "Mehr",
     "profile.opening": "Unterhaltung wird geöffnet…",
     // For moderators: the server's search for what the member wrote (GEL-144).
     "profile.messages": "Nachrichten von {name}",
@@ -187,7 +189,9 @@ export const members = defineCatalog(
     "profile.inRoom": "In {channel}",
     "profile.liveIn": "Live in {channel}",
     "profile.edit": "Edit profile",
-    "profile.message": "Send message",
+    "profile.message": "Message",
+    "profile.whole": "Full profile",
+    "profile.more": "More",
     "profile.opening": "Opening conversation…",
     "profile.messages": "Messages by {name}",
 

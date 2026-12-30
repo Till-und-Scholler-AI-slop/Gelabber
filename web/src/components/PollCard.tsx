@@ -67,23 +67,17 @@ export function PollCard({
   const most = Math.max(...poll.answers.map(({ votes }) => votes));
   const [shown, setShown] = useState<number | null>(null);
   const foot = [
-    poll.voters > 0
-      ? t("poll.voters", { count: poll.voters })
-      : ended
-        ? null
-        : t("poll.noVotes"),
     timeLeft(minutes),
+    poll.voters > 0 ? t("poll.voters", { count: poll.voters }) : null,
   ].filter(Boolean);
   return (
     <div className="lr-poll">
       <p id={questionId} className="lr-poll-question">
         {message.content}
       </p>
-      {ended ? null : (
-        <p className="lr-poll-note">
-          {t(poll.multiple ? "poll.chooseSeveral" : "poll.chooseOne")}
-        </p>
-      )}
+      {poll.multiple && !ended ? (
+        <p className="lr-poll-note">{t("poll.chooseSeveral")}</p>
+      ) : null}
       <ul className="lr-poll-answers" aria-labelledby={questionId}>
         {poll.answers.map(({ text, votes }, index) => {
           const chosen = mine.includes(index);
@@ -130,13 +124,14 @@ export function PollCard({
                   className="lr-poll-count"
                   aria-haspopup="dialog"
                   aria-label={`${count}, ${t("poll.votersTitle", { answer: text })}`}
+                  title={count}
                   onClick={() => setShown(index)}
                 >
-                  {count}
+                  {percent}
                 </button>
               ) : (
                 <span className="lr-poll-count" aria-hidden="true">
-                  {count}
+                  {percent}
                 </span>
               )}
             </li>
@@ -144,7 +139,7 @@ export function PollCard({
         })}
       </ul>
       <div className="lr-poll-foot">
-        <span>{foot.join(" · ")}</span>
+        <span>{foot.join(", ")}</span>
         {canEnd && !readOnly && !ended ? (
           <EndButton
             onEnd={() => endPoll(client, message.channel_id, message.id)}

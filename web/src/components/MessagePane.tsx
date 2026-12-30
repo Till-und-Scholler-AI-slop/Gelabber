@@ -1546,7 +1546,6 @@ function HistoryStart({
   /** The conversation's own lines, under the start line. */
   children?: ReactNode;
 }) {
-  const t = useT(chat);
   if (mention !== "#")
     return (
       <div className="lr-history-start">
@@ -1560,7 +1559,6 @@ function HistoryStart({
           />
         ) : null}
         <h2>{peer ? personName(peer) : channelName}</h2>
-        <p>{t("list.startOfDm")}</p>
         {children}
       </div>
     );
@@ -1570,7 +1568,6 @@ function HistoryStart({
         {voice ? <SpeakerIcon size={20} /> : <HashIcon size={20} />}
         {channelName}
       </h2>
-      <p>{t(voice ? "list.startOfVoiceChat" : "list.startOfChannel")}</p>
       {children}
     </div>
   );
