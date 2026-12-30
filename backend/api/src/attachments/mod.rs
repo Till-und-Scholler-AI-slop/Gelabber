@@ -5,7 +5,8 @@
 //! module so there is no public object URL without a membership check.
 //! With `ATTACHMENT_DELIVERY=proxy` (#348) the upload link points at this
 //! module instead of MinIO, and downloads stream through it as well, so
-//! browsers only ever talk to the app's own origin.
+//! browsers only ever talk to the app's own origin. Thumbnails always stream
+//! through it, so that a browser can keep them (GEL-1034).
 
 pub mod cleanup;
 pub mod media;
@@ -24,7 +25,8 @@ use axum::body::Body as RawBody;
 use axum::extract::{Query, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_SECURITY_POLICY, CONTENT_TYPE, RANGE, VARY, X_CONTENT_TYPE_OPTIONS,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE, VARY,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
@@ -71,6 +73,12 @@ pub fn router() -> Router<AppState> {
 /// same 60 minutes a signed MinIO link and its cached copy live
 /// (`storage::GET_TTL`, accepted for access revocation).
 const PROXIED_CACHE: HeaderValue = HeaderValue::from_static("private, max-age=3600");
+
+/// How long a browser may show a thumbnail again without asking. After that
+/// it asks with the `ETag`, and access is checked before the `304`. Accepted
+/// by Rafael on 2026-12-30 with 30 minutes as the most, in the browser's own
+/// cache only: no `stale-while-revalidate`, no shared cache.
+const THUMBNAIL_CACHE: HeaderValue = HeaderValue::from_static("private, max-age=1800");
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Attachment {
@@ -350,7 +358,8 @@ struct DownloadParams {
     /// `?download=1`: the file to save, not to show (see `ObjectStore::download`).
     #[serde(default)]
     download: Option<String>,
-    /// `?size=400|800`: a picture's thumbnail with that long edge (#574).
+    /// `?size=400|800`: a picture's thumbnail with that long edge (#574),
+    /// from the API in both delivery modes (see `thumbnail`).
     /// Until the media worker has made it, the original, not to be cached.
     #[serde(default)]
     size: Option<String>,
@@ -361,6 +370,7 @@ struct DownloadRow {
     #[sqlx(flatten)]
     row: StoredRow,
     thumb_type: Option<String>,
+    media_version: i16,
 }
 
 async fn download(
@@ -381,9 +391,13 @@ async fn download(
             )])));
         }
     };
-    let DownloadRow { row, thumb_type } = sqlx::query_as::<_, DownloadRow>(
+    let DownloadRow {
+        row,
+        thumb_type,
+        media_version,
+    } = sqlx::query_as::<_, DownloadRow>(
         "SELECT id, message_id, channel_id, uploader_id, object_key, \
-                filename, content_type, size_bytes, thumb_type \
+                filename, content_type, size_bytes, thumb_type, media_version \
          FROM attachments WHERE id = $1 \
            AND (message_id IS NOT NULL OR scheduled_id IS NOT NULL OR expires_at > now())",
     )
@@ -417,21 +431,22 @@ async fn download(
     let save = params.download.as_deref() == Some("1") || !is_inline(&row.content_type);
     let disposition =
         content_disposition(if save { "attachment" } else { "inline" }, &row.filename);
-    // A thumbnail when one was asked for and exists; while the worker has
-    // not made it yet, the original, which the browser must not keep under
-    // the thumbnail's URL.
-    let thumb = match (edge, &thumb_type) {
-        (Some(edge), Some(kind)) if !save => {
-            Some((media::thumb_key(&row.object_key, edge), kind.as_str()))
-        }
-        _ => None,
-    };
-    let interim = edge.is_some() && thumb.is_none() && !save;
-    let thumbnail = thumb.is_some();
-    let (object_key, served) = match thumb {
-        Some((key, kind)) => (key, kind),
-        None => (row.object_key.clone(), served_type(&row.content_type)),
-    };
+    if let (Some(edge), Some(kind), false) = (edge, &thumb_type, save) {
+        let key = media::thumb_key(&row.object_key, edge);
+        return thumbnail(
+            &state.store,
+            &key,
+            kind,
+            &disposition,
+            media_version,
+            &request_headers,
+        )
+        .await;
+    }
+    // Until the worker has made the thumbnail, the original, which the
+    // browser must not keep under the thumbnail's URL.
+    let interim = edge.is_some() && !save;
+    let served = served_type(&row.content_type);
     // One clock read: the link's signing window and the redirect's cache
     // time must come from the same window.
     let now = SystemTime::now();
@@ -441,7 +456,7 @@ async fn download(
     let body = state
         .store
         .serve(
-            &object_key,
+            &row.object_key,
             served,
             // Always signed, so MinIO never replays one sent with the PUT.
             Some(disposition.as_str()),
@@ -473,13 +488,52 @@ async fn download(
             Ok(streamed(&disposition, served, save || interim, object))
         }
         Err(StoreError::NotFound) => Err(ApiError::NotFound),
-        Err(StoreError::RangeNotSatisfiable) => {
-            // The original's length; a thumbnail's is not in the row.
-            let size = (!thumbnail).then_some(row.size_bytes);
-            Ok(range_not_satisfiable(size))
-        }
+        Err(StoreError::RangeNotSatisfiable) => Ok(range_not_satisfiable(Some(row.size_bytes))),
         Err(err) => Err(store_internal(err)),
     }
+}
+
+/// A thumbnail for a caller whose access was just checked: through the API
+/// in both delivery modes, at an address that stays the same. A signed link
+/// changes with its window, and the browser then loads every picture it
+/// already has again. A `Range` is answered with the whole thumbnail.
+async fn thumbnail(
+    store: &ObjectStore,
+    key: &str,
+    content_type: &str,
+    disposition: &str,
+    media_version: i16,
+    request_headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    // The bytes at this address change only when the worker makes them anew.
+    let tag = format!("\"{media_version}\"");
+    let mut response = if holds(request_headers, &tag) {
+        let vary = [(VARY, HeaderValue::from_static("Cookie"))];
+        (StatusCode::NOT_MODIFIED, vary).into_response()
+    } else {
+        match store.stream(key).await {
+            Ok(object) => streamed(disposition, content_type, false, object),
+            Err(StoreError::NotFound) => return Err(ApiError::NotFound),
+            Err(err) => return Err(store_internal(err)),
+        }
+    };
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, THUMBNAIL_CACHE);
+    if let Ok(value) = HeaderValue::from_str(&tag) {
+        headers.insert(ETAG, value);
+    }
+    Ok(response)
+}
+
+/// Whether `If-None-Match` names `tag`; a proxy may have made it weak.
+fn holds(request_headers: &HeaderMap, tag: &str) -> bool {
+    request_headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|held| held.strip_prefix("W/").unwrap_or(held) == tag)
 }
 
 /// `416` for a range outside the object, with its `size` when known.

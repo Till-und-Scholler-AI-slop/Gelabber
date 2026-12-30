@@ -40,7 +40,7 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
 /// A 1200×900 photo as a phone writes it: EXIF with orientation 6 (shown
 /// rotated, so 900×1200) and a GPS block, XMP, and a "motion photo" video
 /// appended after the picture.
-fn phone_photo() -> Vec<u8> {
+pub(crate) fn phone_photo() -> Vec<u8> {
     let picture = RgbImage::from_fn(1200, 900, |x, y| {
         Rgb([(x % 256) as u8, (y % 256) as u8, 90])
     });
@@ -85,7 +85,7 @@ async fn post(client: &mut Client, channel: &str, ids: &[&str]) -> Value {
 }
 
 /// Until the media worker (started with the app) has handled the picture.
-async fn wait_for_worker(pool: &PgPool, id: &str) {
+pub(crate) async fn wait_for_worker(pool: &PgPool, id: &str) {
     let id = Uuid::parse_str(id).unwrap();
     for _ in 0..200 {
         let done: i16 = sqlx::query_scalar("SELECT media_version FROM attachments WHERE id = $1")
@@ -142,7 +142,7 @@ async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
             .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers["content-type"], "image/jpeg");
-        assert_eq!(headers["cache-control"], "private, max-age=3600");
+        assert_eq!(headers["cache-control"], "private, max-age=1800");
         let thumb_picture = image::load_from_memory(&thumb).unwrap();
         // Upright: the orientation is applied to the pixels.
         assert_eq!(
