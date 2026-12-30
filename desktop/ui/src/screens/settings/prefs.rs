@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::app_icon::AppIcon;
+use crate::platform::notify::rules::Kinds;
 use crate::platform::paths;
 use crate::theme::Saturation;
 use crate::theme::layout::{self, ListSizes};
@@ -180,16 +181,10 @@ impl Motion {
         }
     }
 
-    /// What the choice does here.
-    pub fn hint(self, ctx: &Context) -> &'static str {
-        match self {
-            Self::System if crate::platform::motion::system(ctx).is_none() => {
-                gelabber_i18n::settings::appearance_motion_system_unknown_hint()
-            }
-            Self::System => gelabber_i18n::settings::appearance_motion_system_hint(),
-            Self::Reduce => gelabber_i18n::settings::appearance_motion_reduce_hint(),
-            Self::Full => gelabber_i18n::settings::appearance_motion_full_hint(),
-        }
+    /// What the choice cannot do here.
+    pub fn hint(self, ctx: &Context) -> Option<&'static str> {
+        (self == Self::System && crate::platform::motion::system(ctx).is_none())
+            .then(gelabber_i18n::settings::appearance_motion_system_unknown_hint)
     }
 
     pub fn key(self) -> &'static str {
@@ -294,13 +289,6 @@ impl MessageDisplay {
         match self {
             Self::Cozy => gelabber_i18n::settings::appearance_message_display_cozy(),
             Self::Compact => gelabber_i18n::settings::appearance_message_display_compact(),
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::Cozy => gelabber_i18n::settings::appearance_message_display_cozy_hint(),
-            Self::Compact => gelabber_i18n::settings::appearance_message_display_compact_hint(),
         }
     }
 
@@ -447,7 +435,7 @@ pub struct Prefs {
     pub screen_mode: String,
     /// Bits per second; 0 = no limit.
     pub video_upload_limit: f64,
-    /// "Video nur in Software kodieren" and "Bevorzugter Codec" (GEL-190),
+    /// "Video ohne Grafikkarte kodieren" and "Bevorzugter Codec" (GEL-190),
     /// the web's `videoEncoder` (`auto` or `software`) and `preferredCodec`.
     pub video: VideoChoice,
     pub call_sounds: bool,
@@ -461,8 +449,10 @@ pub struct Prefs {
     pub desktop_notify: bool,
     /// The kinds the system notifications show (GEL-235), all until
     /// switched off; stored by the push's words.
-    pub notify_kinds: crate::platform::notify::rules::Kinds,
-    pub message_sound: bool,
+    pub notify_kinds: Kinds,
+    /// The kinds whose message sound plays, all until switched off; stored
+    /// like the kinds above.
+    pub sound_kinds: Kinds,
     /// The cue also for the conversation being read (GEL-201).
     pub open_conversation_sound: bool,
     /// The window's title, the taskbar and the tray also mark unread
@@ -598,7 +588,7 @@ impl Default for Prefs {
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
             notify_kinds: Default::default(),
-            message_sound: true,
+            sound_kinds: Default::default(),
             open_conversation_sound: false,
             unread_dot: true,
             taskbar_flash: true,
@@ -630,6 +620,12 @@ impl Default for Prefs {
             video_speed: 1.0,
         }
     }
+}
+
+/// The kinds stored under `key`; none for anything but a list.
+fn stored_kinds(v: &Value, key: &str) -> Option<Kinds> {
+    let kinds = v.get(key)?.as_array()?;
+    Some(Kinds::from_keys(kinds.iter().filter_map(Value::as_str)))
 }
 
 /// `storedCallSoundGroups`: a group that is not stored is on. Up to v0.24
@@ -782,15 +778,15 @@ impl Prefs {
             message_toasts: b("messageToasts", d.message_toasts),
             voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
-            notify_kinds: v.get("notifyKinds").and_then(Value::as_array).map_or(
-                d.notify_kinds,
-                |kinds| {
-                    crate::platform::notify::rules::Kinds::from_keys(
-                        kinds.iter().filter_map(Value::as_str),
-                    )
-                },
-            ),
-            message_sound: b("messageSound", d.message_sound),
+            notify_kinds: stored_kinds(v, "notifyKinds").unwrap_or(d.notify_kinds),
+            sound_kinds: stored_kinds(v, "soundKinds").unwrap_or_else(|| {
+                // One switch for all kinds before v0.34; remove in v0.36.
+                if b("messageSound", true) {
+                    d.sound_kinds
+                } else {
+                    Kinds::from_keys([])
+                }
+            }),
             open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
             unread_dot: b("unreadDot", d.unread_dot),
             taskbar_flash: b("taskbarFlash", d.taskbar_flash),
@@ -943,7 +939,7 @@ impl Prefs {
         put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
         put("notifyKinds", json!(self.notify_kinds.keys()));
-        put("messageSound", json!(self.message_sound));
+        put("soundKinds", json!(self.sound_kinds.keys()));
         put("openConversationSound", json!(self.open_conversation_sound));
         put("unreadDot", json!(self.unread_dot));
         put("taskbarFlash", json!(self.taskbar_flash));
@@ -1676,7 +1672,7 @@ mod tests {
     /// its own once it is off.
     #[test]
     fn the_kinds_of_system_notification_are_on_until_switched_off() {
-        use crate::platform::notify::rules::{Kind, Kinds};
+        use crate::platform::notify::rules::Kind;
         assert_eq!(Prefs::from_json(&json!({})).notify_kinds, Kinds::default());
         assert_eq!(
             Prefs::default().to_json()["notifyKinds"],
@@ -1697,6 +1693,21 @@ mod tests {
             Prefs::from_json(&json!({"notifyKinds": "dm"})).notify_kinds,
             Kinds::default()
         );
+    }
+
+    /// GEL-910: each kind has its own sound; who had switched the one sound
+    /// off keeps them all off.
+    #[test]
+    fn the_one_message_sound_becomes_a_sound_per_kind() {
+        use crate::platform::notify::rules::Kind;
+        assert_eq!(Prefs::from_json(&json!({})).sound_kinds, Kinds::default());
+        let off = Prefs::from_json(&json!({"messageSound": false}));
+        assert!(!off.sound_kinds.any());
+        let mut p = Prefs::default();
+        p.sound_kinds.set(Kind::Server, false);
+        let stored = p.to_json();
+        assert_eq!(stored["soundKinds"], json!(["dm", "request", "voice"]));
+        assert_eq!(Prefs::from_json(&stored), p);
     }
 
     /// GEL-28: the strong filter is kept; an unknown mode is Standard.

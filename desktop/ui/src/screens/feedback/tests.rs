@@ -159,7 +159,7 @@ fn the_dialog_lists_what_goes_along() {
     let api = api(0, Arc::default());
     let mut harness = launcher(&api, &format!("/s/{HOME}"));
     open_dialog(&mut harness);
-    let system = crate::screens::settings::security::os_name(gelabber_client::DeviceOs::THIS_BUILD)
+    let system = crate::screens::settings::devices::os_name(gelabber_client::DeviceOs::THIS_BUILD)
         .expect("a known system");
     let along = [
         "Desktop-App",

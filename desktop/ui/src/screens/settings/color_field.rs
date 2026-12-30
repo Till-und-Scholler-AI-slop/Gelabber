@@ -7,6 +7,7 @@ use gelabber_i18n::themes as texts;
 
 use super::themes::{editor_field, hex_of, parse_hex};
 use crate::theme::{Theme, corner, space};
+use crate::widgets::TextField;
 
 pub const HEIGHT: f32 = 40.0;
 
@@ -89,6 +90,43 @@ pub fn show(ui: &mut Ui, id: &str, label: &str, value: &mut String, edit: &mut C
     }
     ui.advance_cursor_after_rect(rect);
     *value != before
+}
+
+/// What a popover that picks a colour holds while it is open.
+#[derive(Default)]
+pub struct Panel {
+    picked: Picked,
+    /// The text of the hex field while it is typed in.
+    typed: Option<String>,
+}
+
+impl Panel {
+    /// The picker for the colour `label` and its hex field under it; `now`
+    /// ("" for none) follows both, and starts at `unset`.
+    pub fn show(&mut self, ui: &mut Ui, label: &str, now: &mut String, unset: Color32) {
+        let mut color = parse_hex(now).unwrap_or(unset);
+        if picker(ui, &mut color, &mut self.picked) {
+            *now = hex_of(color);
+            self.typed = None;
+        }
+        ui.add_space(space::S3);
+        let mut text = self.typed.clone().unwrap_or_else(|| hex_of(color));
+        let invalid = parse_hex(&text).is_none();
+        let field = TextField::new(("color-panel", label), &mut text)
+            .name(&texts::color_hex_label(label))
+            .invalid(invalid)
+            .char_limit(7)
+            .show(ui);
+        if field.response.changed() {
+            if parse_hex(&text).is_some() {
+                *now = text.to_lowercase();
+            }
+            self.typed = Some(text);
+        }
+        if field.response.lost_focus() {
+            self.typed = None;
+        }
+    }
 }
 
 const AREA: egui::Vec2 = vec2(224.0, 144.0);

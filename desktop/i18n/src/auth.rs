@@ -243,8 +243,8 @@ crate::strings! {
     reset_submitting = "Wird gespeichert…" | "Saving…";
     reset_done = "Passwort geändert. Andere Geräte sind abgemeldet."
         | "Password changed. Other devices are signed out.";
-    reset_providers_removed = "Verbinde deinen Anbieter unter Sicherheit neu."
-        | "Connect your provider again under Security.";
+    reset_providers_removed = "Verbinde deinen Anbieter unter Anmeldung & Sicherheit neu."
+        | "Connect your provider again under Sign-in & security.";
     reset_request_new = "Neuen Link anfordern" | "Request a new link";
 
     // /verify-email
@@ -459,8 +459,8 @@ crate::strings! {
     // Sign-in by approval from a signed-in device (GEL-266): /login shows a
     // code and its QR code until another device approves it.
     device_sign_in = "Mit anderem Gerät anmelden" | "Sign in with another device";
-    device_sign_in_lead = "Auf einem angemeldeten Gerät: Einstellungen › Sicherheit › Gerät anmelden"
-        | "On a signed-in device: Settings › Security › Sign in a device";
+    device_sign_in_lead = "Auf einem angemeldeten Gerät: Einstellungen › Anmeldung & Sicherheit › Geräte"
+        | "On a signed-in device: Settings › Sign-in & security › Devices";
     device_sign_in_qr = "QR-Code zum Anmelden dieses Geräts" | "QR code to sign in this device";
     device_sign_in_creating = "Code wird erstellt …" | "Creating a code …";
     // /sign-in/code: the second step for an account with two-factor sign-in.

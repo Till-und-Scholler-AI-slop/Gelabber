@@ -736,6 +736,7 @@ impl Platform {
                 in_front,
                 desktop_enabled: p.desktop_notify,
                 kinds: p.notify_kinds,
+                sounds: p.sound_kinds,
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
                 flash: p.taskbar_flash,
@@ -773,10 +774,10 @@ impl Platform {
             ));
         }
         let call = app.call().clone();
-        if outcome.sound && p.message_sound && !call.with_state(|s| s.deafened) {
+        if outcome.sound && !call.with_state(|s| s.deafened) {
             call.play_sound(gelabber_call::Sound::Message);
         }
-        if outcome.live_sound && p.message_sound && !deafened {
+        if outcome.live_sound && !deafened {
             call.play_sound(gelabber_call::Sound::LiveStart);
         }
         if self.shortcuts.tick(ctx, &call, &p) == After::ShowWindow {
@@ -1688,6 +1689,7 @@ mod tests {
                         max: 480.0,
                     },
                     shown,
+                    share: 1.0,
                 },
             );
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

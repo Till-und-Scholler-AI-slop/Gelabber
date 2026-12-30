@@ -279,8 +279,7 @@ pub(super) fn dialog(ui: &mut Ui, app: &mut AppCtx, form: &mut Form) -> bool {
                     && !layouts.is_empty()
                 {
                     let names: Vec<&str> = layouts.iter().map(|l| l.name.as_str()).collect();
-                    let picked =
-                        controls::chips_wrapped(ui, "starter", &names, *chosen, control::SM);
+                    let picked = controls::chips(ui, "starter", &names, *chosen, control::SM);
                     if let Some(picked) = picked.filter(|_| !pending) {
                         *chosen = picked;
                     }

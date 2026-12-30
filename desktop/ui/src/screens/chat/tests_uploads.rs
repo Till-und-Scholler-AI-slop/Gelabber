@@ -350,7 +350,7 @@ fn a_page_with_its_own_picture_shows_no_hint() {
     let _config = TempConfig::new("drop-profile");
     let api = api(&Arc::default());
     let mut harness = launcher(&api, "/settings/profile");
-    wait_for_label(&mut harness, "Bannerbild hochladen");
+    wait_for_label(&mut harness, "Banner hinzufügen");
     hover(&mut harness);
     assert!(harness.query_by_label(HINT).is_none());
     drop_file(&mut harness);

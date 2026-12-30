@@ -112,11 +112,10 @@ impl JoinApproval {
             None => (server.join_approval, server.join_message_required),
         };
         let before = (approval, required);
-        controls::switch_row_open(
+        controls::switch_row(
             ui,
             "join-approval",
-            texts::approval_label(),
-            Some(texts::approval_hint()),
+            controls::Named::new(texts::approval_label()).hint(texts::approval_hint()),
             &mut approval,
             saving,
         );

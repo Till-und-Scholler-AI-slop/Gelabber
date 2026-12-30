@@ -15,7 +15,7 @@ use super::{JONAS, LENA, MIRA, SERVER, SOFA};
 use crate::platform::paths;
 use crate::screens::settings::prefs;
 use crate::screens::voice::stage::{Kind, PicId};
-use crate::screens::voice::{levels, page, session, tile};
+use crate::screens::voice::{fullscreen, levels, page, session, tile};
 
 const OFF: &str = "Ton aus";
 
@@ -23,24 +23,21 @@ fn level(volume: f64, muted: bool) -> LiveLevel {
     LiveLevel { volume, muted }
 }
 
-/// The watched Lives of Jonas and Mira, one above the other.
-fn two_lives(place: tile::Place) -> (H, Call) {
+/// The watched Lives of Jonas and Mira, one above the other, this wide.
+fn two_lives(place: tile::Place, width: f32) -> (H, Call) {
     let (client, call) = offline();
     let mut h = harness(client, call.clone(), move |ui, app| {
         for (i, (user, name)) in [(JONAS, "Jonas"), (MIRA, "Mira")].into_iter().enumerate() {
             let mut live = picture(user, Kind::Live, name, false);
             live.watching = true;
             let at = pos2(312.0, 20.0 + 380.0 * i as f32);
-            tile::picture(
+            super::show_picture(
                 ui,
                 app,
-                Rect::from_min_size(at, vec2(640.0, 360.0)),
+                Rect::from_min_size(at, vec2(width, width * 9.0 / 16.0)),
                 &live,
                 None,
                 place,
-                false,
-                false,
-                1.0,
                 None,
             );
         }
@@ -70,7 +67,7 @@ fn press_first(h: &mut H) {
 
 #[test]
 fn the_speaker_on_a_picture_turns_off_that_live_alone() {
-    let (mut h, call) = two_lives(tile::Place::Grid);
+    let (mut h, call) = two_lives(tile::Place::Stage, 640.0);
     assert_eq!(off(&h), [false, false]);
     press_first(&mut h);
     assert_eq!(off(&h), [true, false]);
@@ -87,7 +84,7 @@ fn the_speaker_on_a_picture_turns_off_that_live_alone() {
 /// "Live-Ton" muted for all shows on each picture; the speaker there ends it.
 #[test]
 fn a_mute_of_all_lives_shows_on_each_picture() {
-    let (mut h, call) = two_lives(tile::Place::Float);
+    let (mut h, call) = two_lives(tile::Place::Float, 640.0);
     prefs::update(&h.ctx, |p| p.source_audio_muted = true);
     h.run_steps(4);
     assert_eq!(off(&h), [true, true]);
@@ -97,12 +94,12 @@ fn a_mute_of_all_lives_shows_on_each_picture() {
     assert_eq!(call.live_levels()[&JONAS], LiveLevel::default());
 }
 
-/// Fokus's small pictures have the sound in their menu only.
+/// A small picture beside the wall has the sound in its menu only.
 #[test]
 fn the_menu_sets_one_lives_volume_and_mute() {
-    let (mut h, call) = two_lives(tile::Place::Strip);
+    let (mut h, call) = two_lives(tile::Place::Stage, 200.0);
     assert_eq!(off(&h), [false; 0]);
-    h.query_all_by_label("Ton und Bild")
+    h.query_all_by_label("Weitere Aktionen")
         .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
         .expect("the menu")
         .click();
@@ -137,13 +134,16 @@ fn the_strip_sets_the_live_it_is_over() {
     let (client, call) = offline();
     call.set_state(state);
     let mut h = harness(client, call.clone(), move |ui, app| {
-        page::draw(ui, app, &room, ui.ctx().content_rect());
+        {
+            let rect = ui.ctx().content_rect();
+            page::draw(ui, app, &room, rect, rect.right())
+        };
     });
     let jonas = PicId {
         user: JONAS,
         kind: Kind::Live,
     };
-    page::open_fullscreen(&h.ctx, jonas);
+    fullscreen::open(&h.ctx, jonas);
     h.run_steps(4);
     h.get_by_role_and_label(Role::Slider, "Lautstärke dieses Lives");
     assert!(h.query_by_label("Live-Ton-Lautstärke").is_none());

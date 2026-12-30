@@ -102,7 +102,7 @@ crate::strings! {
     /// The user menu's button while an update waits for a click.
     update_ready = "Update bereit" | "Update ready";
     update_later = "Später" | "Later";
-    // After an update, once (GEL-286): its button opens Settings › About.
+    // After an update, once (GEL-286): its button opens "About" in Settings › App & help.
     whats_new_view = "Ansehen" | "View";
     // This app and the server more than one minor version apart (GEL-283).
     version_app_too_old = "Diese App ist zu alt. Lade die neue Version herunter."

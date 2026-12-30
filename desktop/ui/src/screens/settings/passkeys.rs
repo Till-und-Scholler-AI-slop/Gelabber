@@ -4,12 +4,11 @@
 //! Sicherheit with its "Passkey hinzufügen", and the list is read again
 //! when the window comes back to the front.
 
-use egui::{Sense, Ui};
+use egui::Ui;
 use gelabber_client::{AuthProvider, Passkey, SignInMethods};
 use gelabber_i18n::settings as texts;
 
-use super::controls::{self, RowButton, Status, action_row, section_row};
-use super::section::Section;
+use super::controls::{RowButton, Status, action_row};
 use super::sign_in::{
     Request, SECURITY_PATH, confirm_flow, dialog_actions, dialog_error, reauth_note,
     signed_in_afresh,
@@ -19,7 +18,6 @@ use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, error_message, field_message, format_day};
 use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::task::{Pending, poll};
-use crate::theme::Theme;
 use crate::widgets::{Button, Modal, TextField};
 
 /// Whether the account's only way to sign in is its one passkey: no
@@ -68,15 +66,14 @@ pub(super) fn rows(
         return change;
     }
     let status = row.status.current(ui);
-    let clicked = section_row(
+    let clicked = action_row(
         ui,
-        Section::Passkeys,
         texts::security_passkeys(),
         texts::security_passkeys_lead(),
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
-        &[RowButton::new(texts::security_passkeys_add_in_browser())],
+        Some(RowButton::new(texts::security_passkeys_add_in_browser())),
     );
-    if clicked.is_some() {
+    if clicked {
         row.status.clear();
         match oidc::opener(ui.ctx())(&add_page(app)) {
             Ok(()) => row.in_browser = true,
@@ -202,18 +199,6 @@ fn remove_dialog(
         .show(
             &ctx,
             |ui| {
-                let theme = Theme::of(ui.ctx());
-                let lead = texts::security_passkey_remove_lead();
-                let rect = controls::paragraph(
-                    ui,
-                    lead,
-                    controls::HINT,
-                    theme.c.muted,
-                    ui.available_width(),
-                );
-                let response = ui.interact(rect, ui.scope_id().with("lead"), Sense::hover());
-                crate::widgets::announce(&response, egui::Role::Label, lead);
-                ui.add_space(20.0);
                 let mut submitted = false;
                 if password {
                     let current = TextField::new("passkey_current_password", &mut d.current)

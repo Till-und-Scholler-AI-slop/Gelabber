@@ -345,7 +345,7 @@ impl JoinRequests {
     fn open_requests(&mut self, ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         let list = match &self.open {
             None => {
-                super::hint(ui, texts::join_requests_loading());
+                controls::hint(ui, texts::join_requests_loading());
                 return;
             }
             Some(Err(_)) => {
@@ -358,7 +358,7 @@ impl JoinRequests {
                 return;
             }
             Some(Ok(list)) if list.is_empty() => {
-                super::hint(ui, texts::join_requests_empty());
+                controls::hint(ui, texts::join_requests_empty());
                 return;
             }
             Some(Ok(list)) => list.clone(),
@@ -434,7 +434,7 @@ impl JoinRequests {
         let loading = history.load.is_some();
         let Some(pages) = &history.pages else {
             if !history.failed {
-                super::hint(ui, texts::join_requests_history_loading());
+                controls::hint(ui, texts::join_requests_history_loading());
             } else if crate::widgets::load_error(ui, texts::join_requests_history_failed(), loading)
             {
                 history.fetch(app, server, false);
@@ -442,7 +442,7 @@ impl JoinRequests {
             return;
         };
         if pages.entries.is_empty() {
-            super::hint(ui, texts::join_requests_history_empty());
+            controls::hint(ui, texts::join_requests_history_empty());
             return;
         }
         list_top(ui);
