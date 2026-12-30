@@ -26,6 +26,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
+use common::ws;
 
 const VIDEO: &str = "dQw4w9WgXcQ";
 
@@ -365,6 +366,29 @@ async fn a_link_behind_its_own_text_gets_a_card(pool: PgPool) {
     assert_eq!(previews.len(), 1);
     assert_eq!(previews[0]["url"], url);
     assert_eq!(previews[0]["title"], "Kaffee & Kuchen");
+}
+
+/// Whoever has the channel open gets the card as an edit of the message.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_card_reaches_an_open_channel_as_an_edit(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let mut state = common::ws_state(pool);
+    state.previews = Some(LinkPreviews::with_policy(policy));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut ada, "Team").await;
+    let channel = text_channel_id(&server);
+    let mut socket = ws::connect(addr, &ada).await;
+    let server_id = server["id"].as_str().unwrap().parse().unwrap();
+    ws::subscribe(&mut socket, server_id, channel.parse().unwrap()).await;
+    let text = format!("schau: {}/page", site.origin);
+    let sent = post(&mut ada, &channel, &text).await;
+    let edit = ws::until(&mut socket, |f| {
+        f["op"] == "e" && f["i"] == sent["id"] && f["d"].get("previews").is_some()
+    })
+    .await;
+    assert_eq!(edit["d"]["content"], text);
+    assert_eq!(edit["d"]["previews"][0]["title"], "Kaffee & Kuchen");
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
