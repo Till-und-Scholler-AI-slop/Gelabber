@@ -1499,6 +1499,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             ComposerAction::Typing(text) => client.typing_input(channel, &text),
             ComposerAction::StopTyping => client.stop_typing(),
+            // It and what was not sent are at the end, not among rows apart
+            // from it.
+            ComposerAction::EditLast | ComposerAction::ShowUnsent
+                if client
+                    .with_state(|s| s.messages(channel).is_some_and(|h| h.apart.is_some())) =>
+            {
+                show_latest(pane_state, &mut chat.contexts, channel);
+            }
             ComposerAction::EditLast => {
                 let last = client.with_state(|s| {
                     s.messages(channel).and_then(|h| {
@@ -1666,6 +1674,9 @@ fn run_actions(
     for action in actions {
         match action {
             ListAction::LoadOlder => client.load_older(channel),
+            ListAction::LoadNewer => client.load_newer(channel),
+            ListAction::LoadUnread => client.load_unread(channel),
+            ListAction::LoadNewest => client.load_newest(channel),
             ListAction::MarkRead => {
                 if ui.ctx().input(|i| i.focused) {
                     client.mark_read(channel);
@@ -1898,6 +1909,8 @@ mod tests_joins;
 mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_many_unread;
 #[cfg(test)]
 mod tests_media;
 #[cfg(test)]

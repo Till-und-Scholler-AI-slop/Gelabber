@@ -1,16 +1,45 @@
 use crate::Client;
 use crate::api::HistoryQuery;
 use crate::forums::{Holds, post_op};
-use crate::models::Conversation;
+use crate::http::ApiError;
+use crate::models::{Conversation, MessagePage, cursor};
 use crate::store::{OpState, PAGE_SIZE, State, View};
 use uuid::Uuid;
 
+/// The server gives at most this many messages before the one asked for,
+/// and as many after it (`/context`).
+const CONTEXT_SIDE: u32 = 30;
+
 impl Client {
     /// Fetches the newest page of a conversation again (retry after an
-    /// error, or a jump back to the present).
+    /// error). Rows apart from it stay: the list asks for their pages again.
     pub fn reload_channel(&self, channel: Uuid) {
+        let epoch = self.epoch();
+        let again = self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            let apart = h.apart.as_mut()?;
+            apart.failed = false;
+            h.error = None;
+            Some(h.stale)
+        });
+        if again == Some(Some(false)) {
+            return;
+        }
+        let this = self.clone();
+        self.spawn(async move { this.reread(channel, epoch).await });
+    }
+
+    /// From rows apart from them to the newest messages.
+    pub fn load_newest(&self, channel: Uuid) {
         let this = self.clone();
         let epoch = self.epoch();
+        self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            h.loading = true;
+            if let Some(apart) = &mut h.apart {
+                apart.failed = false;
+            }
+        });
         self.spawn(async move { this.load_latest(channel, epoch).await });
     }
 
@@ -177,6 +206,18 @@ impl Client {
                 }
                 Some(Holds::Messages) | None => {}
             }
+            if opened {
+                // Rows apart from the newest are for reading on from the
+                // first unread message.
+                this.write_in(epoch, |s| {
+                    let many = s.many_unread(channel);
+                    if let Some(h) = s.channels.get_mut(&channel)
+                        && (h.stale || !many)
+                    {
+                        h.forget_apart();
+                    }
+                });
+            }
             let fetch = this.with_state(|s| {
                 !hidden(s)
                     && s.channels
@@ -184,7 +225,12 @@ impl Client {
                         .is_none_or(|h| !h.loading && h.error.is_none() && (!h.loaded || h.stale))
             });
             if fetch {
-                this.load_latest(channel, epoch).await;
+                let first = this.with_state(|s| {
+                    s.many_unread(channel) && s.messages(channel).is_none_or(|h| !h.loaded)
+                });
+                if !first || !this.read_unread(channel, epoch).await {
+                    this.reread(channel, epoch).await;
+                }
             }
             this.inner.opening.lock().remove(&view);
         });
@@ -249,9 +295,168 @@ impl Client {
                 }
                 Err(error) => {
                     h.loading = false;
-                    h.error = Some(error);
+                    match &mut h.apart {
+                        Some(apart) => apart.failed = true,
+                        None => h.error = Some(error),
+                    }
                 }
             }
+        });
+    }
+
+    /// What the conversation shows, read again after missed events.
+    pub(super) async fn reread(&self, channel: Uuid, epoch: u64) {
+        let apart = self.with_state(|s| s.messages(channel).is_some_and(|h| h.apart.is_some()));
+        if !apart {
+            self.load_latest(channel, epoch).await;
+        } else if let Err(error) = self.reread_apart(channel, epoch).await {
+            self.write_in(epoch, |s| s.channel_mut(channel).error = Some(error));
+        }
+    }
+
+    /// Reads the rows apart from the newest again, page by page.
+    pub(super) async fn reread_apart(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
+        let range = self.with_state(|s| {
+            let rows = &s.messages(channel)?.messages;
+            Some((rows.first()?.created_at, rows.last()?.order_key()))
+        });
+        if let Some((first, last)) = range {
+            let mut from = (first, Uuid::nil());
+            while from < last {
+                let Some(gaps) = self.write_in(epoch, |s| s.channel_mut(channel).gaps) else {
+                    return Ok(());
+                };
+                let query = HistoryQuery::after(cursor(from), PAGE_SIZE);
+                let page = self.http().messages(channel, &query).await?;
+                let end = page.messages.last().map(|m| m.order_key());
+                self.write_in(epoch, |s| {
+                    s.channel_mut(channel).take_newer(page, from, gaps);
+                });
+                let Some(end) = end else { break };
+                from = end;
+            }
+        }
+        let joined = self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            h.stale = false;
+            h.apart.is_none()
+        });
+        if joined == Some(true) {
+            // The reader reached the newest meanwhile.
+            self.load_latest(channel, epoch).await;
+        }
+        Ok(())
+    }
+
+    /// Shows the conversation around its first unread message instead of at
+    /// its end; `loading` until then. If that fails, the rows stay.
+    pub fn load_unread(&self, channel: Uuid) {
+        let this = self.clone();
+        let epoch = self.epoch();
+        self.write_in(epoch, |s| s.channel_mut(channel).loading = true);
+        self.spawn(async move {
+            this.read_unread(channel, epoch).await;
+        });
+    }
+
+    async fn read_unread(&self, channel: Uuid, epoch: u64) -> bool {
+        let started = self.write_in(epoch, |s| {
+            let read = s.read.get(&channel)?.clone();
+            let h = s.channel_mut(channel);
+            h.loading = true;
+            let newest = h.latest().last().map(|m| m.created_order);
+            Some((newest.max(read.latest_order).unwrap_or_default(), read))
+        });
+        let Some(Some((newest, read))) = started else {
+            self.write_in(epoch, |s| s.channel_mut(channel).loading = false);
+            return false;
+        };
+        let around = match read.last_read() {
+            Some(id) => match self.around(channel, id).await {
+                // Deleted since: its place is still known.
+                Err(e) if e.is_gone() => match read.read_at {
+                    Some(at) => self.sides(channel, cursor((at, id))).await,
+                    None => Err(e),
+                },
+                answer => answer,
+            },
+            None => {
+                let joined = cursor((read.membership_at, Uuid::nil()));
+                self.sides(channel, joined).await
+            }
+        };
+        let done = self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            h.loading = false;
+            match around {
+                Ok(page) if !page.messages.is_empty() => {
+                    h.set_apart(page, newest);
+                    true
+                }
+                _ => false,
+            }
+        });
+        done == Some(true)
+    }
+
+    /// The messages around `id`.
+    async fn around(&self, channel: Uuid, id: Uuid) -> Result<MessagePage, ApiError> {
+        let context = self.http().message_context(channel, id).await?;
+        let above = context.messages.iter().position(|m| m.id == id);
+        Ok(MessagePage {
+            has_more: above.is_none_or(|above| above >= CONTEXT_SIDE as usize),
+            messages: context.messages,
+        })
+    }
+
+    /// The messages on both sides of a place without one.
+    async fn sides(&self, channel: Uuid, at: String) -> Result<MessagePage, ApiError> {
+        let above = HistoryQuery::before(at.clone(), CONTEXT_SIDE);
+        let below = HistoryQuery::after(at, PAGE_SIZE);
+        let http = self.http();
+        let (above, below) = tokio::try_join!(
+            http.messages(channel, &above),
+            http.messages(channel, &below)
+        )?;
+        Ok(MessagePage {
+            has_more: above.has_more,
+            messages: [above.messages, below.messages].concat(),
+        })
+    }
+
+    /// The next page towards the newest message, while the rows are apart
+    /// from it.
+    pub fn load_newer(&self, channel: Uuid) {
+        let epoch = self.epoch();
+        let started = self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            let from = h.messages.last()?.order_key();
+            let gaps = h.gaps;
+            let apart = h.apart.as_mut().filter(|apart| !apart.loading)?;
+            apart.loading = true;
+            apart.failed = false;
+            Some((from, gaps))
+        });
+        let Some(Some((from, gaps))) = started else {
+            return;
+        };
+        let this = self.clone();
+        self.spawn(async move {
+            let query = HistoryQuery::after(cursor(from), PAGE_SIZE);
+            let result = this.http().messages(channel, &query).await;
+            this.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                let follows = h.messages.last().map(|m| m.order_key()) == Some(from);
+                match result {
+                    Ok(page) if follows => h.take_newer(page, from, gaps),
+                    result => {
+                        if let Some(apart) = &mut h.apart {
+                            apart.loading = false;
+                            apart.failed = result.is_err();
+                        }
+                    }
+                }
+            });
         });
     }
 

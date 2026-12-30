@@ -21,6 +21,7 @@ crate::strings! {
     pane_to_previous = "Zurück zur vorherigen Stelle" | "Back to where you were";
     list_failed = "Nachrichten nicht geladen." | "Messages not loaded.";
     list_older_failed = "Ältere Nachrichten nicht geladen." | "Older messages not loaded.";
+    list_newer_failed = "Neuere Nachrichten nicht geladen." | "Newer messages not loaded.";
     list_reload = "Erneut laden" | "Reload";
     list_loading_older = "Ältere Nachrichten werden geladen …" | "Older messages…";
     list_new_divider_label = "Neue Nachrichten" | "New messages";

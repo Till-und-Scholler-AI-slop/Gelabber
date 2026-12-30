@@ -390,7 +390,7 @@ impl Client {
             if gone {
                 self.write_in(epoch, |s| s.apply_delete(channel, id));
             }
-            self.load_latest(channel, epoch).await;
+            self.reread(channel, epoch).await;
         }
     }
 

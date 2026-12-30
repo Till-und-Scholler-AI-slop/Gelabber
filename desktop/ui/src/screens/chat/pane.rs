@@ -269,13 +269,12 @@ impl ReadMark {
         if row.unread_count <= 0 {
             return None;
         }
-        let before_joining = row.read_at.is_some_and(|at| at < row.membership_at);
-        Some(match row.read_message_id {
-            Some(id) if !before_joining => ReadMark::Read {
+        Some(match row.last_read() {
+            Some(id) => ReadMark::Read {
                 id,
                 order: row.read_order,
             },
-            _ => ReadMark::Since(row.membership_at),
+            None => ReadMark::Since(row.membership_at),
         })
     }
 }
@@ -349,6 +348,12 @@ pub struct PaneState {
     pub last_marked: Option<Uuid>,
     /// The oldest row older history was last asked before.
     older_asked: Option<Uuid>,
+    /// The last row newer history was last asked after.
+    newer_asked: Option<Uuid>,
+    /// The messages around the first unread one were asked for.
+    unread_asked: bool,
+    /// The newest messages were asked for, to go to them.
+    latest_asked: bool,
     /// A scroll to the end was asked for (sent, jump pill).
     pub to_latest: bool,
     /// A scroll to the first unread row was asked for ("Springen",
@@ -504,6 +509,12 @@ pub struct ListInput<'a> {
 pub enum ListAction {
     Row(RowAction),
     LoadOlder,
+    /// The next page of rows apart from the newest.
+    LoadNewer,
+    /// The messages around the first unread one.
+    LoadUnread,
+    /// The newest messages, from rows apart from them.
+    LoadNewest,
     MarkRead,
     Reload,
     MarkReadNow,
@@ -965,6 +976,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let has_more = history.is_some_and(|h| h.has_more);
     let loading_older = history.is_some_and(|h| h.loading_older);
     let error = history.and_then(|h| h.error.as_ref());
+    let apart = history.and_then(|h| h.apart.as_ref());
     let painter = ui.painter_at(rect);
     crate::gradient::paint_page(&painter, rect);
 
@@ -1016,7 +1028,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     type Uploads = Option<Vec<gelabber_client::store::UploadState>>;
     let mut all: Vec<(&Message, Option<SendState>, Uploads)> =
         history.messages.iter().map(|m| (m, None, None)).collect();
-    for (p, m) in history.pending.iter().zip(pending.iter()) {
+    // My sends follow the newest message.
+    let unsent = history.pending.iter().zip(pending.iter());
+    for (p, m) in unsent.filter(|_| apart.is_none()) {
         let sending = p.status == SendStatus::Sending;
         let state = match &p.status {
             SendStatus::Sending => SendState::Sending {
@@ -1043,7 +1057,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         all.push((m, Some(state), uploads));
     }
     let refs: Vec<&Message> = all.iter().map(|(m, _, _)| *m).collect();
-    let opens_at = unread_anchor(&refs, pane.new_after.flatten(), has_more);
+    let opens_at = match unread_anchor(&refs, pane.new_after.flatten(), has_more) {
+        // All of them are read, but they are not the newest.
+        Anchor::End if apart.is_some() && pane.new_after.flatten().is_some() => Anchor::Older,
+        anchor => anchor,
+    };
     let new_index = match opens_at {
         Anchor::Row(index) => Some(index),
         Anchor::End | Anchor::Older => None,
@@ -1141,8 +1159,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     };
     let viewport = rect.height();
     let pill_space = if pane.pills_shown { PILL_SPACE } else { 0.0 };
-    let scroll_h = (top_row + content_h + pill_space).max(viewport);
-    let content_top = scroll_h - content_h - pill_space;
+    let newer_failed = apart.is_some_and(|apart| apart.failed);
+    let foot = pill_space + if newer_failed { OLDER_FAILED } else { 0.0 };
+    let scroll_h = (top_row + content_h + foot).max(viewport);
+    let content_top = scroll_h - content_h - foot;
     let max_offset = scroll_h - viewport;
     let starts: Vec<f32> = heights
         .iter()
@@ -1167,8 +1187,14 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.older_asked = None;
     }
     if !pane.opened && pane.new_after.is_some() {
-        let loading = loading_older || pane.older_asked == Some(oldest);
+        let loading = loading_older || pane.older_asked == Some(oldest) || history.loading;
+        // Once: if it fails, page by page.
+        let many = !pane.unread_asked && input.state.many_unread(input.channel);
         match opening(opens_at, pane.seek_left, loading, error.is_some()) {
+            Opening::Ask if many => {
+                pane.unread_asked = true;
+                actions.push(ListAction::LoadUnread);
+            }
             Opening::Ask => {
                 pane.older_asked = Some(oldest);
                 pane.seek_left -= 1;
@@ -1177,8 +1203,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             Opening::Wait => {}
             Opening::At(index) => {
                 pane.opened = true;
+                // Nothing unread among rows apart from the newest.
+                pane.to_latest |= index.is_none() && apart.is_some();
                 if let Some(at) = index.and_then(|i| starts.get(i))
-                    && content_h - (at - content_top) > viewport * 2.0 / 3.0
+                    && (apart.is_some() || content_h - (at - content_top) > viewport * 2.0 / 3.0)
                 {
                     pane.stick = false;
                     pane.offset = (at - (viewport / 3.0).round()).clamp(0.0, max_offset);
@@ -1201,6 +1229,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             Anchor::Older => {
                 pane.opened = false;
                 pane.seek_left = UNREAD_SEEK_PAGES;
+                pane.unread_asked = false;
                 pane.stick = false;
             }
             Anchor::End => {}
@@ -1208,9 +1237,23 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     // Whoever goes elsewhere meanwhile stays there.
     let (mut jumped, mut moved) = (None, None);
-    if pane.to_latest {
+    if pane.to_latest && apart.is_some() {
+        pane.opened = true;
+        if !pane.latest_asked {
+            pane.latest_asked = true;
+            actions.push(ListAction::LoadNewest);
+        } else if newer_failed {
+            // Where it says so.
+            pane.to_latest = false;
+            pane.latest_asked = false;
+            pane.offset = max_offset;
+            pane.anchor = None;
+        }
+    } else if pane.to_latest {
         pane.to_latest = false;
-        jumped = (!pane.stick).then_some(max_offset - pane.offset);
+        // Other rows: there is no way between them to glide.
+        let swapped = std::mem::take(&mut pane.latest_asked);
+        jumped = (!pane.stick && !swapped).then_some(max_offset - pane.offset);
         pane.stick = true;
         pane.opened = true;
     }
@@ -1323,9 +1366,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = pane.offset >= max_offset - 0.5;
         pane.scrolled_at = Some(now_t);
     }
+    // Pages added below rows apart from the newest move nothing.
+    pane.stick &= apart.is_none();
     // Measured from the last row, not the room under it: the pill goes
     // before the last row could come under it.
-    let at_latest = pane.offset >= max_offset - pill_space - LATEST_SLACK;
+    let at_latest = apart.is_none() && pane.offset >= max_offset - pill_space - LATEST_SLACK;
     pane.at_latest = at_latest;
 
     // Visible rows.
@@ -1355,6 +1400,20 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     {
         pane.older_asked = Some(oldest);
         actions.push(ListAction::LoadOlder);
+    }
+    // Newer ones likewise, when the last rows come into view.
+    let bottom_in_view = starts.iter().rev().nth(4).is_none_or(|s| *s < view_bottom);
+    let last = items.last().map(|it| it.msg.id);
+    if newer_failed {
+        pane.newer_asked = None;
+    } else if apart.is_some_and(|apart| !apart.loading)
+        && pane.opened
+        && !pane.to_latest
+        && bottom_in_view
+        && pane.newer_asked != last
+    {
+        pane.newer_asked = last;
+        actions.push(ListAction::LoadNewer);
     }
     if let Some(held) = pane.hold {
         pane.hold = match held.step(hold::Frame {
@@ -1396,14 +1455,16 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
     }
     // Who arrived while the reader was away from the end.
-    if at_latest {
+    if let Some(apart) = apart {
+        pane.away_from = Some(apart.newest);
+    } else if at_latest {
         pane.away_from = None;
     } else if pane.away_from.is_none() {
         pane.away_from = history.messages.last().map(|m| m.created_order);
     }
     let arrived = pane.away_from.map_or(0, |newest| {
         history
-            .messages
+            .latest()
             .iter()
             .filter(|m| m.created_order > newest && m.new_to(input.me))
             .count()
@@ -1444,6 +1505,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     if error.is_some() {
         let r = Rect::from_min_size(pos2(rect.left(), y0), vec2(width, OLDER_FAILED));
         paint_state(&mut child, r, texts::list_older_failed(), &mut actions);
+    }
+    if newer_failed {
+        let top = pos2(rect.left(), y0 + scroll_h - foot);
+        let r = Rect::from_min_size(top, vec2(width, OLDER_FAILED));
+        paint_state(&mut child, r, texts::list_newer_failed(), &mut actions);
     }
     // Which row the pointer is on; its bar keeps it hovered over the row above.
     let pointer = ui.input(|i| i.pointer.hover_pos());

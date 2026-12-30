@@ -667,19 +667,21 @@ impl Client {
             }
         });
         if let Some(channel) = visible
-            && let Some(gaps) = self.with_state(|s| {
+            && let Some((gaps, apart)) = self.with_state(|s| {
                 let history = s.channels.get(&channel).filter(|h| h.loaded);
-                history.map(|h| h.gaps)
+                history.map(|h| (h.gaps, h.apart.is_some()))
             })
         {
-            match self
-                .http()
-                .messages(channel, &HistoryQuery::latest(PAGE_SIZE))
-                .await
-            {
-                Ok(page) => {
+            let read = if apart {
+                self.reread_apart(channel, epoch).await
+            } else {
+                let query = HistoryQuery::latest(PAGE_SIZE);
+                self.http().messages(channel, &query).await.map(|page| {
                     self.write_in(epoch, |s| s.channel_mut(channel).merge_latest(page, gaps));
-                }
+                })
+            };
+            match read {
+                Ok(()) => {}
                 Err(e) if e.is_gone() => {}
                 Err(_) => {
                     // Opening it fetches once more, then shows the error row.

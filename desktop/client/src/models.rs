@@ -3477,12 +3477,7 @@ impl Message {
 
     /// The `before` cursor of a page starting at this message.
     pub fn cursor(&self) -> String {
-        format!(
-            "{}|{}",
-            self.created_at
-                .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-            self.id
-        )
+        cursor(self.order_key())
     }
 
     pub fn reacted(&self, emoji: &str, user: Uuid) -> bool {
@@ -4352,7 +4347,21 @@ pub struct ReadState {
     pub following: bool,
 }
 
+/// The history cursor at `(created_at, id)`, whether or not a message is
+/// there.
+pub fn cursor((at, id): (Timestamp, Uuid)) -> String {
+    let at = at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    format!("{at}|{id}")
+}
+
 impl ReadState {
+    /// The last message read. A position from before joining (again) does
+    /// not count: everything since then is unread.
+    pub fn last_read(&self) -> Option<Uuid> {
+        let before_joining = self.read_at.is_some_and(|at| at < self.membership_at);
+        self.read_message_id.filter(|_| !before_joining)
+    }
+
     /// A mute that holds at `now`; one whose end has passed is over.
     pub fn is_muted(&self, now: Timestamp) -> bool {
         self.muted && self.muted_until.is_none_or(|until| until > now)

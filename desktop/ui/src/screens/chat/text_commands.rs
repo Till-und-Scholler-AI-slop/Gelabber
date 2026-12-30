@@ -81,7 +81,7 @@ fn replaced(
     if history.pending.iter().any(|p| p.text_editable()) {
         return Err(Refusal::Unsent);
     }
-    let mut mine = history.messages.iter().rev();
+    let mut mine = history.latest().iter().rev();
     let message = mine
         .find(|m| m.author.id == me && m.text_editable())
         .ok_or(Refusal::NoOwn)?;
@@ -131,7 +131,7 @@ fn newest(state: &State, channel: Uuid, folds: bool) -> Result<&Message, Refusal
     if !history.pending.is_empty() {
         return Err(Refusal::Unsent);
     }
-    let mut newest = history.messages.iter().rev();
+    let mut newest = history.latest().iter().rev();
     newest
         .find(|m| !folds || !state.blocks_user(m.author.id))
         .ok_or(Refusal::NoMessage)

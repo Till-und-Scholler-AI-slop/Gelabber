@@ -22,7 +22,7 @@ mod whiteboard;
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
 pub use dm_list::{dm_list_order, dm_recency_order};
-pub use history::{ChannelMessages, excerpt, plain_excerpt};
+pub use history::{Apart, ChannelMessages, excerpt, plain_excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
 pub(crate) use live_previews::LiveKey;
 pub use live_previews::{LivePicture, PREVIEW_KEPT};
@@ -74,6 +74,8 @@ pub struct Typist {
 pub const TYPING_TTL: Duration = Duration::from_millis(6_000);
 /// First page and every older page (`messages/rules.ts`).
 pub const PAGE_SIZE: u32 = 50;
+/// The server counts unread messages up to this many.
+pub const UNREAD_COUNTED: i64 = 100;
 /// Deleted ids kept per conversation, so a page read before the delete
 /// does not bring the message back (the web's revision floors).
 const TOMBSTONES: usize = 256;
@@ -1279,6 +1281,12 @@ impl State {
         };
     }
 
+    /// Whether the conversation may have more unread messages than counted.
+    pub fn many_unread(&self, channel: Uuid) -> bool {
+        let read = self.read.get(&channel);
+        read.is_some_and(|r| r.unread_count >= UNREAD_COUNTED)
+    }
+
     pub fn channel_mut(&mut self, channel: Uuid) -> &mut ChannelMessages {
         self.channels.entry(channel).or_default()
     }
@@ -1522,7 +1530,7 @@ impl State {
             }
         }
         for history in self.channels.values_mut() {
-            for message in &mut history.messages {
+            for message in history.held_mut() {
                 if message.author.id == user {
                     message.author.name.clone_from(&profile.name);
                     message.author.avatar_url.clone_from(&profile.avatar_url);
