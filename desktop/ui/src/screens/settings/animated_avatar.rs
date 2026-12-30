@@ -3,7 +3,7 @@
 //! outside them can give its first frame to the crop dialog instead. The
 //! limits are read from the file's headers, as the server reads them.
 
-use egui::{Color32, CornerRadius, Rect, Sense, Vec2};
+use egui::{CornerRadius, Rect, Sense, Vec2};
 use gelabber_i18n::{common, settings as texts};
 
 use crate::text;
@@ -185,17 +185,8 @@ impl AnimatedDialog {
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), side), Sense::hover());
                 let disc = Rect::from_center_size(row.center(), Vec2::splat(side));
                 let preview = &self.picture.preview;
-                ui.painter().add(
-                    egui::epaint::RectShape::filled(
-                        disc,
-                        CornerRadius::same((side / 2.0) as u8),
-                        Color32::WHITE,
-                    )
-                    .with_texture(
-                        preview.id(),
-                        crate::images::cover_uv(preview.resolution_vec2(), disc.size()),
-                    ),
-                );
+                let round = CornerRadius::same((side / 2.0) as u8);
+                crate::images::paint_cover(ui.painter(), disc, round, preview);
                 ui.add_space(16.0);
                 let message = if fits {
                     texts::animated_avatar_fits()
@@ -340,5 +331,31 @@ mod tests {
             Some(Animated::Outside)
         ));
         assert!(Animated::of(&animated_gif(64, 64, 1)).is_none());
+    }
+
+    #[test]
+    fn the_dialog_shows_the_first_frame() {
+        let mut dialog = None;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 600.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                let dialog = dialog.get_or_insert_with(|| AnimatedDialog {
+                    picture: Picture {
+                        full: std::sync::Arc::new(image::DynamicImage::new_rgba8(4, 4)),
+                        preview: ui.ctx().load_texture(
+                            "the first frame",
+                            egui::ColorImage::filled([4, 4], egui::Color32::GOLD),
+                            Default::default(),
+                        ),
+                    },
+                    animated: Animated::Outside,
+                });
+                dialog.show(ui.ctx());
+            });
+        h.run_steps(3);
+        let at = crate::images::tests::pictured(&h, "the first frame").expect("the picture");
+        assert_eq!(at.size(), Vec2::splat(96.0));
     }
 }

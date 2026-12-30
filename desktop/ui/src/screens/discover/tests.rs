@@ -433,3 +433,23 @@ fn a_topic_filters_next_to_the_language() {
     );
     assert!(api.asked("GET /api/directory/listings?language=de&topic=music"));
 }
+
+/// A listing's tile is the server's picture.
+#[test]
+fn a_listing_shows_the_servers_picture() {
+    const ICON: &str = "/api/server-icons/x/1.png";
+    let _config = TempConfig::new("discover-icon");
+    let api = FakeApi::start(true, |method, path, body| match (method, path) {
+        ("GET", "/server-icons/x/1.png") => Some(Reply::file(crate::images::tests::png(64, 64))),
+        ("GET", "/directory/listings") => {
+            let mut row = listing(FILMCLUB, "Filmclub", "de", "open", false, Value::Null);
+            row["icon_url"] = json!(ICON);
+            Some(Reply::json(json!({"listings": [row], "next_offset": null})))
+        }
+        _ => answer(true, &Sent::default(), method, path, body),
+    });
+    let mut harness = launcher(&api, "/discover");
+    wait_for(&mut harness, "the picture", |h| {
+        crate::images::tests::pictured(h, ICON).is_some()
+    });
+}

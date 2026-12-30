@@ -26,7 +26,7 @@ use super::suggest::{self, Suggestions, Took};
 use super::{system, time};
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::images::{Images, cover_uv};
+use crate::images::Images;
 use crate::initials::{initials, person_tone};
 use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
@@ -950,17 +950,8 @@ pub fn paint_avatar(
         .filter(|u| !u.is_empty())
         .and_then(|u| crate::widgets::avatar::texture(ui, images, rect, u, false));
     if let Some(texture) = texture {
-        painter.add(
-            egui::epaint::RectShape::filled(
-                rect,
-                CornerRadius::same((rect.width() / 2.0).round() as u8),
-                Color32::WHITE,
-            )
-            .with_texture(
-                texture.id(),
-                cover_uv(texture.resolution_vec2(), rect.size()),
-            ),
-        );
+        let round = CornerRadius::same((rect.width() / 2.0).round() as u8);
+        crate::images::paint_cover(painter, rect, round, &texture);
     } else {
         painter.circle_filled(
             rect.center(),
@@ -3665,5 +3656,15 @@ mod tests {
                 },
                 Vec::new(),
             )
+    }
+
+    #[test]
+    fn a_rows_avatar_is_the_persons_picture() {
+        let circle = Rect::from_min_size(pos2(20.0, 30.0), Vec2::splat(40.0));
+        let url = "/api/avatars/x/1.png";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            paint_avatar(ui, images, circle, None, "Lena", Some(url), 14.0);
+        });
+        assert_eq!(at, circle);
     }
 }

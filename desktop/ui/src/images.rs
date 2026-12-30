@@ -1637,4 +1637,41 @@ pub(crate) mod tests {
             "Größe €"
         );
     }
+
+    /// Where the last frame shows the picture of `url` (or any texture of
+    /// that name), if it does.
+    pub(crate) fn pictured<S>(h: &egui_kittest::Harness<'_, S>, url: &str) -> Option<egui::Rect> {
+        let textures = h.ctx.tex_manager();
+        let textures = textures.read();
+        h.output().shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => {
+                let name = &textures.meta(r.brush.as_ref()?.fill_texture_id)?.name;
+                name.starts_with(url).then_some(r.rect)
+            }
+            _ => None,
+        })
+    }
+
+    /// Where `draw` shows the picture that the server has at `url`.
+    pub(crate) fn drawn_picture(
+        url: &'static str,
+        mut draw: impl FnMut(&mut egui::Ui, &Images),
+    ) -> egui::Rect {
+        let origin = serve(vec![(url, png(60, 20))]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 500.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                draw(ui, &images);
+            });
+        let mut at = None;
+        crate::app::testkit::eventually(url, || {
+            h.step();
+            at = pictured(&h, url);
+            at.is_some()
+        });
+        at.expect("the picture")
+    }
 }

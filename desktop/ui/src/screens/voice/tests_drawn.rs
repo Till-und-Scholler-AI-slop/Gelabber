@@ -2443,3 +2443,27 @@ fn the_chat_slides_in_beside_the_stage() {
         assert_eq!(share(), 1.0);
     }
 }
+
+/// Outside the call a Live's place shows its preview picture.
+#[test]
+fn a_live_from_outside_shows_its_preview_picture() {
+    let h = egui_kittest::Harness::builder()
+        .with_size(vec2(1280.0, 720.0))
+        .build_ui(|ui| {
+            crate::fonts::install(ui.ctx());
+            crate::theme::ensure(ui.ctx());
+            let image = egui::ColorImage::filled([4, 4], egui::Color32::GOLD);
+            let texture = ui.ctx().load_texture("the live", image, Default::default());
+            let shown = tile::Shown {
+                place: tile::Place::Stage,
+                rect: stage_rect(),
+                target: stage_rect(),
+                radius: 0.0,
+            };
+            let kept = egui::Id::unique("kept");
+            ui.data_mut(|d| d.insert_temp(kept, texture.clone()));
+            tile::outside_live(ui, Some(&texture), &own_live(), None, shown, None);
+        });
+    let at = crate::images::tests::pictured(&h, "the live");
+    assert_eq!(at, Some(stage_rect()));
+}

@@ -467,12 +467,7 @@ pub(crate) fn paint_tile(
     let theme = Theme::of(ui.ctx());
     let radius = corner(theme.radius.sm);
     if let Some(ImageState::Ready(texture)) = icon.map(|url| images.get(ui.ctx(), url)) {
-        ui.painter().add(
-            egui::epaint::RectShape::filled(tile, radius, Color32::WHITE).with_texture(
-                texture.id(),
-                crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
-            ),
-        );
+        crate::images::paint_cover(ui.painter(), tile, radius, &texture);
         return;
     }
     ui.painter()
@@ -534,5 +529,15 @@ mod tests {
             };
             assert_eq!(entry.shown(), shown, "{code}");
         }
+    }
+
+    #[test]
+    fn a_cards_tile_is_the_servers_picture() {
+        let tile = Rect::from_min_size(pos2(20.0, 30.0), egui::Vec2::splat(48.0));
+        let url = "/api/server-icons/x/1.png";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            paint_tile(ui, images, tile, Uuid::nil(), "Spieleabend", Some(url));
+        });
+        assert_eq!(at, tile);
     }
 }

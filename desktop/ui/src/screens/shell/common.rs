@@ -347,9 +347,7 @@ pub fn server_icon(
             _ => None,
         });
     if let Some(texture) = texture {
-        let uv = crate::images::cover_uv(texture.resolution_vec2(), rect.size());
-        let face = egui::epaint::RectShape::filled(rect, corner(theme.radius.sm), Color32::WHITE);
-        painter.add(face.with_texture(texture.id(), uv));
+        crate::images::paint_cover(painter, rect, corner(theme.radius.sm), &texture);
         return;
     }
     fill(painter, rect, theme.radius.sm, tint);
@@ -601,5 +599,15 @@ mod tests {
             with_unread("musik", badge(120, true)),
             "musik, Mehr als 99 ungelesene Benachrichtigungen"
         );
+    }
+
+    #[test]
+    fn a_servers_small_icon_is_its_picture() {
+        let icon = egui::Rect::from_min_size(egui::pos2(20.0, 30.0), egui::Vec2::splat(24.0));
+        let url = "/api/server-icons/x/1.png";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            super::server_icon(ui, images, icon, Some(url), "W", egui::Color32::RED, 12.0);
+        });
+        assert_eq!(at, icon);
     }
 }
