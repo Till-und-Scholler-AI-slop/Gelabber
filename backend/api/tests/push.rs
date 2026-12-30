@@ -7,6 +7,7 @@ use crate::common::{
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -71,6 +72,77 @@ async fn fake_service() -> (String, mpsc::UnboundedReceiver<Hit>) {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     (format!("http://{addr}"), rx)
+}
+
+/// Services that hold every push until `answers` is true, and count how many
+/// they hold together.
+struct HoldingServices {
+    urls: Vec<String>,
+    hits: mpsc::UnboundedReceiver<()>,
+    answers: tokio::sync::watch::Sender<bool>,
+    most_held: Arc<AtomicUsize>,
+}
+
+async fn holding_services(count: usize) -> HoldingServices {
+    let (tx, hits) = mpsc::unbounded_channel();
+    let (answers, answering) = tokio::sync::watch::channel(false);
+    let held = Arc::new(AtomicUsize::new(0));
+    let most_held = Arc::new(AtomicUsize::new(0));
+    let most = most_held.clone();
+    let router = Router::new().route(
+        "/{*path}",
+        routing::post(move || {
+            let (tx, held, most) = (tx.clone(), held.clone(), most.clone());
+            let mut answering = answering.clone();
+            async move {
+                most.fetch_max(held.fetch_add(1, SeqCst) + 1, SeqCst);
+                let _ = tx.send(());
+                let _ = answering.wait_for(|answers| *answers).await;
+                held.fetch_sub(1, SeqCst);
+                StatusCode::CREATED
+            }
+        }),
+    );
+    let mut urls = Vec::new();
+    for _ in 0..count {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        urls.push(format!("http://{}", listener.local_addr().unwrap()));
+        let router = router.clone();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    }
+    HoldingServices {
+        urls,
+        hits,
+        answers,
+        most_held,
+    }
+}
+
+/// `count` more devices like the one `user` subscribed, at `service`: more
+/// than an account keeps, in place of a crowd of accounts.
+async fn devices(pool: &PgPool, user: &Client, service: &str, count: i32) {
+    sqlx::query(
+        "INSERT INTO push_subscriptions (endpoint, user_id, session_hash, p256dh, auth)
+         SELECT $2 || '/' || i, p.user_id, p.session_hash, p.p256dh, p.auth
+         FROM (SELECT * FROM push_subscriptions WHERE user_id=$1::uuid LIMIT 1) p,
+              generate_series(1, $3) i",
+    )
+    .bind(user.user_id())
+    .bind(service)
+    .bind(count)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Waits for the next `count` pushes a service gets.
+async fn arrive(hits: &mut mpsc::UnboundedReceiver<()>, count: usize) {
+    for arrived in 0..count {
+        tokio::time::timeout(Duration::from_secs(5), hits.recv())
+            .await
+            .unwrap_or_else(|_| panic!("{arrived} of {count} pushes arrived"))
+            .unwrap();
+    }
 }
 
 fn push_state(pool: PgPool, vapid_private: Option<&str>) -> AppState {
@@ -1239,6 +1311,67 @@ async fn endpoints_left(pool: &PgPool, expected: usize) -> Vec<String> {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     left
+}
+
+/// A message to a crowd leaves for 32 devices of a service at once, and one
+/// service that answers nobody does not hold up the devices of another.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_hanging_push_service_does_not_hold_up_another(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let mut hanging = holding_services(1).await;
+    subscribe(&mut b, &Browser::new(&service, "b")).await;
+    devices(&pool, &b, &hanging.urls[0], 40).await;
+    devices(&pool, &b, &service, 39).await;
+    post(&mut a, &channel, "@everyone").await;
+    arrive(&mut hanging.hits, 32).await;
+    for _ in 0..40 {
+        next(&mut hits).await;
+    }
+    hanging.answers.send_replace(true);
+    arrive(&mut hanging.hits, 8).await;
+    settled(&state).await;
+    assert_eq!(hanging.most_held.load(SeqCst), 32);
+    assert!(hits.try_recv().is_err(), "each device once");
+}
+
+/// A delivery that would take more connections than the wide ones may hold
+/// together goes out eight at a time, and still reaches each device once.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_push_too_wide_for_the_connections_left_goes_out_slowly(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let mut holding = holding_services(5).await;
+    subscribe(&mut b, &Browser::new(&service, "gone/b")).await;
+    for url in &holding.urls {
+        devices(&pool, &b, url, 32).await;
+    }
+    sqlx::query("DELETE FROM push_subscriptions WHERE endpoint LIKE '%/gone/b'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    post(&mut a, &channel, "@everyone").await;
+    arrive(&mut holding.hits, 8).await;
+    holding.answers.send_replace(true);
+    arrive(&mut holding.hits, 5 * 32 - 8).await;
+    settled(&state).await;
+    assert!(holding.hits.try_recv().is_err(), "each device once");
+    assert!(hits.try_recv().is_err());
+    assert_eq!(holding.most_held.load(SeqCst), 8);
 }
 
 /// The endpoints left once every push decided so far is done ([`settled`]):

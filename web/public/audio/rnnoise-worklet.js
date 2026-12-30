@@ -337,6 +337,10 @@ const STRONG = {
   lagWindows: 2,
   gapMs: 150,
   reportBlocks: 100,
+  // After this much digital silence, which a muted track sends (mute, or
+  // push-to-talk with its key up), the models rest until the next sample.
+  // What they still held of the voice has left them long before.
+  restBlocks: 100,
 };
 const clock =
   typeof globalThis.performance?.now === "function"
@@ -494,6 +498,7 @@ class StrongProcessor extends AudioWorkletProcessor {
     }
     this.load = new StrongLoad();
     this.speech = 0; // RNNoise's probability for the block before
+    this.silentFrames = 0; // samples of exactly 0 in a row
     this.frame = new Float32Array(this.size);
     this.queue = new Float32Array(4096);
     this.head = 0;
@@ -514,6 +519,14 @@ class StrongProcessor extends AudioWorkletProcessor {
       this.api.free(this.input);
       this.api.free(this.output);
     };
+  }
+  /** The filtered block in `frame` through the gate into the queue. */
+  send(speech) {
+    if (this.gate.block(this.frame, speech))
+      this.port.postMessage(this.gate.report());
+    for (let j = 0; j < this.size; j++)
+      this.queue[this.tail++ % this.queue.length] = this.frame[j];
+    this.count = 0;
   }
   /** Standard from now on. */
   fallBack(reason) {
@@ -537,7 +550,15 @@ class StrongProcessor extends AudioWorkletProcessor {
       this.heap[(this.input >> 2) + this.count] = value * 32768;
       if (this.dfn) this.dfn.input[this.count] = value;
       this.count++;
-      if (this.count === this.size) {
+      this.silentFrames = value === 0 ? this.silentFrames + 1 : 0;
+      if (
+        this.count === this.size &&
+        this.silentFrames > STRONG.restBlocks * this.size
+      ) {
+        this.speech = 0;
+        this.frame.fill(0);
+        this.send(0);
+      } else if (this.count === this.size) {
         const started = clock.now();
         const speech = this.api.rnnoise_process_frame(
           this.state,
@@ -569,11 +590,7 @@ class StrongProcessor extends AudioWorkletProcessor {
           for (let j = 0; j < this.size; j++)
             this.frame[j] = this.heap[(this.output >> 2) + j] / 32768;
         this.speech = speech;
-        if (this.gate.block(this.frame, gateSpeech))
-          this.port.postMessage(this.gate.report());
-        for (let j = 0; j < this.size; j++)
-          this.queue[this.tail++ % this.queue.length] = this.frame[j];
-        this.count = 0;
+        this.send(gateSpeech);
       }
       target[i] =
         this.head < this.tail ? this.queue[this.head++ % this.queue.length] : 0;
