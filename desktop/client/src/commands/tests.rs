@@ -947,17 +947,7 @@ fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
     let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
     let client = Client::new("http://127.0.0.1:9").unwrap();
     let server = Uuid::from_u128(1);
-    let refused = || ApiError::Api {
-        status: 403,
-        code: "forbidden".into(),
-        message: "x".into(),
-        fields: serde_json::Value::Null,
-        retry_after: None,
-        request_id: None,
-        scope: None,
-        limit: None,
-        measure: None,
-    };
+    let refused = || ApiError::api(403, "forbidden", "x", serde_json::Value::Null);
     let said = |client: &Client| {
         client
             .take_notices()
