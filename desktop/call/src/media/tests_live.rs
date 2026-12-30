@@ -127,6 +127,7 @@ pub(super) fn seat(
         pending: Mutex::default(),
         queued: Mutex::default(),
         consume_lock: tokio::sync::Mutex::new(()),
+        consumer_requests: tokio::sync::Semaphore::new(CONSUMER_REQUESTS),
         codecs: Mutex::new(None),
         states: Mutex::default(),
         closed: AtomicBool::new(false),

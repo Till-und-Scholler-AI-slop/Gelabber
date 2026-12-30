@@ -74,6 +74,7 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 
 import { InviteDialog } from "./InviteDialog.tsx";
+import { revokesSettled } from "./inviteSession.ts";
 
 const { ROLES } = vi.hoisted(() => ({
   ROLES: [
@@ -381,13 +382,29 @@ describe("friends in the invite dialog (GEL-123)", () => {
     const unsent = await openDialog();
     await expect.element(sendTo("Jonas")).toBeEnabled();
     await unsent.screen.unmount();
-    expect(fixture.revoke).toHaveBeenCalledExactlyOnceWith("neuerlinkabc");
+    await vi.waitFor(() =>
+      expect(fixture.revoke).toHaveBeenCalledExactlyOnceWith("neuerlinkabc"),
+    );
 
     fixture.revoke.mockClear();
     const sent = await openDialog();
     await userEvent.click(sendTo("Jonas"));
     await expect.element(page.getByText("Gesendet")).toBeInTheDocument();
     await sent.screen.unmount();
+    expect(fixture.revoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps a link made here that someone joined through", async () => {
+    fixture.own = [];
+    fixture.create.mockResolvedValue(link("benutztabcde", Date.now(), 0));
+    const { screen, field } = await openDialog();
+    await vi.waitFor(() =>
+      expect(field().value).toMatch(/\/invite\/benutztabcde$/),
+    );
+    fixture.own = [link("benutztabcde", Date.now(), 1)];
+    await screen.unmount();
+    // A dialog opened next waits for a revoke on its way.
+    await revokesSettled("s1");
     expect(fixture.revoke).not.toHaveBeenCalled();
   });
 

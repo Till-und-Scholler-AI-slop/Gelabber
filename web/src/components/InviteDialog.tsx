@@ -118,8 +118,9 @@ export function InvitePromptHost() {
  * Shows a link ready to copy as it mounts: the caller's own link from
  * before with the chips' terms, else a new one. Changing the terms does the
  * same, "Neuer Link" always makes one. A link made here is revoked when it is
- * replaced or the dialog closes unless a copy, share or send of it was started,
- * since someone may be holding it; a link from before is never revoked
+ * replaced or the dialog closes unless a copy, share or send of it was started
+ * or someone joined through it, since others may be holding it; a link from
+ * before is never revoked
  * (inviteSession.ts).
  */
 export function InviteLinkPanel({
@@ -170,7 +171,17 @@ export function InviteLinkPanel({
       own: () =>
         revokesSettled(server.id).then(() => listOwnInvites(server.id)),
       create: (next) => mutations.current.create(inviteInput(next)),
-      revoke: (code) => trackRevoke(server.id, mutations.current.revoke(code)),
+      // Someone may have joined through it without a copy made here: the
+      // overview's first steps go as the first member comes.
+      revoke: (code) =>
+        trackRevoke(
+          server.id,
+          listOwnInvites(server.id).then((own) =>
+            own.some((link) => link.code === code && link.uses > 0)
+              ? undefined
+              : mutations.current.revoke(code),
+          ),
+        ),
       shown: (link, next, replaced, made) => {
         setCurrent({ invite: link, terms: next, made });
         if (replaced && made)
