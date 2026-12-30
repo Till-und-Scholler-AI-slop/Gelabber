@@ -438,7 +438,7 @@ describe("a theme file (GEL-224)", () => {
     expect(html).toContain('aria-label="Theme „Nord“"');
     expect(html).toContain("theme-swatch");
     expect(html).toContain(">Nord<");
-    expect(html).toContain("Anprobieren");
+    expect(html).toContain("Vorschau");
     expect(html).toContain("Behalten");
     expect(html).toContain('href="/api/attachments/t?download=1"');
   });
@@ -451,6 +451,6 @@ describe("a theme file (GEL-224)", () => {
   ])("stays a file with %s", (_, text, attachment) => {
     const html = shows(text, attachment);
     expect(html).toContain(attachment.filename);
-    expect(html).not.toContain("Anprobieren");
+    expect(html).not.toContain("Vorschau");
   });
 });

@@ -37,7 +37,7 @@ describe("error toasts", () => {
     notifyError(new MediaError("some_future_code"));
     expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
       "Verbindung zum Sprachserver abgebrochen.",
-      "Verbindung fehlgeschlagen. Versuche es noch einmal.",
+      "Nicht verbunden. Versuche es noch einmal.",
     ]);
   });
 

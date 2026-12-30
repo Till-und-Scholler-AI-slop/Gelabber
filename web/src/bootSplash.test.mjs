@@ -1,4 +1,4 @@
-// The static splash in index.html says "Verbinde …" until React's first render
+// The static splash in index.html says "Verbinde…" until React's first render
 // replaces it. When the entry bundle fails to load or run, it has to say so.
 /* global URL */
 import { readFileSync } from "node:fs";

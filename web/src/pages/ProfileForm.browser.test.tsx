@@ -253,7 +253,7 @@ describe("profile settings", () => {
     await effect.selectOptions("Konfetti");
     await form
       .getByRole("combobox", { name: "Kartenrahmen" })
-      .selectOptions("Verlauf");
+      .selectOptions("Farbverlauf");
     const tint = form.getByRole("switch", { name: "Karte einfärben" });
     await userEvent.click(tint);
     await save();
@@ -398,7 +398,7 @@ describe("profile settings", () => {
     }));
     const { form } = await renderForm(ADA);
     await userEvent.upload(
-      page.getByLabelText("Avatar-Bild auswählen"),
+      page.getByLabelText("Profilbild auswählen"),
       await picture(400, 300),
     );
     await expect.element(cropDialog).toBeVisible();
@@ -451,7 +451,7 @@ describe("profile settings", () => {
   it("says why a file is refused, without the crop dialog", async () => {
     await renderForm(ADA);
     await userEvent.upload(
-      page.getByLabelText("Avatar-Bild auswählen"),
+      page.getByLabelText("Profilbild auswählen"),
       new File(["kein Bild"], "bild.png", { type: "image/png" }),
     );
     await expect
@@ -598,10 +598,7 @@ describe("profile settings", () => {
       }));
       const { form } = await renderForm(ADA);
       const file = gif(128);
-      await userEvent.upload(
-        page.getByLabelText("Avatar-Bild auswählen"),
-        file,
-      );
+      await userEvent.upload(page.getByLabelText("Profilbild auswählen"), file);
       await expect
         .element(animatedDialog)
         .toMatchTextContent(/nicht zugeschnitten.*quadratisch/);
@@ -622,7 +619,7 @@ describe("profile settings", () => {
       vi.mocked(uploadAvatar).mockImplementation(async () => ADA);
       const { form } = await renderForm(ADA);
       await userEvent.upload(
-        page.getByLabelText("Avatar-Bild auswählen"),
+        page.getByLabelText("Profilbild auswählen"),
         gif(600),
       );
       await expect
@@ -657,7 +654,7 @@ describe("profile settings", () => {
       );
       await renderForm(ADA);
       await userEvent.upload(
-        page.getByLabelText("Avatar-Bild auswählen"),
+        page.getByLabelText("Profilbild auswählen"),
         gif(128),
       );
       await animatedDialog.getByRole("button", { name: "Anwenden" }).click();
@@ -685,7 +682,9 @@ describe("profile settings", () => {
     );
     const CURRENT = `/api/avatars/${ADA.id}/0f8fad5b-d9cb-469f-a165-70867728950e`;
     const list = page.getByRole("dialog", { name: "Frühere Bilder" });
-    const use = list.getByRole("button", { name: "Dieses Bild verwenden" });
+    const use = list.getByRole("button", {
+      name: /^Früheres Bild \d+ verwenden$/,
+    });
     const shown = () =>
       use.elements().map((button) => button.querySelector("img")?.src);
     const address = (path: string) => new URL(path, location.origin).href;
@@ -739,7 +738,7 @@ describe("profile settings", () => {
       await renderForm({ ...ADA, avatar_url: CURRENT });
       await fromPicture("Frühere Bilder");
       await list
-        .getByRole("button", { name: "Dieses Bild entfernen" })
+        .getByRole("button", { name: /^Früheres Bild \d+ entfernen$/ })
         .first()
         .click();
       await vi.waitFor(() => expect(shown()).toEqual([address(OLDER.url)]));

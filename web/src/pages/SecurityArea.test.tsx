@@ -635,7 +635,7 @@ describe("the account's data and leaving it", () => {
       "Nachrichten, Dateien und Kontodaten. E-Mail folgt, sobald er fertig ist.",
     );
     expect(button(html)).toEqual({
-      label: "Anfordern",
+      label: "Exportieren",
       disabled: false,
     });
   });
@@ -655,30 +655,28 @@ describe("the account's data and leaving it", () => {
       data(exported({ can_request_at: "2126-11-11T18:00:00Z" })),
     );
     expect(html).toContain("Bereit bis 17. November 2026, 2,5 MB.");
-    expect(html).toContain("Einen neuen Export kannst du ab");
+    expect(html).toContain("Wieder möglich ab");
     expect(html).toMatch(
       /<a href="\/api\/me\/export\/download" class="ui-button ui-button--primary ui-button--sm"[^>]*>Herunterladen<\/a>/,
     );
-    expect(html).not.toContain("Neuer Export");
+    expect(html).not.toContain("Neu exportieren");
   });
 
   it("offers a new export beside the download after a day", () => {
     const html = exportRowOf(
       data(exported({ can_request_at: "2025-11-11T18:00:00Z" })),
     );
-    expect(button(html)).toEqual({ label: "Neuer Export", disabled: false });
+    expect(button(html)).toEqual({ label: "Neu exportieren", disabled: false });
     expect(html).toContain(">Herunterladen</a>");
-    expect(html).not.toContain("Einen neuen Export kannst du ab");
+    expect(html).not.toContain("Wieder möglich ab");
   });
 
   it("says why the export failed and offers to ask again", () => {
     const html = exportRowOf(
       data(exported({ state: "failed", failure: "too_large" })),
     );
-    expect(html).toContain(
-      "Das Archiv wäre größer als 10 GB. Lass deine Dateien weg und versuche es erneut.",
-    );
-    expect(button(html).label).toBe("Erneut anfordern");
+    expect(html).toContain("Größer als 10 GB. Lass Dateien weg.");
+    expect(button(html).label).toBe("Erneut versuchen");
   });
 
   it("waits for the export state, Konto löschen ready", () => {
@@ -694,7 +692,7 @@ describe("the account's data and leaving it", () => {
     expect(html).toContain(">Your data</h3>");
     const exported = row(html, "Export data");
     expect(exported).toContain("Messages, files and account data.");
-    expect(button(exported).label).toBe("Request");
+    expect(button(exported).label).toBe("Export");
     expect(button(row(html, "Delete account")).label).toBe("Delete");
     expect(row(html, "Deactivate account")).toContain(
       "Hidden until you sign in again.",

@@ -165,7 +165,7 @@ describe("the webhooks of a server (GEL-337)", () => {
     sent.api.mockRejectedValue(new ApiError("permission_not_held", 403, ""));
     await mentions.click();
     await expect
-      .element(page.getByText(/wer selbst alle erwähnen darf/))
+      .element(page.getByText(/Dafür musst du selbst alle erwähnen dürfen/))
       .toBeVisible();
     await expect.element(mentions).not.toBeChecked();
   });

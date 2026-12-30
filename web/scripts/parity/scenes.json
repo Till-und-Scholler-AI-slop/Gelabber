@@ -107,7 +107,7 @@
       "path": "/s/{home}/settings",
       "user": "lena",
       "before": "bot lena home Wetterfrosch Morgen wird es sonnig.",
-      "actions": [{ "link": "Bots" }, { "wait": 300 }]
+      "actions": [{ "link": "Bots und Webhooks" }, { "wait": 300 }]
     },
     {
       "name": "message-bot",
@@ -361,7 +361,7 @@
       "user": "lena",
       "actions": [
         {
-          "link": "Gefahrenzone"
+          "link": "Weitergeben oder löschen"
         },
         {
           "wait": 300
@@ -3494,7 +3494,7 @@
       "user": "lena",
       "actions": [
         {
-          "link": "Gefahrenzone"
+          "link": "Weitergeben oder löschen"
         },
         {
           "wait": 300

@@ -289,9 +289,9 @@ it("needs a topic once the server is listed (GEL-168)", async () => {
     listed_at: null,
   };
   await show();
-  const topic = page.getByRole("combobox", { name: "Thema" });
+  const topic = page.getByRole("combobox", { name: "Kategorie" });
   await userEvent.click(listed());
-  await expect.element(topic).toHaveAccessibleDescription(/Thema/);
+  await expect.element(topic).toHaveAccessibleDescription(/Kategorie/);
   expect(sent()).toEqual([]);
 
   await userEvent.selectOptions(topic, "Musik");
@@ -342,7 +342,7 @@ it("takes requests only while new members need approval, and keeps its own choic
     page.getByRole("textbox", { name: "Frage an Anfragende" }).query(),
   ).toBeNull();
   await userEvent.selectOptions(
-    page.getByRole("combobox", { name: "Thema" }),
+    page.getByRole("combobox", { name: "Kategorie" }),
     "Musik",
   );
   await expect.poll(() => sent().length).toBe(1);

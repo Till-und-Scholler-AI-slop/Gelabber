@@ -210,13 +210,13 @@ describe("Sicherheit → Authenticator-App", () => {
   it("is turned off with a code", async () => {
     methods.two_factor = ON;
     await security();
-    await userEvent.click(button("Abschalten"));
-    const off = dialog("Authenticator-App abschalten");
+    await userEvent.click(button("Ausschalten"));
+    const off = dialog("Authenticator-App ausschalten");
     await userEvent.fill(
       off.getByLabelText("Code aus der Authenticator-App"),
       CODE,
     );
-    await userEvent.click(off.getByRole("button", { name: "Abschalten" }));
+    await userEvent.click(off.getByRole("button", { name: "Ausschalten" }));
     await expect.element(button("Einrichten")).toBeVisible();
   });
 

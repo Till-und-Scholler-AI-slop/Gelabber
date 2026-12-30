@@ -692,7 +692,7 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kai wurde gesperrt");
+      .toHaveTextContent("Kai gesperrt");
     const bans = vi
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith("/s1/ban"))

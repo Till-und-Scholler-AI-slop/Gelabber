@@ -205,7 +205,7 @@ describe("Server page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Server konnten nicht geladen werden.");
+    expect(html).toContain("Server nicht geladen.");
   });
 
   it("speaks English", () => {

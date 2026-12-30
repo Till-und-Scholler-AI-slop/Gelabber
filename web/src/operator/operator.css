@@ -86,11 +86,9 @@
   overflow-wrap: anywhere;
 }
 .operator-warnings a {
-  color: var(--lr-accent-text);
-  font: var(--lr-type-meta);
-}
-.operator-warnings a:hover {
+  color: var(--lr-text);
   text-decoration: underline;
+  font: var(--lr-type-meta);
 }
 
 /* A switch for one of the operator's own preferences (Konten, Meldungen). */
@@ -268,7 +266,8 @@
 }
 .operator-more {
   margin-top: 2px;
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
+  text-decoration: underline;
   font: var(--lr-type-meta);
   cursor: pointer;
 }
@@ -446,9 +445,7 @@
 }
 /* Feedback: the place an entry came from, then its path. */
 .operator-place {
-  color: var(--lr-accent-text);
-}
-.operator-place:hover {
+  color: var(--lr-text);
   text-decoration: underline;
 }
 

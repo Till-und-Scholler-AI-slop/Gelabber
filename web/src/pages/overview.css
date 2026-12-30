@@ -815,9 +815,6 @@
 .overview-shared__by time {
   flex-shrink: 0;
 }
-.overview-shared__by time::before {
-  content: "· ";
-}
 .lr-channel-content {
   background: var(--lr-page, var(--lr-bg));
 }

@@ -149,7 +149,7 @@ describe("account row menu", () => {
 
   it("turns an authenticator app off only where one is on (GEL-258)", () => {
     const on = { ...handlers(), twoFactorOff: vi.fn() };
-    const label = "Authenticator-App abschalten";
+    const label = "Authenticator-App ausschalten";
     expect(labels(accountMenuEntries(account, on))).not.toContain(label);
     pick(
       accountMenuEntries({ ...account, two_factor: true }, on),
@@ -193,12 +193,12 @@ describe("account row menu", () => {
       "Direktnachricht",
       "Offizielle Nachricht senden",
       "separator",
-      "Bestätigungsmail senden",
+      "Bestätigungslink senden",
       "Adresse als bestätigt markieren",
       "separator",
       "Konto sperren",
     ]);
-    pick(entries, "Bestätigungsmail senden").onSelect();
+    pick(entries, "Bestätigungslink senden").onSelect();
     pick(entries, "Adresse als bestätigt markieren").onSelect();
     expect(on.resend).toHaveBeenCalledOnce();
     expect(on.confirm).toHaveBeenCalledOnce();
@@ -210,7 +210,7 @@ describe("account row menu", () => {
       "Direktnachricht",
       "Offizielle Nachricht senden",
       "separator",
-      "Bestätigungsmail senden",
+      "Bestätigungslink senden",
       "separator",
       "Konto sperren",
     ]);
@@ -317,13 +317,13 @@ describe("account actions", () => {
     expect(await resendConfirmation(account, refresh)).toBe(true);
     expect(fixture.confirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        title: "Bestätigungsmail an Tom senden?",
+        title: "Bestätigungslink an Tom senden?",
         tone: "neutral",
       }),
     );
     expect(fixture.api.resendConfirmation).toHaveBeenCalledWith("u1");
     expect(fixture.notify).toHaveBeenCalledWith(
-      "Bestätigungsmail an Tom ist unterwegs.",
+      "Bestätigungslink an Tom ist unterwegs.",
     );
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -358,7 +358,7 @@ describe("account actions", () => {
     expect(await turnOffTwoFactor(account, refresh)).toBe(true);
     expect(fixture.api.turnOffTwoFactor).toHaveBeenCalledWith("u1");
     expect(fixture.notify).toHaveBeenCalledWith(
-      "Die Authenticator-App von Tom ist abgeschaltet.",
+      "Die Authenticator-App von Tom ist ausgeschaltet.",
     );
     expect(refresh).toHaveBeenCalledOnce();
   });

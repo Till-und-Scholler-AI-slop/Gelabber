@@ -157,7 +157,7 @@ it("uploads a cropped picture at once, and goes back to the account's", async ()
   const { dialog, account } = await open();
   await expect.element(account("Profilbild")).toBeDisabled();
   await userEvent.upload(
-    dialog.getByLabelText("Avatar-Bild auswählen"),
+    dialog.getByLabelText("Profilbild auswählen"),
     await picture(),
   );
   await page

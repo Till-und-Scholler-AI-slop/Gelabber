@@ -294,7 +294,7 @@ export const voice = defineCatalog(
     "float.position": "Live {n} von {total}",
     "float.moved": "Verschoben: {corner}",
     "float.ended": "Live von {name} ist beendet",
-    "error.failed": "Verbindung fehlgeschlagen. Versuche es noch einmal.",
+    "error.failed": "Nicht verbunden. Versuche es noch einmal.",
     "error.slow": "Der Sprachserver antwortet nicht. Versuche es noch einmal.",
     "error.busy": "Der Anruf ist überlastet. Versuche es noch einmal.",
     "error.update": "Lade Gelabber neu, es gibt eine neue Version.",
@@ -317,10 +317,8 @@ export const voice = defineCatalog(
     "error.roomLoadFailed": "Sprachkanal nicht geladen.",
     "video.profileFallback":
       "Diese Qualität geht hier nicht, es läuft eine niedrigere.",
-    "video.cameraProfileUnsupported":
-      "Die Kamera unterstützt das Streamprofil nicht.",
-    "video.screenProfileUnsupported":
-      "Die Bildschirmaufnahme unterstützt das Streamprofil nicht.",
+    "video.cameraProfileUnsupported": "Die Kamera kann diese Qualität nicht.",
+    "video.screenProfileUnsupported": "Die Aufnahme kann diese Qualität nicht.",
     "video.cameraSwitchFailed": "Kamera nicht gewechselt.",
     "video.backgroundSlow":
       "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.",
@@ -661,7 +659,7 @@ export const voice = defineCatalog(
     "float.position": "Live {n} of {total}",
     "float.moved": "Moved: {corner}",
     "float.ended": "{name}’s Live has ended",
-    "error.failed": "Connection failed. Try again.",
+    "error.failed": "Not connected. Try again.",
     "error.slow": "The voice server isn’t responding. Try again.",
     "error.busy": "The call is overloaded. Try again.",
     "error.update": "Reload Gelabber, there is a new version.",
@@ -683,10 +681,8 @@ export const voice = defineCatalog(
     "error.roomLoadFailed": "Voice channel not loaded.",
     "video.profileFallback":
       "This quality doesn’t work here, a lower one is used.",
-    "video.cameraProfileUnsupported":
-      "The camera doesn’t support the stream profile.",
-    "video.screenProfileUnsupported":
-      "Screen capture doesn’t support the stream profile.",
+    "video.cameraProfileUnsupported": "The camera can’t do this quality.",
+    "video.screenProfileUnsupported": "The capture can’t do this quality.",
     "video.cameraSwitchFailed": "Camera not switched.",
     "video.backgroundSlow":
       "This device is too slow for the camera background.",
@@ -696,7 +692,7 @@ export const voice = defineCatalog(
     "video.backgroundWithout": "Turn on without effect",
     "video.cameraUnavailable": "The camera isn’t available.",
     "video.cameraBlocked": "Allow the camera in the site settings.",
-    "video.screenFailed": "Screen capture could not be started.",
+    "video.screenFailed": "Live not started.",
     "video.sourceSwitchFailed": "Source not switched. Your Live goes on.",
     "mic.processorFallback":
       "Noise filter failed, the browser filters instead.",

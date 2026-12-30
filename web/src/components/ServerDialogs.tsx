@@ -213,16 +213,18 @@ function useReportState(
   useEffect(() => () => onState({ dirty: false, named: false }), [onState]);
 }
 
-/** Under the scrolling form. Without a name the button is off; Enter still
- * says what is missing. */
+/** Under the scrolling form. The button is off without a name, and in an
+ * edit until something changed; Enter still says what is missing. */
 function FormFooter({
   form,
   named,
+  dirty,
   editing,
   onClose,
 }: {
   form: string;
   named: boolean;
+  dirty: boolean;
   editing: boolean;
   onClose: () => void;
 }) {
@@ -235,7 +237,7 @@ function FormFooter({
         form={form}
         pending={false}
         pendingLabel=""
-        aria-disabled={!named || undefined}
+        aria-disabled={!named || (editing && !dirty) || undefined}
       >
         {editing ? tc("save") : t("form.create")}
       </SubmitButton>
@@ -274,6 +276,7 @@ export function CategoryDialog({
         <FormFooter
           form={formId}
           named={named}
+          dirty={dirty}
           editing={state?.mode === "edit"}
           onClose={onClose}
         />
@@ -458,6 +461,7 @@ export function ChannelDialog({
         <FormFooter
           form={formId}
           named={named}
+          dirty={dirty}
           editing={state?.mode === "edit"}
           onClose={onClose}
         />
@@ -572,6 +576,7 @@ function ChannelForm({
   const categories = server.categories.filter((c) => !isPendingId(c.id));
   const parent = categories.find((c) => c.id === categoryId);
   const parentId = parent?.id ?? "";
+  const [savedParentId] = useState(parentId);
 
   // Who sees it ("Alle Mitglieder", `null`, unless limited) and who writes
   // or speaks (GEL-92). A new channel starts with its category's lists
@@ -625,6 +630,7 @@ function ChannelForm({
   const updateServer = useUpdateServer(server.id);
   const dirty =
     name !== initialName ||
+    parentId !== savedParentId ||
     awayChanged ||
     topic.dirty ||
     warning !== savedWarning ||

@@ -164,7 +164,7 @@ export const voiceSettings = defineCatalog(
     "gate.auto": "Automatisch",
     "gate.own": "Eigene",
     "gate.threshold": "Schwelle",
-    "gate.thresholdHint": "Der Balken soll nur beim Sprechen über die Linie.",
+    "gate.thresholdHint": "Die Linie soll knapp unter deiner Stimme liegen.",
     "gate.meter": "Pegel deines Mikrofons",
     "trouble.title": "Fehlerbehebung",
     "trouble.software": "Video ohne Grafikkarte kodieren",
@@ -172,9 +172,9 @@ export const voiceSettings = defineCatalog(
       "Braucht mehr Rechenleistung. Gilt ab dem nächsten Live.",
     "trouble.codec": "Bevorzugter Codec",
     "trouble.codecAuto": "Automatisch",
-    "trouble.codecHint":
-      "Gilt ab dem nächsten Live, wenn alle ihn empfangen können.",
-    "trouble.codecNotAllowed": "{codec} geht in diesem Anruf nicht.",
+    "trouble.codecHint": "Ab dem nächsten Live, wenn alle ihn empfangen.",
+    "trouble.codecNotAllowed":
+      "{codec} ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.",
     "trouble.reset": "Auf Standard zurücksetzen",
     "trouble.resetHint": "Gewählte Geräte und Push-to-Talk bleiben.",
     "trouble.resetTitle": "Audio und Video zurücksetzen?",
@@ -402,7 +402,7 @@ export const voiceSettings = defineCatalog(
     "gate.auto": "Automatic",
     "gate.own": "Custom",
     "gate.threshold": "Threshold",
-    "gate.thresholdHint": "Only speaking should take the bar past the line.",
+    "gate.thresholdHint": "The line should lie just below your voice.",
     "gate.meter": "Your microphone’s level",
     "trouble.title": "Troubleshooting",
     "trouble.software": "Encode video without the graphics card",
@@ -410,9 +410,9 @@ export const voiceSettings = defineCatalog(
       "Needs more processing power. Applies from the next Live.",
     "trouble.codec": "Preferred codec",
     "trouble.codecAuto": "Automatic",
-    "trouble.codecHint":
-      "Applies from the next Live if everyone can receive it.",
-    "trouble.codecNotAllowed": "{codec} does not work in this call.",
+    "trouble.codecHint": "From the next Live, if everyone can receive it.",
+    "trouble.codecNotAllowed":
+      "{codec} is not possible in this call. Gelabber chooses the codec automatically.",
     "trouble.reset": "Reset to defaults",
     "trouble.resetHint": "Chosen devices and push-to-talk stay.",
     "trouble.resetTitle": "Reset audio and video?",

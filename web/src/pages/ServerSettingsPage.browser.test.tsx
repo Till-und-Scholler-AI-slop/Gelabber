@@ -219,7 +219,7 @@ it("filters the members as one types into the search (GEL-166)", async () => {
 
   await search.fill("niemand");
   await expect
-    .element(page.getByText("Keine Mitglieder gefunden"))
+    .element(page.getByText("Keine Mitglieder gefunden."))
     .toBeVisible();
 });
 
@@ -349,9 +349,9 @@ it("saves the waiting period and the account age at once, without the typed limi
     name: "Konto muss älter sein als",
   });
   await expect.element(wait).toHaveDisplayValue("Aus");
-  await expect.element(age).toHaveDisplayValue("7 Tage");
+  await expect.element(age).toHaveDisplayValue("1 Woche");
   await limitField().fill("50");
-  await wait.selectOptions("10 Minuten");
+  await wait.selectOptions("10 Min.");
   await expect.poll(() => puts.length).toBe(1);
   await expect.element(age).toBeEnabled();
   await age.selectOptions("Aus");
@@ -740,7 +740,7 @@ it("says what a ban does not stop, and revokes every live invite link after aski
     .getByRole("button", { name: "Widerrufen" })
     .click();
   await expect
-    .element(bansRegion().getByText("Keine aktiven Einladungslinks"))
+    .element(bansRegion().getByText("Keine aktiven Einladungslinks."))
     .toBeVisible();
 });
 

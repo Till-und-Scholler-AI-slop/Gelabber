@@ -215,8 +215,8 @@ describe.each([
 
 describe("a kick or ban that succeeds", () => {
   it.each([
-    ["kick", kickMemberOptions, "mira wurde entfernt"],
-    ["ban", banMemberOptions, "mira wurde gesperrt"],
+    ["kick", kickMemberOptions, "mira entfernt"],
+    ["ban", banMemberOptions, "mira gesperrt"],
   ] as const)(
     "%s names the member in a polite notice",
     async (_name, options, notice) => {

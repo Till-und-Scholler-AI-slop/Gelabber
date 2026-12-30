@@ -38,7 +38,7 @@ export const members = defineCatalog(
     // card, and in the settings how one gets it.
     "badge.title": "Abzeichen",
     "badge.operator": "Betreiber",
-    "badge.operator.meaning": "Betreibt Gelabber.",
+    "badge.operator.meaning": "Betreibt Gelabber für euch.",
     "badge.owner": "Server-Inhaber",
     "badge.owner.meaning": "Inhaber dieses Servers.",
     "badge.age": { one: "{count} Jahr dabei", other: "{count} Jahre dabei" },
@@ -96,7 +96,7 @@ export const members = defineCatalog(
     "moderation.timeoutSubmit": "Auszeit geben",
     // An optional reason, shown in the server's audit log (GEL-140).
     "moderation.reason": "Grund (optional)",
-    "moderation.reasonHint": "Steht im Audit-Log des Servers.",
+    "moderation.reasonHint": "Steht im Verlauf des Servers.",
     "moderation.reasonCount": "{length} / {max} Zeichen",
     // How far back a ban deletes the member's messages (GEL-118).
     "moderation.deleteMessages": "Nachrichten löschen",
@@ -134,7 +134,7 @@ export const members = defineCatalog(
 
     "badge.title": "Badges",
     "badge.operator": "Operator",
-    "badge.operator.meaning": "Runs Gelabber.",
+    "badge.operator.meaning": "Runs Gelabber for you.",
     "badge.owner": "Server owner",
     "badge.owner.meaning": "Owner of this server.",
     "badge.age": {
@@ -191,7 +191,7 @@ export const members = defineCatalog(
     "moderation.timeout1w": "1 week",
     "moderation.timeoutSubmit": "Give timeout",
     "moderation.reason": "Reason (optional)",
-    "moderation.reasonHint": "Shown in the server’s audit log.",
+    "moderation.reasonHint": "Shown in the server’s history.",
     "moderation.reasonCount": "{length} / {max} characters",
     "moderation.deleteMessages": "Delete messages",
     "moderation.deleteNone": "None",

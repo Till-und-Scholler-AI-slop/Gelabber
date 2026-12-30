@@ -186,7 +186,7 @@
   align-self: flex-start;
 }
 .join-server__discover {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
   font: var(--lr-type-ui);
   text-decoration: underline;
   text-underline-offset: 2px;

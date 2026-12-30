@@ -71,13 +71,13 @@ describe("the export row", () => {
 
   it("offers only the download at first and says when a new one can be asked for", () => {
     expect(exportRow(status(READY), NEXT - 1)).toEqual({
-      hint: "Bereit bis 17. November 2026, 2,5 MB. Einen neuen Export kannst du ab 11. November 2026, 18:00 Uhr anfordern.",
+      hint: "Bereit bis 17. November 2026, 2,5 MB. Wieder möglich ab 11. November 2026, 18:00 Uhr",
       ask: null,
       download: true,
     });
     setLocale("en", { persist: false });
     expect(exportRow(status(READY), NEXT - 1).hint).toBe(
-      "Ready until 17 November 2026, 2.5 MB. You can request a new export from 11 November 2026, 18:00.",
+      "Ready until 17 November 2026, 2.5 MB. Possible again from 11 November 2026, 18:00",
     );
   });
 
@@ -93,7 +93,7 @@ describe("the export row", () => {
     const failed = (extra: Partial<ExportView>) =>
       exportRow(status(view("failed", extra)), NEXT);
     expect(failed({ failure: "too_large" })).toEqual({
-      hint: "Das Archiv wäre größer als 10 GB. Lass deine Dateien weg und versuche es erneut.",
+      hint: "Größer als 10 GB. Lass Dateien weg.",
       ask: "retry",
       download: false,
     });
@@ -103,19 +103,17 @@ describe("the export row", () => {
         failure: "too_large",
         options: { ...EVERYTHING, files: false },
       }).hint,
-    ).toBe(
-      "Das Archiv wäre größer als 10 GB. Wähle weniger aus und versuche es erneut.",
-    );
+    ).toBe("Größer als 10 GB. Wähle weniger aus.");
     for (const failure of ["internal", null] as const)
       expect(failed({ failure }).hint).toBe(
-        "Export fehlgeschlagen. Versuche es noch einmal.",
+        "Nicht exportiert. Versuche es noch einmal.",
       );
     setLocale("en", { persist: false });
     expect(failed({ failure: "too_large" }).hint).toBe(
-      "The archive would be larger than 10 GB. Leave out your files and try again.",
+      "Larger than 10 GB. Leave out files.",
     );
     expect(failed({ failure: "internal" }).hint).toBe(
-      "Export failed. Try again.",
+      "Not exported. Try again.",
     );
   });
 
@@ -124,12 +122,8 @@ describe("the export row", () => {
       exportRequestError(
         new ApiError("rate_limited", 429, "Too many.", {}, seconds),
       );
-    expect(tooSoon(5 * 3600 - 30)).toBe(
-      "Einen neuen Export kannst du in 5 Stunden anfordern.",
-    );
-    expect(tooSoon(90)).toBe(
-      "Einen neuen Export kannst du in 2 Minuten anfordern.",
-    );
+    expect(tooSoon(5 * 3600 - 30)).toBe("Wieder möglich in 5 Stunden");
+    expect(tooSoon(90)).toBe("Wieder möglich in 2 Minuten");
     expect(
       exportRequestError(new ApiError("export_pending", 409, "Pending.")),
     ).toBe("Dein Export wird schon erstellt.");
@@ -137,7 +131,7 @@ describe("the export row", () => {
       exportRequestError(new DOMException("aborted", "AbortError")),
     ).toBeNull();
     setLocale("en", { persist: false });
-    expect(tooSoon(3600)).toBe("You can request a new export in 1 hour.");
+    expect(tooSoon(3600)).toBe("Possible again in 1 hour");
   });
 
   it("reads the row again when the refusal says it is out of date", () => {
@@ -159,7 +153,7 @@ describe("the export row", () => {
     expect(
       refused(new ApiError("rate_limited", 429, "Too many.", {}, 7200)),
     ).toEqual({
-      message: "Einen neuen Export kannst du in 2 Stunden anfordern.",
+      message: "Wieder möglich in 2 Stunden",
       refetched: true,
     });
     expect(refused(new ApiError("internal", 500, "Oops."))).toMatchObject({

@@ -28,12 +28,10 @@
   font: var(--lr-type-ui);
 }
 .welcome__other > * {
-  color: var(--lr-accent-text);
-  cursor: pointer;
-}
-.welcome__other > *:hover {
+  color: var(--lr-text);
   text-decoration: underline;
   text-underline-offset: 2px;
+  cursor: pointer;
 }
 @media (pointer: coarse) {
   .welcome__other > * {

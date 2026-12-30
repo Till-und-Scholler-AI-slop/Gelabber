@@ -373,7 +373,7 @@ describe("roles editor", () => {
       "Kann zusätzlich: Mitglieder moderieren , Nachrichten löschen , @everyone und @here",
     );
     expect(said).toContain(
-      "Von „Alle Mitglieder“: Kanäle sehen, Verlauf lesen",
+      "Von „Alle Mitglieder“: Kanäle sehen, Ältere Nachrichten lesen",
     );
   });
 

@@ -601,7 +601,11 @@ describe("editing a channel", () => {
         onClose={() => {}}
       />,
     );
+    // Nothing to save until something changed.
+    const button = screen.getByRole("button", { name: "Speichern" });
+    await expect.element(button).toBeDisabled();
     await userEvent.selectOptions(screen.getByLabelText("Kategorie"), "cat");
+    await expect.element(button).toBeEnabled();
     await tab(screen, "Zugriff");
     await expect
       .element(screen.getByRole("switch", { name: "Privat" }))

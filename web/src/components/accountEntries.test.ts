@@ -81,16 +81,16 @@ describe("the account menu", () => {
     expect(menuOutline(all).slice(3, 7)).toEqual([
       "Profil",
       "Geplante Nachrichten",
-      "Betreiberbereich",
+      "Betrieb",
       "Hilfe und Feedback ▸ Tastenkürzel | Hilfe | Feedback geben [neue Antwort auf dein Feedback] | Desktop-App | Neu laden",
     ]);
-    expect(menuEntry(all, "Betreiberbereich")).toMatchObject({
+    expect(menuEntry(all, "Betrieb")).toMatchObject({
       detail: "3",
       dot: true,
     });
-    expect(
-      menuEntry(menu({ waiting: 0 }), "Betreiberbereich"),
-    ).not.toHaveProperty("dot");
+    expect(menuEntry(menu({ waiting: 0 }), "Betrieb")).not.toHaveProperty(
+      "dot",
+    );
     // Only touch: no shortcuts.
     expect(menuOutline(menu({ keyboard: false }))[4]).toBe(
       "Hilfe und Feedback ▸ Hilfe",

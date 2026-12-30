@@ -143,7 +143,7 @@ html[data-reduced-motion="true"] .auth-step {
 }
 
 .auth-link {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;

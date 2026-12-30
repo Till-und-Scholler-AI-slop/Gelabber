@@ -167,7 +167,7 @@ const publicPages = defineCatalog(
     "accessibility.text.size":
       "Unter „Darstellung“ stellst du bei „Textgröße“ die ganze Oberfläche auf 75 bis 200 % ein. Ist das Fenster für die gewählte Größe zu schmal, nimmt Gelabber eine kleinere. „Textgröße der Nachrichten“ ändert nur den Text der Nachrichten, von 87,5 bis 125 %.",
     "accessibility.text.density":
-      "„Dichte“ ändert die Abstände in den Listen der Server, Kanäle und Mitglieder.",
+      "„Abstände“ bestimmt, wie dicht die Listen der Server, Kanäle und Mitglieder stehen.",
     "accessibility.contrast.title": "Farben und Kontrast",
     "accessibility.contrast.presets":
       "In allen mitgelieferten Themes hat Text einen Kontrast von mindestens 4,5:1. Bei „Hoher Kontrast hell“ und „Hoher Kontrast dunkel“ sind es 7:1 für Text und 4,5:1 für Rahmen. Ist dein Gerät auf mehr Kontrast eingestellt, bietet Gelabber dir das passende unter „Themes“ an.",
@@ -349,7 +349,7 @@ const publicPages = defineCatalog(
     "accessibility.text.size":
       "Under “Appearance”, “Text size” scales the whole interface from 75 to 200%. If the window is too narrow for the size you chose, Gelabber uses a smaller one. “Message text size” changes only the text of messages, from 87.5 to 125%.",
     "accessibility.text.density":
-      "“Density” changes the spacing in the lists of servers, channels and members.",
+      "“Spacing” sets how close together the lists of servers, channels and members are.",
     "accessibility.contrast.title": "Colours and contrast",
     "accessibility.contrast.presets":
       "In every built-in theme, text has a contrast of at least 4.5:1. “High contrast light” and “High contrast dark” have 7:1 for text and 4.5:1 for borders. If your device is set to more contrast, Gelabber offers you the matching one under “Themes”.",

@@ -1208,22 +1208,13 @@ function useTileInfo(server: Server) {
         : muted
           ? t("serverMenu.muted")
           : null;
-  // Where a click leads: a sentence for a screen reader, a short line in
-  // the tooltip, which shows it on every hover (GEL-508).
+  // Where a click leads, for a screen reader and in the tooltip (GEL-508).
   const leads =
     target.kind === "overview"
       ? t("rail.opensOverview")
       : target.name === null
         ? t("rail.opensLast")
         : t(target.voice ? "rail.opensVoice" : "rail.opensChannel", {
-            channel: target.name,
-          });
-  const to =
-    target.kind === "overview"
-      ? t("rail.toOverview")
-      : target.name === null
-        ? t("rail.toLast")
-        : t(target.voice ? "rail.toVoice" : "rail.toChannel", {
             channel: target.name,
           });
   return {
@@ -1238,7 +1229,6 @@ function useTileInfo(server: Server) {
     summary,
     target,
     leads,
-    to,
   };
 }
 
@@ -1290,7 +1280,7 @@ function ServerTip({
       <CallLines lines={info.callLines} more={info.moreCalls} />
       {info.summary ? <span>{info.summary}</span> : null}
       {/* Where a click leads: the quietest line. */}
-      <span className="server-tile-tip-target">{info.to}</span>
+      <span className="server-tile-tip-target">{info.leads}</span>
     </div>
   );
 }

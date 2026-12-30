@@ -142,7 +142,7 @@ it("changes the density at once and keeps it on the device (GEL-236)", async () 
       {settings()}
     </>,
   );
-  const steps = page.getByRole("radiogroup", { name: "Dichte" });
+  const steps = page.getByRole("radiogroup", { name: "Abstände" });
   const step = (name: string) => steps.getByRole("radio", { name });
   await expect.element(step("Komfortabel")).toBeChecked();
 

@@ -194,7 +194,7 @@ describe("Konten page", () => {
     };
     const html = render();
     expect(html).toContain(
-      'class="ui-badge ui-badge--warning" title="Registriert, als dieser Server keine Mails verschickte. Meldet sich erst nach der Bestätigung wieder an.">Nie bestätigt',
+      'class="ui-badge ui-badge--warning" title="Registriert, als dieser Server keine E-Mails verschickte. Meldet sich erst nach der Bestätigung wieder an.">Nie bestätigt',
     );
   });
 
@@ -204,7 +204,7 @@ describe("Konten page", () => {
     expect(render()).not.toContain("operator-notice");
     fixture.overview = { mail: true, mail_failing: true };
     expect(htmlText(render())).toContain(
-      "Die letzte Mail ist nicht rausgegangen. Prüfe die SMTP-Einstellungen und das Log der API (account mail failed).",
+      "Die letzte E-Mail ist nicht rausgegangen. Prüfe die SMTP-Einstellungen und das Log der API (account mail failed).",
     );
   });
 
@@ -216,7 +216,7 @@ describe("Konten page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Konten konnten nicht geladen werden.");
+    expect(html).toContain("Konten nicht geladen.");
   });
 
   it("speaks English", () => {

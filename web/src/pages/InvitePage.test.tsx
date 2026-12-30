@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
 import type { DesktopPlatform } from "../pwa/desktopRelease.ts";
@@ -123,6 +123,16 @@ describe("invite page without a session (GEL-123)", () => {
     );
     expect(html).toContain(`<a href="/login${BACK}">Anmelden</a>`);
     expect(html).not.toContain(">Beitreten</button>");
+  });
+
+  it("says when the link runs out", () => {
+    // The days are the calendar's: the last minute of a day would add one.
+    vi.useFakeTimers({ now: new Date("2026-12-14T12:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    fixture.publicPreview = loaded({ expires_at: "2026-12-20T12:01:00Z" });
+    expect(renderToStaticMarkup(<InvitePage />)).toContain(
+      "<p>3 Mitglieder, läuft in 6 Tagen ab</p>",
+    );
   });
 
   it("says that the way in is a request, not what the server asks (GEL-153)", () => {

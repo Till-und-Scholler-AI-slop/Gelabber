@@ -584,7 +584,7 @@ function Resolution({
         {report.resolved_by?.name ?? t("reports.resolverGone")}
         {report.resolved_at ? (
           <>
-            {" · "}
+            {", "}
             <time
               dateTime={report.resolved_at}
               title={formatDateTime(report.resolved_at)}

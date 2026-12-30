@@ -51,7 +51,7 @@ async function row(current: ExportStatus, answer?: () => ExportStatus) {
 }
 
 const button = (name: string) => page.getByRole("button", { name });
-const dialog = () => page.getByRole("dialog", { name: "Export anfordern" });
+const dialog = () => page.getByRole("dialog", { name: "Daten exportieren" });
 const requests = () =>
   server.api.mock.calls
     .filter(([, options]) => options?.method === "POST")
@@ -62,7 +62,7 @@ beforeEach(() => server.api.mockReset());
 describe("requesting an export", () => {
   it("asks for what is ticked, everything at first, and keeps focus on the row", async () => {
     await row(status(null), () => status({ state: "pending" }));
-    await userEvent.click(button("Anfordern"));
+    await userEvent.click(button("Exportieren"));
     for (const part of [
       "Konto und Profil",
       "Nachrichten",
@@ -76,7 +76,7 @@ describe("requesting an export", () => {
       dialog().getByRole("checkbox", { name: "Gesendete Dateien" }),
     );
     await userEvent.click(
-      dialog().getByRole("button", { name: "Export anfordern" }),
+      dialog().getByRole("button", { name: "Daten exportieren" }),
     );
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(requests()).toEqual([
@@ -87,8 +87,8 @@ describe("requesting an export", () => {
 
   it("sends nothing while nothing is ticked", async () => {
     await row(status(null));
-    await userEvent.click(button("Anfordern"));
-    const submit = dialog().getByRole("button", { name: "Export anfordern" });
+    await userEvent.click(button("Exportieren"));
+    const submit = dialog().getByRole("button", { name: "Daten exportieren" });
     await expect.element(submit).toBeEnabled();
     for (const box of dialog().getByRole("checkbox").elements())
       await userEvent.click(box);
@@ -100,9 +100,9 @@ describe("requesting an export", () => {
     await row(status(null), () => {
       throw new ApiError("export_pending", 409, "Pending.");
     });
-    await userEvent.click(button("Anfordern"));
+    await userEvent.click(button("Exportieren"));
     await userEvent.click(
-      dialog().getByRole("button", { name: "Export anfordern" }),
+      dialog().getByRole("button", { name: "Daten exportieren" }),
     );
     await expect.element(dialog()).not.toBeInTheDocument();
     await expect
@@ -119,11 +119,11 @@ describe("a ready export", () => {
     await expect
       .element(page.getByRole("link", { name: "Herunterladen" }))
       .toBeVisible();
-    await expect.element(button("Neuer Export")).not.toBeInTheDocument();
+    await expect.element(button("Neu exportieren")).not.toBeInTheDocument();
     await expect
-      .element(button("Neuer Export"), { timeout: 10_000 })
+      .element(button("Neu exportieren"), { timeout: 10_000 })
       .toBeVisible();
-    await userEvent.click(button("Neuer Export"));
+    await userEvent.click(button("Neu exportieren"));
     await expect
       .element(page.getByText("Das bisherige Archiv wird dabei gelöscht."))
       .toBeVisible();

@@ -59,17 +59,17 @@ export const settings = defineCatalog(
     "appearance.messageDisplay.cozy": "Gemütlich",
     "appearance.messageDisplay.compact": "Kompakt",
     "appearance.messageDisplay.cozyHint":
-      "Mit Avatar, Name und Zeit über dem Text.",
+      "Mit Bild, Name und Zeit über dem Text.",
     "appearance.messageDisplay.compactHint":
-      "Zeit, Name und Text in einer Zeile, ohne Avatare.",
+      "Zeit, Name und Text in einer Zeile, ohne Bilder.",
     "appearance.messageScale": "Textgröße der Nachrichten",
     "appearance.scale.size87": "87,5 %",
-    "appearance.density": "Dichte",
+    "appearance.density": "Abstände",
     "appearance.density.compact": "Kompakt",
     "appearance.density.comfortable": "Komfortabel",
     "appearance.density.spacious": "Geräumig",
     "appearance.participantNames": "Teilnehmernamen immer anzeigen",
-    "appearance.dmPreview": "Nachrichtenvorschau in der DM-Liste",
+    "appearance.dmPreview": "Vorschau in Direktnachrichten",
     "appearance.saturation": "Farbsättigung",
     "appearance.saturation.s100": "100 %",
     "appearance.saturation.s75": "75 %",
@@ -115,7 +115,7 @@ export const settings = defineCatalog(
 
     "profile.upload": "Bild hochladen",
     "profile.uploading": "Wird hochgeladen …",
-    "profile.pickLabel": "Avatar-Bild auswählen",
+    "profile.pickLabel": "Profilbild auswählen",
     "profile.name": "Name",
     "profile.address": "Von Webadresse",
     "profile.address.label": "Webadresse des Bildes",
@@ -126,8 +126,8 @@ export const settings = defineCatalog(
     "profile.usernameHint": "Zweimal in 7 Tagen änderbar.",
     "profile.picture": "Profilbild",
     "profile.recent": "Frühere Bilder",
-    "profile.recent.use": "Dieses Bild verwenden",
-    "profile.recent.remove": "Dieses Bild entfernen",
+    "profile.recent.use": "Früheres Bild {n} verwenden",
+    "profile.recent.remove": "Früheres Bild {n} entfernen",
     "profile.recent.private": "Nur du siehst diese Bilder.",
     // components/AnimatedAvatarDialog.tsx (GEL-330)
     "profile.animated.title": "Animiertes Profilbild",
@@ -152,14 +152,14 @@ export const settings = defineCatalog(
     "security.email.hide": "Verbergen",
     "security.email.label": "E-Mail",
     "security.email.changeShort": "Ändern",
-    "security.email.title": "E-Mail-Adresse ändern",
+    "security.email.title": "E-Mail ändern",
     "security.email.new": "Neue E-Mail-Adresse",
     "security.email.leadMail":
-      "Deine Adresse ändert sich, sobald du den Link in der E-Mail öffnest.",
-    "security.email.sendLink": "Link senden",
+      "Wir schicken einen Bestätigungslink an die neue Adresse.",
+    "security.email.sendLink": "Bestätigungslink senden",
     "security.email.checkLead":
       "Diese Adresse wird nicht bestätigt. Stimmt sie?",
-    "security.email.submit": "Adresse ändern",
+    "security.email.submit": "E-Mail ändern",
     "security.email.sent":
       "Link an <b>{email}</b> gesendet. Er gilt 24 Stunden.",
     "security.email.changed": "Deine E-Mail-Adresse ist jetzt <b>{email}</b>.",
@@ -187,8 +187,7 @@ export const settings = defineCatalog(
     "security.signIn.reauth": "Mit {provider} bestätigen",
     "security.signIn.password.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
-    "security.signIn.provider.connected":
-      "Verbunden mit {email} seit {date}. Trennen geht nur, solange du dich noch anders anmelden kannst.",
+    "security.signIn.provider.connected": "Verbunden mit {email}",
     "security.signIn.provider.disconnectNeedsPassword":
       "Erst ein Passwort festlegen",
     "security.signIn.provider.notConnected": "Nicht verbunden.",
@@ -198,7 +197,7 @@ export const settings = defineCatalog(
     "security.signIn.provider.justConnected": "{provider} ist jetzt verbunden.",
     "security.signIn.provider.disconnected": "Getrennt.",
     "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
-      "Erst ein Passwort festlegen oder einen Passkey hinzufügen",
+      "Erst Passwort oder Passkey hinzufügen",
     "security.passkeys": "Passkeys",
     "security.passkeys.lead": "Anmelden ohne Passwort, etwa mit Fingerabdruck.",
     "security.passkeys.add": "Passkey hinzufügen",
@@ -223,20 +222,20 @@ export const settings = defineCatalog(
     "security.twoFactor": "Authenticator-App",
     "security.twoFactor.off": "Fragt beim Anmelden zusätzlich nach einem Code.",
     "security.twoFactor.on": {
-      one: "Eingerichtet am {date}. Noch {count} Wiederherstellungscode.",
-      other: "Eingerichtet am {date}. Noch {count} Wiederherstellungscodes.",
+      one: "Noch {count} Wiederherstellungscode",
+      other: "Noch {count} Wiederherstellungscodes",
     },
     "security.twoFactor.setUp": "Einrichten",
     "security.twoFactor.newCodes": "Neue Codes",
-    "security.twoFactor.turnOff": "Abschalten",
-    "security.twoFactor.turnedOff": "Abgeschaltet.",
+    "security.twoFactor.turnOff": "Ausschalten",
+    "security.twoFactor.turnedOff": "Ausgeschaltet.",
     "security.twoFactor.setUp.title": "Authenticator-App einrichten",
     "security.twoFactor.setUp.lead":
-      "Du brauchst eine App wie Aegis oder Google Authenticator.",
+      "Nimm eine App wie Aegis oder Google Authenticator.",
     "security.twoFactor.setUp.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
     "security.twoFactor.setUp.next": "Weiter",
-    "security.twoFactor.setUp.loading": "Lädt …",
+    "security.twoFactor.setUp.loading": "Wird geladen …",
     "security.twoFactor.setUp.scan":
       "Scanne den Code oder gib den Schlüssel ein.",
     "security.twoFactor.setUp.qr": "QR-Code für die Authenticator-App",
@@ -250,7 +249,7 @@ export const settings = defineCatalog(
       "Ohne die App geht auch ein Wiederherstellungscode.",
     "security.twoFactor.codes.title": "Wiederherstellungscodes",
     "security.twoFactor.codes.lead":
-      "Speichere die Codes jetzt, du siehst sie nur hier. Jeder geht einmal.",
+      "Nur jetzt sichtbar. Jeder Code geht einmal.",
     "security.twoFactor.codes.download": "Herunterladen",
     "security.twoFactor.codes.copy": "Kopieren",
     "security.twoFactor.codes.done": "Fertig",
@@ -262,16 +261,16 @@ export const settings = defineCatalog(
       "Die alten Codes gehen danach nicht mehr.",
     "security.twoFactor.newCodes.submit": "Codes erstellen",
     "security.twoFactor.newCodes.submitting": "Codes werden erstellt …",
-    "security.twoFactor.turnOff.title": "Authenticator-App abschalten",
+    "security.twoFactor.turnOff.title": "Authenticator-App ausschalten",
     "security.twoFactor.turnOff.lead":
       "Beim Anmelden reicht dann dein Passwort.",
-    "security.twoFactor.turnOff.submitting": "Abschalten …",
+    "security.twoFactor.turnOff.submitting": "Ausschalten …",
     "security.signIn.connect.title": "{provider} verbinden",
     "security.signIn.connect.lead": "Bestätige mit deinem Passwort.",
     "security.signIn.connect.submit": "Weiter zu {provider}",
     "security.signIn.disconnect.confirmTitle": "{provider} trennen?",
     "security.signIn.disconnect.confirmMessage":
-      "Du meldest dich dann nicht mehr mit {provider} an. Verbinden kannst du es jederzeit wieder.",
+      "Du kannst {provider} später wieder verbinden.",
     "security.signIn.disconnect.confirmLabel": "Trennen",
 
     "card.discardTitle": "Ungespeicherte Änderungen verwerfen?",
@@ -290,7 +289,7 @@ export const settings = defineCatalog(
     "card.accentColor": "Akzentfarbe",
     "card.accentColor.resetLabel": "Akzentfarbe zurücksetzen",
     "card.color.unset": "Standard",
-    "card.decoration": "Avatar-Rahmen",
+    "card.decoration": "Bildrahmen",
     "card.decoration.none": "Keiner",
     "card.effect": "Effekt",
     "card.effect.none": "Keiner",
@@ -302,7 +301,7 @@ export const settings = defineCatalog(
     "card.frame.none": "Keiner",
     "card.frame.line": "Linie",
     "card.frame.double": "Doppellinie",
-    "card.frame.gradient": "Verlauf",
+    "card.frame.gradient": "Farbverlauf",
     "card.tint": "Karte einfärben",
     "card.tint.noAccent": "Wähle zuerst eine Akzentfarbe.",
     "card.nameFont": "Schrift des Namens",
@@ -323,11 +322,10 @@ export const settings = defineCatalog(
     "card.bio.count": "{length} / {max} Zeichen",
     "card.unsaved": "Nicht gespeichert",
 
-    "uploadQuota.title": "Uploads",
-    "uploadQuota.used":
-      "Heute hochgeladen: {used} von {limit}, wird um {time} zurückgesetzt",
-    "uploadQuota.unlimited": "Heute hochgeladen: {used}. Kein Tageslimit.",
-    "uploadQuota.loadFailed": "Heutige Uploads nicht geladen.",
+    "uploadQuota.title": "Hochgeladene Dateien",
+    "uploadQuota.used": "Heute {used} von {limit}, neu ab {time}",
+    "uploadQuota.unlimited": "Heute {used}, ohne Tageslimit",
+    "uploadQuota.loadFailed": "Tageslimit nicht geladen.",
 
     "presence.title": "Abwesend",
     "presence.system": "Eingaben am ganzen Computer zählen",
@@ -337,10 +335,10 @@ export const settings = defineCatalog(
       "Der Browser hat die Erlaubnis nicht gegeben. Erlaube sie in den Website-Einstellungen des Browsers und schalte es dann erneut ein.",
     "app.about": "Über",
     "app.help": "Hilfe",
-    "app.support": "Angaben für den Support kopieren",
+    "app.support": "Angaben für den Support",
     "app.olderVersions": "Ältere Versionen",
     "about.app.web": "Web",
-    "about.app.copyFailed": "Kopieren nicht möglich.",
+    "about.app.copyFailed": "Nicht kopiert.",
     "advanced.accountId": "Konto-ID",
     "about.app.releaseNotes": "Versionshinweise",
     "about.whatsNew.version": "Version {version}",
@@ -363,7 +361,7 @@ export const settings = defineCatalog(
     "privacy.requests.friends.none": "Niemandem",
     "privacy.card.friendsOnly": "Ganzes Profil nur Freunden",
     "privacy.card.friendsOnlyHint":
-      "Andere sehen nur Name, Bild, Online-Status, Rollen und Alter des Kontos.",
+      "Andere sehen Name, Bild, Status, Rollen und Kontoalter.",
     "privacy.requests.failed": "Nicht gespeichert. Versuche es noch einmal.",
     "privacy.saved.switch": "Letzte Unterhaltungen auf diesem Gerät speichern",
     "privacy.saved.hint":
@@ -427,17 +425,17 @@ export const settings = defineCatalog(
     "appearance.messageDisplay.cozy": "Cozy",
     "appearance.messageDisplay.compact": "Compact",
     "appearance.messageDisplay.cozyHint":
-      "With the avatar, and the name and time above the text.",
+      "With the picture, and the name and time above the text.",
     "appearance.messageDisplay.compactHint":
-      "Time, name and text on one line, without avatars.",
+      "Time, name and text on one line, without pictures.",
     "appearance.messageScale": "Message text size",
     "appearance.scale.size87": "87.5%",
-    "appearance.density": "Density",
+    "appearance.density": "Spacing",
     "appearance.density.compact": "Compact",
     "appearance.density.comfortable": "Comfortable",
     "appearance.density.spacious": "Spacious",
     "appearance.participantNames": "Always show participant names",
-    "appearance.dmPreview": "Message preview in the DM list",
+    "appearance.dmPreview": "Preview in direct messages",
     "appearance.saturation": "Colour saturation",
     "appearance.saturation.s100": "100%",
     "appearance.saturation.s75": "75%",
@@ -482,7 +480,7 @@ export const settings = defineCatalog(
 
     "profile.upload": "Upload picture",
     "profile.uploading": "Uploading…",
-    "profile.pickLabel": "Choose avatar picture",
+    "profile.pickLabel": "Choose profile picture",
     "profile.name": "Name",
     "profile.address": "From web address",
     "profile.address.label": "Web address of the picture",
@@ -493,8 +491,8 @@ export const settings = defineCatalog(
     "profile.usernameHint": "Can change twice in 7 days.",
     "profile.picture": "Profile picture",
     "profile.recent": "Earlier pictures",
-    "profile.recent.use": "Use this picture",
-    "profile.recent.remove": "Remove this picture",
+    "profile.recent.use": "Use earlier picture {n}",
+    "profile.recent.remove": "Remove earlier picture {n}",
     "profile.recent.private": "Only you can see these pictures.",
     "profile.animated.title": "Animated profile picture",
     "profile.animated.uncropped":
@@ -515,13 +513,13 @@ export const settings = defineCatalog(
     "security.email.hide": "Hide",
     "security.email.label": "Email",
     "security.email.changeShort": "Change",
-    "security.email.title": "Change email address",
+    "security.email.title": "Change email",
     "security.email.new": "New email address",
     "security.email.leadMail":
-      "Your address changes once you open the link in the email.",
-    "security.email.sendLink": "Send link",
+      "We send a confirmation link to the new address.",
+    "security.email.sendLink": "Send confirmation link",
     "security.email.checkLead": "This address is not confirmed. Is it right?",
-    "security.email.submit": "Change address",
+    "security.email.submit": "Change email",
     "security.email.sent":
       "Link sent to <b>{email}</b>. It is valid for 24 hours.",
     "security.email.changed": "Your email address is now <b>{email}</b>.",
@@ -549,8 +547,7 @@ export const settings = defineCatalog(
     "security.signIn.reauth": "Confirm with {provider}",
     "security.signIn.password.reauthLead":
       "First confirm with {provider} that it’s you. This dialog then opens again and you set the password.",
-    "security.signIn.provider.connected":
-      "Connected to {email} since {date}. You can only disconnect while you can still sign in another way.",
+    "security.signIn.provider.connected": "Connected to {email}",
     "security.signIn.provider.disconnectNeedsPassword": "Set a password first",
     "security.signIn.provider.notConnected": "Not connected.",
     "security.signIn.provider.connect": "Connect",
@@ -559,7 +556,7 @@ export const settings = defineCatalog(
     "security.signIn.provider.justConnected": "{provider} is now connected.",
     "security.signIn.provider.disconnected": "Disconnected.",
     "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
-      "Set a password or add a passkey first",
+      "Add a password or passkey first",
     "security.passkeys": "Passkeys",
     "security.passkeys.lead":
       "Sign in without a password, for example with a fingerprint.",
@@ -583,8 +580,8 @@ export const settings = defineCatalog(
     "security.twoFactor": "Authenticator app",
     "security.twoFactor.off": "Also asks for a code when you sign in.",
     "security.twoFactor.on": {
-      one: "Set up on {date}. {count} recovery code left.",
-      other: "Set up on {date}. {count} recovery codes left.",
+      one: "{count} recovery code left",
+      other: "{count} recovery codes left",
     },
     "security.twoFactor.setUp": "Set up",
     "security.twoFactor.newCodes": "New codes",
@@ -592,7 +589,7 @@ export const settings = defineCatalog(
     "security.twoFactor.turnedOff": "Turned off.",
     "security.twoFactor.setUp.title": "Set up authenticator app",
     "security.twoFactor.setUp.lead":
-      "You need an app such as Aegis or Google Authenticator.",
+      "Use an app such as Aegis or Google Authenticator.",
     "security.twoFactor.setUp.reauthLead":
       "First confirm with {provider} that it is you. This dialog opens again afterwards.",
     "security.twoFactor.setUp.next": "Continue",
@@ -608,8 +605,7 @@ export const settings = defineCatalog(
     "security.twoFactor.codeHint":
       "Without the app, a recovery code works too.",
     "security.twoFactor.codes.title": "Recovery codes",
-    "security.twoFactor.codes.lead":
-      "Save the codes now, you only see them here. Each works once.",
+    "security.twoFactor.codes.lead": "Visible only now. Each code works once.",
     "security.twoFactor.codes.download": "Download",
     "security.twoFactor.codes.copy": "Copy",
     "security.twoFactor.codes.done": "Done",
@@ -630,7 +626,7 @@ export const settings = defineCatalog(
     "security.signIn.connect.submit": "Continue to {provider}",
     "security.signIn.disconnect.confirmTitle": "Disconnect {provider}?",
     "security.signIn.disconnect.confirmMessage":
-      "You will no longer sign in with {provider}. You can connect it again at any time.",
+      "You can connect {provider} again later.",
     "security.signIn.disconnect.confirmLabel": "Disconnect",
 
     "card.discardTitle": "Discard unsaved changes?",
@@ -649,7 +645,7 @@ export const settings = defineCatalog(
     "card.accentColor": "Accent colour",
     "card.accentColor.resetLabel": "Reset accent colour",
     "card.color.unset": "Default",
-    "card.decoration": "Avatar frame",
+    "card.decoration": "Picture frame",
     "card.decoration.none": "None",
     "card.effect": "Effect",
     "card.effect.none": "None",
@@ -682,10 +678,10 @@ export const settings = defineCatalog(
     "card.bio.count": "{length} / {max} characters",
     "card.unsaved": "Not saved",
 
-    "uploadQuota.title": "Uploads",
-    "uploadQuota.used": "Uploaded today: {used} of {limit}, resets at {time}",
-    "uploadQuota.unlimited": "Uploaded today: {used}. No daily limit.",
-    "uploadQuota.loadFailed": "Today’s uploads not loaded.",
+    "uploadQuota.title": "Uploaded files",
+    "uploadQuota.used": "Today {used} of {limit}, resets at {time}",
+    "uploadQuota.unlimited": "Today {used}, no daily limit",
+    "uploadQuota.loadFailed": "Daily limit not loaded.",
 
     "presence.title": "Away",
     "presence.system": "Count input anywhere on the computer",
@@ -695,10 +691,10 @@ export const settings = defineCatalog(
       "The browser did not give permission. Allow it in the browser’s site settings, then turn this on again.",
     "app.about": "About",
     "app.help": "Help",
-    "app.support": "Copy details for support",
+    "app.support": "Details for support",
     "app.olderVersions": "Older versions",
     "about.app.web": "Web",
-    "about.app.copyFailed": "Could not copy.",
+    "about.app.copyFailed": "Not copied.",
     "advanced.accountId": "Account ID",
     "about.app.releaseNotes": "Release notes",
     "about.whatsNew.version": "Version {version}",
@@ -721,7 +717,7 @@ export const settings = defineCatalog(
     "privacy.requests.friends.none": "Nobody",
     "privacy.card.friendsOnly": "Full profile for friends only",
     "privacy.card.friendsOnlyHint":
-      "Others only see name, picture, presence, roles and account age.",
+      "Others see name, picture, status, roles and account age.",
     "privacy.requests.failed": "Not saved. Try again.",
     "privacy.saved.switch": "Save recent conversations on this device",
     "privacy.saved.hint":
