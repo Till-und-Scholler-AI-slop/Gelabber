@@ -14,8 +14,8 @@ use super::budget::{Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
-    CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame, SigKind,
-    Topic,
+    CallEntry, CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame,
+    SigKind, Topic, VoiceEntry,
 };
 use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
@@ -1086,7 +1086,9 @@ async fn subscribe(
     };
     let roster = match state.gateway.voice_roster(server_id).await {
         Ok(roster) => Some(if in_server {
-            visible(roster, &hidden_rooms(&mut *db, server_id, user.id).await?)
+            let rooms = rooms_of(&roster.seats, &roster.calls).collect();
+            let hidden = hidden_rooms(&mut *db, user.id, rooms).await?;
+            visible(roster, &hidden)
         } else {
             roster
         }),
@@ -1151,24 +1153,41 @@ async fn write_reply(
     Ok(())
 }
 
-/// The channels of `server_id` that `user_id` cannot see, open ones
-/// included without `view_channels` (GEL-103). Their seats and calls leave
-/// the voice roster, so nobody learns who sits or is live there.
+/// Those of `rooms` that `user_id` cannot see, open ones included without
+/// `view_channels` (GEL-103). Their seats and calls leave the voice roster,
+/// so nobody learns who sits or is live there.
 async fn hidden_rooms(
     db: &mut sqlx::PgConnection,
-    server_id: Uuid,
     user_id: Uuid,
+    rooms: HashSet<Uuid>,
 ) -> Result<HashSet<Uuid>, ApiError> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM channels \
-         WHERE server_id = $1 AND parent_id IS NULL AND NOT channel_visible_to(id, $2)",
-    )
-    .bind(server_id)
-    .bind(user_id)
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .collect())
+    if rooms.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rooms: Vec<Uuid> = rooms.into_iter().collect();
+    Ok(membership::channel_access(db, user_id, &rooms)
+        .await?
+        .into_iter()
+        .filter(|room| !room.sees)
+        .map(|room| room.id)
+        .collect())
+}
+
+fn snapshot_rooms(frame: &ServerFrame) -> Vec<Uuid> {
+    match frame {
+        ServerFrame::Sig {
+            t: SigKind::R,
+            snap: Some(seats),
+            calls,
+            ..
+        } => rooms_of(seats, calls.as_deref().unwrap_or_default()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn rooms_of(seats: &[VoiceEntry], calls: &[CallEntry]) -> impl Iterator<Item = Uuid> {
+    let seats = seats.iter().map(|seat| seat.c);
+    seats.chain(calls.iter().map(|call| call.c))
 }
 
 fn visible(mut roster: Roster, hidden: &HashSet<Uuid>) -> Roster {
@@ -1403,7 +1422,8 @@ async fn deliver(
         state.gateway.reconcile_access(conn, &mut db).await?;
         checked = true;
         let mut allowed = HashMap::new();
-        let mut hidden: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        let rooms = run.iter().flat_map(|(frame, _)| snapshot_rooms(frame));
+        let hidden = hidden_rooms(&mut db, user_id, rooms.collect()).await?;
         let owners: Vec<Uuid> = run
             .iter()
             .filter_map(|(frame, _)| frame.card_owner())
@@ -1459,12 +1479,6 @@ async fn deliver(
                     calls,
                     ..
                 } => {
-                    let hidden = match hidden.entry(s) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert(hidden_rooms(&mut db, s, user_id).await?)
-                        }
-                    };
                     let roster = Roster {
                         seats,
                         calls: calls.unwrap_or_default(),
@@ -1472,7 +1486,7 @@ async fn deliver(
                     let (roster, json) = if hidden.is_empty() {
                         (roster, json)
                     } else {
-                        let roster = visible(roster, hidden);
+                        let roster = visible(roster, &hidden);
                         let json = to_json(&ServerFrame::voice_snap(s, roster.clone()))?;
                         (roster, json)
                     };
