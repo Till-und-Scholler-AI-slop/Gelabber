@@ -1143,8 +1143,9 @@ mod tests {
         let arrived = || {
             client.with_state(|s| {
                 s.request_arrived
-                    .iter()
-                    .map(|a| (a.seq, a.event, a.kind, a.user.name.clone()))
+                    .since(&mut 0)
+                    .into_iter()
+                    .map(|a| (a.event, a.kind, a.user.name))
                     .collect::<Vec<_>>()
             })
         };
@@ -1159,13 +1160,11 @@ mod tests {
             arrived(),
             [
                 (
-                    1,
                     RequestEvent::Incoming,
                     store::RequestKind::Friend,
                     "Jonas".to_owned()
                 ),
                 (
-                    2,
                     RequestEvent::Accepted,
                     store::RequestKind::Message { channel: dm },
                     "Mira".to_owned()
@@ -1223,19 +1222,16 @@ mod tests {
         );
         assert_eq!(*seen.lock(), ["GET /api/me/operator-messages HTTP/1.1"]);
         client.with_state(|s| {
-            let arrived: Vec<_> = s
-                .operator_arrived
-                .iter()
-                .map(|a| (a.seq, a.message.id))
-                .collect();
-            assert_eq!(arrived, [(1, uuid::Uuid::from_u128(7))]);
+            let arrived = s.operator_arrived.since(&mut 0);
+            let ids: Vec<_> = arrived.iter().map(|m| m.id).collect();
+            assert_eq!(ids, [uuid::Uuid::from_u128(7)]);
             assert_eq!(s.operator_messages.as_ref().unwrap().unread, 1);
             assert_eq!(s.dms_badge(chrono::Utc::now(), &[]).count, 1);
         });
 
         frame(r#"{"op":"om"}"#);
         assert_eq!(seen.lock().len(), 2, "{:?}", seen.lock());
-        assert_eq!(client.with_state(|s| s.operator_arrived.len()), 1);
+        assert_eq!(client.with_state(|s| s.operator_arrived.newest()), 1);
     }
 
     /// `th` (GEL-220): themes another device changed are read again; a

@@ -543,8 +543,8 @@ impl Notifier {
         // meanwhile is dropped, not saved up for later.
         if state.presence_mode_now() == gelabber_client::PresenceMode::Dnd {
             self.live_seen = state.live_started.last().map_or(0, |l| l.seq);
-            self.operator_seen = state.operator_arrived.last().map_or(0, |a| a.seq);
-            self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
+            self.operator_seen = state.operator_arrived.newest();
+            self.request_seen = state.request_arrived.newest();
             self.reaction_seen = state.reactions_arrived.newest();
             self.reminder_seen = state.reminders_arrived.newest();
             self.event_seen = state.event_notices.newest();
@@ -803,24 +803,10 @@ impl Notifier {
             }
             self.counts.remove(&tag);
         }
-        if state
-            .operator_arrived
-            .last()
-            .is_none_or(|a| a.seq < self.operator_seen)
-        {
-            // A new account counts anew.
-            self.operator_seen = 0;
-        }
-        let arrived: Vec<_> = state
-            .operator_arrived
-            .iter()
-            .filter(|a| a.seq > self.operator_seen)
-            .cloned()
-            .collect();
-        let Some(last) = arrived.last() else {
+        let arrived = state.operator_arrived.since(&mut self.operator_seen);
+        if arrived.is_empty() {
             return;
-        };
-        self.operator_seen = last.seq;
+        }
         if cx.in_front {
             let wanted =
                 rules::sound_in_front(cx.operator_open, cx.open_sound, cx.toasts, true, false);
@@ -837,8 +823,7 @@ impl Notifier {
         }
         let instance = state.operator_instance(&self.host).to_owned();
         for arrival in arrived {
-            let text =
-                rules::operator_text(hides_content(state), &instance, &arrival.message.content);
+            let text = rules::operator_text(hides_content(state), &instance, &arrival.content);
             let Some(mut notice) = Notice::new(tag.clone(), text.title, text.body) else {
                 continue;
             };
@@ -859,24 +844,10 @@ impl Notifier {
     /// taskbar's flash, in front the cue with the popup. Someone the account
     /// blocks announced nothing (`State::request_arrive`).
     fn requests(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
-        if state
-            .request_arrived
-            .last()
-            .is_none_or(|a| a.seq < self.request_seen)
-        {
-            // A new account counts anew.
-            self.request_seen = 0;
-        }
-        let arrived: Vec<_> = state
-            .request_arrived
-            .iter()
-            .filter(|a| a.seq > self.request_seen)
-            .cloned()
-            .collect();
-        let Some(last) = arrived.last() else {
+        let arrived = state.request_arrived.since(&mut self.request_seen);
+        if arrived.is_empty() {
             return;
-        };
-        self.request_seen = last.seq;
+        }
         if cx.in_front {
             let wanted = rules::sound_in_front(false, cx.open_sound, cx.toasts, true, false);
             if wanted && self.cue(Some(Kind::Request), cx) {
@@ -1902,11 +1873,12 @@ mod tests {
             .unwrap(),
         );
         let arrive = |st: &mut State, content: &str| {
-            st.operator_arrive(gelabber_client::OperatorMessageArrived {
-                id: Uuid::new_v4(),
-                content: content.into(),
-                created_at: Utc::now(),
-            });
+            st.operator_arrived
+                .push(gelabber_client::OperatorMessageArrived {
+                    id: Uuid::new_v4(),
+                    content: content.into(),
+                    created_at: Utc::now(),
+                });
         };
         arrive(&mut st, "Dein Server ist **wieder sichtbar**.");
         let out = notifier.pass(&st, cx(false));
@@ -2539,11 +2511,12 @@ mod tests {
         let out = notifier.pass(&st, without(Kind::Dm, false, 1));
         assert!(titles(&fake).is_empty() && !out.sound);
         assert!(out.attention, "the flash is not the notification");
-        st.operator_arrive(gelabber_client::OperatorMessageArrived {
-            id: Uuid::new_v4(),
-            content: "Wartung".into(),
-            created_at: Utc::now(),
-        });
+        st.operator_arrived
+            .push(gelabber_client::OperatorMessageArrived {
+                id: Uuid::new_v4(),
+                content: "Wartung".into(),
+                created_at: Utc::now(),
+            });
         notifier.pass(&st, without(Kind::Dm, false, 2));
         assert!(titles(&fake).is_empty());
         tap(&created(server, channel, anna, "hallo", &[]));
