@@ -14,24 +14,16 @@
 
 mod common;
 
-use common::{Server, blocking, check_encoder, layers_of, simulcast_sizes, wait_for};
-use gelabber_media_core::{Audio, Device, Direction, Engine, Source, Transport};
-use mediasoup::prelude::Transport as _;
-use mediasoup::prelude::*;
+use common::{Server, blocking, check_encoder, consume, layers_of, simulcast_sizes, wait_for};
+use gelabber_media_core::{Audio, Direction, Engine, Source};
 use serde_json::{Value, json};
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn screen_capture_reaches_a_consumer() {
     if std::env::var_os("GELABBER_TEST_SCREEN").is_none() {
         eprintln!("skipped: set GELABBER_TEST_SCREEN=1 inside a Wayland session with a portal");
         return;
-    }
-    if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
-        gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
     }
     let server = Server::start().await;
     share_a_screen(&server).await;
@@ -41,10 +33,7 @@ async fn screen_capture_reaches_a_consumer() {
 /// The call of the test above, dropped on return.
 async fn share_a_screen(server: &Server) {
     let engine = Engine::new(Audio::Dummy).unwrap();
-    let device = Device::new(&engine).unwrap();
-    device
-        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
-        .unwrap();
+    let device = server.device(&engine);
 
     let screen = Source::screen(&engine, &json!({"type": "screen", "fps": 30})).unwrap();
     let start = Instant::now();
@@ -61,15 +50,7 @@ async fn share_a_screen(server: &Server) {
     })
     .await;
 
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send.clone(),
-        send_events,
-        server_producers.clone(),
-    );
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
     let producer = {
         let (send, screen) = (send.clone(), screen.clone());
         blocking(move || send.produce(&screen, &json!({"codec": "video/H264"})))
@@ -86,29 +67,9 @@ async fn share_a_screen(server: &Server) {
     })
     .await;
 
-    let (server_recv, recv_params) = server.transport().await;
-    let (recv, recv_events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
-    server.serve(
-        recv.clone(),
-        server_recv.clone(),
-        recv_events,
-        Arc::new(Mutex::new(Vec::new())),
-    );
-    let caps: RtpCapabilities = serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
-    let mut options = ConsumerOptions::new(server_producer.id(), caps);
-    options.paused = true;
-    let server_consumer = server_recv.consume(options).await.unwrap();
-    let announcement = json!({
-        "id": server_consumer.id(),
-        "producerId": server_producer.id(),
-        "kind": "video",
-        "rtpParameters": server_consumer.rtp_parameters(),
-    });
-    let consumer = {
-        let recv = recv.clone();
-        blocking(move || recv.consume(&announcement)).await.unwrap()
-    };
-    server_consumer.resume().await.unwrap();
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
+    let (_server_consumer, consumer) =
+        consume(&device, &server_recv, &recv, &server_producer).await;
 
     let start = Instant::now();
     let mut stats = consumer.stats().unwrap();
@@ -197,9 +158,6 @@ async fn windows_capture_of_the_primary_monitor_reaches_mediasoup() {
         );
         return;
     }
-    if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
-        gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
-    }
     let server = Server::start().await;
     share_the_primary_monitor(&server).await;
     server.close().await;
@@ -242,19 +200,8 @@ async fn share_the_primary_monitor(server: &Server) {
     );
     assert!(captured.get("app").is_none(), "a screen is no program's");
 
-    let device = Device::new(&engine).unwrap();
-    device
-        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
-        .unwrap();
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send.clone(),
-        send_events,
-        server_producers.clone(),
-    );
+    let device = server.device(&engine);
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
     // As the web client shares a screen: VP8, a layer at a quarter and one
     // in full. The source crops to multiples of 4, so both come out.
     let shared = {

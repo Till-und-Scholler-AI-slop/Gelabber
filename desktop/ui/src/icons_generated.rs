@@ -9,6 +9,7 @@ pub enum Icon {
     Speaker,
     Plus,
     Gear,
+    Rotate,
     Pencil,
     Reply,
     Forward,
@@ -48,6 +49,7 @@ pub enum Icon {
     User,
     Users,
     UserPlus,
+    Pipette,
     Grid,
     Focus,
     Room,
@@ -114,12 +116,13 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 107] = [
+    pub const ALL: [Icon; 109] = [
         Icon::Hash,
         Icon::Forum,
         Icon::Speaker,
         Icon::Plus,
         Icon::Gear,
+        Icon::Rotate,
         Icon::Pencil,
         Icon::Reply,
         Icon::Forward,
@@ -159,6 +162,7 @@ impl Icon {
         Icon::User,
         Icon::Users,
         Icon::UserPlus,
+        Icon::Pipette,
         Icon::Grid,
         Icon::Focus,
         Icon::Room,
@@ -232,6 +236,7 @@ impl Icon {
             Icon::Speaker => include_bytes!("../assets/icons/speaker.svg"),
             Icon::Plus => include_bytes!("../assets/icons/plus.svg"),
             Icon::Gear => include_bytes!("../assets/icons/gear.svg"),
+            Icon::Rotate => include_bytes!("../assets/icons/rotate.svg"),
             Icon::Pencil => include_bytes!("../assets/icons/pencil.svg"),
             Icon::Reply => include_bytes!("../assets/icons/reply.svg"),
             Icon::Forward => include_bytes!("../assets/icons/forward.svg"),
@@ -271,6 +276,7 @@ impl Icon {
             Icon::User => include_bytes!("../assets/icons/user.svg"),
             Icon::Users => include_bytes!("../assets/icons/users.svg"),
             Icon::UserPlus => include_bytes!("../assets/icons/user-plus.svg"),
+            Icon::Pipette => include_bytes!("../assets/icons/pipette.svg"),
             Icon::Grid => include_bytes!("../assets/icons/grid.svg"),
             Icon::Focus => include_bytes!("../assets/icons/focus.svg"),
             Icon::Room => include_bytes!("../assets/icons/room.svg"),

@@ -6816,6 +6816,30 @@ pub struct SigFrame {
     pub r: Option<LiveLimit>,
 }
 
+impl SigFrame {
+    /// A frame of `t` in server `s` that says nothing else yet.
+    pub fn new(t: SigKind, s: Uuid) -> Self {
+        Self {
+            t,
+            s,
+            c: None,
+            u: None,
+            k: None,
+            on: None,
+            m: None,
+            d: None,
+            snap: None,
+            calls: None,
+            replay: false,
+            sm: false,
+            sd: false,
+            w: None,
+            seat: None,
+            r: None,
+        }
+    }
+}
+
 /// A gateway topic: a server (`c: None`), a channel, or a DM (`s == c`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Topic {
