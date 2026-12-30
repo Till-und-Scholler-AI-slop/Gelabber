@@ -248,20 +248,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      # Docker pulls docker.io images through mirror.gcr.io and falls back to
-      # Docker Hub when the mirror lacks one: Docker Hub limits and at times
-      # refuses GitHub's shared runner addresses (GEL-621). Before any
-      # container starts, since the restart stops them.
       - &docker-hub-mirror
         name: Docker Hub through mirror.gcr.io
-        run: |
-          set -euo pipefail
-          config=/etc/docker/daemon.json
-          current='{}'
-          if [ -s "$config" ]; then current="$(sudo cat "$config")"; fi
-          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' <<<"$current" | sudo tee "$config" >/dev/null
-          sudo systemctl restart docker
-          docker info --format '{{json .RegistryConfig.Mirrors}}'
+        run: .github/workflows/scripts/docker-hub-mirror.sh
 
       # A pull request runs the tests of the crates it changes and of those
       # that depend on them; anything else runs all (rust_tests.py, GEL-393).
@@ -298,7 +287,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Buildx
+      - &buildx
+        name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # Dockerfile FROM images through the same mirror as the daemon (GEL-621).
@@ -408,47 +398,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Postgres keeps its data in memory and never syncs it: the tests'
-      # databases need no durability (GEL-585).
       - name: Start Postgres, Redis and real pinned MinIO
         env:
-          POSTGRES_IMAGE: postgres:19.0-alpine3.24
-          REDIS_IMAGE: redis:8.12.2-alpine
           MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
         run: |
           set -euo pipefail
-          repo="${GITHUB_REPOSITORY,,}"
-          minio="ghcr.io/${repo}/minio:${MINIO_RELEASE}"
-          grep -F "MINIO_RELEASE: ${MINIO_RELEASE}" deploy/compose/compose.yaml
-          grep -F "ghcr.io/${repo}/minio:${MINIO_RELEASE}" deploy/compose/compose.yaml
-          docker pull --quiet "$minio" &
-          minio_pull=$!
-          .github/workflows/scripts/pull-official-images.sh "$POSTGRES_IMAGE" "$REDIS_IMAGE"
-          wait "$minio_pull"
-          docker run -d --name gelabber-rust-postgres -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
-            -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber -e POSTGRES_DB=gelabber \
-            "$POSTGRES_IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-          docker run -d --name gelabber-rust-redis -p 127.0.0.1:6379:6379 "$REDIS_IMAGE"
-          docker run -d --name gelabber-rust-minio -p 127.0.0.1:9000:9000 \
-            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD -e MINIO_API_CORS_ALLOW_ORIGIN='*' "$minio" server /data
-          # Over TCP: the entrypoint's setup server listens only on its socket.
-          deadline=$((SECONDS + 120))
-          until docker exec gelabber-rust-postgres pg_isready -q -h 127.0.0.1 -U gelabber -d gelabber \
-              && docker exec gelabber-rust-redis redis-cli ping >/dev/null \
-              && curl -fsS "$MINIO_ENDPOINT/minio/health/ready" >/dev/null; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "Postgres, Redis and MinIO were not all ready within 120s"
-              exit 1
-            fi
-            sleep 1
-          done
+          .github/workflows/scripts/start-minio.sh gelabber-e2e-minio -e MINIO_API_CORS_ALLOW_ORIGIN='*' &
+          minio=$!
+          .github/workflows/scripts/start-databases.sh
+          wait "$minio"
 
       # Each database test copies the migrated schema instead of replaying
       # every migration. Where this fails, the tests
       # apply the migrations themselves and report the broken one.
       - name: Migrated template database
         run: |
-          backend/build/migrated-template.sh gelabber-rust-postgres ||
+          backend/build/migrated-template.sh gelabber-e2e-postgres ||
             echo "::warning::The template database has no schema, so every test applies the migrations itself."
 
       - name: Test workspace
@@ -503,7 +468,7 @@ jobs:
         run: |
           for service in postgres redis minio; do
             echo "::group::$service"
-            docker logs "gelabber-rust-$service" || true
+            docker logs "gelabber-e2e-$service" || true
             echo "::endgroup::"
           done
 
@@ -511,8 +476,8 @@ jobs:
         if: always()
         run: |
           for service in postgres redis minio; do
-            if docker container inspect "gelabber-rust-$service" >/dev/null 2>&1; then
-              docker rm -f "gelabber-rust-$service"
+            if docker container inspect "gelabber-e2e-$service" >/dev/null 2>&1; then
+              docker rm -f "gelabber-e2e-$service"
             fi
           done
 
@@ -638,12 +603,14 @@ jobs:
       run:
         working-directory: web
     steps:
-      - name: Checkout
+      - &web-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Node
+      - &node
+        name: Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.0
@@ -651,14 +618,16 @@ jobs:
       # Pull requests only read the npm cache; pushes save it (setup-node's
       # cache saved per-PR copies, which cache-cleanup.yml then deleted).
       # The other web jobs restore the same key and leave saving to this one.
-      - name: Restore the npm cache
+      - &npm-cache
+        name: Restore the npm cache
         id: npm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
           key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
 
-      - name: Install
+      - &npm-ci
+        name: Install
         run: npm ci
 
       - name: Save the npm cache
@@ -691,29 +660,15 @@ jobs:
       run:
         working-directory: web
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.15.0
-
-      - name: Restore the npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
-
-      - name: Install
-        run: npm ci
+      - *web-checkout
+      - *node
+      - *npm-cache
+      - *npm-ci
 
       # npm test mounts components in it (*.browser.test.tsx, GEL-385).
       # Only Ubuntu's apt sources, not --with-deps (GEL-404).
-      - name: Chromium
+      - &chromium
+        name: Chromium
         run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
 
       - name: Test
@@ -729,29 +684,11 @@ jobs:
       run:
         working-directory: web
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.15.0
-
-      - name: Restore the npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: node-cache-Linux-x64-npm-${{ hashFiles('web/package-lock.json') }}
-
-      - name: Install
-        run: npm ci
-
-      # Only Ubuntu's apt sources, not --with-deps (GEL-404).
-      - name: Chromium
-        run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
+      - *web-checkout
+      - *node
+      - *npm-cache
+      - *npm-ci
+      - *chromium
 
       # The E2E harness checks, then the smokes that need only Chromium (GEL-377).
       - name: Script checks and browser smokes
@@ -801,13 +738,7 @@ jobs:
           echo "GELABBER_VERSION=v$(python3 -c 'import tomllib; print(tomllib.load(open("backend/Cargo.toml", "rb"))["workspace"]["package"]["version"])')" >> "$GITHUB_ENV"
           echo "OCI_CREATED=$(git show -s --format=%cI HEAD)" >> "$GITHUB_ENV"
 
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # Dockerfile FROM images through the same mirror as the daemon (GEL-621).
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
+      - *buildx
 
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -865,13 +796,7 @@ jobs:
           IMAGE: ${{ matrix.name }}
         run: echo "ghcr=ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # Dockerfile FROM images through the same mirror as the daemon (GEL-621).
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
+      - *buildx
 
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

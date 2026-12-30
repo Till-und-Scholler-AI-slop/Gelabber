@@ -1753,41 +1753,9 @@ mod tests {
         })
         .unwrap();
         let state = AppState::with_pool(&config, pool.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            &pool,
-            "renew@example.test",
-            "renew",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            &pool,
-            user.id,
-            Duration::from_secs(120),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at): (
-            chrono::DateTime<chrono::Utc>,
-            chrono::DateTime<chrono::Utc>,
-        ) = sqlx::query_as("SELECT created_at, expires_at FROM sessions WHERE token_hash = $1")
-            .bind(&hash)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let session = CurrentSession {
-            user,
-            hash: hash.clone(),
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
+        let session =
+            crate::auth::session::signed_in(&pool, "renew", Duration::from_secs(120)).await;
+        let expires_at = session.expires_at;
 
         let renewed = renew(&state, &session, expires_at).await.expect("renewed");
         assert!(
@@ -1796,7 +1764,7 @@ mod tests {
         );
         let stored: chrono::DateTime<chrono::Utc> =
             sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = $1")
-                .bind(&hash)
+                .bind(&session.hash)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1837,39 +1805,8 @@ mod tests {
             .await
             .unwrap();
         let state = AppState::with_pool(&config, small.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            &pool,
-            "tick@example.test",
-            "tick",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            &pool,
-            user.id,
-            Duration::from_secs(600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as("SELECT created_at, expires_at FROM sessions WHERE token_hash = $1")
-                .bind(&hash)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let session = CurrentSession {
-            user,
-            hash,
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
+        let session =
+            crate::auth::session::signed_in(&pool, "tick", Duration::from_secs(600)).await;
         let server: Uuid = sqlx::query_scalar(
             "INSERT INTO servers (name, owner_id) VALUES ('Tick', $1) RETURNING id",
         )
@@ -1975,39 +1912,8 @@ mod tests {
             .connect_with(pool.connect_options().as_ref().clone())
             .await
             .unwrap();
-        let user = crate::auth::user::insert(
-            &pool,
-            "wait@example.test",
-            "wait",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            &pool,
-            user.id,
-            Duration::from_secs(600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as("SELECT created_at, expires_at FROM sessions WHERE token_hash = $1")
-                .bind(&hash)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let session = CurrentSession {
-            user,
-            hash: hash.clone(),
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
+        let session =
+            crate::auth::session::signed_in(&pool, "wait", Duration::from_secs(600)).await;
 
         // The only connection is busy for longer than the row lock may wait.
         let busy = small.acquire().await.unwrap();
@@ -2028,7 +1934,7 @@ mod tests {
         // A logout holding the row ends the check after the lock wait.
         let mut logout = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE")
-            .bind(&hash)
+            .bind(&session.hash)
             .execute(&mut *logout)
             .await
             .unwrap();

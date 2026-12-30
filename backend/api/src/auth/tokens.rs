@@ -20,7 +20,7 @@ use chrono::Utc;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::auth::{user, validate};
+use crate::auth::{session, user, validate};
 use crate::error::ApiError;
 use crate::token;
 
@@ -284,11 +284,7 @@ pub async fn reset_password(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    let revoked =
-        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-            .bind(user_id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let revoked = session::delete_all(&mut *tx, user_id).await?;
     Ok(Some(Reset {
         user_id,
         revoked,

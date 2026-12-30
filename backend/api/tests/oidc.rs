@@ -395,6 +395,19 @@ mod provider {
     }
 
     #[tokio::test]
+    async fn an_answer_over_the_limit_is_refused() {
+        let issuer = MockIssuer::start().await;
+        let oidc = issuer.oidc(PUBLIC);
+        let google = oidc.provider("google").unwrap();
+        let long = "x".repeat(300_000);
+        issuer.claim_issuer(&long);
+        assert_unavailable(oidc.discovery(google).await, "too large");
+        issuer.claim_issuer(issuer.issuer());
+        let user = MockUser::verified("sub-lena", "lena@example.test", &long);
+        assert_unavailable(exchange(&issuer, &oidc, user).await, "too large");
+    }
+
+    #[tokio::test]
     async fn an_unreachable_issuer_is_unavailable() {
         let issuer = MockIssuer::start().await;
         let mut config = issuer.config(PUBLIC);
@@ -1163,6 +1176,15 @@ mod flows {
         let res = stranger.register(ADA, PASSWORD, "Mallory").await;
         assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
         let link_token = super::token(&outbox(&mailer, 1).await[0]);
+        // No request gives a pending account a session. One that is there
+        // must not outlive the takeover.
+        sqlx::query(
+            "INSERT INTO sessions (token_hash, user_id, expires_at) \
+             SELECT '\\x01', id, now() + interval '1 hour' FROM users",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let mut client = browser(&state).await;
         let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;
@@ -1175,6 +1197,8 @@ mod flows {
             )
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let old = "SELECT count(*) FROM sessions WHERE token_hash = '\\x01'";
+        assert_eq!(count(&pool, old).await, 0);
         assert_eq!(res.body["user"]["name"], "Ada");
         assert_eq!(res.body["user"]["username"], "ada");
 
@@ -1288,6 +1312,26 @@ mod flows {
         let mut later = browser(&state).await;
         let res = web_sign_in(&issuer, &mut later, sign_in(), lena()).await;
         assert_eq!(location(&res), "/");
+    }
+
+    /// Wrong guesses share the count of a password change: a stolen session
+    /// cannot try passwords here without end.
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
+    async fn wrong_passwords_while_linking_count_like_a_password_change(pool: PgPool) {
+        let (_issuer, mut state) = setup(pool).await;
+        state.limits.login_failures_per_account = 2;
+        let mut ada = registered(&state, false).await;
+        let link = |password: &str| json!({ "purpose": "link", "current_password": password });
+        let res = start(&mut ada, link("wrong password")).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        let change = json!({ "current_password": "wrong password", "password": "battery staple" });
+        let res = ada
+            .send(Method::POST, "/api/auth/password", Some(change))
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        // Used up: even the right password waits now.
+        let res = start(&mut ada, link(PASSWORD)).await;
+        assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
     }
 
     #[sqlx::test(migrator = "crate::common::MIGRATOR")]

@@ -25,8 +25,6 @@ use crate::auth;
 use crate::auth::session::CurrentUser;
 use crate::error::ApiError;
 use crate::gateway::protocol::UserFrame;
-use crate::i18n::Locale;
-use crate::limits::{self, MailBudget};
 use crate::mail::Mail;
 use crate::path::Id;
 use crate::state::AppState;
@@ -150,20 +148,9 @@ fn mail(state: &AppState, user_id: Uuid, notice: &ReportNotice) {
 }
 
 async fn send(state: &AppState, user_id: Uuid, mail: Mail) -> Result<(), ApiError> {
-    let account: Option<(String, Locale)> = sqlx::query_as(
-        "SELECT email, locale FROM users \
-         WHERE id = $1 AND email_verified_at IS NOT NULL \
-           AND disabled_at IS NULL AND deactivated_at IS NULL AND deleted_at IS NULL",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((email, locale)) = account else {
-        return Ok(());
-    };
-    if limits::mail_allowed(state, MailBudget::Notice, &email) {
-        info!(%user_id, kind = mail.kind(), "report mail");
-        auth::send_mail_to(state, &email, locale, mail, MailBudget::Notice);
+    let kind = mail.kind();
+    if auth::send_notice(state, user_id, mail).await? {
+        info!(%user_id, kind, "report mail");
     }
     Ok(())
 }

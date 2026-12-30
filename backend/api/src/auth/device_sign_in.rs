@@ -376,10 +376,7 @@ fn attempt(state: &AppState, user_id: Uuid, typed: &str) -> Result<DeviceCode, A
             limits::WRONG_CODES,
             limits::CODE_BLOCK,
         )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(STRIKES);
-            ApiError::RateLimited { retry_after }
-        })?;
+        .map_err(|retry_after| limits::refused(state, STRIKES, retry_after))?;
     Ok(code)
 }
 

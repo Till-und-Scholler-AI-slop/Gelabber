@@ -26,6 +26,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
+use common::ws;
 
 const VIDEO: &str = "dQw4w9WgXcQ";
 
@@ -367,6 +368,29 @@ async fn a_link_behind_its_own_text_gets_a_card(pool: PgPool) {
     assert_eq!(previews[0]["title"], "Kaffee & Kuchen");
 }
 
+/// Whoever has the channel open gets the card as an edit of the message.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_card_reaches_an_open_channel_as_an_edit(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let mut state = common::ws_state(pool);
+    state.previews = Some(LinkPreviews::with_policy(policy));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut ada, "Team").await;
+    let channel = text_channel_id(&server);
+    let mut socket = ws::connect(addr, &ada).await;
+    let server_id = server["id"].as_str().unwrap().parse().unwrap();
+    ws::subscribe(&mut socket, server_id, channel.parse().unwrap()).await;
+    let text = format!("schau: {}/page", site.origin);
+    let sent = post(&mut ada, &channel, &text).await;
+    let edit = ws::until(&mut socket, |f| {
+        f["op"] == "e" && f["i"] == sent["id"] && f["d"].get("previews").is_some()
+    })
+    .await;
+    assert_eq!(edit["d"]["content"], text);
+    assert_eq!(edit["d"]["previews"][0]["title"], "Kaffee & Kuchen");
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_gets_a_card_with_an_image_from_the_api(pool: PgPool) {
     let (site, policy) = serve_site().await;
@@ -525,7 +549,7 @@ async fn further_images_stop_at_the_links_limits(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     let (site, policy) = serve_site().await;
-    let mut state = common::state(pool);
+    let mut state = common::state(pool.clone());
     state.previews = Some(LinkPreviews::with_policy(policy));
     // Nothing listens on port 1.
     state.store = ObjectStore::from_minio(Some(&MinioConfig {
@@ -551,6 +575,15 @@ async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     assert_eq!(card["title"], "Kaffee & Kuchen");
     assert_eq!(card["description"], "Alles über <b>Kuchen</b>.");
     assert!(card.get("image").is_none(), "{card}");
+    // The store may have kept the image after all: the cleanup worker
+    // still knows it.
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM storage_cleanup WHERE object_key LIKE 'previews/%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 1);
 
     let text = metrics(&mut client).await;
     for line in [

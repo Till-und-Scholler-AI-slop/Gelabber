@@ -115,7 +115,7 @@ fn gif(bytes: &[u8]) -> Option<Animation> {
 }
 
 /// Where the sub-blocks starting at `at` end, after their empty one.
-fn gif_sub_blocks(bytes: &[u8], mut at: usize) -> Option<usize> {
+pub(crate) fn gif_sub_blocks(bytes: &[u8], mut at: usize) -> Option<usize> {
     loop {
         let len = usize::from(*bytes.get(at)?);
         at += 1 + len;

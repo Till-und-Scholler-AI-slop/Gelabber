@@ -31,6 +31,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use crate::image_size::gif_sub_blocks;
+
 /// EXIF orientation 1..=8 (1 = as stored), or 1 when there is none.
 pub fn orientation(content_type: &str, bytes: &[u8]) -> u8 {
     let tiff = match content_type {
@@ -374,7 +376,7 @@ fn strip_png(bytes: &[u8]) -> Option<Vec<u8>> {
                     let start = out.len();
                     out.extend_from_slice(b"eXIf");
                     out.extend_from_slice(&tiff);
-                    let crc = crc32(&out[start..]);
+                    let crc = crc32fast::hash(&out[start..]);
                     out.extend_from_slice(&crc.to_be_bytes());
                 }
             }
@@ -391,21 +393,6 @@ const PNG_KEPT: &[[u8; 4]] = &[
     *b"IHDR", *b"PLTE", *b"IDAT", *b"IEND", *b"tRNS", *b"gAMA", *b"cHRM", *b"sRGB", *b"iCCP",
     *b"cICP", *b"sBIT", *b"bKGD", *b"pHYs", *b"acTL", *b"fcTL", *b"fdAT",
 ];
-
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
 
 // --- WebP ----------------------------------------------------------------
 
@@ -498,20 +485,11 @@ fn strip_gif(bytes: &[u8]) -> Option<Vec<u8>> {
     if flags & 0x80 != 0 {
         at += 3 << ((flags & 0x07) + 1);
     }
-    let blocks_end = |mut at: usize| -> Option<usize> {
-        loop {
-            let len = usize::from(*bytes.get(at)?);
-            at += 1 + len;
-            if len == 0 {
-                return (at <= bytes.len()).then_some(at);
-            }
-        }
-    };
     let mut out = bytes.get(..at)?.to_vec();
     loop {
         match *bytes.get(at)? {
             0x21 => {
-                let end = blocks_end(at + 2)?;
+                let end = gif_sub_blocks(bytes, at + 2)?;
                 let xmp = bytes.get(at + 1) == Some(&0xFF)
                     && bytes.get(at + 2) == Some(&11)
                     && bytes.get(at + 3..at + 14) == Some(b"XMP DataXMP");
@@ -527,7 +505,7 @@ fn strip_gif(bytes: &[u8]) -> Option<Vec<u8>> {
                     end += 3 << ((local & 0x07) + 1);
                 }
                 // LZW minimum code size, then the data sub-blocks.
-                let end = blocks_end(end + 1)?;
+                let end = gif_sub_blocks(bytes, end + 1)?;
                 out.extend_from_slice(&bytes[at..end]);
                 at = end;
             }
@@ -549,19 +527,10 @@ fn gif_frames(bytes: &[u8]) -> usize {
     if flags & 0x80 != 0 {
         at += 3 << ((flags & 0x07) + 1);
     }
-    let skip_blocks = |mut at: usize| -> Option<usize> {
-        loop {
-            let len = usize::from(*bytes.get(at)?);
-            at += 1 + len;
-            if len == 0 {
-                return Some(at);
-            }
-        }
-    };
     let mut frames = 0;
     while frames < 2 {
         match bytes.get(at) {
-            Some(0x21) => match skip_blocks(at + 2) {
+            Some(0x21) => match gif_sub_blocks(bytes, at + 2) {
                 Some(next) => at = next,
                 None => break,
             },
@@ -575,7 +544,7 @@ fn gif_frames(bytes: &[u8]) -> usize {
                     at += 3 << ((local & 0x07) + 1);
                 }
                 // LZW minimum code size, then the data sub-blocks.
-                match skip_blocks(at + 1) {
+                match gif_sub_blocks(bytes, at + 1) {
                     Some(next) => at = next,
                     None => break,
                 }
@@ -899,7 +868,7 @@ mod tests {
         let mut c = (data.len() as u32).to_be_bytes().to_vec();
         c.extend_from_slice(kind);
         c.extend_from_slice(data);
-        let crc = crc32(&c[4..]);
+        let crc = crc32fast::hash(&c[4..]);
         c.extend_from_slice(&crc.to_be_bytes());
         c
     }
@@ -927,7 +896,7 @@ mod tests {
         // Every chunk still has a valid CRC.
         for chunk in png_chunks(&out).unwrap() {
             let crc = u32::from_be_bytes(chunk.raw[chunk.raw.len() - 4..].try_into().unwrap());
-            assert_eq!(crc, crc32(&chunk.raw[4..chunk.raw.len() - 4]));
+            assert_eq!(crc, crc32fast::hash(&chunk.raw[4..chunk.raw.len() - 4]));
         }
         assert!(!animated("image/png", &out));
     }

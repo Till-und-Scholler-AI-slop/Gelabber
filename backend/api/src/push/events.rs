@@ -11,11 +11,10 @@
 
 use std::collections::HashMap;
 
-use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
-use super::{Kind, Payload, Push, TTL_SECS, Target, navigate, send, settle};
+use super::{Kind, Payload, Push, TTL_SECS, Target, Urgency, navigate, send_all};
 use crate::{
     error::ApiError,
     gateway::protocol::{EventNews, EventNotice},
@@ -61,31 +60,20 @@ async fn deliver(
     .bind(Kind::Server)
     .fetch_all(&state.db)
     .await?;
-    let results = futures_util::stream::iter(
-        targets
-            .into_iter()
-            .filter(|target| !busy.contains(&target.user_id))
-            .filter_map(|target| {
-                let notice = notices.get(&target.user_id)?;
-                let raw = payload(state, &target, notice)?;
-                Some((target, raw, notice.k, notice.id))
-            }),
-    )
-    .map(|(target, raw, news, id)| async move {
-        // A start wakes a sleeping phone: the others are waiting.
-        let urgency = match news {
-            EventNews::Started => "high",
-            EventNews::Moved | EventNews::Cancelled => "normal",
-        };
-        (
-            send(push, &target, &raw, urgency, id, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await.len();
+    let pushes = targets
+        .into_iter()
+        .filter(|target| !busy.contains(&target.user_id))
+        .filter_map(|target| {
+            let notice = notices.get(&target.user_id)?;
+            let raw = payload(state, &target, notice)?;
+            // A start wakes a sleeping phone: the others are waiting.
+            let urgency = match notice.k {
+                EventNews::Started => Urgency::High,
+                EventNews::Moved | EventNews::Cancelled => Urgency::Normal,
+            };
+            Some((target, raw, urgency, notice.id))
+        });
+    let sent = send_all(state, push, TTL_SECS, pushes).await.len();
     debug!(sent, "event push delivered");
     Ok(())
 }

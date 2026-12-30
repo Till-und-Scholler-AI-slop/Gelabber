@@ -29,7 +29,7 @@ use std::time::SystemTime;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::header::{CACHE_CONTROL, CONTENT_RANGE, RANGE, VARY};
+use axum::http::header::{CACHE_CONTROL, RANGE, VARY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::{delete, get, post};
@@ -42,8 +42,6 @@ use crate::auth::session::{self, CurrentSession, CurrentUser, EndReason};
 use crate::auth::{self, LogoutResponse, Redacted, user, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
-use crate::limits::{self, Guesser};
-use crate::password;
 use crate::state::AppState;
 use crate::storage::{ObjectBody, StoreError};
 
@@ -189,18 +187,8 @@ async fn confirmed<'a>(
 ) -> Result<Transaction<'a, Postgres>, ApiError> {
     let user_id = current.user.id;
     let stored = user::password_hash_by_id(&state.db, user_id).await?;
-    if stored.is_some() {
-        if body.password.is_empty() {
-            return Err(field("password", "required"));
-        }
-        let key = validate::canonical(&current.user.email);
-        let guess = limits::login_attempt(state, &key, Guesser::Session)?;
-        let ok = body.password.chars().count() <= validate::PASSWORD_MAX
-            && password::verify(body.password, stored).await?;
-        if !ok {
-            return Err(field("password", "wrong"));
-        }
-        limits::login_succeeded(state, guess);
+    if let Some(stored) = stored {
+        auth::check_password(state, current, stored, body.password, "password").await?;
     } else {
         auth::recently_signed_in(current)?;
         let typed = body.email.trim();
@@ -365,11 +353,7 @@ async fn download_export(
         )),
         Err(StoreError::NotFound) => Err(ApiError::NotFound),
         Err(StoreError::RangeNotSatisfiable) => {
-            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-            if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
-                response.headers_mut().insert(CONTENT_RANGE, value);
-            }
-            Ok(response)
+            Ok(crate::attachments::range_not_satisfiable(Some(size)))
         }
         Err(err) => Err(ApiError::Internal(format!("export download: {err}"))),
     }

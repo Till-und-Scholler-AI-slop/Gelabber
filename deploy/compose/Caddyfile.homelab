@@ -42,20 +42,8 @@
 {$GELABBER_DOMAIN:gelabber.home.arpa} {
 	encode zstd gzip
 
-	handle /health {
-		reverse_proxy {$GELABBER_API_UPSTREAM:127.0.0.1:18080} {
-			header_up Host {hostport}
-			header_up X-Forwarded-For {client_ip}
-			transport http {
-				dial_timeout 2s
-				response_header_timeout 5s
-				read_timeout 10s
-				write_timeout 10s
-			}
-		}
-	}
-
-	handle /ready {
+	@probes path /health /ready
+	handle @probes {
 		reverse_proxy {$GELABBER_API_UPSTREAM:127.0.0.1:18080} {
 			header_up Host {hostport}
 			header_up X-Forwarded-For {client_ip}

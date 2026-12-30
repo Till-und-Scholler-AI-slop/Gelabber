@@ -13,7 +13,6 @@
 //! window, so nobody gets a mail about the reports of the months they were
 //! off.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -48,27 +47,16 @@ pub fn report_filed(state: &AppState) {
 /// Starts the worker once per process: every [`SWEEP_EVERY`] it sends the
 /// trailing mails whose window ended.
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.report_mail else {
-        return;
-    };
-    if state
-        .report_mail_worker_started
-        .swap(true, Ordering::AcqRel)
-    {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.report_mail,
+        &state.report_mail_worker_started,
+        |state| async move {
             match sweep(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::ReportMail),
                 Err(err) => warn!(error = ?err, "report mail sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// Mails every operator who wants report mails, had none in the window and

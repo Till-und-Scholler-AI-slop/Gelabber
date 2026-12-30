@@ -1,9 +1,11 @@
 //! Runtime configuration. Everything comes from the environment (Compose
 //! injects the same names as `media/.env.example`).
 
-use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
+
+pub use gelabber_shared::config::ConfigError;
+use gelabber_shared::config::{invalid, parse_bool, parse_positive, positive_or};
 
 pub const MEDIA_ADDR: &str = "MEDIA_ADDR";
 pub const REDIS_URL: &str = "REDIS_URL";
@@ -18,7 +20,6 @@ pub const MEDIA_ICE_PORT_MAX: &str = "MEDIA_ICE_PORT_MAX";
 pub const MEDIA_ADVERTISED_IP: &str = "MEDIA_ADVERTISED_IP";
 pub const MEDIA_WORKERS: &str = "MEDIA_WORKERS";
 pub const MEDIA_LAYER_PROBE: &str = "MEDIA_LAYER_PROBE";
-pub const RUST_LOG: &str = "RUST_LOG";
 
 const DEFAULT_MEDIA_ADDR: &str = "0.0.0.0:8081";
 const DEFAULT_READY_TIMEOUT_MS: u64 = 2000;
@@ -68,29 +69,6 @@ pub struct Config {
     pub layer_probe: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigError {
-    Missing(&'static str),
-    Invalid {
-        key: &'static str,
-        value: String,
-        reason: String,
-    },
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing(key) => write!(f, "missing required environment variable {key}"),
-            Self::Invalid { key, value, reason } => {
-                write!(f, "invalid value {value:?} for {key}: {reason}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
-
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_source(|key| std::env::var(key).ok())
@@ -106,30 +84,15 @@ impl Config {
 
         let redis_url = get(REDIS_URL).ok_or(ConfigError::Missing(REDIS_URL))?;
 
-        let ready_timeout_ms = match get(MEDIA_READY_TIMEOUT_MS) {
-            Some(raw) => parse_positive::<u64>(MEDIA_READY_TIMEOUT_MS, &raw)?,
-            None => DEFAULT_READY_TIMEOUT_MS,
-        };
+        let ready_timeout_ms = positive_or(&get, MEDIA_READY_TIMEOUT_MS, DEFAULT_READY_TIMEOUT_MS)?;
 
-        let join_deadline_ms = match get(MEDIA_JOIN_DEADLINE_MS) {
-            Some(raw) => parse_positive::<u64>(MEDIA_JOIN_DEADLINE_MS, &raw)?,
-            None => DEFAULT_JOIN_DEADLINE_MS,
-        };
+        let join_deadline_ms = positive_or(&get, MEDIA_JOIN_DEADLINE_MS, DEFAULT_JOIN_DEADLINE_MS)?;
 
-        let pending_per_ip = match get(MEDIA_PENDING_PER_IP) {
-            Some(raw) => parse_positive::<usize>(MEDIA_PENDING_PER_IP, &raw)?,
-            None => DEFAULT_PENDING_PER_IP,
-        };
+        let pending_per_ip = positive_or(&get, MEDIA_PENDING_PER_IP, DEFAULT_PENDING_PER_IP)?;
 
-        let pending_max = match get(MEDIA_PENDING_MAX) {
-            Some(raw) => parse_positive::<usize>(MEDIA_PENDING_MAX, &raw)?,
-            None => DEFAULT_PENDING_MAX,
-        };
+        let pending_max = positive_or(&get, MEDIA_PENDING_MAX, DEFAULT_PENDING_MAX)?;
 
-        let heartbeat_ms = match get(MEDIA_HEARTBEAT_MS) {
-            Some(raw) => parse_positive::<u64>(MEDIA_HEARTBEAT_MS, &raw)?,
-            None => DEFAULT_HEARTBEAT_MS,
-        };
+        let heartbeat_ms = positive_or(&get, MEDIA_HEARTBEAT_MS, DEFAULT_HEARTBEAT_MS)?;
 
         let idle_timeout_raw = get(MEDIA_IDLE_TIMEOUT_MS);
         let idle_timeout_ms = match &idle_timeout_raw {
@@ -220,7 +183,8 @@ impl Config {
         let advertised_ip = get(MEDIA_ADVERTISED_IP);
 
         let layer_probe = match get(MEDIA_LAYER_PROBE) {
-            Some(raw) => parse_bool(MEDIA_LAYER_PROBE, &raw)?,
+            Some(raw) => parse_bool(&raw)
+                .ok_or_else(|| invalid(MEDIA_LAYER_PROBE, &raw, "expected on or off"))?,
             None => true,
         };
 
@@ -246,37 +210,6 @@ impl Config {
         let port = self.ice_bind.parse::<SocketAddr>().ok()?.port();
         // `from_source` checked that the last port fits.
         (port != 0).then(|| port..=port + (self.workers - 1) as u16)
-    }
-}
-
-fn parse_bool(key: &'static str, raw: &str) -> Result<bool, ConfigError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(true),
-        "0" | "false" | "no" | "off" => Ok(false),
-        _ => Err(invalid(key, raw, "expected on or off")),
-    }
-}
-
-fn parse_positive<T>(key: &'static str, raw: &str) -> Result<T, ConfigError>
-where
-    T: std::str::FromStr + PartialOrd + Default,
-    T::Err: fmt::Display,
-{
-    let value = raw
-        .trim()
-        .parse::<T>()
-        .map_err(|err| invalid(key, raw, err))?;
-    if value <= T::default() {
-        return Err(invalid(key, raw, "must be greater than zero"));
-    }
-    Ok(value)
-}
-
-fn invalid(key: &'static str, value: &str, reason: impl fmt::Display) -> ConfigError {
-    ConfigError::Invalid {
-        key,
-        value: value.to_owned(),
-        reason: reason.to_string(),
     }
 }
 
