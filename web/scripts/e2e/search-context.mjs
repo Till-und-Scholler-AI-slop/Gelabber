@@ -182,7 +182,23 @@ try {
 
   const needle = "contextneedle";
   const target = await send(owner, channel, `${needle} original`);
-  for (let i = 0; i < 55; i++) await send(owner, channel, `filler ${i}`);
+  // The chat opens at its first unread message with the page around it: a
+  // found message in there would open in the list, so the unread ones are
+  // few and the rows tall enough that nothing older is loaded on the way.
+  const early = [];
+  for (let i = 0; i < 6; i++)
+    early.push(await send(owner, channel, `early${i} filler`));
+  const filler = [];
+  for (let i = 0; i < 50; i++)
+    filler.push(await send(owner, channel, `filler ${i}\nzwei\ndrei`));
+  assert.equal(
+    (
+      await api(member, `/channels/${channel}/read`, "PUT", {
+        message_id: filler[39].id,
+      })
+    ).status,
+    200,
+  );
   const latest = (await api(member, `/channels/${channel}/messages`)).body
     .messages;
   assert.ok(
@@ -306,10 +322,20 @@ try {
   const beforeUnread = (await channelState(member, channel)).unread_count;
   const search = async (value) => {
     // Typing filters in place (#377); there is no submit button.
-    await member.page
-      .getByRole("searchbox", { name: "Auf diesem Server suchen" })
-      .fill(value);
+    const field = member.page.getByRole("searchbox", {
+      name: "Auf diesem Server suchen",
+    });
+    if ((await field.count()) === 0)
+      await member.page
+        .getByRole("button", { name: "Suche", exact: true })
+        .click();
+    await field.fill(value);
   };
+  /** Out of the found message's place, to where the reader was before. */
+  const backToPlace = () =>
+    member.page
+      .getByRole("button", { name: "Zurück zur vorherigen Stelle" })
+      .click();
   const contextRegion = () =>
     member.page.getByRole("region", { name: "Nachrichtenkontext" });
   let failed = true;
@@ -403,9 +429,6 @@ try {
         error.metrics = { ...error.metrics, before };
         throw error;
       });
-      await contextRegion()
-        .getByRole("button", { name: "Zurück zu den Treffern" })
-        .tap();
       await member.page
         .getByRole("button", {
           name: `Zur Nachricht von Chat owner in #${channelName}: ${needle} original`,
@@ -475,9 +498,7 @@ try {
       await contextRegion()
         .getByText("Diese Nachricht gibt es nicht mehr.", { exact: true })
         .waitFor();
-      await contextRegion()
-        .getByRole("button", { name: "Zurück zu den Treffern" })
-        .click();
+      await search(needle);
       await member.page
         .getByText("Keine Nachrichten gefunden.", { exact: true })
         .waitFor();
@@ -494,9 +515,13 @@ try {
       member.page.on("request", onRequest);
       try {
         await member.page
-          .getByRole("button", { name: "Zurück zum Chat", exact: true })
+          .getByRole("complementary", { name: "Suche" })
+          .getByRole("button", { name: "Zurück", exact: true })
           .click();
+        // The place is 40 px above the end: a phone's taller list has no room
+        // for it.
         await member.page.setViewportSize({ width: 1280, height: 720 });
+        await backToPlace();
         assert.equal(await composer.inputValue(), "unsent preserved draft");
         await member.page
           .getByText("context-draft.txt", { exact: true })
@@ -539,7 +564,7 @@ try {
           .waitFor();
         assert.equal(
           (await channelState(member, channel)).unread_count,
-          beforeUnread - 1,
+          beforeUnread,
         );
         assert.deepEqual(reads, []);
       } finally {
@@ -551,16 +576,13 @@ try {
   // the chat shows the same rows, the top one at the same height. At one
   // window size: a change of size moves the rows by design.
   await check("returning to the chat keeps the reader's place", async () => {
-    const marker = `${needle} place`;
-    await send(owner, channel, marker);
-    // At the end, where the marker comes in: the check before left the
-    // reader in the history, where its row is not drawn.
+    const marker = "early3 filler";
+    // At the end: the check before left the reader in the history.
     await until(
       () => settleList(0),
       (state) => state.held && state.gap <= 1,
-      "place-end-before-marker",
+      "place-end",
     );
-    await member.page.getByText(marker, { exact: true }).waitFor();
     // Up from the end, as a reader leaves it, and really in the history:
     // a list pulled back to its end would make the check below pass on
     // nothing (GEL-461).
@@ -570,7 +592,7 @@ try {
       `place-reader-not-in-history: ${JSON.stringify(away)}`,
     );
     const before = await place(member.page);
-    await search(marker);
+    await search("early3");
     await member.page
       .getByRole("button", {
         name: `Zur Nachricht von Chat owner in #${channelName}: ${marker}`,
@@ -578,11 +600,9 @@ try {
       })
       .click();
     await contextRegion().locator("[data-message-id]").first().waitFor();
-    await contextRegion()
-      .getByRole("button", { name: "Zurück zu den Treffern" })
-      .click();
+    await backToPlace();
     await member.page
-      .getByRole("button", { name: "Zurück zum Chat", exact: true })
+      .getByRole("button", { name: "Suche", exact: true })
       .click();
     await log.waitFor();
     const kept = (now, when) =>
@@ -599,11 +619,7 @@ try {
     await new Promise((r) => setTimeout(r, 900));
     kept(await place(member.page), "900 ms later");
   });
-  const cancelTarget = await send(
-    owner,
-    channel,
-    "cancelneedle private source",
-  );
+  const cancelTarget = early[5];
   const blockedUrl = `**/api/channels/${channel}/messages/${cancelTarget.id}/context`;
   const beginBlocked = async () => {
     let release;
@@ -629,10 +645,10 @@ try {
       routeFinished();
     };
     await member.page.route(blockedUrl, handler);
-    await search("cancelneedle");
+    await search("early5");
     await member.page
       .getByRole("button", {
-        name: /Zur Nachricht von Chat owner in .*: cancelneedle/,
+        name: /Zur Nachricht von Chat owner in .*: early5 filler/,
       })
       .click();
     await requestStarted;
@@ -660,9 +676,7 @@ try {
       await release();
       assert.equal(await contextRegion().count(), 0);
       assert.equal(
-        await member.page
-          .getByText("cancelneedle private source", { exact: true })
-          .count(),
+        await member.page.getByText("early5 filler", { exact: true }).count(),
         0,
       );
       await member.page
@@ -715,9 +729,7 @@ try {
       );
       assert.equal(await contextRegion().count(), 0);
       assert.equal(
-        await member.page
-          .getByText("cancelneedle private source", { exact: true })
-          .count(),
+        await member.page.getByText("early5 filler", { exact: true }).count(),
         0,
       );
       assert.deepEqual(await drafts(), []);

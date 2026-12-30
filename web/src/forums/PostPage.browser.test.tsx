@@ -308,6 +308,8 @@ describe("the menu", () => {
 
     await item("Titel ändern").click();
     const title = page.getByRole("textbox", { name: "Titel" });
+    // Not in the heading, which goes when the list scrolls.
+    expect(title.element().closest("h1")).toBeNull();
     const save = page.getByRole("button", { name: "Speichern" });
     await title.fill(" ");
     await expect.element(save).toHaveAttribute("aria-disabled", "true");

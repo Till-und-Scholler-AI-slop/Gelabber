@@ -88,27 +88,38 @@ for (const engine of engines) {
         revoke(clip);
       };
     });
-    // Legacy phone economy remains accurately displayed instead of claiming 64 kbit/s.
+    // Economy mode stored with the legacy phone quality still shows as on.
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ economyMode: true, quality: "phone" }),
     );
-    await page.getByText(/Sprache 24 kbit\/s/).waitFor();
+    await page
+      .getByRole("switch", { name: "Sparmodus", checked: true })
+      .waitFor();
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ economyMode: false, videoUploadLimit: 12_000_000 }),
     );
-    // The upload group's badge names the video limit (settings rework,
-    // 2026-11-15); the audio has no limit of Gelabber's then.
-    await page.getByText("12 Mbit/s", { exact: true }).waitFor();
+    // The upload group names the video limit; the audio has no limit of
+    // Gelabber's then.
+    assert.equal(
+      await page
+        .getByLabel("Eigenes gemeinsames Video-Limit (Mbit/s)", {
+          exact: true,
+        })
+        .inputValue(),
+      "12",
+    );
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ videoUploadLimit: 0 }),
     );
-    await page.getByText("ohne Limit", { exact: true }).waitFor();
+    await page
+      .getByRole("radio", { name: "Ohne Limit", exact: true, checked: true })
+      .waitFor();
     await page.click("#probe");
     await page.waitForFunction(() => window.audioProbe);
     const enhanced = await page.evaluate(() => window.audioProbe);
@@ -202,10 +213,9 @@ for (const engine of engines) {
     );
     await page.getByRole("button", { name: "Aufnahmen löschen" }).click();
     assert.equal(await page.locator("audio").count(), 0);
-    // The dialog's own button, not the × in its corner.
     await page
       .getByRole("dialog")
-      .getByText("Schließen", { exact: true })
+      .getByRole("button", { name: "Schließen", exact: true })
       .click();
     assert.equal(
       await page.evaluate(() =>
@@ -363,7 +373,7 @@ for (const engine of engines) {
     );
     assert.equal(strongFallback.actual, "enhanced");
     assert.equal(strongFallback.strong.fallback, "load");
-    assert.match(strongFallback.message, /Starker Filter nicht verfügbar/);
+    assert.match(strongFallback.message, /Standard statt Stark/);
     await page.evaluate(() => {
       window.captured.processor.dispose();
       window.captured.raw.getTracks().forEach((t) => t.stop());

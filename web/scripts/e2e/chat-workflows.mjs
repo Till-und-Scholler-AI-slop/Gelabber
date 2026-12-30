@@ -236,6 +236,12 @@ try {
   await check(
     "search shows scoped results and stays outside read tracking",
     async () => {
+      // In a narrow window the search stands in the chat's place.
+      const size = member.page.viewportSize();
+      await member.page.setViewportSize({ width: 600, height: 720 });
+      await member.page
+        .getByRole("button", { name: "Suche", exact: true })
+        .click();
       await member.page
         .getByRole("searchbox", { name: "Auf diesem Server suchen" })
         .fill("searchneedle");
@@ -263,8 +269,10 @@ try {
       assert.equal((await channelState(member, channel)).unread_count, 1);
       await member.page.screenshot({ path: `${output}/search-desktop.png` });
       await member.page
-        .getByRole("button", { name: "Zurück zum Chat" })
+        .getByRole("complementary", { name: "Suche" })
+        .getByRole("button", { name: "Zurück", exact: true })
         .click();
+      await member.page.setViewportSize(size);
       await until(
         () => channelState(member, channel),
         (row) => row.unread_count === 0,
@@ -444,8 +452,9 @@ try {
       await member.page.locator("form textarea").last().inputValue(),
       "dm draft",
     );
-    // On a phone the field is an icon until it is tapped (#561).
-    await member.page.locator(".lr-header-search").click();
+    await member.page
+      .getByRole("button", { name: "Suche", exact: true })
+      .click();
     await member.page
       .getByRole("searchbox", { name: "In allen Direktnachrichten suchen" })
       .fill("searchneedle");

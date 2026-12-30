@@ -43,8 +43,7 @@ import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { AppShell } from "./AppShell.tsx";
 import { signIn } from "../auth/session.testing.ts";
 
-const view = () =>
-  page.getByRole("region", { name: /^Schwebendes Live von/ });
+const view = () => page.getByRole("region", { name: /^Schwebendes Live von/ });
 
 beforeAll(() => FloatingLivePart.preload());
 

@@ -947,11 +947,11 @@ export async function sample({ deadlineEpochMs } = {}) {
     // caption.
     const floating = Boolean(video.closest(".live-float"));
     // The stage's Live caption has the LIVE badge; the overview's reads
-    // "{name} — Live".
+    // "Live von {name}".
     const live =
       floating ||
       Boolean(figcaption?.classList?.contains("voice-live-caption")) ||
-      caption.includes("— Live");
+      caption.startsWith("Live von ");
     let pixels = null;
     if (video.readyState >= 2 && video.videoWidth) {
       const canvas = document.createElement("canvas");

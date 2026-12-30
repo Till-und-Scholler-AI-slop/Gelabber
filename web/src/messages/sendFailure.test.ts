@@ -181,7 +181,7 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
     expect(
       sendFailure(refused(429, "quota_exceeded"), "presign", false, now),
     ).toEqual({
-      text: `Daily upload limit reached, resets at ${reset}.`,
+      text: `Daily limit reached. New from ${reset}.`,
       retry: false,
     });
   });

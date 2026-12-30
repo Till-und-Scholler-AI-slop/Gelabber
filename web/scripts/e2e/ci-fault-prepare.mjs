@@ -55,7 +55,9 @@ async function prepare() {
   const withMedia = process.env.GELABBER_E2E_PREPARE_MEDIA === "true";
   let mediaBinary, iceAddress;
   if (withMedia) {
-    mediaBinary = await readFile(resolve("backend/target/debug/gelabber-media"));
+    mediaBinary = await readFile(
+      resolve("backend/target/debug/gelabber-media"),
+    );
     iceAddress = Object.values(networkInterfaces())
       .flat()
       .find((item) => item?.family === "IPv4" && !item.internal)?.address;

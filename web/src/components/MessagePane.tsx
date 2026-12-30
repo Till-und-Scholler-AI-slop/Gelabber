@@ -554,6 +554,11 @@ export function MessagePane({
   const jumpTo = useCallback(
     (id: string) => {
       const inContext = showingContext;
+      // The same hit once more: the way back stays the one before it.
+      if (inContext && (contextTarget?.target ?? contextTarget?.id) === id) {
+        goTo(id);
+        return;
+      }
       const anchor = inContext ? contextPlace.current : listPlace.current;
       const place: Place =
         inContext && anchor && contextTarget
@@ -989,9 +994,11 @@ export function MessagePane({
                                   type="button"
                                   onClick={goBack}
                                   className="lr-jump-pill lr-jump-back"
+                                  aria-label={t("pane.toPrevious")}
+                                  title={t("pane.toPrevious")}
                                 >
                                   <BackIcon size={15} />
-                                  {t("pane.toPrevious")}
+                                  <span>{t("pane.toPrevious")}</span>
                                 </button>
                               ) : null}
                               {showingContext || awayFromLatest ? (
@@ -1001,12 +1008,14 @@ export function MessagePane({
                                   className={`lr-jump-pill lr-jump-latest${arrived > 0 && !showingContext ? " has-news" : ""}`}
                                 >
                                   <ArrowDownIcon size={15} />
-                                  {arrived === 0 || showingContext
-                                    ? t("pane.toLatest")
-                                    : t("pane.newMessages", {
-                                        count: arrived,
-                                        n: String(arrived),
-                                      })}
+                                  <span>
+                                    {arrived === 0 || showingContext
+                                      ? t("pane.toLatest")
+                                      : t("pane.newMessages", {
+                                          count: arrived,
+                                          n: String(arrived),
+                                        })}
+                                  </span>
                                 </button>
                               ) : null}
                             </div>

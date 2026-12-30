@@ -2221,7 +2221,7 @@
           "click": "Anrufeinstellungen"
         },
         {
-          "clicktext": "Alle Audioeinstellungen →"
+          "clicktext": "Audioeinstellungen"
         }
       ]
     },
@@ -2350,7 +2350,7 @@
           "wait": 3000
         },
         {
-          "click": "Bühne anpassen"
+          "click": "Ansicht"
         },
         {
           "wait": 500
@@ -2833,7 +2833,7 @@
           "click": "Call settings"
         },
         {
-          "clicktext": "All audio settings →"
+          "clicktext": "Audio settings"
         }
       ]
     },
@@ -3009,7 +3009,7 @@
           "wait": 3000
         },
         {
-          "click": "Ton und Bild"
+          "click": "Weitere Aktionen: Jonas"
         },
         {
           "wait": 500
@@ -3113,52 +3113,6 @@
       "mask": [[660, 103, 352, 198]]
     },
     {
-      "name": "voice-live-floating-place-menu",
-      "path": "/s/{home}/c/{Sofa}",
-      "user": "lena",
-      "call": "Sofa jonas:live,mira:muted:watch",
-      "media": true,
-      "actions": [
-        { "click": "Beitreten" },
-        { "wait": 3000 },
-        { "click": "Zuschauen" },
-        { "wait": 3000 },
-        { "key": "Control+k" },
-        { "type": "allgemein" },
-        { "wait": 500 },
-        { "key": "Enter" },
-        { "wait": 2500 },
-        { "click": "Position und Größe" },
-        { "wait": 500 }
-      ],
-      "mask": [
-        [660, 103, 142, 198],
-        [982, 103, 30, 198]
-      ]
-    },
-    {
-      "name": "voice-live-floating-large",
-      "path": "/s/{home}/c/{Sofa}",
-      "user": "lena",
-      "call": "Sofa jonas:live,mira:muted:watch",
-      "media": true,
-      "actions": [
-        { "click": "Beitreten" },
-        { "wait": 3000 },
-        { "click": "Zuschauen" },
-        { "wait": 3000 },
-        { "key": "Control+k" },
-        { "type": "allgemein" },
-        { "wait": 500 },
-        { "key": "Enter" },
-        { "wait": 2500 },
-        { "click": "Position und Größe" },
-        { "clicktext": "Groß" },
-        { "wait": 1000 }
-      ],
-      "mask": [[380, 103, 632, 356]]
-    },
-    {
       "name": "voice-live-floating-message-toast",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",
@@ -3218,8 +3172,8 @@
         { "wait": 500 },
         { "key": "Enter" },
         { "wait": 2500 },
-        { "click": "Position und Größe" },
-        { "clicktext": "Unten rechts" },
+        { "click": "Verschieben" },
+        { "key": "ArrowDown" },
         { "wait": 500 },
         { "clicktext": "Wer ist heute Abend dabei?" },
         { "wait": 800 }
@@ -3243,8 +3197,8 @@
         { "wait": 500 },
         { "key": "Enter" },
         { "wait": 2500 },
-        { "click": "Position und Größe" },
-        { "clicktext": "Unten rechts" },
+        { "click": "Verschieben" },
+        { "key": "ArrowDown" },
         { "wait": 500 },
         { "say": "jonas allgemein ghost=👍 Wer legt heute auf?" },
         { "wait": 1500 },

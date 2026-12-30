@@ -234,6 +234,7 @@ button.dm-peer-button:hover {
   z-index: 5;
   display: flex;
   gap: 8px;
+  width: max-content;
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
 }
@@ -258,6 +259,7 @@ button.dm-peer-button:hover {
 }
 .lr-jump-pill {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 7px;
   height: 32px;
@@ -273,6 +275,19 @@ button.dm-peer-button:hover {
 }
 .lr-jump-pill:hover {
   background: var(--lr-hover);
+}
+.lr-jump-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lr-jump-pill > svg {
+  flex: none;
+}
+/* No room for both: the way back is its arrow. */
+@container app (max-width: 480px) {
+  .lr-jump-back:not(:last-child) > span {
+    display: none;
+  }
 }
 .lr-jump-latest.has-news {
   border-color: transparent;
@@ -3528,10 +3543,8 @@ span.lr-reactors-person {
   padding-top: 6px;
   padding-bottom: 2px;
   color: var(--lr-accent-text);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
 }
 .lr-new-divider::before {
   background: color-mix(in srgb, var(--lr-accent) 60%, transparent);

@@ -73,7 +73,6 @@ import {
   uploadLimitFromField,
   VIDEO_UPLOAD_LIMIT_MBIT,
   useMediaSettings,
-  videoSendBudget,
 } from "./settings.ts";
 
 type T = TFunction<typeof voiceSettings.de>;
@@ -96,7 +95,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
   const showVideo = section === "all" || section === "video";
   const settings = useMediaSettings();
   const processing = useAudioProcessing();
-  const videoLimit = videoSendBudget(settings);
   const [microphoneTest, setMicrophoneTest] = useState(false);
   const { devices, loaded, reveal } = useMediaDevices();
   const [revealFailed, setRevealFailed] = useState(false);
@@ -515,14 +513,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
         </SettingsGroup>
       )}
       {showVideo && (
-        <SettingsGroup
-          title={t("upload.title")}
-          badge={
-            videoLimit
-              ? formatVideoBitrate(videoLimit)
-              : t("upload.noLimitBadge")
-          }
-        >
+        <SettingsGroup title={t("upload.title")}>
           <SettingRow label={t("upload.economy")} htmlFor="economy-mode">
             <SwitchLine
               id="economy-mode"

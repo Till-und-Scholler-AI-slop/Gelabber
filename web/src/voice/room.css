@@ -1114,8 +1114,7 @@ html[data-reduced-motion="true"]
 .voice-watchers-others > h3 {
   padding: 10px 8px 2px;
   color: var(--lr-muted);
-  font: var(--lr-type-caps);
-  text-transform: uppercase;
+  font: var(--lr-type-meta);
 }
 .voice-watchers-others .voice-watchers-people > li {
   color: var(--lr-muted);
@@ -1130,33 +1129,6 @@ html[data-reduced-motion="true"]
   font: var(--lr-type-ui);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-.voice-seat > button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 100%;
-  border-radius: var(--lr-radius-lg);
-  color: var(--lr-muted);
-  font: var(--lr-type-ui);
-  cursor: pointer;
-}
-.voice-seats > .voice-seat > button {
-  justify-content: center;
-}
-.voice-seat-cushion {
-  flex: none;
-  width: calc(var(--person-avatar) * 0.75);
-  aspect-ratio: 1;
-  border: 1.5px dashed var(--lr-border-strong);
-  border-radius: 50%;
-}
-.voice-seat > button:hover {
-  color: var(--lr-text);
-}
-.voice-seat > button:hover > .voice-seat-cushion {
-  border-color: var(--lr-accent);
-  background: var(--lr-selected);
 }
 /* The whiteboard's button goes first where the bar gets narrow; the board
    needs a wide stage anyway. */

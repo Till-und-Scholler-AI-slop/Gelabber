@@ -369,6 +369,9 @@
   place-items: center;
   width: 100%;
   height: 100%;
+  border-radius: var(--lr-radius-lg);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
   cursor: pointer;
 }
 .voice-seat-cushion {

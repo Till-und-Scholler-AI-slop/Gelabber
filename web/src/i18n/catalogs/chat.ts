@@ -268,7 +268,7 @@ export const chat = defineCatalog(
     "send.rateLimited": "Zu viele Nachrichten. Warte kurz.",
     "send.uploadRateLimited": "Zu viele Dateien. Versuche es später.",
     "send.uploadRateLimitedWait": "Zu viele Dateien. Wieder möglich um {time}.",
-    "send.quotaExceededAt": "Tageslimit für Uploads erreicht, neu ab {time}.",
+    "send.quotaExceededAt": "Tageslimit erreicht. Neu ab {time}.",
     "send.rateLimitedWait": {
       one: "Zu viele Nachrichten. Warte {count} Sekunde.",
       other: "Zu viele Nachrichten. Warte {count} Sekunden.",
@@ -281,8 +281,7 @@ export const chat = defineCatalog(
     "send.droppedNamed": "Nur die ersten 100 Erwähnungen wurden gesendet.",
     "send.droppedEveryone":
       "Ohne @everyone gesendet: höchstens 3-mal in 10 Minuten.",
-    "upload.timedOut":
-      "Der Upload hat zu lange gedauert und wurde abgebrochen.",
+    "upload.timedOut": "Hochladen hat zu lange gedauert.",
     "upload.aborted": "Hochladen abgebrochen.",
     "upload.failed": "Nicht hochgeladen.",
 
@@ -966,7 +965,7 @@ export const chat = defineCatalog(
     "send.rateLimited": "Too many messages. Wait a moment.",
     "send.uploadRateLimited": "Too many files. Try again later.",
     "send.uploadRateLimitedWait": "Too many files. Possible again at {time}.",
-    "send.quotaExceededAt": "Daily upload limit reached, resets at {time}.",
+    "send.quotaExceededAt": "Daily limit reached. New from {time}.",
     "send.rateLimitedWait": {
       one: "Too many messages. Wait {count} second.",
       other: "Too many messages. Wait {count} seconds.",
@@ -978,7 +977,7 @@ export const chat = defineCatalog(
     "send.droppedNamed": "Only the first 100 mentions were sent.",
     "send.droppedEveryone":
       "Sent without @everyone: 3 times per 10 minutes at most.",
-    "upload.timedOut": "The upload took too long and was cancelled.",
+    "upload.timedOut": "The upload took too long.",
     "upload.aborted": "Upload cancelled.",
     "upload.failed": "Not uploaded.",
     "schedule.menu": "Schedule message",

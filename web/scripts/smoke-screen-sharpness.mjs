@@ -463,11 +463,9 @@ try {
   );
   if (viewMode) {
     await liveTile.hover();
-    await liveTile
-      .getByRole("button", { name: "Ton und Bild", exact: true })
-      .click();
+    await liveTile.getByRole("button", { name: /^Weitere Aktionen/ }).click();
     const choice = b.page.getByRole("menuitemradio", {
-      name: viewMode === "sharp" ? "Text scharf" : "Flüssig",
+      name: viewMode === "sharp" ? "Text scharf" : "Bewegung flüssig",
     });
     await choice.waitFor();
     if (process.env.SHOTS)

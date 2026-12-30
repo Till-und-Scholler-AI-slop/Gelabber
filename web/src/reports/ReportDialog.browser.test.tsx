@@ -77,6 +77,25 @@ describe("reporting a message or a person", () => {
     });
   });
 
+  it("keeps its button off until a reason is chosen, and Enter says so", async () => {
+    await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ReportDialog
+          target={{ kind: "account", id: "bea", name: "Bea" }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const send = page.getByRole("button", { name: "Melden" });
+    await expect.element(send).toHaveAttribute("aria-disabled", "true");
+    (send.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Wähle einen Grund.")).toBeVisible();
+    expect(sent.api).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("radio", { name: "Belästigung" }));
+    await expect.element(send).not.toHaveAttribute("aria-disabled");
+  });
+
   it("files a person's report, with no block offer for someone blocked already", async () => {
     sent.blocked = [{ id: "bea", name: "Bea" }];
     const onClose = await report({ kind: "account", id: "bea", name: "Bea" });

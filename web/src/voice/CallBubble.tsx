@@ -57,6 +57,9 @@ export function CallBubble({
     for (const each of dock.querySelectorAll("[data-part]"))
       observer.observe(each);
     window.addEventListener("resize", place);
+    // A bar on its way up is not yet where it will stand.
+    for (const animation of dock.getAnimations())
+      animation.finished.then(place, () => {});
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", place);

@@ -7,6 +7,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -552,6 +553,21 @@ export function useMessageScroll({
 
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const handledFocus = useRef(focusRequest?.n);
+  // A jump takes the focus along, as one into a context does: from a hit or
+  // a reply to the message, once its row is drawn.
+  const focusing = useRef<string | null>(null);
+  const focusTarget = useEffectEvent(() => {
+    if (focusing.current === null) return;
+    const index = items.findIndex((message) => message.id === focusing.current);
+    const row = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-index="${index}"] .lr-message-row`,
+    );
+    if (!row) return;
+    focusing.current = null;
+    if (!row.contains(document.activeElement))
+      row.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => focusTarget());
   useEffect(() => {
     if (!focusRequest || focusRequest.n === handledFocus.current) return;
     handledFocus.current = focusRequest.n;
@@ -570,7 +586,12 @@ export function useMessageScroll({
     opening.current = "done";
     virtualizer.scrollToIndex(index, { align: "center" });
     setHighlighted(focusRequest.id);
-    const done = window.setTimeout(() => setHighlighted(null), 2000);
+    focusing.current = focusRequest.id;
+    focusTarget();
+    const done = window.setTimeout(() => {
+      focusing.current = null;
+      setHighlighted(null);
+    }, 2000);
     return () => window.clearTimeout(done);
   }, [focusRequest, virtualizer]);
 

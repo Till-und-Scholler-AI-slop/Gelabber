@@ -137,7 +137,7 @@ for (const engine of [chromium, firefox]) {
       false,
     );
     await others.check();
-    await page.getByLabel("Signaltöne", { exact: true }).uncheck();
+    await page.getByLabel("Töne im Anruf", { exact: true }).uncheck();
     assert.equal(await others.isDisabled(), true);
     // A sound can be heard before it is switched on.
     await listen.click();

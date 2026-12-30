@@ -517,6 +517,20 @@ describe("jumping in a conversation", () => {
     await expect.element(backPill()).not.toBeInTheDocument();
   });
 
+  it("takes the focus from a reply to its original in the list", async () => {
+    await renderPane();
+    page
+      .getByRole("button", { name: /Antwort auf \w+: Nachricht 170\./ })
+      .element()
+      .focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => document.activeElement?.textContent)
+      .toContain("Nachricht 170");
+    expect(document.activeElement?.getAttribute("role")).toBe("article");
+    expect(contextShown()).toBe(false);
+  });
+
   it("runs the messages on behind the pills (GEL-765)", async () => {
     const screen = await renderPane();
     const latest = page.getByRole("button", {
