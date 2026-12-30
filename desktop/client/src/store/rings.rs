@@ -161,10 +161,6 @@ impl State {
     /// Whether the account sits in that voice channel, here or on another
     /// device.
     fn seated_in(&self, server: Uuid, channel: Uuid) -> bool {
-        self.voice_self.channel == Some(channel)
-            || self
-                .me()
-                .and_then(|me| self.voice.get(&server)?.get(&me.id))
-                .is_some_and(|seat| seat.channel_id == channel)
+        self.voice_self.channel == Some(channel) || self.roster_seats_me(server, channel)
     }
 }
