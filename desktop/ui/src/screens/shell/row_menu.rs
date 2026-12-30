@@ -3091,9 +3091,7 @@ pub(super) mod tests {
         assert_eq!(focused_label(&harness).as_deref(), Some("allgemein"));
         harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
         wait_for_label(&mut harness, "Kanal verwalten");
-        crate::app::testkit::wait_for(&mut harness, "the app to stop repainting", |h| {
-            !h.ctx.has_requested_repaint()
-        });
+        crate::app::testkit::wait_until_still(&mut harness);
         assert!(is_open_for(&harness.ctx, ALLGEMEIN.parse().expect("id")));
     }
 
