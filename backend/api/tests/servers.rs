@@ -1,7 +1,9 @@
 //! Servers, categories, channels, invites and the coarse permission model
 //! (issue #4), end to end against a real Postgres.
 
-use crate::common;
+use crate::common::{
+    self, create_server, default_member_permissions, join as join_member, registered, two_users,
+};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -10,32 +12,6 @@ use uuid::Uuid;
 
 use common::Client;
 use common::ws::{self, until};
-
-/// Two browsers on one database: the owner and a second account.
-async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut owner = Client::new(pool.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::new(pool);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
 
 async fn create_invite(client: &mut Client, server_id: &str, body: Value) -> Value {
     let res = client
@@ -49,24 +25,19 @@ async fn create_invite(client: &mut Client, server_id: &str, body: Value) -> Val
     res.body
 }
 
+async fn transfer(client: &mut Client, id: &str, user_id: &str) -> common::Response {
+    let body = json!({ "user_id": user_id });
+    client
+        .send(Method::POST, &transfer_path(id), Some(body))
+        .await
+}
+
 /// Owner creates, member joins through a link. Returns the server detail as
 /// the owner sees it.
 async fn server_with_member(owner: &mut Client, member: &mut Client) -> Value {
     let server = create_server(owner, "Team").await;
     join_member(owner, member, server["id"].as_str().unwrap()).await;
     server
-}
-
-async fn join_member(owner: &mut Client, member: &mut Client, id: &str) {
-    let invite = create_invite(owner, id, json!({})).await;
-    let res = member
-        .send(
-            Method::POST,
-            &format!("/api/invites/{}/join", invite["code"].as_str().unwrap()),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 fn id_of(value: &Value) -> String {
@@ -113,20 +84,7 @@ async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(p
     );
     assert_eq!(
         server["member_permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ]),
+        default_member_permissions(),
         "default member mask"
     );
     assert_eq!(server["categories"].as_array().unwrap().len(), 2);
@@ -298,23 +256,7 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
     assert_eq!(joined.body["id"], server["id"]);
     assert_eq!(joined.body["role"], "member");
-    assert_eq!(
-        joined.body["permissions"],
-        json!([
-            "view_channels",
-            "create_invites",
-            "send_messages",
-            "send_files",
-            "add_reactions",
-            "embed_links",
-            "read_history",
-            "join_voice",
-            "speak",
-            "camera",
-            "voice_activity",
-            "go_live"
-        ])
-    );
+    assert_eq!(joined.body["permissions"], default_member_permissions());
 
     let list = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(list.body.as_array().unwrap().len(), 1);
@@ -512,10 +454,7 @@ async fn invites_expire_and_run_out(pool: PgPool) {
         .await;
     assert!(listed(&invites.body, &code), "unused link is active");
 
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(&mut member, &code).await;
 
     // Used up: no longer among the active links a manager could hand out.
     let invites = owner
@@ -675,12 +614,7 @@ async fn without_create_invites_no_new_link_but_old_links_still_work(pool: PgPoo
     assert_eq!(res.body["error"], "forbidden");
     create_invite(&mut owner, &id, json!({})).await;
 
-    let mut cara = Client::new(pool);
-    cara.bootstrap().await;
-    let res = cara
-        .register("cara@example.com", "test-pass-123", "Cara")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut cara = registered(&common::state(pool), "cara@example.com", "Cara").await;
     let res = cara
         .send(
             Method::POST,
@@ -851,12 +785,7 @@ async fn a_channel_topic_reaches_every_member(pool: PgPool) {
         .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
-    let mut member = Client::with_state(state.clone());
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let server = server_with_member(&mut owner, &mut member).await;
     let id = id_of(&server);
     let channels = format!("/api/servers/{id}/channels");
@@ -2005,13 +1934,7 @@ async fn the_owner_transfers_the_server_to_a_member(pool: PgPool) {
     let ada = owner.user_id().to_owned();
     let bob = member.user_id().to_owned();
 
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["id"], id.as_str());
     assert_eq!(res.body["owner_id"], bob.as_str());
@@ -2059,31 +1982,14 @@ async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
     let id = id_of(&server);
     let ada = owner.user_id().to_owned();
     let bob = member.user_id().to_owned();
-    let mut outsider = Client::new(pool.clone());
-    outsider.bootstrap().await;
-    let res = outsider
-        .register("outsider@example.com", "test-pass-123", "Cy")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut outsider = registered(&common::state(pool.clone()), "outsider@example.com", "Cy").await;
     let cy = outsider.user_id().to_owned();
 
     // A member is not the owner; an outsider does not see the server.
-    let res = member
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut member, &id, &bob).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "forbidden");
-    let res = outsider
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": cy })),
-        )
-        .await;
+    let res = transfer(&mut outsider, &id, &cy).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 
     for (body, code) in [
@@ -2102,13 +2008,7 @@ async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
 
     // Not a member: an outsider, an unknown id, a banned former member.
     for target in [cy.clone(), uuid::Uuid::new_v4().to_string()] {
-        let res = owner
-            .send(
-                Method::POST,
-                &transfer_path(&id),
-                Some(json!({ "user_id": target })),
-            )
-            .await;
+        let res = transfer(&mut owner, &id, &target).await;
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     }
     let res = owner
@@ -2119,13 +2019,7 @@ async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 
     let still: String =
@@ -2151,13 +2045,7 @@ async fn a_blocked_server_cannot_be_transferred(pool: PgPool) {
         .await
         .unwrap();
 
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "server_blocked");
     let res = owner
@@ -2181,13 +2069,7 @@ async fn a_disabled_member_cannot_take_over_the_server(pool: PgPool) {
         .await
         .unwrap();
 
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     let still: String =
         sqlx::query_scalar("SELECT owner_id::text FROM servers WHERE id = $1::uuid")
@@ -2253,12 +2135,7 @@ async fn a_transfer_publishes_the_ownership_event(pool: PgPool) {
         .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
-    let mut member = Client::with_state(state);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let server = server_with_member(&mut owner, &mut member).await;
     let id = id_of(&server);
     let bob = member.user_id().to_owned();
@@ -2267,13 +2144,7 @@ async fn a_transfer_publishes_the_ownership_event(pool: PgPool) {
     ws::send(&mut ws, json!({ "op": "s", "s": id })).await;
     until(&mut ws, |f| f["op"] == "ok").await;
 
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let frame = until(&mut ws, |f| f["op"] == "e" && f["d"]["k"] == "o").await;
     assert_eq!(frame["t"], "e", "{frame}");
@@ -2309,13 +2180,7 @@ async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert!(
         access::former_owner_lost_voice(&mut conn, sid, ada)
@@ -2369,13 +2234,7 @@ async fn a_former_owner_who_may_no_longer_speak_in_a_room_is_detected(pool: PgPo
             .unwrap(),
         "the owner speaks in every room"
     );
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert!(
         access::former_owner_lost_voice(&mut conn, sid, ada)
@@ -2395,12 +2254,7 @@ async fn a_rename_reaches_members_once(pool: PgPool) {
         .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
-    let mut member = Client::with_state(state.clone());
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let server = server_with_member(&mut owner, &mut member).await;
     let id = id_of(&server);
     let sid = id.parse().unwrap();
@@ -2431,25 +2285,9 @@ fn safety_path(server_id: &str) -> String {
 async fn give_role(pool: &PgPool, server_id: &str, user: &str, permissions: i32) {
     let server: uuid::Uuid = server_id.parse().unwrap();
     let user: uuid::Uuid = user.parse().unwrap();
-    let role: uuid::Uuid = sqlx::query_scalar(
-        "INSERT INTO server_roles (server_id, name, color, permissions, position) \
-         VALUES ($1, $3, 'blue', $2, 0) RETURNING id",
-    )
-    .bind(server)
-    .bind(permissions)
-    .bind(format!("Rolle {permissions}"))
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)",
-    )
-    .bind(server)
-    .bind(user)
-    .bind(role)
-    .execute(pool)
-    .await
-    .unwrap();
+    let name = format!("Rolle {permissions}");
+    let role = crate::roles::insert_role(pool, server, &name, permissions, 0).await;
+    crate::roles::assign(pool, server, user, role).await;
 }
 
 /// GEL-154: moderators read the limits, those who manage the server set
@@ -2691,13 +2529,7 @@ async fn invite_and_server_routes_write_the_audit_log(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
-    let res = member
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut member, &id, &bob).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     let res = member
         .send(Method::DELETE, &format!("/api/invites/{code}"), None)
@@ -2713,13 +2545,7 @@ async fn invite_and_server_routes_write_the_audit_log(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let res = owner
-        .send(
-            Method::POST,
-            &transfer_path(&id),
-            Some(json!({ "user_id": bob })),
-        )
-        .await;
+    let res = transfer(&mut owner, &id, &bob).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let invites = crate::server_audit::entries(&mut member, &id, "invite").await;
@@ -2776,12 +2602,7 @@ async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
         .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
-    let mut member = Client::with_state(state.clone());
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let server = server_with_member(&mut owner, &mut member).await;
     assert_eq!(server["default_notify_level"], "all");
     let id = id_of(&server);
@@ -2858,12 +2679,7 @@ async fn a_welcome_text_reaches_every_member(pool: PgPool) {
         .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
-    let mut member = Client::with_state(state.clone());
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = registered(&state, "member@example.com", "Bob").await;
     let server = server_with_member(&mut owner, &mut member).await;
     let id = id_of(&server);
     let path = format!("/api/servers/{id}");

@@ -1,7 +1,7 @@
 //! Reporting a message or a person to the operator (GEL-131): who may, what
 //! the report keeps, and how the operator sees it.
 
-use crate::common;
+use crate::common::{self, create_server, join_by_code as join, post_message as post};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -39,18 +39,15 @@ struct Server {
 }
 
 async fn server_of(owner: &mut Client, name: &str) -> Server {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let text = res.body["channels"]
+    let res = create_server(owner, name).await;
+    let text = res["channels"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["kind"] == "text")
         .unwrap()
         .clone();
-    let id = res.body["id"].as_str().unwrap().to_owned();
+    let id = res["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -65,26 +62,6 @@ async fn server_of(owner: &mut Client, name: &str) -> Server {
         text_name: text["name"].as_str().unwrap().to_owned(),
         code: invite.body["code"].as_str().unwrap().to_owned(),
     }
-}
-
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-/// Posts `content` and returns the created message.
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn report(client: &mut Client, path: &str, body: Value) -> common::Response {

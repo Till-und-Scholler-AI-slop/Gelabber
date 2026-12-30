@@ -2,7 +2,7 @@
 //! who sees the flags, who hears the count, and who hears that a flag was
 //! handled.
 
-use crate::common;
+use crate::common::{self, create_server, post_message as post};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -43,36 +43,18 @@ async fn world(state: &AppState) -> World {
     let mut mia = registered(state, "mia@example.test", "Mia").await;
     let mut kai = registered(state, "kai@example.test", "Kai").await;
     let eve = registered(state, "eve@example.test", "Eve").await;
-    let res = tom
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Abend" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let text = res.body["channels"]
+    let res = create_server(&mut tom, "Abend").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    let text = res["channels"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["kind"] == "text")
         .unwrap()
         .clone();
-    let invite = tom
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
+    let code = common::invite(&mut tom, &server).await;
     for client in [&mut ben, &mut ali, &mut mia, &mut kai] {
-        let res = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        common::join_by_code(client, &code).await;
     }
     let pool = tom.db.clone();
     grant(&pool, &server, mia.user_id(), "Nachrichten", 64).await;
@@ -113,19 +95,6 @@ async fn grant(pool: &PgPool, server: &str, user: &str, name: &str, permissions:
     .execute(pool)
     .await
     .unwrap();
-}
-
-/// Posts `content` and returns the created message.
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn flag(client: &mut Client, message: &str, body: Value) -> common::Response {

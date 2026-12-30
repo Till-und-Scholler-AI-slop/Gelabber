@@ -2,7 +2,8 @@
 //! opens and what stays closed, the gateway, their rate limits, and what is
 //! left once one is deleted.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, expect, registered as person};
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,31 +18,8 @@ use uuid::Uuid;
 use common::ws::{self, Ws, until};
 use common::{Client, Response, SESSION};
 
-/// The head of a 64x64 PNG: all the server looks at.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 fn text(value: &Value) -> String {
     value.as_str().expect("a string").to_owned()
-}
-
-async fn expect(
-    client: &mut Client,
-    status: StatusCode,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> Value {
-    let res = client.send(method.clone(), path, body).await;
-    assert_eq!(res.status, status, "{method} {path}: {}", res.body);
-    res.body
 }
 
 struct Place {
@@ -815,11 +793,8 @@ async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
     let mut socket = bot.connect(addr).await;
     let scope = json!({ "op": "s", "s": home.server, "c": home.channel });
     ws::send(&mut socket, scope).await;
-    let frames = frames_until(&mut socket, |f| f["op"] == "ok").await;
-    assert!(
-        frames.iter().all(|f| f["op"] == "ok" || f["op"] == "h"),
-        "{frames:?}"
-    );
+    let (_, frames) = ws::until_skipping(&mut socket, |f| f["op"] == "ok").await;
+    assert!(frames.is_empty(), "{frames:?}");
     let (server, channel): (Uuid, Uuid) =
         (home.server.parse().unwrap(), home.channel.parse().unwrap());
     publish_channel(
@@ -904,7 +879,7 @@ async fn a_bot_hears_nothing_of_events(pool: PgPool) {
     let mut back = bot.connect(addr).await;
     let again = json!({ "op": "s", "s": place.server, "n": start["n"], "ep": start["ep"] });
     ws::send(&mut back, again).await;
-    let missed = frames_until(&mut back, |f| f["op"] == "ok").await;
+    let (_, missed) = ws::until_skipping(&mut back, |f| f["op"] == "ok").await;
     assert!(missed.iter().any(|f| f["op"] == "e"), "{missed:?}");
     assert!(missed.iter().all(|f| f["d"] != changed), "{missed:?}");
 }
@@ -970,18 +945,6 @@ async fn a_bot_writes_in_open_posts_it_sees_and_nowhere_else_in_a_forum(pool: Pg
     for channel in [&hidden, &unseen] {
         let answer = write(channel).await;
         assert_eq!(answer, refused(StatusCode::NOT_FOUND, "not_found"));
-    }
-}
-
-async fn frames_until(ws: &mut Ws, last: impl Fn(&Value) -> bool) -> Vec<Value> {
-    let mut frames = Vec::new();
-    loop {
-        let frame = ws::recv(ws).await;
-        let done = last(&frame);
-        frames.push(frame);
-        if done {
-            return frames;
-        }
     }
 }
 

@@ -173,6 +173,24 @@ pub fn redis_url() -> String {
     std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_owned())
 }
 
+/// A connection to the Redis server of the tests.
+pub async fn redis() -> redis::aio::MultiplexedConnection {
+    redis::Client::open(redis_url())
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap()
+}
+
+/// The value of `key` in the Redis server of the tests.
+pub async fn redis_get(key: String) -> Option<String> {
+    redis::cmd("GET")
+        .arg(key)
+        .query_async(&mut redis().await)
+        .await
+        .unwrap()
+}
+
 /// At most five seconds between the two, for times a test cannot know exactly.
 pub fn assert_near(actual: DateTime<Utc>, expected: DateTime<Utc>) {
     let off = (actual - expected).num_seconds().abs();
