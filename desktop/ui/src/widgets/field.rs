@@ -15,7 +15,7 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
 
 /// The search row of a menu or dialog, with the line under it.
-const SEARCH: f32 = 46.0;
+pub const SEARCH: f32 = 46.0;
 /// Beside its magnifier, which stands over the icons of the rows.
 pub const SEARCH_SIDE: f32 = 14.0;
 
@@ -75,6 +75,8 @@ pub struct TextField<'a> {
     alert: bool,
     invalid: bool,
     search: bool,
+    /// Kept free at the end, for what its caller puts into the field.
+    room: f32,
 }
 
 impl<'a> TextField<'a> {
@@ -94,6 +96,7 @@ impl<'a> TextField<'a> {
             alert: false,
             invalid: false,
             search: false,
+            room: 0.0,
         }
     }
 
@@ -139,6 +142,12 @@ impl<'a> TextField<'a> {
     /// with a magnifier and a line under it, no box of its own.
     pub fn search(mut self) -> Self {
         self.search = true;
+        self
+    }
+
+    /// Leaves `width` at the end of the field to its caller.
+    pub fn room(mut self, width: f32) -> Self {
+        self.room = width;
         self
     }
 
@@ -267,7 +276,8 @@ impl<'a> TextField<'a> {
             job.keep_trailing_whitespace = true;
             ui.fonts_mut(|f| f.layout_job(job))
         };
-        let inner = field_rect.shrink(1.0);
+        let mut inner = field_rect.shrink(1.0);
+        inner.max.x -= self.room;
         let (left, above, below) = match (self.search, theme.floats) {
             (true, _) => (SEARCH_SIDE as i8 + 29, 10, 11),
             (_, true) => (11, 5, 4),

@@ -200,6 +200,30 @@ fn the_camera_button_shows_the_own_picture_first() {
     assert!(!dialogs::open(&h.ctx));
 }
 
+/// In the smallest window the picture gives way: every control of the
+/// question stays in view.
+#[test]
+fn the_cameras_question_fits_the_smallest_window() {
+    let _config = TempConfig::new("camera-preview-small");
+    let (mut h, call) = in_call();
+    h.set_size(egui::vec2(480.0, 360.0));
+    h.run_steps(4);
+    // The camera's button is under "…" there.
+    super::super::camera_preview::press(&h.ctx, &call);
+    h.run_steps(20);
+    camera_opens(&mut h, &call);
+    let window = h.ctx.content_rect();
+    let mut above = h.get_by_role_and_label(Role::Image, PICTURE).rect();
+    assert!(above.height() > 80.0, "still a picture: {above:?}");
+    assert!(window.contains_rect(above));
+    for label in [DONT_ASK, CONFIRM] {
+        let rect = h.get_all_by_label(label).last().expect(label).rect();
+        assert!(window.contains_rect(rect), "{label}: {rect:?}");
+        assert!(rect.top() >= above.bottom(), "{label} covers nothing");
+        above = rect;
+    }
+}
+
 /// "Nicht mehr fragen" counts once the camera is turned on, not where the
 /// question is left.
 #[test]
@@ -295,7 +319,7 @@ fn the_settings_preview_the_camera_while_they_are_open() {
 /// settings say so while the effect is chosen.
 #[test]
 fn a_background_too_slow_for_the_device_says_so_and_offers_the_camera_without_it() {
-    const SLOW: &str = "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.";
+    const SLOW: &str = "Dein Gerät ist zu langsam für den Hintergrund.";
     let _config = TempConfig::new("camera-background-slow");
     let (client, call) = offline();
     call.set_state(in_sofa(MicStatus::Live));
@@ -304,7 +328,7 @@ fn a_background_too_slow_for_the_device_says_so_and_offers_the_camera_without_it
     let mut h = harness(client, call.clone(), move |ui, app| {
         sync::sync(ui.ctx(), app.call, &mut toasts.borrow_mut(), true);
         media::area(ui, app, &mut form);
-        if toasts.borrow_mut().show(ui, true) == Some(Acted::CameraWithoutBackground) {
+        if toasts.borrow_mut().show(ui) == Some(Acted::CameraWithoutBackground) {
             sync::camera_without_background(ui.ctx(), app.call);
         }
     });

@@ -10,22 +10,12 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::screens::server_settings::{link_roles, roles};
-use crate::task::Pending;
 use crate::text;
 use crate::theme::Theme;
 use crate::widgets::{announce, float};
 
 /// About five rows; the rest scrolls inside the dialog.
 const LIST_MAX: f32 = 200.0;
-
-/// The list's state while the dialog is open.
-#[derive(Default)]
-pub struct InviteRoles {
-    /// New members wait in this server (GEL-157); asked for once a role is
-    /// checked.
-    waits: Option<bool>,
-    asking: Option<Pending<bool>>,
-}
 
 /// The roles the user may put on a link to `server`.
 pub fn offered(app: &AppCtx, server: Uuid) -> Vec<ServerRole> {
@@ -39,60 +29,26 @@ pub fn offered(app: &AppCtx, server: Uuid) -> Vec<ServerRole> {
     })
 }
 
-impl InviteRoles {
-    /// Draws the `offered` roles, those in `given` checked, and what giving
-    /// them means. Returns the role whose box was pressed.
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        app: &AppCtx,
-        server: Uuid,
-        offered: &[ServerRole],
-        given: &BTreeSet<Uuid>,
-    ) -> Option<Uuid> {
-        float::section(ui, servers::invite_roles());
-        let mut pressed = None;
-        float::list(ui, "invite-roles", LIST_MAX, |ui| {
-            for role in offered {
-                let id = Id::unique(("invite-role", role.id));
-                let on = given.contains(&role.id);
-                if roles::role_row(ui, id, (&role.name, role.color), on, false).clicked() {
-                    pressed = Some(role.id);
-                }
+/// Draws the `offered` roles, those in `given` checked, and what giving
+/// them means. Returns the role whose box was pressed.
+pub fn show(ui: &mut Ui, offered: &[ServerRole], given: &BTreeSet<Uuid>) -> Option<Uuid> {
+    float::section(ui, servers::invite_roles());
+    let mut pressed = None;
+    float::list(ui, "invite-roles", LIST_MAX, |ui| {
+        for role in offered {
+            let id = Id::unique(("invite-role", role.id));
+            let on = given.contains(&role.id);
+            if roles::role_row(ui, id, (&role.name, role.color), on, false).clicked() {
+                pressed = Some(role.id);
             }
-        });
-        if !given.is_empty() {
-            // A role members pick does not spare them the wait (GEL-163).
-            let counts = offered
-                .iter()
-                .any(|role| given.contains(&role.id) && !role.self_assignable);
-            self.note(ui, app, server, counts);
         }
-        pressed
+    });
+    if !given.is_empty() {
+        let line = servers::invite_roles_warning();
+        let read = text::label(ui, line, text::META, Theme::of(ui.ctx()).c.text);
+        announce(&read, Role::Status, line);
     }
-
-    fn note(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid, counts: bool) {
-        if self.waits.is_none() && self.asking.is_none() {
-            let http = app.client.http().clone();
-            self.asking = Some(Pending::spawn(app.client, async move {
-                http.server_safety(server).await.is_ok_and(|safety| {
-                    safety.wait_minutes.is_some() || safety.min_account_age_days.is_some()
-                })
-            }));
-        }
-        if let Some(waits) = crate::task::poll(&mut self.asking) {
-            self.waits = Some(waits);
-        }
-        let mut say = |line: &str| {
-            let color = Theme::of(ui.ctx()).c.text;
-            let read = text::label(ui, line, text::META, color);
-            announce(&read, Role::Status, line);
-        };
-        say(servers::invite_roles_warning());
-        if counts && self.waits == Some(true) {
-            say(servers::invite_roles_no_wait());
-        }
-    }
+    pressed
 }
 
 #[cfg(test)]
@@ -113,23 +69,15 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
 
     const WARNING: &str = "Wer diesen Link hat, bekommt diese Rollen.";
-    const NO_WAIT: &str = "Mitglieder mit einer Rolle haben keine Wartezeit.";
 
-    /// Lena's server, where new members wait `wait_minutes`; the bodies of
-    /// the links made are kept.
-    fn api(wait_minutes: Option<u16>) -> (FakeApi, Arc<Mutex<Vec<Value>>>) {
+    /// Lena's server, and the bodies of the links made.
+    fn api() -> (FakeApi, Arc<Mutex<Vec<Value>>>) {
         let made = Arc::new(Mutex::new(Vec::new()));
         let log = made.clone();
         let api = FakeApi::start(true, move |method, path, body| {
             let invites = format!("/servers/{HOME}/invites");
             match (method, path) {
                 ("GET", at) if at == format!("{invites}/mine") => Some(Reply::json(json!([]))),
-                ("GET", at) if at == format!("/servers/{HOME}/safety") => {
-                    Some(Reply::json(json!({
-                        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
-                        "wait_minutes": wait_minutes, "min_account_age_days": null,
-                    })))
-                }
                 ("POST", at) if at == invites => {
                     let body: Value = serde_json::from_str(body).expect("body");
                     let mut log = log.lock();
@@ -143,15 +91,6 @@ mod tests {
                     })))
                 }
                 ("DELETE", at) if at.starts_with("/invites/") => Some(Reply::json(Value::Null)),
-                ("GET", at) if at == format!("/servers/{HOME}") => {
-                    let mut reply = workspace(method, path)?;
-                    let mut picked = reply.body["roles"][1].clone();
-                    picked["id"] = json!("00000000-0000-4000-8000-0000000000d3");
-                    picked["name"] = json!("Spielrunde");
-                    picked["self_assignable"] = json!(true);
-                    reply.body["roles"].as_array_mut()?.push(picked);
-                    Some(reply)
-                }
                 _ => workspace(method, path),
             }
         });
@@ -176,7 +115,7 @@ mod tests {
     #[test]
     fn a_checked_role_goes_on_the_link_with_a_warning() {
         let _config = TempConfig::new("invite-roles");
-        let (api, made) = api(Some(10));
+        let (api, made) = api();
         let mut h = options(&api);
         assert!(api.asked(&format!("GET /api/servers/{HOME}/invites/mine")));
         assert_eq!(made.lock().as_slice(), [json!({"expires_in_hours": 168})]);
@@ -188,40 +127,8 @@ mod tests {
             json!({"expires_in_hours": 168, "role_ids": [STAMMGAESTE]})
         );
         wait_for_label(&mut h, WARNING);
-        wait_for_label(&mut h, NO_WAIT);
         wait_for(&mut h, "the plain link's revoke", |_| {
             api.saw("DELETE /invites/neuerlink221")
         });
-    }
-
-    #[test]
-    fn nothing_is_said_of_a_wait_the_server_does_not_have() {
-        let _config = TempConfig::new("invite-roles-no-wait");
-        let (api, _made) = api(None);
-        let mut h = options(&api);
-        click_role(&mut h, A11y::CheckBox, "Moderation");
-        wait_for_label(&mut h, WARNING);
-        wait_for(&mut h, "the safety settings", |_| {
-            api.saw(&format!("GET /servers/{HOME}/safety"))
-        });
-        wait_until_idle(&mut h);
-        assert!(h.query_by_label(NO_WAIT).is_none());
-    }
-
-    /// Such a role does not count for the waiting period (GEL-163).
-    #[test]
-    fn a_role_members_pick_does_not_spare_them_the_wait() {
-        let _config = TempConfig::new("invite-roles-picked");
-        let (api, _made) = api(Some(10));
-        let mut h = options(&api);
-        click_role(&mut h, A11y::CheckBox, "Spielrunde");
-        wait_for_label(&mut h, WARNING);
-        wait_for(&mut h, "the safety settings", |_| {
-            api.saw(&format!("GET /servers/{HOME}/safety"))
-        });
-        wait_until_idle(&mut h);
-        assert!(h.query_by_label(NO_WAIT).is_none());
-        click_role(&mut h, A11y::CheckBox, "Stammgäste");
-        wait_for_label(&mut h, NO_WAIT);
     }
 }

@@ -188,11 +188,13 @@ pub(crate) fn lead(ui: &mut Ui, s: &str) {
 
 /// The form's end: "Abbrechen" and the submit button, right-aligned; after
 /// a 429 the button waits out `cooldown` seconds, saying so
-/// (`SubmitButton`'s `cooldown`). Returns (cancel, submit).
+/// (`SubmitButton`'s `cooldown`). While something that has to be chosen is
+/// not (`ready`), it cannot be pressed. Returns (cancel, submit).
 pub(crate) fn buttons(
     ui: &mut Ui,
     submit: &str,
     sending: &str,
+    ready: bool,
     pending: bool,
     cooldown: u64,
 ) -> (bool, bool) {
@@ -208,6 +210,7 @@ pub(crate) fn buttons(
             ui.add(
                 Button::new(submit)
                     .primary()
+                    .disabled(!ready)
                     .pending(pending.then_some(sending)),
             )
             .clicked()
@@ -363,6 +366,7 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
         ui,
         texts::report_submit(),
         texts::report_sending(),
+        d.reason.is_some(),
         pending,
         cooldown,
     );
@@ -394,8 +398,6 @@ fn quote(ui: &mut Ui, name: &str, excerpt: &str) {
 
 fn submit(app: &AppCtx, d: &mut ReportDialog) {
     let Some(reason) = d.reason else {
-        d.errors
-            .set_fields(vec![("reason", texts::report_reason_required().to_owned())]);
         return;
     };
     if let Some(code) = validate_details(&d.details, reason) {
@@ -730,9 +732,8 @@ mod tests {
         wait_for_label(&mut harness, "allgemein");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
-        wait_for_label(&mut harness, "Server melden");
-        click_role(&mut harness, Role::Button, "Server melden");
-        wait_for_label(&mut harness, "Was ist passiert?");
+        crate::app::testkit::choose(&mut harness, &["Mehr", "Server melden"]);
+        wait_for_label(&mut harness, "Geht an den Betreiber.");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");

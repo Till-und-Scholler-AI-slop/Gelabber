@@ -31,7 +31,7 @@ use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_stored_avatar;
 use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
-use crate::screens::voice::{hint, session, volume};
+use crate::screens::voice::{hint, mixer, session};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, control};
 use crate::widgets::popover::menu_item;
@@ -833,7 +833,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             if data.volume {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    volume::control(ui, app.call, d.member);
+                    let words = gelabber_i18n::voice::user_volume_volume();
+                    mixer::person(ui, app.call, d.member, &data.name, Some(words));
                 });
             }
             picked = data

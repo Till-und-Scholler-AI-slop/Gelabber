@@ -10,8 +10,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, click, click_last, click_role, launcher,
-    lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
+    FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, choose, click, click_last, click_role,
+    launcher, lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -104,11 +104,6 @@ fn switch(h: &Harness, label: &str) -> (bool, bool) {
     (node.toggled() == Some(Toggled::True), node.is_disabled())
 }
 
-fn menu(h: &mut Harness) {
-    click_role(h, Role::DisclosureTriangle, "Wohnzimmer");
-    wait_for_label(h, "Mitglieder");
-}
-
 #[test]
 fn a_new_member_picks_roles_once() {
     let _config = TempConfig::new("role-choice-join");
@@ -173,8 +168,8 @@ fn the_server_menu_opens_the_choice() {
     let mut h = open(&api);
     wait_for_label(&mut h, "spiele");
     assert!(h.query_by_label(STEP).is_none(), "no step");
-    menu(&mut h);
-    click(&mut h, TITLE);
+    click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
+    choose(&mut h, &["Mehr", TITLE]);
     wait_for_label(&mut h, "Fertig");
     assert_eq!(switch(&h, "Stammgäste"), (true, false));
     click_role(&mut h, Role::Switch, "Stammgäste");

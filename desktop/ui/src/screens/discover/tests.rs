@@ -350,10 +350,16 @@ fn a_report_needs_a_reason_and_for_other_details() {
     );
     click_role(&mut harness, Role::MenuItem, "Melden");
     wait_for_label(&mut harness, "Was ist passiert?");
-    click_role(&mut harness, Role::Button, "Melden");
-    wait_for_label(&mut harness, "Bitte einen Grund wählen.");
+    // Nothing to send without a reason.
+    let waits = |h: &Harness| {
+        h.get_by_role_and_label(Role::Button, "Melden")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(waits(&harness));
     click_role(&mut harness, Role::RadioButton, "Sonstiges");
     wait_until_idle(&mut harness);
+    assert!(!waits(&harness));
     click_role(&mut harness, Role::Button, "Melden");
     wait_until_idle(&mut harness);
     let details = harness

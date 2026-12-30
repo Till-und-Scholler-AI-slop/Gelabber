@@ -7,6 +7,8 @@
 //! - [`list_shift`]: the height of something in a list, so that what lies
 //!   under it glides along.
 //! - [`steps`]: contents that take each other's place.
+//! - [`pictured`], [`left_over`]: something that leaves after what it was
+//!   drawn from is gone.
 //! - [`held`]: a state that flickers (speaking) without the flicker.
 //! - [`keep_moving`]: an endless movement, at 30 pictures a second.
 //! - [`shown`]: an egui layer of its own (menu, dialog, tooltip) that fades
@@ -173,8 +175,18 @@ pub fn presence_in(
 /// 0 for a row that is not there yet or no longer. The first height it is
 /// asked for stands at once: a page that opens does not unfold.
 pub fn list_shift(ctx: &Context, id: impl std::hash::Hash + std::fmt::Debug, height: f32) -> f32 {
+    list_shift_in(ctx, id, height, motion::SMALL)
+}
+
+/// [`list_shift`] in a time of its own: a strip at the window's edge.
+pub fn list_shift_in(
+    ctx: &Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    height: f32,
+    seconds: f32,
+) -> f32 {
     let id = Id::unique(("gelabber-list-shift", id));
-    settle(ctx, id, height, motion::SMALL)
+    settle(ctx, id, height, seconds)
 }
 
 /// 0 or 1 for something that is one thing or the other (a microphone, open
@@ -391,6 +403,60 @@ pub fn steps<R>(
     out
 }
 
+/// What was drawn last for an id, and the place it was drawn at.
+#[derive(Clone)]
+struct Picture {
+    at: Pos2,
+    shapes: Arc<Vec<ClippedShape>>,
+}
+
+fn picture_id(id: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    Id::unique(("gelabber-picture", id))
+}
+
+/// Draws `content` and keeps its picture, for [`left_over`] to show once
+/// there is nothing left to draw it from: a call that ended, a notice that
+/// was closed. `at` is where it is drawn now.
+pub fn pictured<R>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    at: Pos2,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
+    let start = ctx.graphics_mut(|g| g.entry(layer).next_idx());
+    let out = content(ui);
+    let shapes = ctx.graphics_mut(|g| {
+        let drawn = g.entry(layer).all_entries().skip(start.0);
+        Arc::new(drawn.cloned().collect())
+    });
+    ctx.data_mut(|d| d.insert_temp(picture_id(id), Picture { at, shapes }));
+    out
+}
+
+/// The last picture of `id`, moved to `at` and at `share` of its strength;
+/// it takes no clicks. With a share of 0 it is forgotten.
+pub fn left_over(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, at: Pos2, share: f32) {
+    let id = picture_id(id);
+    let Some(picture) = ui.data(|d| d.get_temp::<Picture>(id)) else {
+        return;
+    };
+    if share <= 0.0 {
+        ui.data_mut(|d| d.remove::<Picture>(id));
+        return;
+    }
+    let move_by = TSTransform::from_translation(at - picture.at);
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(ui.layer_id());
+        let start = list.next_idx();
+        for shape in picture.shapes.iter() {
+            list.add(shape.clip_rect, faded(shape.shape.clone(), share));
+        }
+        let end = list.next_idx();
+        list.transform_after_rounding_range(start, end, move_by);
+    });
+}
+
 fn stands_id() -> Id {
     Id::unique("gelabber-steps-stands")
 }
@@ -429,6 +495,8 @@ pub fn keep_moving(ctx: &Context) {
 pub enum Entrance {
     /// It comes from this far away: a menu from the control that opened it.
     From(Vec2),
+    /// It is there and gone at once: a menu the keyboard opened.
+    Still,
     /// It rises 4 points, over a backdrop of its own: a dialog. `quick` for
     /// one opened by a shortcut to type into.
     Rise { quick: bool },
@@ -440,6 +508,7 @@ impl Entrance {
     fn seconds(self) -> (f32, f32) {
         match self {
             Self::From(_) | Self::Rise { quick: false } => (motion::OPEN, motion::CLOSE),
+            Self::Still => (0.0, 0.0),
             Self::Rise { quick: true } => (motion::KEYBOARD, motion::KEYBOARD),
             Self::Fade => (motion::FEEDBACK, motion::KEYBOARD),
         }
@@ -449,7 +518,7 @@ impl Entrance {
     /// the panel, after the place a dialog keeps for its backdrop.
     fn surface(self) -> usize {
         match self {
-            Self::From(_) => 2,
+            Self::From(_) | Self::Still => 2,
             Self::Rise { .. } => 3,
             Self::Fade => 0,
         }
@@ -463,7 +532,7 @@ impl Entrance {
         match self {
             Self::From(way) => TSTransform::from_translation(way * (1.0 - share)),
             Self::Rise { .. } => TSTransform::from_translation(Vec2::new(0.0, 4.0 * (1.0 - share))),
-            Self::Fade => TSTransform::IDENTITY,
+            Self::Fade | Self::Still => TSTransform::IDENTITY,
         }
     }
 }
@@ -567,7 +636,7 @@ impl Window {
 }
 
 /// `shape` at a share of its opacity.
-pub(super) fn faded(mut shape: Shape, share: f32) -> Shape {
+pub fn faded(mut shape: Shape, share: f32) -> Shape {
     shape_transform::adjust_colors(&mut shape, move |color| {
         if *color != Color32::PLACEHOLDER {
             *color = color.gamma_multiply(share);

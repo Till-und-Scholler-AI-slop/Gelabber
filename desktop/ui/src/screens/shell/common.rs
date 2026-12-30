@@ -261,6 +261,18 @@ pub fn edge_bar(painter: &Painter, theme: &Theme, x: f32, center_y: f32) {
     );
 }
 
+/// The LIVE chip, its left end and middle at `at`; returns where it is.
+pub fn live_chip(ui: &Ui, at: egui::Pos2) -> Rect {
+    let theme = Theme::of(ui.ctx());
+    let block = Block::single(ui, "LIVE", crate::text::CAPS, theme.c.on_live);
+    let size = Vec2::new(block.width() + 10.0, 18.0);
+    let chip = Rect::from_min_size(egui::pos2(at.x, at.y - size.y / 2.0), size);
+    let round = crate::theme::corner(theme.radius.sm);
+    ui.painter().rect_filled(chip, round, theme.c.live);
+    paint_mid(ui.painter(), &block, chip.left() + 5.0, at.y);
+    chip
+}
+
 /// An avatar circle: the picture, or the initials (600, `font` px) on the
 /// person's tint. `opacity` fades it over `under` (offline members).
 #[allow(clippy::too_many_arguments)]
@@ -384,6 +396,38 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, crate::theme::corner(radius), color);
 }
 
+const KBD: TextStyle = crate::text::TIME.weight(500.0);
+
+/// How wide [`kbd`] draws `keys`.
+pub fn kbd_width(ui: &Ui, keys: &str) -> f32 {
+    Block::single(ui, keys, KBD, Color32::PLACEHOLDER).width() + 12.0
+}
+
+/// The keys that do it, in a quiet frame, its right edge at `right`.
+pub fn kbd(
+    ui: &Ui,
+    painter: &egui::Painter,
+    keys: &str,
+    right: f32,
+    cy: f32,
+    theme: &Theme,
+) -> Rect {
+    let c = theme.c;
+    let block = Block::single(ui, keys, KBD, c.muted);
+    let r = Rect::from_min_max(
+        pos2(right - block.width() - 12.0, cy - 9.5),
+        pos2(right, cy + 9.5),
+    );
+    painter.rect_stroke(
+        r,
+        corner(theme.radius.sm),
+        egui::Stroke::new(1.0, c.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    paint_mid(painter, &block, r.left() + 6.0, cy);
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::testkit::{
@@ -400,7 +444,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
         let mut order = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..9 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
             order.push(focused_label(&harness).unwrap_or_default());
@@ -414,8 +458,6 @@ mod tests {
                 "Wohnzimmer",
                 "Server hinzufügen",
                 "Wohnzimmer",
-                "Springen zu …",
-                "Leute einladen",
                 "Übersicht",
                 "allgemein",
                 "Lena"
@@ -478,7 +520,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
         // Through the skip link, the rail's three stops and the sidebar's.
-        for _ in 0..10 {
+        for _ in 0..8 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }

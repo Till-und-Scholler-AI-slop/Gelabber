@@ -1,8 +1,4 @@
-//! Who watches a Live (voice/LiveWatchers.tsx, room.css `.voice-watchers`):
-//! the list that the count on a Live's caption and the own Live's call bar
-//! button open. Width 272: a title and where the Live runs, who watches,
-//! then apart the others in the channel; the own Live's list ends with
-//! "Live beenden" and what the caller adds under it.
+//! Who watches a Live: the list that the count on a Live's caption opens.
 
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::voice as texts;
@@ -10,11 +6,10 @@ use uuid::Uuid;
 
 use super::session::Room;
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
 use crate::screens::shell::common::{self, line};
-use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Popover, hairline_h};
+use crate::text;
+use crate::theme::Theme;
+use crate::widgets::Popover;
 
 /// `.ui-popover.voice-watchers`.
 const WIDTH: f32 = 272.0;
@@ -39,7 +34,7 @@ pub fn count_label(count: usize) -> String {
 
 /// How many watch `owner`'s Live in `room`.
 pub fn count(room: &Room, owner: Uuid) -> usize {
-    room.watchers.get(&owner).map_or(0, |(w, _)| w.len())
+    room.watchers.get(&owner).map_or(0, Vec::len)
 }
 
 /// The list a caption's count opened: whose Live, under which rect, the
@@ -111,10 +106,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let keep = room.here
         && o.drawn == pass
         && room.watchers.contains_key(&o.owner)
-        && matches!(
-            list(ui, app, room, o.owner, o.anchor, false, None),
-            Some(false)
-        );
+        && matches!(list(ui, app, room, o.owner, o.anchor), Some(()));
     if keep {
         o.shown = pass;
         set_open(&ctx, Some(o));
@@ -123,31 +115,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     }
 }
 
-/// The list of `owner`'s Live over `anchor`, from its start or (`end`) its
-/// end. `None` once it should close (Esc, a press outside), `Some(true)`
-/// once "Live beenden" ended the own Live or `extra`, drawn under that, is
-/// done.
-pub fn list(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    room: &Room,
-    owner: Uuid,
-    anchor: Rect,
-    end: bool,
-    extra: Option<&mut dyn FnMut(&mut Ui) -> bool>,
-) -> Option<bool> {
+const SIDE: f32 = crate::widgets::float::ROW_SIDE;
+
+/// Who watches `owner`'s Live, over `anchor`. `None` once it should close
+/// (Esc, a press outside).
+fn list(ui: &Ui, app: &AppCtx, room: &Room, owner: Uuid, anchor: Rect) -> Option<()> {
     let ctx = ui.ctx().clone();
-    let (watching, others) = room.watchers.get(&owner).cloned().unwrap_or_default();
+    let watching = room.watchers.get(&owner).cloned().unwrap_or_default();
     let own = Some(owner) == room.me;
     let popover = Popover::new(("voice-watchers", owner), anchor)
-        .padding(8.0)
         .min_width(WIDTH)
         .above();
-    let popover = if end { popover.align_end() } else { popover };
     popover.show(&ctx, |ui| {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
-        let width = WIDTH - 18.0;
+        let width = WIDTH - 2.0;
         ui.set_width(width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         // The head: padding 6 8 8, the title and where it runs.
@@ -160,13 +142,19 @@ pub fn list(
                 .map_or(texts::people_member().to_owned(), |p| p.name.clone());
             texts::watchers_subtitle(&name, &room.channel_name)
         };
-        let strong = line(ui, &heading, text::UI.weight(600.0), c.text, width - 16.0);
-        let small = line(ui, &place, text::META, c.muted, width - 16.0);
+        let strong = line(
+            ui,
+            &heading,
+            text::UI.weight(600.0),
+            c.text,
+            width - 2.0 * SIDE,
+        );
+        let small = line(ui, &place, text::META, c.muted, width - 2.0 * SIDE);
         let (head, _) = ui.allocate_exact_size(
             vec2(width, 6.0 + strong.height() + 2.0 + small.height() + 8.0),
             Sense::hover(),
         );
-        let at = head.min + vec2(8.0, 6.0);
+        let at = head.min + vec2(SIDE, 6.0);
         strong.paint(ui.painter(), at);
         let below = at + vec2(0.0, strong.height() + 2.0);
         small.paint(ui.painter(), below);
@@ -183,42 +171,13 @@ pub fn list(
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
         }
         for id in &watching {
-            person_row(ui, app, room, *id, false, width);
+            person_row(ui, app, room, *id, width);
         }
-        if !others.is_empty() {
-            let label = texts::watchers_not_watching();
-            let title = line(ui, label, text::GROUP, c.muted, width - 16.0);
-            let (r, response) =
-                ui.allocate_exact_size(vec2(width, 10.0 + title.height() + 2.0), Sense::hover());
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Label, true, texts::watchers_not_watching())
-            });
-            title.paint(ui.painter(), r.min + vec2(8.0, 10.0));
-            for id in &others {
-                person_row(ui, app, room, *id, true, width);
-            }
-        }
-        let mut done = false;
-        if own {
-            ui.add_space(4.0);
-            let top = ui.cursor().min;
-            hairline_h(ui.painter(), &theme, top.x..=top.x + width, top.y);
-            ui.add_space(1.0 + 4.0);
-            if action(ui, Icon::Stop, texts::live_end(), c.danger, c.danger, width) {
-                app.call.stop_live();
-                done = true;
-            }
-            if let Some(extra) = extra {
-                done |= extra(ui);
-            }
-        }
-        done
     })
 }
 
-/// A watcher or someone else in the channel: the 24px avatar and the name
-/// ("(du)" on the own), padding 8, gap 10; the others muted.
-fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, muted: bool, width: f32) {
+/// A watcher: the 24px avatar and the name ("(du)" on the own).
+fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, width: f32) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let Some(p) = room.person(id) else {
@@ -232,7 +191,7 @@ fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, muted: bool, wid
     };
     let (row, response) = ui.allocate_exact_size(vec2(width, 8.0 + 24.0 + 8.0), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
-    let avatar = Rect::from_min_size(pos2(row.left() + 8.0, row.top() + 8.0), Vec2::splat(24.0));
+    let avatar = Rect::from_min_size(pos2(row.left() + SIDE, row.top() + 8.0), Vec2::splat(24.0));
     common::avatar(
         ui,
         app.images,
@@ -248,49 +207,8 @@ fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, muted: bool, wid
         ui,
         &label,
         text::UI,
-        if muted { c.muted } else { c.text },
-        row.right() - 8.0 - (avatar.right() + 10.0),
+        c.text,
+        row.right() - SIDE - (avatar.right() + 10.0),
     );
     common::paint_mid(ui.painter(), &name, avatar.right() + 10.0, row.center().y);
-}
-
-/// A `.voice-menu-item` of the own Live's list ("Live beenden", "Quelle
-/// wechseln"): the icon and one line of words, 36 high; true when pressed.
-pub fn action(
-    ui: &mut Ui,
-    icon: Icon,
-    label: &str,
-    tone: egui::Color32,
-    icon_tone: egui::Color32,
-    width: f32,
-) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let words = Block::single(ui, label, text::UI, tone);
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(width, (words.height() + 16.0).max(36.0)),
-        Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    crate::widgets::popover::focus_first(&response);
-    let keyed = response.has_focus() && crate::widgets::keyboard_focus(ui.ctx());
-    if response.hovered() || keyed {
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.sm), c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    icons::paint(
-        ui.painter(),
-        icon,
-        pos2(rect.left() + 10.0, rect.center().y - 8.0),
-        16.0,
-        icon_tone,
-    );
-    common::paint_mid(
-        ui.painter(),
-        &words,
-        rect.left() + 10.0 + 16.0 + 10.0,
-        rect.center().y,
-    );
-    response.clicked()
 }

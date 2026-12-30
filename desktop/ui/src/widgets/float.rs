@@ -21,6 +21,8 @@ pub const ROW: f32 = 28.0;
 pub const TALL: f32 = 34.0;
 /// Beside the text of an entry.
 pub const ROW_SIDE: f32 = 12.0;
+/// A [`super::Switch`].
+const SWITCH: Vec2 = Vec2::new(38.0, 22.0);
 /// Beside everything in a dialog.
 pub const SIDE: f32 = 16.0;
 /// A few short values side by side.
@@ -31,6 +33,11 @@ const GAP: f32 = 10.0;
 /// The shadow, the surface and the edge of something that floats, in two
 /// shapes; `share` of its opacity.
 pub fn frame(painter: &Painter, theme: &Theme, rect: Rect, share: f32) {
+    frame_of(painter, theme, rect, theme.c.elevated, share);
+}
+
+/// [`frame`] on another surface.
+pub fn frame_of(painter: &Painter, theme: &Theme, rect: Rect, fill: Color32, share: f32) {
     let radius = corner(theme.radius.lg);
     painter.add(motion::faded(
         theme.shadow_1.as_shape(rect, radius).into(),
@@ -39,7 +46,7 @@ pub fn frame(painter: &Painter, theme: &Theme, rect: Rect, share: f32) {
     painter.rect(
         rect,
         radius,
-        theme.c.elevated.gamma_multiply(share),
+        fill.gamma_multiply(share),
         super::line(painter.ctx(), theme.c.rim.gamma_multiply(share)),
         egui::StrokeKind::Inside,
     );
@@ -207,6 +214,12 @@ pub fn section(ui: &mut Ui, label: &str) -> Response {
 
 /// A few muted words over the entries of a menu.
 pub fn intro(ui: &mut Ui, words: &str) -> Response {
+    note(ui, words, Role::Label)
+}
+
+/// What a menu says that is not to press, [`Role::Status`] where it comes
+/// while one looks.
+pub fn note(ui: &mut Ui, words: &str, role: Role) -> Response {
     let muted = Theme::of(ui.ctx()).c.muted;
     let start = ui.cursor().min;
     let room = span(ui, Rect::from_min_size(start, Vec2::ZERO)).width();
@@ -214,9 +227,18 @@ pub fn intro(ui: &mut Ui, words: &str) -> Response {
     let block = Block::wrapped(ui, words, text::META, muted, most);
     let size = Vec2::new(block.width() + 2.0 * ROW_SIDE, block.height() + 8.0);
     let (rect, response) = ui.allocate_exact_size(size.ceil(), Sense::hover());
-    super::announce(&response, Role::Label, words);
+    super::announce(&response, role, words);
     block.paint(ui.painter(), rect.min + Vec2::new(ROW_SIDE, 4.0));
     response
+}
+
+/// Something in a menu that is no row, its edges where the rows' text is.
+pub fn inset<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let margin = egui::Margin::symmetric(ROW_SIDE as i8, 0);
+    egui::Frame::NONE
+        .inner_margin(margin)
+        .show(ui, content)
+        .inner
 }
 
 /// Rows from edge to edge that scroll in themselves from `most` on.
@@ -295,6 +317,9 @@ pub struct Row<'a> {
     checked: Option<bool>,
     submenu: Option<bool>,
     fold: Option<bool>,
+    switch: Option<bool>,
+    /// `about` stands under the label also where there is room behind it.
+    under: bool,
     role: Role,
     name: Option<&'a str>,
 }
@@ -318,6 +343,8 @@ impl<'a> Row<'a> {
             checked: None,
             submenu: None,
             fold: None,
+            switch: None,
+            under: false,
             role: Role::MenuItem,
             name: None,
         }
@@ -399,6 +426,19 @@ impl<'a> Row<'a> {
         self
     }
 
+    /// Muted under the label.
+    pub fn under(mut self, about: Option<&'a str>) -> Self {
+        self.under = true;
+        self.about(about)
+    }
+
+    /// Turned on and off, with the switch at its end.
+    pub fn switch(mut self, on: bool) -> Self {
+        self.switch = Some(on);
+        self.role = Role::MenuItemCheckBox;
+        self
+    }
+
     /// One of several, and whether it is the one that holds.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
@@ -421,6 +461,12 @@ impl<'a> Row<'a> {
         self
     }
 
+    /// An entry of a menu that shows others under itself, or not.
+    pub fn unfolds(mut self, open: bool) -> Self {
+        self.fold = Some(open);
+        self
+    }
+
     pub fn role(mut self, role: Role) -> Self {
         self.role = role;
         self
@@ -438,13 +484,29 @@ impl<'a> Row<'a> {
         self.side + if lead > 0.0 { lead + GAP } else { 0.0 }
     }
 
-    /// What the mark at the right takes, with the gap before it.
+    /// What the marks at the right take, with the gap before them.
     fn mark(&self) -> f32 {
-        if self.checked.is_some() || self.submenu.is_some() || self.fold.is_some() {
-            icons::MD + GAP
-        } else {
-            0.0
-        }
+        let arrow = self.submenu.is_some() || self.fold.is_some();
+        let marks = u8::from(self.checked.is_some()) + u8::from(arrow);
+        let switch = self.switch.map_or(0.0, |_| SWITCH.x + GAP);
+        f32::from(marks) * (icons::MD + GAP) + switch
+    }
+
+    /// How wide it is with all of its words, those under the label too.
+    pub fn width(&self, ui: &Ui) -> f32 {
+        let wide = |words: &str, style| Block::single(ui, words, style, Color32::WHITE).width();
+        let label = wide(self.label, text::UI);
+        let about = self.about.map_or(0.0, |about| wide(about, text::META));
+        let text = match self.about {
+            Some(_) if self.under => label.max(about),
+            Some(_) => label + GAP + about,
+            None => label,
+        };
+        let note = self
+            .note
+            .map_or(0.0, |note| wide(note, text::META) + 2.0 * GAP);
+        let around = self.inset() + self.mark() + self.end + self.side + self.cells;
+        (around + text + note).ceil()
     }
 
     /// The square of the lead in the row at `rect`.
@@ -489,7 +551,7 @@ impl<'a> Row<'a> {
         let behind = |about: &Block| label.width() + GAP + about.width();
         let under = about
             .as_ref()
-            .is_some_and(|about| behind(about) > most - beside);
+            .is_some_and(|about| self.under || behind(about) > most - beside);
         if under {
             about = self
                 .about
@@ -520,11 +582,13 @@ impl<'a> Row<'a> {
             let mut info = egui::WidgetInfo::labeled(self.role, !self.disabled, name);
             info.selected = self
                 .checked
-                .or(self.fold)
+                .or(self.switch)
+                .or(self.fold.filter(|_| self.role == Role::DisclosureTriangle))
                 .or(self.led.then_some(self.chosen));
             info
         });
-        if let Some(open) = self.submenu {
+        let unfolds = self.fold.filter(|_| self.role != Role::DisclosureTriangle);
+        if let Some(open) = self.submenu.or(unfolds) {
             ui.ctx()
                 .accesskit_node_builder(id, |node| node.set_expanded(open));
         }
@@ -582,16 +646,14 @@ impl<'a> Row<'a> {
             let x = end - self.mark() - note.width();
             note.paint(painter, pos2(x, mid - note.height() / 2.0));
         }
-        let mark = Rect::from_center_size(pos2(end - icons::MD / 2.0, mid), Vec2::splat(icons::MD));
-        if self.checked == Some(true) {
-            icons::paint_centered(painter, Icon::Check, mark, icons::MD, c.text);
-        }
+        let mut mark =
+            Rect::from_center_size(pos2(end - icons::MD / 2.0, mid), Vec2::splat(icons::MD));
         if self.submenu.is_some() {
             icons::paint_turned(painter, Icon::Chevron, mark.min, icons::MD, icon_color, 3);
         }
         if let Some(open) = self.fold {
-            let turn = if open { 2 } else { 0 };
-            icons::paint_turned(
+            let turn = 2.0 * super::motion::toggled(ui.ctx(), ("float-fold", id), open);
+            icons::paint_spun(
                 painter,
                 Icon::Chevron,
                 mark.min,
@@ -599,6 +661,17 @@ impl<'a> Row<'a> {
                 icon_color,
                 turn,
             );
+        }
+        if self.submenu.is_some() || self.fold.is_some() {
+            mark = mark.translate(Vec2::new(-icons::MD - GAP, 0.0));
+        }
+        if self.checked == Some(true) {
+            icons::paint_centered(painter, Icon::Check, mark, icons::MD, c.text);
+        }
+        if let Some(mut on) = self.switch {
+            let at = Rect::from_min_size(pos2(end - SWITCH.x, mid - SWITCH.y / 2.0), SWITCH);
+            let mut place = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt(id));
+            place.add(super::Switch::new(&mut on).decorative());
         }
         if response.hovered() && !self.disabled {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

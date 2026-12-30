@@ -489,9 +489,8 @@ pub struct Room {
     pub own_picture_hidden: bool,
     /// A watched Live of someone else plays (the stream sound control).
     pub watching_any: bool,
-    /// Per live occupant: who else here watches the Live, and who does
-    /// not, each sorted by name (web `useLiveWatchers`).
-    pub watchers: HashMap<Uuid, (Vec<Uuid>, Vec<Uuid>)>,
+    /// Per live occupant: who else here watches the Live, sorted by name.
+    pub watchers: HashMap<Uuid, Vec<Uuid>>,
 }
 
 impl Room {
@@ -768,15 +767,15 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
 
 /// Who watches each Live in `room`: the gateway's sets, and the own watch
 /// as the call has it, so it does not wait for the echo (web `watchersOf`).
-fn watchers(s: &State, call: &CallState, room: &Room) -> HashMap<Uuid, (Vec<Uuid>, Vec<Uuid>)> {
+fn watchers(s: &State, call: &CallState, room: &Room) -> HashMap<Uuid, Vec<Uuid>> {
     let mut out = HashMap::new();
     for owner in room.occupants.iter().filter(|p| p.live).map(|p| p.id) {
         let (sets, _) = s.watchers_of(room.server, room.channel, owner);
-        let (mut watching, mut not_watching): (Vec<&Person>, Vec<&Person>) = room
+        let mut watching: Vec<&Person> = room
             .occupants
             .iter()
             .filter(|p| p.id != owner)
-            .partition(|p| {
+            .filter(|p| {
                 if p.me {
                     room.here
                         && call
@@ -786,12 +785,10 @@ fn watchers(s: &State, call: &CallState, room: &Room) -> HashMap<Uuid, (Vec<Uuid
                 } else {
                     sets.contains(&p.id)
                 }
-            });
-        let by_name = |p: &&Person| (collation_key(&p.list_name()), p.id);
-        watching.sort_by_cached_key(by_name);
-        not_watching.sort_by_cached_key(by_name);
-        let ids = |people: Vec<&Person>| people.iter().map(|p| p.id).collect();
-        out.insert(owner, (ids(watching), ids(not_watching)));
+            })
+            .collect();
+        watching.sort_by_cached_key(|p| (collation_key(&p.list_name()), p.id));
+        out.insert(owner, watching.iter().map(|p| p.id).collect());
     }
     out
 }

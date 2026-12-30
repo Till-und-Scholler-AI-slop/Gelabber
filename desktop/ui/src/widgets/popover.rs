@@ -6,7 +6,7 @@
 //! edges, and after the window shrank it moves back inside. It comes
 //! from its control and fades out where it stands.
 
-use egui::{Id, Margin, Order, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Id, Margin, Order, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::motion::{self, Entrance};
 use super::{float, scroll};
@@ -32,6 +32,10 @@ pub struct Popover {
     padding: Margin,
     /// `matchAnchorWidth`: at least the anchor's width, past the 360 cap.
     anchor_width: bool,
+    /// Between it and its anchor: 6, none at the pointer.
+    gap: f32,
+    /// Opened with the keyboard: it is there at once.
+    still: bool,
 }
 
 /// Between a popover and the window's edge.
@@ -60,7 +64,22 @@ impl Popover {
             inside: None,
             padding: Margin::symmetric(0, 4),
             anchor_width: false,
+            gap: ANCHOR_GAP,
+            still: false,
         }
+    }
+
+    /// Its corner at `pointer`, as a right click opens it.
+    pub fn at(mut self, pointer: Pos2) -> Self {
+        self.anchor = Rect::from_min_size(pointer, Vec2::ZERO);
+        self.gap = 0.0;
+        self
+    }
+
+    /// Without its movement: the keyboard opened it.
+    pub fn still(mut self, still: bool) -> Self {
+        self.still = still;
+        self
     }
 
     /// A submenu of the menu at `menu`, opened by the entry at `anchor`:
@@ -139,8 +158,8 @@ impl Popover {
     fn place(&self, size: Vec2, screen: Rect) -> (Rect, Vec2) {
         let room = screen.shrink(WINDOW_GAP);
         let size = vec2(size.x, size.y.min(room.height()));
-        let over = self.anchor.top() - ANCHOR_GAP - size.y;
-        let under = self.anchor.bottom() + ANCHOR_GAP;
+        let over = self.anchor.top() - self.gap - size.y;
+        let under = self.anchor.bottom() + self.gap;
         // Over the control, right of the menu it belongs to.
         let mut above = false;
         let mut leftwards = false;
@@ -235,7 +254,12 @@ impl Popover {
             .constrain(false)
             .fade_in(false)
             .show(ctx, |ui| {
-                let shown = motion::shown(ctx, ui.layer_id(), Entrance::From(from * WAY));
+                let entrance = if self.still {
+                    Entrance::Still
+                } else {
+                    Entrance::From(from * WAY)
+                };
+                let shown = motion::shown(ctx, ui.layer_id(), entrance);
                 let painter = ui.painter().clone();
                 float::frame(&painter, &theme, panel, shown.surface);
                 ui.multiply_opacity(shown.content);
@@ -349,6 +373,14 @@ pub fn hold_keys(ctx: &egui::Context, anchor: Rect) {
         list.retain(|(at, _)| at + 1 >= frame);
         list.push((frame, anchor));
     });
+}
+
+/// Whether a submenu `width` wide has room right or left of the menu at
+/// `menu`.
+pub fn fits_beside(menu: Rect, width: f32, screen: Rect) -> bool {
+    let room = screen.shrink(WINDOW_GAP);
+    menu.right() + SUBMENU_GAP + width <= room.right()
+        || menu.left() - SUBMENU_GAP - width >= room.left()
 }
 
 /// Whether a popover is open. Its Esc is its own to close it, as

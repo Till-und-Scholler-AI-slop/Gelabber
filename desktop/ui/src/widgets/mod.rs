@@ -71,7 +71,7 @@ pub use field::{FieldOutput, TextField};
 pub use glide::Glide;
 pub use link::Link;
 pub use menu::menu;
-pub use modal::{Modal, ModalOutput, ModalWidth};
+pub use modal::{Modal, ModalOutput, ModalWidth, quick_height};
 pub use popover::{Popover, menu_item};
 pub use separator::{edge_h, edge_v, hairline_h, hairline_v, line, rule_h, rule_v};
 pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};
@@ -206,6 +206,36 @@ fn answered(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
 /// [`eased`] between two fills, each a colour or a gradient.
 pub fn eased_fill(ctx: &egui::Context, id: egui::Id, on: bool, from: Fill, to: Fill) -> Fill {
     from.lerp(to, answered(ctx, id, on))
+}
+
+/// The fill of a row in a list (a channel, a member, a menu's entry): there
+/// under the pointer as [`eased`] says, a bit stronger while it is pressed.
+/// `chosen` stands without the pointer.
+pub fn row_fill(response: &egui::Response, chosen: bool) -> Color32 {
+    row_fill_held(response, chosen, false)
+}
+
+/// [`row_fill`] of a row that is also lit while it is `held`: the pointer is
+/// on one of its buttons, or its menu is open.
+pub fn row_fill_held(response: &egui::Response, chosen: bool, held: bool) -> Color32 {
+    let ctx = &response.ctx;
+    let c = Theme::of(ctx).c;
+    if chosen {
+        return c.selected;
+    }
+    let hover = if response.is_pointer_button_down_on() {
+        lerp(c.hover, c.selected, 0.5)
+    } else {
+        c.hover
+    };
+    let on = held || response.hovered() || response.is_pointer_button_down_on();
+    eased(
+        ctx,
+        response.id.with("row-fill"),
+        on,
+        Color32::TRANSPARENT,
+        hover,
+    )
 }
 
 /// Per-channel lerp including alpha (premultiplied).

@@ -1,7 +1,7 @@
 //! The custom tooltip (`.server-tile-tip`, index.css): elevated box,
 //! padding 7px 10px, a 600 title line and meta lines under it, 2px apart:
-//! muted, or a call in the text colour after the speaker or the LIVE tag,
-//! or the quietest in `subtle`. First hover waits 200ms (tooltipTiming.ts).
+//! muted, or a call in the text colour after the speaker or the LIVE tag.
+//! First hover waits 200ms (tooltipTiming.ts).
 
 use egui::{Align2, Id, Order, Pos2, Rect, Response, Vec2, pos2};
 
@@ -32,8 +32,6 @@ enum Line<'a> {
     Meta(&'a str),
     /// In the text colour after its lead.
     Call(Lead, &'a str),
-    /// `--lr-subtle`: the quietest line.
-    Quiet(&'a str),
 }
 
 /// The lead's room before a call's text: its width and the 6px gap.
@@ -92,12 +90,6 @@ impl<'a> Tooltip<'a> {
     pub fn calls(mut self, lines: impl IntoIterator<Item = (Lead, &'a str)>) -> Self {
         self.details
             .extend(lines.into_iter().map(|(lead, text)| Line::Call(lead, text)));
-        self
-    }
-
-    /// The quietest line, if there is one: where a click leads.
-    pub fn quiet(mut self, line: Option<&'a str>) -> Self {
-        self.details.extend(line.map(Line::Quiet));
         self
     }
 
@@ -167,9 +159,6 @@ impl<'a> Tooltip<'a> {
                 .iter()
                 .map(|line| match *line {
                     Line::Meta(d) => (None, None, Block::wrapped(ui, d, text::META, c.muted, max)),
-                    Line::Quiet(d) => {
-                        (None, None, Block::wrapped(ui, d, text::META, c.subtle, max))
-                    }
                     Line::Call(lead, d) => {
                         let tag = (lead == Lead::Live)
                             .then(|| Block::single(ui, "LIVE", text::CAPS, c.on_live));

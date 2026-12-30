@@ -2,7 +2,7 @@
 //! header's buttons, "Ansicht" with its menu, "Beitreten", and the line
 //! that says what the stage leaves out.
 
-use egui::{Color32, Id, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Id, Rect, Response, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::voice as texts;
 
 use crate::icons::{self, Icon};
@@ -10,6 +10,7 @@ use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
+use crate::widgets::float::{self, Lead, Row};
 use crate::widgets::{eased, eased_fill, focus_ring, keyboard_focus, snap};
 
 /// How wide [`join_button`] is where `room` is free: rather than be cut it
@@ -74,33 +75,6 @@ pub fn join_button(ui: &mut Ui, theme: &Theme, rect: Rect, label: &str, id: Id) 
         icons::paint(ui.painter(), Icon::Speaker, at, icons::LG, c.accent_ink);
     }
     paint_mid(ui.painter(), &block, x + icon, rect.center().y);
-    response
-}
-
-/// A ghost sm button with its label at the start (`justify-content:
-/// flex-start`): 32 high, padding 0 12, `left` its left edge.
-pub fn ghost_row(ui: &mut Ui, label: &str, left: f32, width: f32) -> Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let top = ui.cursor().min.y;
-    let rect = Rect::from_min_size(pos2(left, top), vec2(width, 32.0));
-    ui.allocate_exact_size(
-        vec2(ui.available_width().max(1.0), 32.0),
-        egui::Sense::hover(),
-    );
-    let response = common::click(ui, rect, Id::unique(("gelabber-ghost-row", label)));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered(),
-        Color32::TRANSPARENT,
-        c.hover,
-    );
-    ui.painter()
-        .rect_filled(rect, corner(theme.radius.sm), fill);
-    let block = Block::single(ui, label, text::UI, c.text);
-    paint_mid(ui.painter(), &block, rect.left() + 12.0, rect.center().y);
     response
 }
 
@@ -272,25 +246,16 @@ fn view_menu(ui: &mut Ui, anchor: Rect, choices: &[(ViewChoice, bool)]) -> Optio
     let entries: Vec<Entry> = entries.chain(switches).collect();
     let last = entries.len() - 1;
     let shown = crate::widgets::popover::Popover::new("voice-stage-view-menu", anchor)
-        .padding(8.0)
         .align_end()
         .min_width(WIDTH)
         .show(&ctx, |ui| {
-            let c = Theme::of(ui.ctx()).c;
-            let width = WIDTH - 18.0;
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let mut chosen = None;
             for (i, entry) in entries.iter().enumerate() {
                 if i == choices.len() && i > 0 {
-                    let at = ui.cursor().min;
-                    let y = at.y + 4.0;
-                    crate::widgets::rule_h(ui.painter(), c.border, at.x..=at.x + width, y);
-                    ui.add_space(9.0);
+                    float::rule(ui);
                 }
-                let response = view_entry(ui, *entry, i, width);
-                if i == 0 {
-                    crate::widgets::popover::focus_first(&response);
-                }
+                let response = view_entry(ui, *entry, i);
                 if response.clicked() {
                     match entry {
                         Entry::Choice(choice, _) => chosen = Some(*choice),
@@ -314,78 +279,25 @@ fn view_menu(ui: &mut Ui, anchor: Rect, choices: &[(ViewChoice, bool)]) -> Optio
 
 /// One row of the menu: its icon, its name and at the end a check or the
 /// switch.
-fn view_entry(ui: &mut Ui, entry: Entry, index: usize, width: f32) -> Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let (icon, name, role, on) = match entry {
-        Entry::Choice(ViewChoice::Fullscreen, _) => (
-            Some(Icon::Expand),
-            texts::tile_fullscreen(),
-            egui::Role::MenuItem,
-            false,
-        ),
-        Entry::Choice(ViewChoice::Even, on) => (
-            Some(Icon::Grid),
-            texts::room_view_even(),
-            egui::Role::MenuItemCheckBox,
-            on,
-        ),
-        Entry::Choice(ViewChoice::Room, on) => (
-            Some(Icon::Room),
-            texts::room_view_room(),
-            egui::Role::MenuItemCheckBox,
-            on,
-        ),
-        Entry::Switch(leaves) => (
-            None,
-            leaves.label(),
-            egui::Role::MenuItemCheckBox,
-            *leaves.of(&mut prefs::get(ui.ctx())),
-        ),
+fn view_entry(ui: &mut Ui, entry: Entry, index: usize) -> Response {
+    use egui::Role::MenuItemCheckBox;
+    let row = match entry {
+        Entry::Choice(ViewChoice::Fullscreen, _) => Row::new(texts::tile_fullscreen())
+            .icon(Icon::Expand)
+            .note(Some("F")),
+        Entry::Choice(ViewChoice::Even, on) => Row::new(texts::room_view_even())
+            .icon(Icon::Grid)
+            .checked(on)
+            .role(MenuItemCheckBox),
+        Entry::Choice(ViewChoice::Room, on) => Row::new(texts::room_view_room())
+            .icon(Icon::Room)
+            .checked(on)
+            .role(MenuItemCheckBox),
+        Entry::Switch(leaves) => Row::new(leaves.label())
+            .lead(Lead::Room)
+            .switch(*leaves.of(&mut prefs::get(ui.ctx()))),
     };
-    let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), egui::Sense::hover());
-    let id = view_menu_id().with(("entry", index));
-    let response = ui.interact(row, id, egui::Sense::click());
-    response.widget_info(|| {
-        if role == egui::Role::MenuItem {
-            egui::WidgetInfo::labeled(role, true, name)
-        } else {
-            egui::WidgetInfo::selected(role, true, on, name)
-        }
-    });
-    if response.hovered() || (response.has_focus() && keyboard_focus(ui.ctx())) {
-        let radius = corner(theme.radius.sm);
-        ui.painter().rect_filled(row, radius, c.hover);
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let cy = row.center().y;
-    let left = row.left() + 10.0;
-    let mark = |x: f32| pos2(x, cy - icons::MD / 2.0);
-    if let Some(icon) = icon {
-        icons::paint(ui.painter(), icon, mark(left), icons::MD, c.muted);
-    }
-    let block = Block::single(ui, name, text::UI, c.text);
-    paint_mid(ui.painter(), &block, left + icons::MD + 10.0, cy);
-    let right = row.right() - 10.0;
-    match entry {
-        Entry::Switch(_) => {
-            let min = pos2(right - 32.0, cy - 9.0);
-            let track = Rect::from_min_size(min, vec2(32.0, 18.0));
-            switch_track(ui, track, response.id, on);
-        }
-        Entry::Choice(ViewChoice::Fullscreen, _) => {
-            let key = Block::single(ui, "F", text::META, c.muted);
-            paint_mid(ui.painter(), &key, right - key.width(), cy);
-        }
-        Entry::Choice(..) if on => {
-            let at = mark(right - icons::MD);
-            icons::paint(ui.painter(), Icon::Check, at, icons::MD, c.text);
-        }
-        Entry::Choice(..) => {}
-    }
-    response
+    row.show_as(ui, view_menu_id().with(("entry", index)))
 }
 
 /// The menu's own arrows, not egui's move to the nearest widget.
@@ -413,31 +325,6 @@ fn walk(ui: &Ui, response: &Response, index: usize, last: usize) {
     };
     ui.memory_mut(|m| m.request_focus(view_menu_id().with(("entry", to))));
     crate::widgets::set_keyboard_focus(ui.ctx(), true);
-}
-
-/// `.voice-menu-switch-track`: the small switch at a menu entry's end; the
-/// entry is the control.
-fn switch_track(ui: &Ui, rect: Rect, id: Id, on: bool) {
-    let c = Theme::of(ui.ctx()).c;
-    let t = ui.ctx().animate_bool_with_time(
-        id.with("track"),
-        on,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
-    );
-    let mix = |from, to| crate::widgets::lerp(from, to, t);
-    ui.painter().rect(
-        rect,
-        corner(rect.height() / 2.0),
-        mix(c.surface, c.accent),
-        Stroke::new(1.0, mix(c.border_strong, c.accent)),
-        StrokeKind::Inside,
-    );
-    let knob = pos2(
-        rect.left() + 1.0 + 2.0 + 6.0 + 14.0 * t,
-        rect.top() + 1.0 + 2.0 + 6.0,
-    );
-    ui.painter()
-        .circle_filled(knob, 6.0, mix(c.muted, c.accent_ink));
 }
 
 /// What the stage leaves out (GEL-180), in one line: that the own camera

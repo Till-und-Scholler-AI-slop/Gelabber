@@ -414,9 +414,10 @@ mod tests {
             &mut h,
             &[("Kino", "Zuschauen"), ("Wohnzimmer", "Beitreten")],
         );
-        h.get_by_label("Im Gespräch");
-        h.get_by_label("Spieleabend, Kino");
-        h.get_by_label("Wohnzimmer, 1 Person");
+        // The buttons come before the server's details with its names.
+        for shown in ["Im Gespräch", "Spieleabend, Kino", "Wohnzimmer, 1 Person"] {
+            wait_for(&mut h, shown, |h| h.query_by_label(shown).is_some());
+        }
         let jonas = h.query_all_by_role_and_label(Role::Label, "Jonas").count();
         assert_eq!(jonas, 1, "Mira's row stands for her call");
 

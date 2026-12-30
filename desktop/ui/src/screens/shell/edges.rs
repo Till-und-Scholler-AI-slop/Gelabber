@@ -28,7 +28,8 @@ const REST: f32 = 0.15;
 /// GEL-64): the same for hover, drag and keyboard focus.
 const LINE: f32 = 4.0;
 
-fn toggle_id() -> Id {
+/// The channel list's button: who closes the list goes on from there.
+pub fn toggle_id() -> Id {
     Id::unique("gelabber-channel-list-toggle")
 }
 
@@ -123,14 +124,9 @@ pub fn channels(ui: &mut Ui, column: Rect, cols: Columns, open: bool) {
     record(ui, |p| p.channels = look);
 }
 
-/// The member list's left edge in `content` (hidden: at its right end).
-pub fn members(ui: &mut Ui, content: Rect, cols: Columns, shown: bool) {
-    let x = if shown {
-        content.right() - cols.members
-    } else {
-        content.right()
-    };
-    let look = edge(ui, Side::Members, x, content.y_range(), cols.members, shown);
+/// The member list's left edge, at `x` (hidden: at the window's right end).
+pub fn members(ui: &mut Ui, x: f32, ys: egui::Rangef, cols: Columns, shown: bool) {
+    let look = edge(ui, Side::Members, x, ys, cols.members, shown);
     record(ui, |p| p.members = look);
 }
 
@@ -418,9 +414,9 @@ mod tests {
         });
         assert!(layout::collapsed(&harness.ctx));
         assert!(harness.query_by_label("Breite der Kanalliste").is_none());
-        // The rail and the user panel's settings stay.
+        // The rail and the account stay.
         assert!(harness.query_by_label("Direktnachrichten").is_some());
-        assert!(harness.query_by_label("Einstellungen").is_some());
+        let _ = crate::app::testkit::account_button(&harness, "Lena");
         click(&mut harness, "Kanalliste");
         wait_for_label(&mut harness, "Übersicht");
         assert!(!layout::collapsed(&harness.ctx));

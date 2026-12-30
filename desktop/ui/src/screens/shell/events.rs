@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Days, Local, NaiveDate, Utc};
 use egui::accesskit::Toggled;
-use egui::{Color32, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
+use egui::{Color32, Id, Rect, Response, Sense, Ui, UiBuilder, Vec2};
 use egui::{pos2, vec2};
 use gelabber_client::{
     ChannelKind, EventPerson, EventPlan, OpState, Permission, SAVE_EVENT, ServerDetail, ServerEvent,
@@ -24,9 +24,9 @@ use crate::screens::chat::{calendar, time};
 use crate::screens::settings::controls;
 use crate::screens::voice::session;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, space};
+use crate::theme::{Theme, space};
 use crate::widgets::field::field_height;
-use crate::widgets::{Button, FormError, Modal, TextField, announce, hairline_h};
+use crate::widgets::{Button, FormError, Modal, TextField, announce};
 
 /// The server's limits.
 const TITLE_MAX: usize = 100;
@@ -68,8 +68,37 @@ fn voice_channels(detail: &ServerDetail) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether the user may plan one: there is a voice channel for it.
+fn creates(app: &AppCtx, detail: &ServerDetail) -> bool {
+    !app.client.with_state(|s| s.previewing(detail.server.id))
+        && detail.server.can(Permission::ManageChannels)
+        && detail.channels.iter().any(|c| c.kind == ChannelKind::Voice)
+}
+
+/// How wide [`plan`] is; none while something is planned, whose heading has
+/// the button, or for someone who may not.
+pub fn plan_width(ui: &Ui, app: &AppCtx, detail: &ServerDetail) -> Option<f32> {
+    let now = app.client.http().server_now();
+    let none = app.client.with_state(|s| {
+        let events = s.events.get(&detail.server.id);
+        events.is_some_and(|events| events.iter().all(|event| event.over_at() <= now))
+    });
+    (none && creates(app, detail)).then(|| plan_button().natural_width(ui))
+}
+
+fn plan_button() -> Button<'static> {
+    Button::new(texts::events_create()).small().ghost()
+}
+
+/// "Event erstellen" beside the greeting.
+pub fn plan(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail, at: Rect) {
+    if ui.put(at, plan_button()).clicked() {
+        open(ui.ctx(), detail, None, app.client.http().server_now());
+    }
+}
+
 /// Draws the section `gap` under `y`; nothing until the events are read, or
-/// with none planned for someone who may create none. Returns the bottom.
+/// with none planned. Returns the bottom.
 pub fn show(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -87,12 +116,10 @@ pub fn show(
     let Some((events, preview)) = read else {
         return y;
     };
-    let creates = !preview
-        && detail.server.can(Permission::ManageChannels)
-        && detail.channels.iter().any(|c| c.kind == ChannelKind::Voice);
-    if events.is_empty() && !creates {
+    if events.is_empty() {
         return y;
     }
+    let creates = creates(app, detail);
     let c = Theme::of(ui.ctx()).c;
     let top = y + gap;
     let title = texts::events_heading();
@@ -115,14 +142,6 @@ pub fn show(
         }
     }
     let top = top + head_h + 10.0;
-    if events.is_empty() {
-        let none = Block::wrapped(ui, texts::events_none(), META, c.muted, width);
-        let rect = Rect::from_min_size(pos2(left, top), none.size());
-        none.paint(ui.painter(), rect.min);
-        let read = ui.interact(rect, Id::unique("overview-events-none"), Sense::hover());
-        announce(&read, egui::Role::Label, texts::events_none());
-        return rect.bottom();
-    }
     // A start, an end and the day's name show when they come.
     let next = events
         .iter()
@@ -166,10 +185,7 @@ impl Action {
                     button
                 }
             }
-            Self::Join => Button::new(texts::overview_join())
-                .small()
-                .primary()
-                .icon(Icon::Speaker),
+            Self::Join => Button::new(texts::overview_join()).small(),
         }
     }
 }
@@ -215,7 +231,7 @@ fn lay_out(
         .collect();
     let actions_w = actions.iter().map(|(_, w)| w + ACTION_GAP).sum::<f32>() - ACTION_GAP;
     let narrow = narrow(width);
-    let inner = width - 28.0;
+    let inner = width;
     let text_w = if narrow {
         inner
     } else {
@@ -268,21 +284,15 @@ fn lay_out(
     let description = (!event.description.is_empty())
         .then(|| Block::wrapped(ui, &event.description, META, c.text, text_w));
     let going = (event.going_count > 0).then(|| {
-        let rest = event.going_count.saturating_sub(event.people.len() as u64);
         let count = texts::events_going_count(event.going_count);
-        let words = if rest > 0 {
-            format!("{} · {count}", texts::overview_call_more(rest))
-        } else {
-            count
-        };
-        Block::single(ui, &words, text::META.line_height(1.3), c.muted)
+        Block::single(ui, &count, text::META.line_height(1.3), c.muted)
     });
     let text_height = title.height()
         + 4.0
         + meta_height
         + description.as_ref().map_or(0.0, |d| 4.0 + d.height())
         + going.as_ref().map_or(0.0, |_| 8.0 + AVATAR);
-    let height = 24.0
+    let height = 2.0 * space::S2
         + if narrow {
             text_height + 8.0 + BUTTON
         } else {
@@ -314,26 +324,12 @@ fn card(
     now: DateTime<Utc>,
     (left, top, width): (f32, f32, f32),
 ) -> f32 {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let rows: Vec<Row> = events
         .iter()
         .map(|event| lay_out(ui, app, detail, event, preview, now, width))
         .collect();
-    let height = rows.iter().map(|row| row.height).sum();
-    let card = Rect::from_min_size(pos2(left, top), vec2(width, height));
-    ui.painter().rect(
-        card,
-        corner(theme.radius.lg),
-        c.surface,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
     let mut y = top;
-    for (i, (event, row)) in events.iter().zip(&rows).enumerate() {
-        if i > 0 {
-            hairline_h(ui.painter(), &theme, left + 1.0..=card.right() - 1.0, y);
-        }
+    for (event, row) in events.iter().zip(&rows) {
         let rect = Rect::from_min_size(pos2(left, y), vec2(width, row.height));
         match paint(ui, app, detail, event, row, preview, rect) {
             Some(Action::Edit) => open(ui.ctx(), detail, Some(event), now),
@@ -348,7 +344,7 @@ fn card(
         }
         y += row.height;
     }
-    card.bottom()
+    y
 }
 
 /// Paints one event; returns the button that was clicked.
@@ -363,7 +359,7 @@ fn paint(
 ) -> Option<Action> {
     let c = Theme::of(ui.ctx()).c;
     let id = Id::unique(("overview-event", event.id));
-    let (x, mut y) = (rect.left() + 16.0, rect.top() + 12.0);
+    let (x, mut y) = (rect.left(), rect.top() + space::S2);
     let said = |ui: &Ui, part: &str, role: egui::Role, at: Rect, words: &str| {
         announce(&ui.interact(at, id.with(part), Sense::hover()), role, words);
     };
@@ -408,7 +404,7 @@ fn paint(
                 avatar.as_deref(),
                 10.0,
                 1.0,
-                c.surface,
+                c.bg,
             );
             let hover = ui.interact(at, id.with(("person", who.id)), Sense::hover());
             announce(&hover, egui::Role::Label, &name);
@@ -422,10 +418,10 @@ fn paint(
     }
 
     let mut at = if narrow(rect.width()) {
-        pos2(x, rect.top() + 12.0 + row.text_height + 8.0)
+        pos2(x, rect.top() + space::S2 + row.text_height + 8.0)
     } else {
         let all = row.actions.iter().map(|(_, w)| w + ACTION_GAP).sum::<f32>() - ACTION_GAP;
-        pos2(rect.right() - 12.0 - all, rect.top() + 12.0)
+        pos2(rect.right() - all, rect.top() + space::S2)
     };
     let mut clicked = None;
     for (action, w) in &row.actions {
@@ -512,6 +508,14 @@ fn open(
 ) {
     let dialog = EventDialog::new(detail, event, now);
     state::with(ctx, |s| s.dialog = Some(Dialog::Event(Box::new(dialog))));
+}
+
+/// "Event erstellen" on `server`, from its menu.
+pub(super) fn open_new(ctx: &egui::Context, app: &AppCtx, server: Uuid) {
+    let now = app.client.http().server_now();
+    if let Some(detail) = app.client.with_state(|s| s.detail(server).cloned()) {
+        open(ctx, &detail, None, now);
+    }
 }
 
 /// The codes of a form's wrong fields, by the server's names.
@@ -854,7 +858,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
         && let Some(sure) = confirm::dialog(
             &ctx,
             texts::events_cancel_title(),
-            Some(&texts::events_cancel_hint(&event.title)),
+            Some(texts::events_cancel_hint()),
             texts::events_cancel(),
             false,
             false,

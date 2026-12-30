@@ -42,6 +42,8 @@ pub enum ModalWidth {
     Wide,
     /// 640px.
     Large,
+    /// 896px, and as tall as the window leaves, as [`ModalWidth::Page`].
+    Sheet,
     /// 1152px, and as tall as the window leaves: the body gets all of the
     /// height and scrolls in itself.
     Page,
@@ -53,6 +55,7 @@ impl ModalWidth {
             Self::Default => 400.0,
             Self::Wide => 520.0,
             Self::Large => 640.0,
+            Self::Sheet => 896.0,
             Self::Page => 1152.0,
         }
     }
@@ -71,7 +74,6 @@ pub struct Modal<'a> {
     title: &'a str,
     about: Option<&'a str>,
     padding: Margin,
-    bare: bool,
     width: ModalWidth,
     dirty: bool,
     covered: bool,
@@ -86,7 +88,6 @@ impl<'a> Modal<'a> {
             title,
             about: None,
             padding: Margin::same(SIDE as i8),
-            bare: false,
             width: ModalWidth::Default,
             dirty: false,
             covered: false,
@@ -125,20 +126,16 @@ impl<'a> Modal<'a> {
         self
     }
 
-    /// Without a head and without a padding: the body starts with a search
-    /// field. The title is for screen readers.
-    pub fn bare(mut self) -> Self {
-        self.bare = true;
+    /// Opened by a shortcut to type into: it stands at once and high in the
+    /// window, so that it grows downwards. It has no head and starts with its
+    /// field ([`TextField::search`](super::TextField::search)): its title is
+    /// only read out, and Esc or a click beside it closes it.
+    pub fn quick(mut self) -> Self {
+        self.quick = true;
         self.padding = Margin {
             bottom: 4,
             ..Margin::ZERO
         };
-        self
-    }
-
-    /// Opened by a shortcut to type into: it stands at once.
-    pub fn quick(mut self) -> Self {
-        self.quick = true;
         self
     }
 
@@ -188,7 +185,6 @@ impl<'a> Modal<'a> {
     ) -> ModalOutput<R> {
         let theme = Theme::of(ctx);
         let c = theme.c;
-        let bare = self.bare;
         let screen = ctx.content_rect();
         let mut inner = None;
         // What it asks for, higher than the window or not, and whether it
@@ -219,13 +215,12 @@ impl<'a> Modal<'a> {
             let backdrop = ui.allocate_rect(screen, Sense::click());
             let width = self.width.px().min(screen.width() - 2.0 * WINDOW_GAP);
             let max_h = screen.height() - 2.0 * WINDOW_GAP;
-            let page = self.width == ModalWidth::Page;
+            let page = matches!(self.width, ModalWidth::Sheet | ModalWidth::Page);
             let height = if page { max_h } else { wanted.min(max_h) };
             let mut place = Rect::from_center_size(screen.center(), Vec2::new(width, height));
-            if bare {
-                // A search stays where it is while its hits come and go.
-                let top = (screen.height() / 6.0).min(screen.height() - WINDOW_GAP - height);
-                place = place.translate(Vec2::new(0.0, screen.top() + top - place.top()));
+            if quick {
+                let top = screen.bottom() - WINDOW_GAP - quick_height(ctx);
+                place = Rect::from_min_size(pos2(place.left(), top), place.size());
             }
             // A new height glides; the contents are laid out for the end.
             let card = motion::moved_rect(ctx, self.id.with("card"), place, times::PANEL);
@@ -240,7 +235,7 @@ impl<'a> Modal<'a> {
             float::frame(&painter, &theme, card, shown.surface);
             ui.multiply_opacity(shown.content);
             let painter = ui.painter().clone();
-            let head = if bare {
+            let head = if quick {
                 // Its field stands for the title, but not for a screen reader.
                 let heading = ui.interact(
                     Rect::from_min_size(card.min, Vec2::new(card.width(), 1.0)),
@@ -277,7 +272,11 @@ impl<'a> Modal<'a> {
             let widest = float::set_widest(ctx, 0.0);
             let mut content = 0.0;
             if page {
-                let room = view - self.padding;
+                let mut room = view - self.padding;
+                if self.width == ModalWidth::Sheet {
+                    // A list, which runs on to the edge.
+                    room.max.y = view.max.y;
+                }
                 ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
                     float::inside(ui, self.id, card, |ui| {
                         inner = Some(motion::steps(ui, step_id, step, body));
@@ -328,7 +327,7 @@ impl<'a> Modal<'a> {
             }
             // Last in the Tab order, as it is last in the DOM; focused
             // first only when the dialog asked for nothing else.
-            if !bare {
+            if !quick {
                 let close_button = ui.add(
                     IconButton::new(Icon::Close, gelabber_i18n::common::close())
                         .icon_size(icons::MD)
@@ -371,6 +370,12 @@ impl<'a> Modal<'a> {
             close_requested: close,
         }
     }
+}
+
+/// How high a [`Modal::quick`] gets at most.
+pub fn quick_height(ctx: &egui::Context) -> f32 {
+    let room = ctx.content_rect().height() - 2.0 * WINDOW_GAP;
+    room.min((room * 0.6 + 200.0).round())
 }
 
 impl Modal<'_> {

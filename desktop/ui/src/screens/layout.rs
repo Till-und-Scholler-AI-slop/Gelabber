@@ -36,7 +36,7 @@ pub const KEY_STEP: f32 = 16.0;
 pub const HEADER_LEAD: f32 = 32.0;
 /// The room the folded channel list's user panel takes at the rail's foot
 /// (`.is-nav-collapsed .server-rail` padding).
-pub const RAIL_PANEL_HEIGHT: f32 = 112.0;
+pub const RAIL_PANEL_HEIGHT: f32 = 60.0;
 
 /// The chat beside a voice channel's stage (GEL-211,
 /// components/voiceChatState.ts): its narrowest, default and widest width.
@@ -273,6 +273,11 @@ fn set_drawer(ctx: &Context, drawer: Option<Drawer>) {
 /// what was open for now closes.
 pub fn close_drawer(ctx: &Context) {
     set_drawer(ctx, None);
+}
+
+/// Whether a narrow window has a side column open for now.
+pub fn drawer_open(ctx: &Context) -> bool {
+    drawer(ctx).is_some()
 }
 
 /// Closes a drawer whose column the window now has room for, so a window

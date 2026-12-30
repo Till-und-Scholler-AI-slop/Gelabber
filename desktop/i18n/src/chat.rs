@@ -1237,42 +1237,6 @@ pub fn gif_star_label(label: &str) -> String {
     }
 }
 
-/// Too many GIF requests, with the wait in seconds.
-pub fn gif_rate_limited(seconds: u64) -> String {
-    match get() {
-        Locale::De => {
-            format!("Zu viele GIF-Anfragen. Bitte in {seconds} s noch einmal versuchen.")
-        }
-        Locale::En => format!("Too many GIF requests. Try again in {seconds} s."),
-    }
-}
-
-/// The server's GIF quota is used up; `wait` is [`gif_wait_seconds`] or
-/// [`gif_wait_minutes`].
-pub fn gif_quota(wait: &str) -> String {
-    match get() {
-        Locale::De => format!(
-            "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte in {wait} noch einmal versuchen."
-        ),
-        Locale::En => {
-            format!("This server has used up its GIF quota for now. Try again in {wait}.")
-        }
-    }
-}
-
-/// "{seconds} s".
-pub fn gif_wait_seconds(seconds: u64) -> String {
-    format!("{seconds} s")
-}
-
-/// "{minutes} Min.".
-pub fn gif_wait_minutes(minutes: u64) -> String {
-    match get() {
-        Locale::De => format!("{minutes} Min."),
-        Locale::En => format!("{minutes} min"),
-    }
-}
-
 /// A search hit's accessible name.
 pub fn search_hit_label(name: &str, text: &str) -> String {
     match get() {

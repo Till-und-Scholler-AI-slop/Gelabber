@@ -575,7 +575,7 @@ pub(crate) fn own_settings(s: &gelabber_client::State, server: Uuid) -> Vec<OwnS
             let target = match item {
                 Listed::Category(c) => Target::category(c.id, server, c.name().to_owned()),
                 Listed::Channel(c) => Target::of_channel(server, c),
-                Listed::Section | Listed::Empty => return None,
+                Listed::Section | Listed::Empty(_) => return None,
             };
             own_setting(s, target)
         })
@@ -1006,11 +1006,8 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         open_channel(&mut harness);
-        mute(&mut harness, "15 Min.");
-        wait_for_text(
-            &mut harness,
-            "Diese Stufe kennt diese Version von Gelabber nicht.",
-        );
+        mute(&mut harness, "15 Minuten");
+        wait_for_text(&mut harness, "Diese Stufe ist zu neu für deine Version.");
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
     }
 

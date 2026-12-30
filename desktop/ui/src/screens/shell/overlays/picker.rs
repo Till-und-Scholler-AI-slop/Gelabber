@@ -9,10 +9,11 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::shell::common;
 use crate::text::{self, Block};
-use crate::theme::Theme;
-use crate::widgets::field::SEARCH_SIDE;
+use crate::theme::{Theme, control, corner, space};
+use crate::widgets::field::{SEARCH, SEARCH_SIDE};
 use crate::widgets::float::{self, Lead, TALL};
-use crate::widgets::{TextField, count_width};
+use crate::widgets::tooltip::Side;
+use crate::widgets::{self, TextField, Tooltip, count_width};
 
 /// What stands before a row's label.
 pub enum RowIcon {
@@ -23,7 +24,7 @@ pub enum RowIcon {
         id: Option<Uuid>,
         name: String,
         url: Option<String>,
-        presence: Option<crate::widgets::Presence>,
+        presence: Option<widgets::Presence>,
     },
     /// An 18px icon in muted.
     Glyph(Icon),
@@ -71,6 +72,37 @@ const LIST_MAX: f32 = 10.5 * TALL;
 /// A picture, a server's tile, the box of an icon.
 const LEAD: f32 = 20.0;
 
+/// How the list looks: in a dialog, or as the quick switcher.
+#[derive(Clone, Copy)]
+struct Look {
+    max: f32,
+    /// The key that opens the highlighted row stands on it.
+    quick: bool,
+}
+
+/// What the keys did while the field has the focus.
+struct Moves {
+    step: i32,
+    enter: bool,
+}
+
+/// The field keeps ↑, ↓ and Enter for the list.
+fn moves(ctx: &egui::Context, field: egui::Id) -> Moves {
+    let (mut step, mut enter) = (0, false);
+    if ctx.memory(|m| m.has_focus(field)) {
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                step += 1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                step -= 1;
+            }
+            enter = i.consume_key(Modifiers::NONE, Key::Enter);
+        });
+    }
+    Moves { step, enter }
+}
+
 /// Draws the field and the list (or `empty`); returns the row picked.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -84,25 +116,170 @@ pub fn show(
     empty: &str,
     busy: bool,
 ) -> Option<usize> {
+    let field_id = widgets::field::field_id(id);
+    let moves = moves(ui.ctx(), field_id);
+    let typed = search(ui, id, state, label, placeholder, 0.0).1;
+    let look = Look {
+        max: state.list_max.unwrap_or(LIST_MAX),
+        quick: false,
+    };
+    list(
+        ui,
+        images,
+        field_id,
+        state,
+        moves,
+        typed,
+        rows,
+        &[],
+        look,
+        empty,
+        busy,
+    )
+}
+
+/// The field over the list, with `room` left at its end; its rect and
+/// whether something was typed. No ✕ in it (`.shell-picker` hides
+/// Chromium's): next to the dialog's close button a second ✕ read as
+/// another way out.
+fn search(
+    ui: &mut Ui,
+    id: &str,
+    state: &mut PickerState,
+    label: &str,
+    placeholder: &str,
+    room: f32,
+) -> (Rect, bool) {
+    let before = state.query.clone();
+    let field = TextField::new(id, &mut state.query)
+        .placeholder(placeholder)
+        .search()
+        .room(room)
+        .autofocus(true)
+        .show(ui);
+    field.response.widget_info(|| {
+        egui::WidgetInfo::text_edit(true, before.clone(), state.query.clone(), label)
+    });
+    (float::span(ui, field.rect), state.query != before)
+}
+
+/// A kind the quick switcher can be narrowed to: the character that does it
+/// at the start of what is typed, and its name.
+pub type Filter = (char, &'static str);
+
+const TOGGLE: f32 = control::XS;
+
+/// The quick switcher's field and list: the characters that narrow it are
+/// small toggles in the field. `headings` stand over the row they name.
+#[allow(clippy::too_many_arguments)]
+pub fn show_quick(
+    ui: &mut Ui,
+    images: &Images,
+    id: &str,
+    state: &mut PickerState,
+    label: &str,
+    filters: &[Filter],
+    rows: &[Row],
+    headings: &[(usize, &'static str)],
+    empty: &str,
+    busy: bool,
+) -> Option<usize> {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
     let c = theme.c;
-    let field_id = crate::widgets::field::field_id(id);
-    let focused = ctx.memory(|m| m.has_focus(field_id));
-    let current = state.active.min(rows.len().saturating_sub(1));
-    // The field keeps ↑, ↓ and Enter for the list.
-    let (mut step, mut enter) = (0i32, false);
-    if focused {
-        ctx.input_mut(|i| {
-            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                step += 1;
-            }
-            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                step -= 1;
-            }
-            enter = i.consume_key(Modifiers::NONE, Key::Enter);
-        });
+    let field_id = widgets::field::field_id(id);
+    let moves = moves(&ctx, field_id);
+    let toggles = filters.len() as f32 * TOGGLE;
+    let hint = gelabber_i18n::shell::switcher_placeholder();
+    let room = toggles + SEARCH_SIDE;
+    let (field, mut typed) = search(ui, id, state, label, hint, room);
+    let mid = field.top() + (SEARCH - 1.0) / 2.0;
+    let start = field.right() - room + 4.0;
+    for (n, (sign, name)) in filters.iter().enumerate() {
+        let at = Rect::from_center_size(
+            pos2(start + (n as f32 + 0.5) * TOGGLE, mid),
+            Vec2::splat(TOGGLE),
+        );
+        let on = state.query.starts_with(*sign);
+        let toggle = ui.interact(at, field_id.with(sign), Sense::click());
+        toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, *name));
+        ui.painter().rect_filled(
+            at.shrink(1.0),
+            corner(theme.radius.sm),
+            widgets::row_fill(&toggle, on),
+        );
+        let color = if on || toggle.hovered() {
+            c.text
+        } else {
+            c.muted
+        };
+        let block = Block::single(ui, &sign.to_string(), text::BODY, color);
+        common::paint_mid(
+            ui.painter(),
+            &block,
+            at.center().x - block.width() / 2.0,
+            at.center().y,
+        );
+        common::focus_visible(ui, &toggle, at.shrink(1.0), theme.radius.sm);
+        if toggle.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        Tooltip::new(name).on_hover_or_focus(&toggle, Side::Below);
+        if toggle.clicked() {
+            typed = true;
+            let word = state
+                .query
+                .strip_prefix(|c| filters.iter().any(|(sign, _)| *sign == c))
+                .unwrap_or(&state.query);
+            state.query = if on {
+                word.to_owned()
+            } else {
+                format!("{sign}{word}")
+            };
+            // On with typing, behind the sign.
+            let end = egui::text::CCursor::new(state.query.chars().count());
+            let mut edit = egui::text_edit::TextEditState::load(&ctx, field_id).unwrap_or_default();
+            edit.cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            edit.store(&ctx, field_id);
+            ctx.memory_mut(|m| m.request_focus(field_id));
+        }
     }
+    let look = Look {
+        // The field, the gaps around the list and the edge.
+        max: widgets::quick_height(&ctx) - SEARCH - 2.0 * GAP - 2.0,
+        quick: true,
+    };
+    list(
+        ui, images, field_id, state, moves, typed, rows, headings, look, empty, busy,
+    )
+}
+
+/// Over and under the list.
+const GAP: f32 = 4.0;
+
+/// Over the first row of a group.
+const HEADING: f32 = 28.0;
+
+/// The list under the field (or `empty`); returns the row picked.
+#[allow(clippy::too_many_arguments)]
+fn list(
+    ui: &mut Ui,
+    images: &Images,
+    field_id: egui::Id,
+    state: &mut PickerState,
+    Moves { step, enter }: Moves,
+    typed: bool,
+    rows: &[Row],
+    headings: &[(usize, &'static str)],
+    look: Look,
+    empty: &str,
+    busy: bool,
+) -> Option<usize> {
+    let ctx = ui.ctx().clone();
+    let theme = Theme::of(&ctx);
+    let c = theme.c;
+    let current = state.active.min(rows.len().saturating_sub(1));
     let mut picked = None;
     let mut active = current;
     if step != 0 && !rows.is_empty() {
@@ -111,21 +288,9 @@ pub fn show(
     if enter && !busy && rows.get(current).is_some_and(|row| !row.disabled) {
         picked = Some(current);
     }
-
-    let before = state.query.clone();
-    let field = TextField::new(id, &mut state.query)
-        .placeholder(placeholder)
-        .search()
-        .autofocus(true)
-        .show(ui);
-    field.response.widget_info(|| {
-        egui::WidgetInfo::text_edit(true, before.clone(), state.query.clone(), label)
-    });
-    if state.query != before {
+    if typed {
         active = 0;
     }
-    // No ✕ in the field (`.shell-picker` hides Chromium's): next to the
-    // dialog's close button a second ✕ read as another way out.
 
     if rows.is_empty() {
         let side = SEARCH_SIDE - (ui.max_rect().left() - float::span(ui, ui.max_rect()).left());
@@ -134,7 +299,7 @@ pub fn show(
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(width, block.height() + 24.0), Sense::hover());
         // `role="status"`: read out as the list changes, why none matches.
-        crate::widgets::announce(&response, egui::Role::Status, empty);
+        widgets::announce(&response, egui::Role::Status, empty);
         polite(ui, response.id);
         block.paint(
             ui.painter(),
@@ -144,9 +309,16 @@ pub fn show(
         return None;
     }
 
-    ui.add_space(4.0);
-    let total = rows.len() as f32 * TALL;
-    let height = total.min(state.list_max.unwrap_or(LIST_MAX));
+    ui.add_space(GAP);
+    let total = rows.len() as f32 * TALL + headings.len() as f32 * HEADING;
+    let mut height = total.min(look.max);
+    if look.quick && height < total {
+        // Half a row at the end shows that it goes on.
+        let named = |at: usize| headings.iter().filter(|(row, _)| *row <= at).count() as f32;
+        let half = |at: usize| (at as f32 + 0.5) * TALL + named(at) * HEADING;
+        let most = (0..rows.len()).map(half).take_while(|end| *end <= height);
+        height = most.last().unwrap_or(height);
+    }
     let (list, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let list = float::span(ui, list);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -161,18 +333,23 @@ pub fn show(
         active = at;
     }
     let area = egui::ScrollArea::vertical()
-        .id_salt((id, "list"))
+        .id_salt((field_id, "list"))
         .max_height(height)
         .auto_shrink([false, true]);
-    crate::widgets::scroll::soft(&mut child, area, c.elevated, 0.0, |ui| {
+    widgets::scroll::soft(&mut child, area, c.elevated, 0.0, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, row) in rows.iter().enumerate() {
-            let response = show_row(ui, images, &theme, row_id(i), row, i == active);
+            let top = ui.cursor().top();
+            if let Some((_, name)) = headings.iter().find(|(at, _)| *at == i) {
+                heading(ui, &theme, name);
+            }
+            let response = show_row(ui, images, &theme, row_id(i), row, i == active, look);
             if response.clicked() && !busy && !row.disabled {
                 picked = Some(i);
             }
             if step != 0 && i == active {
-                ui.scroll_to_rect(response.rect, None);
+                // The first of a group brings its heading along.
+                ui.scroll_to_rect(response.rect.with_min_y(top), None);
             }
         }
     });
@@ -185,7 +362,7 @@ pub fn show(
         field_id.with("matches"),
         Sense::hover(),
     );
-    crate::widgets::announce(
+    widgets::announce(
         &count,
         egui::Role::Status,
         &gelabber_i18n::shell::picker_matches(rows.len() as u64),
@@ -202,6 +379,20 @@ fn polite(ui: &Ui, id: egui::Id) {
         .accesskit_node_builder(id, |n| n.set_live(egui::accesskit::Live::Polite));
 }
 
+/// What the rows under it have in common.
+fn heading(ui: &mut Ui, theme: &Theme, name: &str) {
+    let size = Vec2::new(ui.available_width(), HEADING);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    widgets::announce(&response, egui::Role::Heading, name);
+    let name = Block::single(ui, name, text::GROUP, theme.c.muted);
+    let rect = float::span(ui, rect);
+    let at = pos2(
+        rect.left() + SEARCH_SIDE,
+        rect.bottom() - 4.0 - name.height(),
+    );
+    name.paint(ui.painter(), at);
+}
+
 fn show_row(
     ui: &mut Ui,
     images: &Images,
@@ -209,15 +400,24 @@ fn show_row(
     id: egui::Id,
     row: &Row,
     active: bool,
+    look: Look,
 ) -> Response {
     let c = &theme.c;
     let badge = row.badge;
     let count = badge.count.min(u32::MAX as i64) as u32;
-    let end = match (count, badge.dot) {
+    let enter = (look.quick && active).then(gelabber_i18n::shell::keys_enter);
+    let badge_width = match (count, badge.dot) {
         (0, false) => 0.0,
         (0, true) => 8.0,
         _ => count_width(ui, count),
     };
+    let key = enter.map_or(0.0, |enter| common::kbd_width(ui, enter));
+    let between = if badge_width > 0.0 && key > 0.0 {
+        space::S2
+    } else {
+        0.0
+    };
+    let end = badge_width + between + key;
     let said = match &row.trailing {
         Some(trailing) => format!("{} {trailing}", row.label),
         None => row.label.clone(),
@@ -280,10 +480,14 @@ fn show_row(
             url,
         } => common::server_icon(ui, images, icon, url.as_deref(), initials, *tint, 9.0),
     }
-    let right = rect.right() - SEARCH_SIDE;
+    let mut right = rect.right() - SEARCH_SIDE;
+    if let Some(enter) = enter {
+        let key = common::kbd(ui, painter, enter, right, rect.center().y, theme);
+        right = key.left() - space::S2;
+    }
     if count > 0 {
         let at = pos2(right, rect.center().y + 9.0);
-        crate::widgets::count_badge(painter, ui, at, count, None);
+        widgets::count_badge(painter, ui, at, count, None);
     } else if badge.dot {
         painter.circle_filled(pos2(right - 4.0, rect.center().y), 4.0, c.accent);
     }
