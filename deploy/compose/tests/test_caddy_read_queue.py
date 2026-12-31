@@ -21,7 +21,8 @@ from test_caddy_app_proxy import API_UPSTREAMS, CADDYFILES, _servers
 from test_homelab_caddy import _adapt, _find_caddy, _iter_handlers
 
 TIMEOUT = 20
-LONG = 3 * 1024 * 1024
+# Longer than the detail of a server with 10,000 members (6 MB).
+LONG = 8 * 1024 * 1024
 UPGRADE = (
     "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
