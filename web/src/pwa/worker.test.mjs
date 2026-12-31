@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PUSH_CHOICE_CACHE, PUSH_CHOICE_URL } from "./push.ts";
 
@@ -24,9 +24,9 @@ const appPages = [
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v6";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v7";
 const OFFLINE_PAGE_SHA256 =
-  "30c0674568f2310a42e95aee1fbd08c901288fb70ca7e8373f374f2a6070e150";
+  "64ccae440d378ac6fc297c2a1e815f44cf5187d7dd07fb91401b2a35267094ce";
 
 function appWindow(path, state = {}) {
   const client = {
@@ -59,7 +59,8 @@ function openOffline(pathname) {
         : [],
   });
   const location = { pathname, reload: vi.fn(), replace: vi.fn() };
-  const navigator = { onLine: false };
+  const serviceWorker = new EventTarget();
+  const navigator = { onLine: false, serviceWorker };
   runInNewContext(script[1], {
     addEventListener: window.addEventListener.bind(window),
     document,
@@ -73,6 +74,11 @@ function openOffline(pathname) {
       const event = { preventDefault: vi.fn() };
       taps.forEach((tap) => tap(event));
       return event;
+    },
+    tell(data) {
+      serviceWorker.dispatchEvent(
+        Object.assign(new Event("message"), { data }),
+      );
     },
     comeBack({ onLine }) {
       navigator.onLine = onLine;
@@ -126,7 +132,12 @@ function worker({
   runInNewContext(source, {
     self: {
       location: { origin },
-      clients: { claim, matchAll, openWindow },
+      clients: {
+        claim,
+        matchAll,
+        openWindow,
+        get: async (id) => windows.find((client) => client.id === id),
+      },
       registration: {
         showNotification,
         getNotifications,
@@ -176,6 +187,8 @@ function worker({
     let response;
     handlers.get("fetch")({
       request: { url: new URL(path, origin).href, mode, method },
+      resultingClientId: "loading",
+      waitUntil: () => {},
       respondWith: (value) => {
         response = value;
       },
@@ -342,6 +355,76 @@ describe("PWA offline worker", () => {
     const unavailable = new Response("upstream unavailable", { status: 503 });
     w.fetch.mockResolvedValue(unavailable);
     expect(await w.navigate("/")).toBe(unavailable);
+  });
+
+  describe("on a line that connects but never answers", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    async function silent() {
+      const page = appWindow("/s/server/c/channel", { id: "loading" });
+      const w = worker({ windows: [page] });
+      await w.lifecycle("install");
+      // The page's request and, once that took too long, the worker's own.
+      const requests = [];
+      w.fetch.mockImplementation(
+        () => new Promise((answer, fail) => requests.push({ answer, fail })),
+      );
+      return { w, page, requests };
+    }
+
+    it("shows the offline page after 15 s", async () => {
+      const { w } = await silent();
+      let shown;
+      void w.navigate("/s/server/c/channel").then((r) => (shown = r));
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(shown).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(shown).toBe(w.entries.get("/offline.html"));
+    });
+
+    it("passes on an answer that takes long, and asks no further", async () => {
+      const { w, page, requests } = await silent();
+      const response = w.navigate("/s/server/c/channel");
+      await vi.advanceTimersByTimeAsync(14_000);
+      const network = new Response("app shell");
+      requests[0].answer(network);
+      expect(await response).toBe(network);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(requests).toHaveLength(1);
+      expect(page.postMessage).not.toHaveBeenCalled();
+    });
+
+    it("has the offline page load again once the server answers after all", async () => {
+      const { w, page, requests } = await silent();
+      const response = w.navigate("/s/server/c/channel");
+      await vi.advanceTimersByTimeAsync(15_000);
+      await response;
+      // As Chromium does once the offline page is there.
+      requests[0].fail(new TypeError("cancelled"));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(page.postMessage).not.toHaveBeenCalled();
+      requests[1].answer(new Response(null));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(page.postMessage).toHaveBeenCalledOnce();
+
+      const offline = openOffline("/s/server/c/channel");
+      offline.tell({ type: "something else" });
+      expect(offline.reload).not.toHaveBeenCalled();
+      offline.tell(page.postMessage.mock.calls[0][0]);
+      expect(offline.reload).toHaveBeenCalledOnce();
+    });
+
+    // Else a page that fails at once while the server answers would load
+    // again and again.
+    it("does not have it load again when the connection failed", async () => {
+      const { w, requests } = await silent();
+      const response = w.navigate("/s/server/c/channel");
+      requests[0].fail(new TypeError("offline"));
+      expect(await response).toBe(w.entries.get("/offline.html"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(requests).toHaveLength(1);
+    });
   });
 
   it("returns a network error if the offline cache is unavailable", async () => {
