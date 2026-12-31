@@ -574,7 +574,7 @@ pub(crate) async fn insert_channel(
     new: &NewPost,
 ) -> Result<Uuid, ApiError> {
     check_tags(forum, &new.tag_ids)?;
-    Ok(sqlx::query_scalar(
+    let post = sqlx::query_scalar(
         "INSERT INTO channels (server_id, parent_id, name, kind) \
          VALUES ($1, $2, $3, 'post') RETURNING id",
     )
@@ -582,7 +582,10 @@ pub(crate) async fn insert_channel(
     .bind(forum.id)
     .bind(&new.title)
     .fetch_one(&mut *tx)
-    .await?)
+    .await?;
+    // Nobody else sees the post before the commit, so it needs no lock.
+    crate::gateway::delivery::only_writer(tx, post).await?;
+    Ok(post)
 }
 
 /// The rest of them, with the first message there.

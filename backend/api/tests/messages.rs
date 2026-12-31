@@ -790,6 +790,8 @@ async fn a_plain_message_holds_the_channel_lock_for_five_statements(pool: PgPool
         .lines_with("sqlx::query")
         .iter()
         .map(|line| line["summary"].as_str().expect("a statement").to_owned())
+        // The outbox rule's own check, in debug builds only (`only_writer`).
+        .filter(|sql| !sql.contains("current_setting("))
         .collect();
     let locked = statements
         .iter()
