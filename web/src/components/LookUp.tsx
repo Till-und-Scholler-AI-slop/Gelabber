@@ -378,7 +378,8 @@ function SharedList<K extends SharedKind>({
   children: (row: SharedLists[K], rows: readonly SharedLists[K][]) => ReactNode;
 }) {
   const t = useT(chat);
-  const query = useShared(channelId, kind);
+  // In the overview, which shows a few, the overview reads the lists.
+  const query = useShared(channelId, kind, few === undefined);
   const pages = query.data?.pages;
   const rows = pages?.flatMap((page) => page.rows).slice(0, few) ?? [];
   const runs = useBlockedRuns(rows, fold);
