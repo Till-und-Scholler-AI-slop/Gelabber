@@ -19,6 +19,7 @@ import { LoadError } from "../components/LoadError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { MoreButton } from "../components/MoreButton.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
+import { latePicture } from "../components/latePicture.ts";
 import { rowMenuKeys, useRowMenu } from "../components/rowMenuTrigger.ts";
 import { StyledName } from "../components/StyledName.tsx";
 import { Button } from "../components/ui/Button.tsx";
@@ -251,10 +252,10 @@ function FriendGroups({
     );
   return (
     <>
-      {groups.map((group) =>
+      {groups.map((group, groupIndex) =>
         group.rows.length === 0 ? null : (
           <Group key={group.title} title={group.title}>
-            {group.rows.map((friend) => {
+            {group.rows.map((friend, index) => {
               const place = personCall(calls, friend.user.id);
               return (
                 <FriendRow
@@ -263,6 +264,10 @@ function FriendGroups({
                   channel={place?.channel.name}
                   server={place?.server.name}
                   live={place?.live}
+                  // Below the friends online come those offline.
+                  lazyPicture={latePicture(
+                    groupIndex === 0 ? index : groups[0]!.rows.length + index,
+                  )}
                   onProfile={setProfile}
                 />
               );
@@ -293,12 +298,14 @@ const FriendRow = memo(function FriendRow({
   channel,
   server,
   live,
+  lazyPicture,
   onProfile,
 }: {
   friend: Friend;
   channel: string | undefined;
   server: string | undefined;
   live: boolean | undefined;
+  lazyPicture: boolean;
   onProfile: (friend: Friend) => void;
 }) {
   const t = useT(friendsCatalog);
@@ -375,6 +382,7 @@ const FriendRow = memo(function FriendRow({
           status={friend.status ?? "x"}
           decoration={friend.avatar_decoration}
           accent={friend.accent_color}
+          lazy={lazyPicture}
         />
       </button>
       <PersonName user={user}>{said.filter(Boolean).join(", ")}</PersonName>

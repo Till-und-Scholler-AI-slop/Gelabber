@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { Avatar } from "../components/Avatar.tsx";
+import { latePicture } from "../components/latePicture.ts";
 import { CloseIcon, PlusIcon } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
@@ -93,7 +94,7 @@ export function RoleMembers({
         <p className="roles-editor__text">{t("roles.noHolders")}</p>
       ) : (
         <ul className="role-members">
-          {holders.map((member) => {
+          {holders.map((member, index) => {
             const lock = removeLock(actor, role, member, server);
             return (
               <li key={member.user_id} className="role-members__row">
@@ -102,6 +103,7 @@ export function RoleMembers({
                   name={member.name}
                   url={memberPicture(member)}
                   decorative
+                  lazy={latePicture(index)}
                 />
                 <span className="role-members__name">{member.name}</span>
                 {lock === "ownManageServer" ? (
@@ -140,7 +142,7 @@ export function RoleMembers({
           <p className="role-members-add__note">{t("roles.noCandidates")}</p>
         ) : (
           <div className="role-members-add__list">
-            {candidates.map((member) => {
+            {candidates.map((member, index) => {
               const checked = picked.includes(member.user_id);
               return (
                 <Checkbox
@@ -153,6 +155,7 @@ export function RoleMembers({
                         name={member.name}
                         url={memberPicture(member)}
                         decorative
+                        lazy={latePicture(index)}
                       />
                       {member.name}
                     </span>
