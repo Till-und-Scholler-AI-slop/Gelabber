@@ -375,7 +375,6 @@ export function useMessageScroll({
     );
   };
   useLayoutEffect(() => {
-    const topBefore = scrollRef.current?.scrollTop;
     if (latestRequest !== lastRequest.current) {
       stickToBottom.current = true;
       lastRequest.current = latestRequest;
@@ -394,8 +393,7 @@ export function useMessageScroll({
         seekPages.current += 1;
       if (arrived || lost) seekingFrom.current = null;
     }
-    const jumped = unreadJump !== lastJump.current;
-    if (jumped) {
+    if (unreadJump !== lastJump.current) {
       lastJump.current = unreadJump;
       if (newAfter) {
         opening.current = "seek";
@@ -534,13 +532,6 @@ export function useMessageScroll({
       } else {
         scrollRef.current.scrollTop = top;
         heldTop.current = scrollRef.current.scrollTop;
-        // In WebKit the virtual list writes the corrections it held during
-        // wheel input when that ends, from the offset it knows. Before the
-        // scroll event of a jump that is the old one: back to there.
-        if (toHold && jumped) {
-          virtualizer.scrollOffset = heldTop.current;
-          redraw();
-        }
         heldLanded.current = Math.abs(heldTop.current - top) < 1;
         // Rows vanished (or one was folded) and the browser clamps the held
         // position: the list stands at its end, and nothing is left to hold.
@@ -561,16 +552,19 @@ export function useMessageScroll({
     }
 
     updateLatest();
-    // Drawn ahead, the list went elsewhere (to the first unread row).
-    // The scroll event tells the virtual list, except where the list already
-    // stood there.
+    // The virtual list hears of this move with its scroll event, or not at
+    // all where the list already stood. Rows measured before that would be
+    // drawn for the old position, which lies further up the more they grow,
+    // until older pages load (GEL-1068). And WebKit would write the
+    // corrections held during wheel input from there.
+    const top = scrollRef.current?.scrollTop;
     if (
-      drawnAhead.current &&
+      top !== undefined &&
       !stickToBottom.current &&
-      topBefore !== undefined &&
-      scrollRef.current?.scrollTop === topBefore
+      (drawnAhead.current || hold.current) &&
+      virtualizer.scrollOffset !== top
     ) {
-      virtualizer.scrollOffset = topBefore;
+      virtualizer.scrollOffset = top;
       redraw();
     }
     drawnAhead.current = false;
