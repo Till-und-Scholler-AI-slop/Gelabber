@@ -40,6 +40,9 @@ pub struct Apart {
     /// The server's order of the newest message when the rows were asked
     /// for. Up to it, paging brings the messages.
     pub newest: i64,
+    /// Where the last page ended: the next one follows it, also once its
+    /// messages were deleted.
+    pub end: (Timestamp, Uuid),
     /// What came live after it, oldest first.
     pub ahead: Vec<Message>,
     pub loading: bool,
@@ -250,11 +253,13 @@ impl ChannelMessages {
     /// Rows from the middle of the conversation take the place of those
     /// held; `newest` as [`Apart::newest`] says.
     pub(crate) fn set_apart(&mut self, mut page: MessagePage, newest: i64) {
+        let end = page.messages.last().map(Message::order_key);
         self.without_deleted(&mut page.messages);
         let held = std::mem::replace(&mut self.messages, page.messages);
         let held = self.apart.take().map_or(held, |apart| apart.ahead);
         self.apart = Some(Apart {
             newest,
+            end: end.unwrap_or_default(),
             ahead: held
                 .into_iter()
                 .filter(|m| m.created_order > newest)
@@ -283,6 +288,7 @@ impl ChannelMessages {
             return;
         }
         let end = page.messages.last().map(Message::order_key);
+        apart.end = apart.end.max(end.unwrap_or(from));
         self.messages.retain(|m| {
             let key = m.order_key();
             key <= from
