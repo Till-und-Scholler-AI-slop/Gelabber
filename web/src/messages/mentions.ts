@@ -55,13 +55,19 @@ export type MentionMembers = readonly MentionMember[] & {
   readonly partial?: boolean;
   /** Their list failed to come: what is typed goes out without it. */
   readonly overdue?: boolean;
+  /** Who the names in one draft can mean, asked for meanwhile: those found
+   * are in the list. */
+  readonly named?: NamedAnswer;
 };
+
+/** The server's answer for the draft `text`: how many members the server
+ * has, or null where it gave none. */
+export type NamedAnswer = { text: string; memberCount: number | null };
 
 /** A server's members for mentions, with their pictures there. */
 export const mentionMembers = (
   members: readonly Member[],
-  partial = false,
-  overdue = false,
+  waiting?: Pick<MentionMembers, "overdue" | "named">,
 ): MentionMembers => {
   const list = members.map((member) => ({
     id: member.user_id,
@@ -70,8 +76,19 @@ export const mentionMembers = (
     avatar_url: memberPicture(member),
     bot: member.bot,
   }));
-  return partial ? Object.assign(list, { partial, overdue }) : list;
+  return waiting ? Object.assign(list, { partial: true, ...waiting }) : list;
 };
+
+/** What follows each `@` of a draft that `toWire` could take for a name, as
+ * long as the longest name: whoever is named has one of these begin with
+ * their name. */
+export const textsAfterAt = (text: string): string[] => [
+  ...new Set(
+    [...text.matchAll(/(^|[^\p{L}\p{N}_@-])@(?=([^\n]{1,64}))/gu)].map(
+      (match) => match[2],
+    ),
+  ),
+];
 
 /** In place of the name of someone who is not in `members`. */
 export const unnamed = (members: MentionMembers): string =>

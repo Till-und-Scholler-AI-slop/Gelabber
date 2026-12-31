@@ -58,6 +58,9 @@ const LOOK: Duration = Duration::from_millis(50);
 /// looks. At 25 the second one was noticed only after the repeats kept the
 /// line full by themselves.
 const OVERLOAD_PERCENT: u64 = 15;
+/// The time between two turns (`Line::turn`): enough for the estimate to show
+/// that the last one was too much. After 150 ms it was not always.
+const TURN: Duration = Duration::from_millis(300);
 /// Fewer repeated bytes over two looks say nothing: about eight packets.
 const FEW: u64 = 10_000;
 /// The wait before a minimum that could not be lifted is lifted again.
@@ -74,6 +77,17 @@ struct Estimates {
     rested: Option<u64>,
     /// When the hold of a woken estimate ends.
     awake: Option<Instant>,
+    turns: Option<Turns>,
+}
+/// The turns in which a viewer's cameras take their full layer.
+#[derive(Debug)]
+struct Turns {
+    /// When the last one begins.
+    at: Instant,
+    /// The cameras it still has room for.
+    room: usize,
+    /// The cameras of all turns so far.
+    cameras: usize,
 }
 impl Estimates {
     /// Takes the next estimate and the bitrate the transport's streams ask
@@ -119,6 +133,33 @@ impl Line {
     pub fn forget(&self) {
         *self.estimates() = Estimates::default();
     }
+    /// How long the next camera waits for its full layer.
+    ///
+    /// All cameras at once can ask for several times what the line carries,
+    /// before mediasoup notices, and then the sound breaks up. So the first
+    /// one goes at once, and each turn after it at most doubles their number.
+    pub fn turn(&self, now: Instant) -> Duration {
+        let mut line = self.estimates();
+        let turns = match line.turns.take().filter(|t| t.at + TURN > now) {
+            None => Turns {
+                at: now,
+                room: 0,
+                cameras: 1,
+            },
+            Some(t) if t.room > 0 => Turns {
+                room: t.room - 1,
+                ..t
+            },
+            Some(t) => Turns {
+                at: t.at + TURN,
+                room: t.cameras - 1,
+                cameras: t.cameras * 2,
+            },
+        };
+        let wait = turns.at.saturating_duration_since(now);
+        line.turns = Some(turns);
+        wait
+    }
     /// The first camera is about to rest.
     pub fn rest(&self) {
         let mut line = self.estimates();
@@ -147,6 +188,14 @@ impl Line {
         }
         let held = line.awake.replace(now + WAKE).is_some();
         (!held).then_some(bitrate)
+    }
+    #[cfg(test)]
+    pub fn carries(&self, bitrate: u64) {
+        self.estimates().last = bitrate;
+    }
+    #[cfg(test)]
+    pub fn rested(&self) -> Option<u64> {
+        self.estimates().rested
     }
     #[cfg(test)]
     pub fn held(&self) -> bool {
@@ -408,6 +457,24 @@ mod tests {
         estimate(3_000_000, later + WAKE);
         line.doubt();
         assert_eq!(line.wake(later + WAKE), Some(3_000_000));
+    }
+
+    #[test]
+    fn cameras_get_their_full_layer_in_turns_that_double_their_number() {
+        let line = Line::default();
+        let start = Instant::now();
+        let waits = |cameras, at| -> Vec<u128> {
+            let wait = |_| line.turn(at).as_millis();
+            (0..cameras).map(wait).collect()
+        };
+        assert_eq!(waits(6, start), [0, 300, 600, 600, 900, 900]);
+        // Two more find room in the last turn, the next one does not.
+        assert_eq!(
+            waits(3, start + Duration::from_millis(500)),
+            [400, 400, 700]
+        );
+        // Later the first one goes at once again.
+        assert_eq!(waits(2, start + Duration::from_secs(2)), [0, 300]);
     }
 
     #[test]

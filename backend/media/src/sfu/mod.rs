@@ -25,7 +25,7 @@ use std::{
     future::Future,
     sync::{
         Arc, Mutex as StdMutex, Weak,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -160,6 +160,10 @@ struct Subscription {
     layer_wait_ended: Notify,
     /// Its viewer cannot see it now and has it paused (rest.rs).
     unseen: AtomicBool,
+    /// The layer its viewer asks for, and whether it waits for its turn to get
+    /// the full one (rest.rs).
+    layer: AtomicU8,
+    waits_for_turn: AtomicBool,
 }
 impl Subscription {
     fn valid(&self) -> bool {

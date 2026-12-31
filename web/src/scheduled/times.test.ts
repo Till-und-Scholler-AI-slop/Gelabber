@@ -23,6 +23,7 @@ import {
 beforeAll(() => void vi.stubEnv("TZ", "Europe/Berlin"));
 afterAll(() => void vi.unstubAllEnvs());
 afterEach(() => {
+  vi.useRealTimers();
   setLocale("de", { persist: false });
   setTimeFormat("auto");
 });
@@ -103,6 +104,8 @@ describe("the menu's times in Europe/Berlin", () => {
   ])("read in %s", (locale, labels, days) => {
     setLocale(locale, { persist: false });
     const now = "2026-12-16T14:02:41+01:00";
+    // A day of another year is shown with its year.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
     const shown = schedulePresets(new Date(now));
     expect(labelsAt(now)).toEqual(labels);
     expect(

@@ -194,8 +194,9 @@ export function ServerMembers({
         <p className="settings-hint">{t("members.noMatch")}</p>
       ) : (
         <MemberRows total={server.members.length} members={shown}>
-          {(member) => (
+          {(member, lazyPicture) => (
             <MemberRow
+              lazyPicture={lazyPicture}
               server={server}
               member={member}
               // Without the list (no right, loading, failed): no source.

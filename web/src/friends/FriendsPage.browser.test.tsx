@@ -7,11 +7,12 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
+import { testGif } from "../auth/testImages.ts";
 import { useConfirm } from "../components/confirm.ts";
 import { useToasts } from "../components/toasts.ts";
 import { listRequests, openDm } from "../dms/api.ts";
@@ -114,6 +115,45 @@ describe("a friend's row", () => {
       .poll(() => picture("Lena Berg").querySelector(".gel-deco-glow"))
       .not.toBeNull();
     expect(picture("Kai Lenz").querySelector(".gel-deco")).toBeNull();
+  });
+});
+
+// GEL-1069: every friend has a row, but a picture far below the view waits.
+describe("a long list of friends", () => {
+  it("loads the pictures in view at once and the others on the way there", async () => {
+    const address = (index: number) =>
+      `/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-${String(index).padStart(12, "0")}`;
+    const names = Array.from({ length: 300 }, (_, index) => `Person ${index}`);
+    await commands.serveImages(
+      Object.fromEntries(names.map((_, i) => [address(i), [...testGif()]])),
+    );
+    list.current = {
+      friends: names.map((name, index) => {
+        const one = friend(`p${index}`, name, index < 5 ? { status: "o" } : {});
+        return { ...one, user: { ...one.user, avatar_url: address(index) } };
+      }),
+      incoming: [],
+      outgoing: [],
+    };
+    await renderAt("/d/friends");
+    const requested = async () =>
+      new Set((await commands.servedImages()).map(({ url }) => url));
+    const first = names.slice(0, 30).map((_, index) => address(index));
+    await expect
+      .poll(requested)
+      .toEqual(
+        expect.toSatisfy((urls: Set<string>) =>
+          first.every((url) => urls.has(url)),
+        ),
+      );
+    expect(await requested()).not.toContain(address(299));
+    expect((await requested()).size).toBeLessThan(200);
+
+    page
+      .getByRole("button", { name: "Profil von Person 299" })
+      .element()
+      .scrollIntoView();
+    await expect.poll(requested).toContain(address(299));
   });
 });
 

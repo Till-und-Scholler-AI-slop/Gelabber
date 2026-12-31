@@ -24,6 +24,7 @@ import { MemberActionsMenu } from "../components/MemberActions.tsx";
 import { MemberRolePicker, RoleChips } from "../components/MemberRoles.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
+import { latePicture } from "../components/latePicture.ts";
 import { Badge } from "../components/ui/Badge.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -44,7 +45,7 @@ const ROW_HEIGHT = 56;
 
 type RowsProps = {
   members: readonly Member[];
-  children: (member: Member) => ReactNode;
+  children: (member: Member, lazyPicture: boolean) => ReactNode;
 };
 
 /** The list of `members`, each row drawn by `children`. `total` is the
@@ -58,9 +59,9 @@ export function MemberRows({
   if (total > ALL_ROWS_MAX) return <VirtualRows {...rows} />;
   return (
     <ul className="server-settings-list">
-      {rows.members.map((member) => (
+      {rows.members.map((member, index) => (
         <li key={member.user_id} className="server-settings-row">
-          {rows.children(member)}
+          {rows.children(member, latePicture(index))}
         </li>
       ))}
     </ul>
@@ -156,7 +157,8 @@ function VirtualRows({ members, children }: RowsProps) {
                 aria-posinset={item.index + 1}
                 onFocus={() => setFocused(member.user_id)}
               >
-                {children(member)}
+                {/* A virtual row is near the view as it is. */}
+                {children(member, false)}
               </li>
             </Fragment>
           );
@@ -201,6 +203,7 @@ export const MemberRow = memo(function MemberRow({
   flagged,
   selection,
   selected,
+  lazyPicture,
   onToggle,
   onManageRoles,
 }: {
@@ -213,6 +216,7 @@ export const MemberRow = memo(function MemberRow({
    * one more can be selected. */
   selection: "none" | "locked" | "full" | "open";
   selected: boolean;
+  lazyPicture: boolean;
   onToggle: (userId: string) => void;
   onManageRoles: () => void;
 }) {
@@ -241,6 +245,7 @@ export const MemberRow = memo(function MemberRow({
           id={member.user_id}
           name={member.name}
           url={memberPicture(member)}
+          lazy={lazyPicture}
         />
       ) : (
         <PresenceAvatar
@@ -248,6 +253,7 @@ export const MemberRow = memo(function MemberRow({
           name={member.name}
           url={memberPicture(member)}
           status={status}
+          lazy={lazyPicture}
         />
       )}
       <div className="server-settings-row__main">
