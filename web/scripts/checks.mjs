@@ -43,6 +43,7 @@ const checks = [
   ["scripts/run-within.checks.mjs"],
   ["scripts/accounted.checks.mjs"],
   ["scripts/compress-assets.checks.mjs"],
+  ["scripts/release-differences.checks.mjs"],
 ];
 // The same for the smokes.
 const smokes = [
