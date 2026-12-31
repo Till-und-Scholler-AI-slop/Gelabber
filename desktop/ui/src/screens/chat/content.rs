@@ -132,18 +132,28 @@ pub fn no_channels() -> &'static Channels {
     &NONE
 }
 
-/// The roles of `detail` for [`Mentions::roles`].
+/// The roles of `detail` for [`Mentions::roles`]. Goes through the members
+/// once, whatever the number of roles: every frame asks.
 pub fn role_tags(detail: &ServerDetail) -> HashMap<Uuid, RoleTag> {
+    // Side by side and searched from the front: with the usual few roles
+    // that is quicker than hashing every ID.
+    let ids: Vec<Uuid> = detail.roles.iter().map(|r| r.id).collect();
+    let mut holders = vec![Vec::new(); ids.len()];
+    for member in &detail.members {
+        for (n, role) in member.role_ids.iter().enumerate() {
+            // A role listed twice is held once.
+            if !member.role_ids[..n].contains(role)
+                && let Some(at) = ids.iter().position(|id| id == role)
+            {
+                holders[at].push(member.user_id);
+            }
+        }
+    }
     detail
         .roles
         .iter()
-        .map(|r| {
-            let holders = detail
-                .members
-                .iter()
-                .filter(|m| m.role_ids.contains(&r.id))
-                .map(|m| m.user_id)
-                .collect();
+        .zip(holders)
+        .map(|(r, holders)| {
             let tag = RoleTag {
                 name: r.name.clone(),
                 color: r.color,
@@ -2037,6 +2047,91 @@ mod tests {
 
     use super::own_emoji::tests::PARTY;
     use super::*;
+
+    /// A server of `members` people, each with the roles `held` says.
+    fn crowd(members: usize, roles: usize, held: impl Fn(usize) -> Vec<Uuid>) -> ServerDetail {
+        let server = Uuid::from_u128(1);
+        let roles: Vec<_> = (0..roles)
+            .map(|r| {
+                serde_json::json!({
+                    "id": role_id(r), "server_id": server, "name": format!("Rolle {r}"),
+                    "color": "none", "permissions": [], "position": r,
+                    "created_at": "2026-10-01T00:00:00Z",
+                })
+            })
+            .collect();
+        let members: Vec<_> = (0..members)
+            .map(|m| {
+                serde_json::json!({
+                    "user_id": Uuid::from_u128(1 << 80 | m as u128), "name": format!("Person {m}"),
+                    "username": format!("person{m}"), "avatar_url": null, "role": "member",
+                    "status_text": null, "accent_color": null, "avatar_decoration": null,
+                    "deactivated": false, "bot": false,
+                    "joined_at": "2026-10-01T00:00:00Z", "role_ids": held(m),
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": server, "name": "Runde", "owner_id": server, "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "categories": [], "channels": [], "emoji": [],
+            "roles": roles, "members": members,
+        }))
+        .expect("a server")
+    }
+
+    fn role_id(role: usize) -> Uuid {
+        Uuid::from_u128(1 << 90 | role as u128)
+    }
+
+    /// GEL-1057: the holders and their order are those of a search through
+    /// the members for each role, also with roles listed twice and roles the
+    /// server does not have.
+    #[test]
+    fn a_role_has_its_holders_in_the_order_of_the_members() {
+        use std::hash::{BuildHasher as _, RandomState};
+        let seed = RandomState::new().hash_one(0);
+        let dice = |what: (usize, usize, usize), sides: usize| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&(seed, what), &mut hasher);
+            std::hash::Hasher::finish(&hasher) as usize % sides
+        };
+        for round in 0..200 {
+            let (people, roles) = (dice((round, 0, 0), 40), dice((round, 0, 1), 9));
+            let detail = crowd(people, roles, |m| {
+                (0..dice((round, m, 2), 12))
+                    .map(|n| role_id(dice((round, m, 3 + n), roles + 2)))
+                    .collect()
+            });
+            assert_eq!(
+                (detail.members.len(), detail.roles.len()),
+                (people, roles),
+                "every one was read"
+            );
+            let searched: HashMap<Uuid, RoleTag> = detail
+                .roles
+                .iter()
+                .map(|r| {
+                    let members = detail.members.iter();
+                    let tag = RoleTag {
+                        name: r.name.clone(),
+                        color: r.color,
+                        holders: members
+                            .filter(|m| m.role_ids.contains(&r.id))
+                            .map(|m| m.user_id)
+                            .collect(),
+                    };
+                    (r.id, tag)
+                })
+                .collect();
+            assert_eq!(role_tags(&detail), searched, "seed {seed}, round {round}");
+        }
+    }
 
     /// The revealed spoilers and what the clicks asked for.
     #[derive(Default)]
