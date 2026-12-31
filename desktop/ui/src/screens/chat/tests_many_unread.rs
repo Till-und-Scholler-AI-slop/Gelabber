@@ -78,11 +78,14 @@ impl Room {
         let limit = q.split('&').find_map(|p| p.strip_prefix("limit="));
         let limit: i64 = limit.map_or(50, |n| n.parse().expect("a limit"));
         if let Some(before) = cursor(&q, "before=") {
-            let rows = self.rows(before - limit..=before - 1);
-            json!({"messages": rows, "has_more": before - limit > 1})
+            let mut rows = self.rows(1..=before - 1);
+            let older = rows.len().saturating_sub(limit as usize);
+            json!({"messages": rows.split_off(older), "has_more": older > 0})
         } else if let Some(after) = cursor(&q, "after=") {
-            let to = after + limit;
-            json!({"messages": self.rows(after + 1..=to), "has_more": to < self.newest})
+            let mut rows = self.rows(after + 1..=self.newest);
+            let has_more = rows.len() > limit as usize;
+            rows.truncate(limit as usize);
+            json!({"messages": rows, "has_more": has_more})
         } else {
             let rows = self.rows(self.newest - limit + 1..=self.newest);
             json!({"messages": rows, "has_more": self.newest > limit})
@@ -502,4 +505,30 @@ fn missed_events_keep_the_place() {
     let held = held(&mut harness);
     assert!(!held.contains(&1020) && held.contains(&1021), "{held:?}");
     assert_eq!(read_marks(&api), 0);
+}
+
+/// Every message around the first unread one is deleted while the reader
+/// stands there: what follows them loads.
+#[test]
+fn the_list_goes_on_after_all_its_messages_were_deleted() {
+    let _config = TempConfig::new("many-unread-all-deleted");
+    let room = room(400, Some(250));
+    let api = api(&room);
+    let mut harness = open(&api);
+    room.lock().deleted.extend(220..=280);
+    for n in 220..=280 {
+        api.gateway.push(json!({
+            "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": n - 219, "ep": EPOCH, "i": id(n)
+        }));
+    }
+    wait_until_idle(&mut harness);
+    scroll_until(&mut harness, -400.0, "the newest message", |h| {
+        h.query_by_label("Nachricht 400").is_some()
+    });
+    scroll_until(&mut harness, 400.0, "what came before them", |h| {
+        h.query_by_label("Nachricht 219").is_some()
+    });
+    let held = held(&mut harness);
+    let left = |n: &i64| !(220..=280).contains(n);
+    assert_eq!(held, (held[0]..=400).filter(left).collect::<Vec<_>>());
 }

@@ -430,12 +430,11 @@ impl Client {
         let epoch = self.epoch();
         let started = self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
-            let from = h.messages.last()?.order_key();
             let gaps = h.gaps;
             let apart = h.apart.as_mut().filter(|apart| !apart.loading)?;
             apart.loading = true;
             apart.failed = false;
-            Some((from, gaps))
+            Some((apart.end, gaps))
         });
         let Some(Some((from, gaps))) = started else {
             return;
@@ -446,7 +445,7 @@ impl Client {
             let result = this.http().messages(channel, &query).await;
             this.write_in(epoch, |s| {
                 let h = s.channel_mut(channel);
-                let follows = h.messages.last().map(|m| m.order_key()) == Some(from);
+                let follows = h.apart.as_ref().is_some_and(|apart| apart.end == from);
                 match result {
                     Ok(page) if follows => h.take_newer(page, from, gaps),
                     result => {
