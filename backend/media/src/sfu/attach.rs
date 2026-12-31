@@ -278,6 +278,8 @@ impl Sfu {
                 layer_nudges: AtomicU32::new(0),
                 layer_wait_ended: Notify::new(),
                 unseen: AtomicBool::new(false),
+                layer: AtomicU8::new(rest::FULL_LAYER),
+                waits_for_turn: AtomicBool::new(false),
             }))
         }
         .await;

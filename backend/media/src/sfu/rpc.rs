@@ -1,10 +1,6 @@
 //! Signaling RPCs from a joined peer: transports, produce and consume.
 use super::*;
 
-/// The layer of a camera's full picture; mediasoup takes the top one of a
-/// camera that has fewer.
-const FULL_LAYER: u8 = 2;
-
 impl Sfu {
     pub async fn rpc(
         self: &Arc<Self>,
@@ -373,12 +369,7 @@ impl Sfu {
                     return Err(SfuError::Forbidden);
                 }
                 if s.consumer.layered() {
-                    // The layer before goes on until the next key frame.
-                    room.engine
-                        .native(s, move |s| async move {
-                            s.consumer.prefer_layer(layer.unwrap_or(FULL_LAYER)).await
-                        })
-                        .await?;
+                    rest::resize(&room.engine, &s, layer.unwrap_or(rest::FULL_LAYER)).await?;
                 }
                 Ok(json!({}))
             }
