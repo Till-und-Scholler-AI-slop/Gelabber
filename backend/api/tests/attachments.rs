@@ -638,6 +638,36 @@ async fn three_images_and_a_pdf_in_one_message(pool: PgPool) {
     assert_eq!(headers["x-content-type-options"], "nosniff");
 }
 
+/// Uploads overlap, and one that broke off starts again after the others: a
+/// message still shows its files in the order it names them.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn files_keep_the_order_of_the_message_not_of_the_uploads(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let channel_id = text_channel_id(&server);
+    let mut ids = Vec::new();
+    for name in ["c.png", "a.png", "b.png"] {
+        ids.push(upload(&mut owner, &channel_id, name, "image/png", PNG).await);
+    }
+    ids.rotate_left(1);
+    let (status, body) = post_files(&mut owner, &channel_id, &ids).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let read = owner
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    let names: Vec<&str> = read.body["messages"][0]["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["filename"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["a.png", "b.png", "c.png"]);
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn eleventh_file_and_oversized_message_are_rejected(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
