@@ -7,8 +7,10 @@ coverage
 !.env.example
 *.md
 # The unit tests (the web job type-checks them) and the scripts, except the
-# public pages' prerender and the compressed copies, which `npm run build` runs.
+# public pages' prerender, the compressed copies and the differences to the
+# last releases, which the image build runs.
 src/**/*.test.*
 scripts
 !scripts/public-pages
 !scripts/compress-assets.mjs
+!scripts/release-differences.mjs

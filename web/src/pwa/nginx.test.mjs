@@ -268,7 +268,7 @@ describe("production nginx config", () => {
 
   it("serves hashed build output as immutable and never as the app shell", () => {
     expect(location("/assets/")).toContain(
-      "try_files $gelabber_brotli$uri $uri =404",
+      "try_files $gelabber_difference$uri $gelabber_brotli$uri $uri =404",
     );
     // Not `always`: a 404 for a removed chunk must not be cached for a year.
     expect(location("/assets/")).toContain(
@@ -418,6 +418,41 @@ describe("production nginx config", () => {
       expect(header(path), path).toBe("");
       expect(vary(path), path).not.toContain("Available-Dictionary");
     }
+  });
+
+  it("sends the difference only to a browser that offers dcz and a hash (GEL-1061)", () => {
+    const hash = `${"aB3/+".repeat(8)}xyz=`;
+    const folder = (accepted, offered) =>
+      lookup(
+        'map "$http_accept_encoding $http_available_dictionary" $gelabber_difference',
+        `${accepted} ${offered}`,
+      );
+    const all = "gzip, deflate, br, zstd, dcb, dcz";
+    for (const accepted of [all, "dcz", "br,dcz,gzip"])
+      expect(folder(accepted, `:${hash}:`), accepted).toBe(
+        "/dcz/$gelabber_dictionary",
+      );
+    // Anything else goes on to today's copies.
+    for (const [accepted, offered] of [
+      [all, ""],
+      ["gzip, deflate, br, zstd, dcb", `:${hash}:`],
+      ["br, dcz;q=0", `:${hash}:`],
+      [all, hash],
+      [all, `:${hash.replace("aB3", "../")}:`],
+      [all, `:${hash}:, :${hash}:`],
+    ])
+      expect(folder(accepted, offered), `${accepted} ${offered}`).toBe(
+        "$gelabber_brotli",
+      );
+    for (const [variable, value] of [
+      ["$gelabber_copy_encoding", "dcz"],
+      ["$gelabber_copy_vary", "Accept-Encoding, Available-Dictionary"],
+      ["$gelabber_use_as_dictionary", 'match="/assets/index-*.js"'],
+    ])
+      expect(
+        lookup(`map $uri ${variable}`, `/dcz/${hash}/assets/index-a1.js`),
+      ).toBe(value);
+    expect(ownDirectives("^~ /dcz/")).toEqual(["return 404"]);
   });
 
   it("compresses DeepFilterNet3's module alone among the wasm files (GEL-28)", () => {
