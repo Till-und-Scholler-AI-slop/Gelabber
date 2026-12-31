@@ -72,6 +72,52 @@ export async function uploadFile(
   return presign.id;
 }
 
+/** Small files go up this many at a time: their time is mostly round trips. */
+const AT_ONCE = 3;
+/** Together they hold at most this much. A larger file goes alone, as
+ *  overlapping would only make files share the upload link, and their time
+ *  limits. */
+const AT_ONCE_BYTES = 1024 * 1024;
+
+/** Uploads the files from `from` on, started in order. The first goes alone:
+ *  where the connection or the server fails it, one upload is lost, not
+ *  several. After a failure no other file starts, and it is thrown once the
+ *  running ones ended, so a retry finds what arrived and nothing under way.
+ *  Of several failures the first file's counts. */
+export async function uploadEach(
+  files: readonly File[],
+  from: number,
+  upload: (file: File, index: number) => Promise<void>,
+): Promise<void> {
+  const running = new Set<Promise<void>>();
+  const failures: { index: number; error: unknown }[] = [];
+  let bytes = 0;
+  for (const [index, file] of files.entries()) {
+    if (index < from) continue;
+    while (
+      running.size > 0 &&
+      (index === from + 1 ||
+        running.size >= AT_ONCE ||
+        bytes + file.size > AT_ONCE_BYTES)
+    )
+      await Promise.race(running);
+    if (failures.length > 0) break;
+    bytes += file.size;
+    const going = upload(file, index)
+      .catch((error: unknown) => {
+        failures.push({ index, error });
+      })
+      .finally(() => {
+        bytes -= file.size;
+        running.delete(going);
+      });
+    running.add(going);
+  }
+  await Promise.all(running);
+  const [first] = failures.sort((a, b) => a.index - b.index);
+  if (first) throw first.error;
+}
+
 /** Bound to a message now; attaching a file again needs a new upload. */
 export function forgetUploads(files: readonly File[]): void {
   for (const file of files) arrived.delete(file);

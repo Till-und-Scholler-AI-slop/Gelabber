@@ -474,6 +474,196 @@ describe("an upload stopped with 'Abbrechen' (GEL-307)", () => {
   });
 });
 
+describe("several files of one message", () => {
+  const named = (names: string[], bytes = 1) =>
+    names.map(
+      (name) =>
+        new File([name.padEnd(bytes)], `${name}.txt`, { type: "text/plain" }),
+    );
+  /** PUTs the test ends itself, by the file's name. */
+  function held() {
+    const ends = new Map<string, (response: Promise<Response>) => void>();
+    store = (bytes, signal) =>
+      new Promise((resolve, reject) => {
+        const name = bytes.trim();
+        ends.set(name, (response) => {
+          ends.delete(name);
+          resolve(response);
+        });
+        signal.addEventListener("abort", () => {
+          ends.delete(name);
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    const under = () => [...ends.keys()].toSorted();
+    const end = (name: string, response = ok()) => ends.get(name)!(response);
+    return { under, end };
+  }
+  const ok = () => Promise.resolve(new Response(null, { status: 200 }));
+  const running = (names: string[], { under }: ReturnType<typeof held>) =>
+    vi.waitFor(() => expect(under()).toEqual(names));
+
+  it("go up together after the first, three at a time, and are sent in their order", async () => {
+    await login(ada.email, "password");
+    const puts = held();
+    const send = sendMessageAttempt("c", author, {
+      content: "A",
+      files: named(["a", "b", "c", "d", "e"]),
+    });
+    await running(["a"], puts);
+    expect(presigned).toEqual(["a.txt"]);
+    puts.end("a");
+    await running(["b", "c", "d"], puts);
+    expect(uploads()).toEqual([
+      "done",
+      "uploading",
+      "uploading",
+      "uploading",
+      "waiting",
+    ]);
+    puts.end("d");
+    await running(["b", "c", "e"], puts);
+    expect(uploads()).toEqual([
+      "done",
+      "uploading",
+      "uploading",
+      "done",
+      "uploading",
+    ]);
+    for (const name of ["e", "c", "b"]) puts.end(name);
+    await send;
+    expect(presigned).toEqual(["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
+    expect(bound).toEqual([
+      ["upload-1", "upload-2", "upload-3", "upload-4", "upload-5"],
+    ]);
+  });
+
+  it("go up one after another where they are large", async () => {
+    await login(ada.email, "password");
+    const puts = held();
+    const send = sendMessageAttempt("c", author, {
+      content: "A",
+      files: [
+        ...named(["a", "b", "c"], 600 * 1024),
+        ...named(["d"], 100 * 1024),
+      ],
+    });
+    await running(["a"], puts);
+    puts.end("a");
+    await running(["b"], puts);
+    expect(presigned).toEqual(["a.txt", "b.txt"]);
+    puts.end("b");
+    await running(["c", "d"], puts);
+    puts.end("c");
+    puts.end("d");
+    await send;
+    expect(stores).toHaveLength(4);
+  });
+
+  it("are not sent twice when one of them breaks off", async () => {
+    await login(ada.email, "password");
+    const socket = gateway();
+    const stop = watchOutbox(socket);
+    const puts = held();
+    const send = settled(
+      sendMessageAttempt("c", author, {
+        content: "A",
+        files: named(["a", "b", "c", "d", "e"]),
+      }),
+    );
+    await running(["a"], puts);
+    puts.end("a");
+    await running(["b", "c", "d"], puts);
+    puts.end("b", broken());
+    await running(["c", "d"], puts);
+    // The others still go up: no retry overlaps them, and no file starts.
+    socket.connect();
+    expect(attempts()).toMatchObject([{ status: "sending" }]);
+    puts.end("c");
+    puts.end("d");
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([
+        { status: "queued", stage: "upload", uploadedIds: ["upload-1"] },
+      ]),
+    );
+    expect(uploads()).toEqual(["done", "waiting", "done", "done", "waiting"]);
+    socket.connect();
+    await running(["b"], puts);
+    puts.end("b");
+    await running(["e"], puts);
+    puts.end("e");
+    expect(await send).toHaveProperty("message");
+    expect(stores).toEqual(["a", "b", "c", "d", "b", "e"]);
+    expect(bound).toEqual([
+      ["upload-1", "upload-5", "upload-3", "upload-4", "upload-6"],
+    ]);
+    stop();
+  });
+
+  it("all stop with 'Abbrechen', and only the missing ones go up again", async () => {
+    await login(ada.email, "password");
+    const puts = held();
+    const send = settled(
+      sendMessageAttempt("c", author, {
+        content: "A",
+        files: named(["a", "b", "c", "d", "e"]),
+      }),
+    );
+    await running(["a"], puts);
+    puts.end("a");
+    await running(["b", "c", "d"], puts);
+    puts.end("c");
+    await running(["b", "d", "e"], puts);
+    const stopped = stopUpload(attempts()[0]!.id)!;
+    expect(puts.under()).toEqual([]);
+    expect(uploads()).toEqual([
+      "done",
+      "waiting",
+      "done",
+      "waiting",
+      "waiting",
+    ]);
+    expect(await send).toHaveProperty("error");
+    expect(attempts()).toEqual([stopped]);
+    store = ok;
+    await sendMessageAttempt("c", author, {
+      content: "",
+      attemptId: stopped.id,
+    });
+    expect(stores.slice(5).toSorted()).toEqual(["b", "d", "e"]);
+    expect(bound).toEqual([
+      ["upload-1", "upload-6", "upload-3", "upload-7", "upload-8"],
+    ]);
+  });
+
+  it("say why the server refused one of them, and start no other", async () => {
+    await login(ada.email, "password");
+    const puts = held();
+    presign = (id) =>
+      Promise.resolve(
+        id === "upload-3" ? json(429, { error: "quota_exceeded" }) : link(id),
+      );
+    const send = settled(
+      sendMessageAttempt("c", author, {
+        content: "A",
+        files: named(["a", "b", "c", "d", "e", "f"]),
+      }),
+    );
+    await running(["a"], puts);
+    puts.end("a");
+    await running(["b", "d"], puts);
+    puts.end("b");
+    puts.end("d");
+    expect(await send).toMatchObject({ error: { code: "quota_exceeded" } });
+    expect(attempts()).toMatchObject([
+      { status: "failed", stage: "presign", retry: false },
+    ]);
+    expect(uploads()?.slice(0, 4)).toEqual(["done", "done", "waiting", "done"]);
+    expect(presigned).not.toContain("f.txt");
+    expect(posts).toEqual([]);
+  });
+});
+
 describe("a voice message (GEL-309)", () => {
   it("is announced to the server with its length and waveform", async () => {
     await login(ada.email, "password");

@@ -179,6 +179,16 @@ export function markUpload(
   });
 }
 
+/** The row's files that were going up wait again. */
+export function pauseUploads(channelId: string, id: string): void {
+  const row = usePendingMessages
+    .getState()
+    .byChannel[channelId]?.find((row) => row.id === id);
+  row?.attachments.forEach(({ upload }, index) => {
+    if (upload === "uploading") markUpload(channelId, id, index, "waiting");
+  });
+}
+
 export function addPending(channelId: string, message: Message): void {
   usePendingMessages.setState((state) => ({
     byChannel: {
@@ -384,7 +394,7 @@ export function stopUpload(id: string): SendAttempt | undefined {
     controller: new AbortController(),
   };
   saveAttempt(stopped);
-  markUpload(attempt.channelId, id, attempt.uploadedIds.length, "waiting");
+  pauseUploads(attempt.channelId, id);
   settleAttempt(id, { error: dropped() });
   return stopped;
 }

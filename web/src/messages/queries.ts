@@ -61,6 +61,7 @@ import {
   spoilersById,
   forgetUploads,
   rejectedUploads,
+  uploadEach,
   uploadFile,
 } from "./uploads.ts";
 import {
@@ -81,6 +82,7 @@ import {
   confirmEcho,
   confirmPending,
   markUpload,
+  pauseUploads,
   forgetAttempt,
   removePending,
   saveAttempt,
@@ -800,33 +802,42 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
   saveAttempt(attempt);
   try {
     requireAttempt(attempt);
-    // One after another: the upload link is the bottleneck, and a retry
-    // continues after the files that already arrived.
-    for (
-      let index = attempt.uploadedIds.length;
-      index < attempt.files.length;
-      index++
-    ) {
-      const uploading = attempt.id;
-      const id = await uploadFile(channelId, attempt.files[index]!, {
-        userId: attempt.stamp.userId,
-        signal: attempt.controller.signal,
-        check: () => requireAttempt(attempt),
-        onStage: (stage) => {
-          attempt = { ...attempt, stage };
-          saveAttempt(attempt);
-          if (stage === "presign")
-            markUpload(channelId, uploading, index, "uploading");
-        },
-        onPercent: (percent) =>
-          markUpload(channelId, uploading, index, "uploading", percent / 100),
+    // A retry continues after the files that already arrived.
+    const uploading = attempt.id;
+    const ids = [...attempt.uploadedIds];
+    const stages: SendAttempt["stage"][] = [];
+    try {
+      await uploadEach(attempt.files, ids.length, async (file, index) => {
+        ids[index] = await uploadFile(channelId, file, {
+          userId: attempt.stamp.userId,
+          signal: attempt.controller.signal,
+          check: () => requireAttempt(attempt),
+          onStage: (stage) => {
+            stages[index] = stage;
+            attempt = { ...attempt, stage };
+            saveAttempt(attempt);
+            if (stage === "presign")
+              markUpload(channelId, uploading, index, "uploading");
+          },
+          onPercent: (percent) =>
+            markUpload(channelId, uploading, index, "uploading", percent / 100),
+        });
+        requireAttempt(attempt);
+        // Without the ones that arrived before a file ahead of them.
+        const missing = attempt.files.findIndex((_, at) => !ids[at]);
+        attempt = {
+          ...attempt,
+          uploadedIds: missing < 0 ? ids : ids.slice(0, missing),
+        };
+        saveAttempt(attempt);
+        markUpload(channelId, uploading, index, "done");
       });
-      attempt = {
-        ...attempt,
-        uploadedIds: [...attempt.uploadedIds, id],
-      };
-      saveAttempt(attempt);
-      markUpload(channelId, attempt.id, index, "done");
+    } catch (error) {
+      // It failed on the first file that is not up; others may have got
+      // further.
+      const stage = stages[attempt.uploadedIds.length];
+      if (stage) attempt = { ...attempt, stage };
+      throw error;
     }
     requireAttempt(attempt);
     attempt = { ...attempt, stage: "bind" };
@@ -904,8 +915,8 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
           : [failure.text, ...(rejected ?? [])].join(" "),
       retry: failure.retry,
     });
-    // The file it broke on is not going up now.
-    markUpload(channelId, attempt.id, attempt.uploadedIds.length, "waiting");
+    // The files it broke on are not going up now.
+    pauseUploads(channelId, attempt.id);
     // No toast: the row itself says it was not sent and offers the retry.
     throw error;
   }
