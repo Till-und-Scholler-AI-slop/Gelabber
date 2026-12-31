@@ -933,7 +933,7 @@ pub async fn bind_to_message(
     held: Option<Uuid>,
 ) -> Result<Vec<Attachment>, ApiError> {
     let mut bound = Vec::with_capacity(ids.len());
-    for id in ids {
+    for (place, id) in (0_i64..).zip(ids) {
         let row = sqlx::query_as::<_, PendingRow>(
             "SELECT id, channel_id, uploader_id, object_key, \
                     content_type, size_bytes, message_id, scheduled_id, \
@@ -948,11 +948,14 @@ pub async fn bind_to_message(
             return Err(invalid());
         }
         // The quota triggers account the size as reserved (the upload's);
-        // from now on the file is the one without metadata.
+        // from now on the file is the one without metadata. `created_at`
+        // keeps the order the message names its files in: uploads overlap,
+        // and one that broke off starts again after the others.
         let updated = sqlx::query_as::<_, AttachmentRow>(concat!(
             "UPDATE attachments SET message_id = $2, scheduled_id = NULL, \
                  channel_id = (SELECT channel_id FROM messages WHERE id = $2), \
                  quota_state='consumed', \
+                 created_at = now() + $3 * interval '1 microsecond', \
                  size_bytes = COALESCE(stripped_size, size_bytes) \
              WHERE id = $1 AND message_id IS NULL \
                AND (scheduled_id IS NOT NULL OR expires_at > clock_timestamp()) \
@@ -961,6 +964,7 @@ pub async fn bind_to_message(
         ))
         .bind(id)
         .bind(message_id)
+        .bind(place)
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(invalid)?;

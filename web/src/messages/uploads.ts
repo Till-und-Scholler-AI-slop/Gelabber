@@ -72,6 +72,77 @@ export async function uploadFile(
   return presign.id;
 }
 
+/** Small files go up this many at a time: their time is mostly round trips. */
+const AT_ONCE = 3;
+/** Together they hold at most this much. A larger file goes alone, as
+ *  overlapping would only make files share the upload link, and their time
+ *  limits. */
+const AT_ONCE_BYTES = 1024 * 1024;
+/** Where the first file takes longer the line is slow: the others then go
+ *  one after another, which leaves pauses for messages, and loses one upload
+ *  when the line breaks. */
+const SLOW_MS = 1000;
+
+/** Uploads the files from `from` on, started in order, and says of each that
+ *  it arrived. The first goes alone: where the connection or the server fails
+ *  it, one upload is lost, not several. After a failure no other file starts,
+ *  and it is thrown once the running ones ended, so a retry finds what
+ *  arrived and nothing under way. Of several failures the first file's
+ *  counts. */
+export function uploadEach(
+  files: readonly File[],
+  from: number,
+  upload: (file: File, index: number) => Promise<string>,
+  arrived: (index: number, id: string) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const failures: { index: number; error: unknown }[] = [];
+    const began = performance.now();
+    let next = from;
+    let atOnce = 1;
+    let running = 0;
+    let bytes = 0;
+    const start = (file: File, index: number) => {
+      running += 1;
+      bytes += file.size;
+      // Starts the next file at once, before anything is drawn.
+      const ended = () => {
+        running -= 1;
+        bytes -= file.size;
+        if (index === from && performance.now() - began < SLOW_MS)
+          atOnce = AT_ONCE;
+        goOn();
+      };
+      upload(file, index).then(
+        (id) => {
+          arrived(index, id);
+          ended();
+        },
+        (error: unknown) => {
+          failures.push({ index, error });
+          ended();
+        },
+      );
+    };
+    const goOn = () => {
+      while (failures.length === 0) {
+        const file = files[next];
+        const room =
+          running === 0 ||
+          (running < atOnce && bytes + (file?.size ?? 0) <= AT_ONCE_BYTES);
+        if (!file || !room) break;
+        start(file, next);
+        next += 1;
+      }
+      if (running > 0) return;
+      const [first] = failures.sort((a, b) => a.index - b.index);
+      if (first) reject(first.error as Error);
+      else resolve();
+    };
+    goOn();
+  });
+}
+
 /** Bound to a message now; attaching a file again needs a new upload. */
 export function forgetUploads(files: readonly File[]): void {
   for (const file of files) arrived.delete(file);
