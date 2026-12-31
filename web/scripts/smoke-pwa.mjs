@@ -323,13 +323,17 @@ async function encodings() {
   for (const { name, raw: file } of files) {
     const path = `/assets/${name}`;
     const etags = new Map();
+    // The entry files may go out as a difference to an older one (GEL-1060).
+    const vary = name.startsWith("index-")
+      ? "Accept-Encoding, Available-Dictionary"
+      : "Accept-Encoding";
     for (const [accepted, encoding, decode] of cases) {
       const what = `${path} for ${accepted}`;
       const headers = accepted ? { "accept-encoding": accepted } : {};
       const answer = await raw(path, headers);
       assert.equal(answer.status, 200, what);
       assert.equal(answer.headers["content-encoding"], encoding, what);
-      assert.equal(answer.headers.vary, "Accept-Encoding", what);
+      assert.equal(answer.headers.vary, vary, what);
       assert.match(
         answer.headers["content-type"],
         name.endsWith(".js") ? /javascript/ : /text\/css/,
@@ -439,6 +443,12 @@ async function serving() {
     assert.match(
       response.headers.get("content-type"),
       asset.endsWith(".js") ? /javascript/ : /text\/css/,
+      asset,
+    );
+    // Kept as a dictionary for the next release's file (GEL-1060).
+    assert.equal(
+      response.headers.get("use-as-dictionary"),
+      `match="/assets/index-*.${asset.endsWith(".js") ? "js" : "css"}"`,
       asset,
     );
     secured(response, asset);
