@@ -95,10 +95,10 @@ WEB_UNIT_TESTS = re.compile(r'web/src/.+\.test\.[^/]+')
 # integration tests (cargo only wants a declared test target to exist, which
 # the Rust jobs check too), the web client's unit tests (the image's `npm run
 # build` type-checks them, as web-lint-build does) and the web scripts
-# other than the public pages' prerender and the compressed copies, which
-# `npm run build` runs.
+# other than the public pages' prerender, the compressed copies and the
+# differences to the last releases, which the image build runs.
 NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
-             re.compile(r'web/scripts/(?!public-pages/|compress-assets\.mjs$).+'))
+             re.compile(r'web/scripts/(?!public-pages/|(?:compress-assets|release-differences)\.mjs$).+'))
 # Sources of the api and web images: a pull request that changes nothing else
 # of an image does not build it, because the Rust test build and
 # web-lint-build compile the same files. Only the image build of the push
