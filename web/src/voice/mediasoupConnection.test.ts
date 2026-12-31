@@ -2715,6 +2715,14 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
       "consumerReady camera-1",
       "consumerReady camera-2",
     ]);
+    await vi.advanceTimersByTimeAsync(0);
+    f.requests.length = 0;
+    f.page.hide(true);
+    await vi.advanceTimersByTimeAsync(UNSEEN_AFTER_MS);
+    expect(f.asked()).toEqual([
+      "pauseConsumer camera-1",
+      "pauseConsumer camera-2",
+    ]);
   });
 
   // More cameras than the client has requests open at once, so that some of
