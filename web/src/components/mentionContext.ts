@@ -24,6 +24,9 @@ type Mentions = {
   /** `@everyone` / `@here` are offered (server channels), and with them
    * every role. */
   keywords: boolean;
+  /** Asks who the names in a draft can mean while `members` is `partial`;
+   * `members.named` has the answer. */
+  lookUp?: (text: string) => void;
 };
 
 export const MentionContext = createContext<Mentions>({

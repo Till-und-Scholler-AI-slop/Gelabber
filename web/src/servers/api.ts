@@ -4,6 +4,7 @@ import { api } from "../api/client.ts";
 import {
   isChannel,
   isMemberJoin,
+  isNamedMembers,
   isOwnTemplate,
   isRules,
   isServer,
@@ -88,6 +89,19 @@ export const getServerFor = (
   api<unknown>(`/servers/${id}?people_of=${channelId}`, { signal }).then(
     wholeDetail,
   );
+
+/** Everyone of the server whose name one of `texts` starts with, and how many
+ * members it has. */
+export const namedMembers = (
+  id: string,
+  texts: readonly string[],
+  signal?: AbortSignal,
+) =>
+  api<unknown>(`/servers/${id}/members/named`, {
+    method: "POST",
+    body: { texts },
+    signal,
+  }).then((value) => whole(value, isNamedMembers, "named members"));
 
 /** `template` is a starter layout's id or a template link's code. */
 export const createServer = (name: string, template: string) =>

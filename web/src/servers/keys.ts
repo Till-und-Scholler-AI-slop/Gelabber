@@ -19,6 +19,9 @@ export const serverKeys = {
       id,
       ...(channelId === undefined ? [] : [channelId]),
     ] as const,
+  /** Not under `servers`: a refresh of those need not ask again. */
+  named: (userId: string, generation: number, id: string, text: string) =>
+    ["user", userId, generation, "namedMembers", id, text] as const,
   invites: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "invites", id] as const,
   bans: (userId: string, generation: number, id: string) =>

@@ -52,7 +52,7 @@ import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { typed } from "./shortcutSheet.testing.ts";
-import type { MentionMembers } from "../messages/mentions.ts";
+import type { MentionMember, MentionMembers } from "../messages/mentions.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's size comes from the stylesheet, with the app's box model
@@ -90,8 +90,10 @@ function Page({
   onEditLast,
   height,
   canSendFiles = true,
+  serverId,
 }: {
   channelId: string;
+  serverId?: string;
   onSent?: () => void;
   onEditLast?: () => boolean;
   height?: number;
@@ -117,6 +119,7 @@ function Page({
           <Composer
             handle={handle}
             channelId={channelId}
+            serverId={serverId}
             channelName="allgemein"
             canSend
             canSendFiles={canSendFiles}
@@ -1740,38 +1743,94 @@ it("holds a message with an @ until all members are there (GEL-1013)", async () 
   });
 });
 
-it("sends a held message with an @ once the member list has failed (GEL-1019)", async () => {
-  const channelId = `c${channel}`;
-  const ada = [{ id: "u1", name: "Ada" }];
-  const pageWith = (members: MentionMembers) => (
-    <MentionContext.Provider
-      value={{
-        members,
-        mentionable: members,
-        roles: [],
-        channels: [],
-        me: "u1",
-        keywords: false,
-      }}
-    >
-      <Page channelId={channelId} />
-    </MentionContext.Provider>
-  );
-  const screen = await render(
-    pageWith(Object.assign([...ada], { partial: true })),
-  );
-  const field = screen.getByRole("combobox", {
-    name: "Nachricht an #allgemein",
+describe("a message with an @ while the member list is on its way (GEL-1054)", () => {
+  const MIA = "11111111-1111-4111-8111-111111111111";
+  const ada = { id: "u1", name: "Ada" };
+  const lookUp = vi.fn<(text: string) => void>();
+  /** The composer, whose people and answer for the draft `set` changes. */
+  async function open(keywords = false) {
+    lookUp.mockClear();
+    const channelId = `c${channel}`;
+    const pageWith = (
+      state: Pick<MentionMembers, "overdue" | "named">,
+      found: MentionMember[] = [],
+    ) => {
+      const members = Object.assign([ada, ...found], {
+        partial: true as const,
+        ...state,
+      });
+      return (
+        <MentionContext.Provider
+          value={{
+            members,
+            mentionable: members,
+            roles: [],
+            channels: [],
+            me: "u1",
+            keywords,
+            lookUp,
+          }}
+        >
+          <Page channelId={channelId} serverId="s1" />
+        </MentionContext.Provider>
+      );
+    };
+    const screen = await render(pageWith({}));
+    const field = screen.getByRole("combobox", {
+      name: "Nachricht an #allgemein",
+    });
+    await frames();
+    return {
+      screen,
+      write: async (text: string) => {
+        await field.fill(text);
+        await userEvent.keyboard("{Enter}");
+      },
+      set: (...args: Parameters<typeof pageWith>) =>
+        screen.rerender(pageWith(...args)),
+    };
+  }
+
+  it("goes out with the person the server found", async () => {
+    const { write, set } = await open();
+    await write("danke @Mia!");
+    expect(lookUp).toHaveBeenCalledExactlyOnceWith("danke @Mia!");
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await set({ named: { text: "danke @Mia!", memberCount: 9000 } }, [
+      { id: MIA, name: "Mia" },
+    ]);
+    await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+      content: `danke <@${MIA}>!`,
+    });
   });
-  await frames();
-  await field.fill("schreib an mia@example.org");
-  await userEvent.keyboard("{Enter}");
-  expect(sent.mutate).not.toHaveBeenCalled();
-  await screen.rerender(
-    pageWith(Object.assign([...ada], { partial: true, overdue: true })),
-  );
-  await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
-  expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
-    content: "schreib an mia@example.org",
+
+  it("goes out as typed only once the list and the question have failed", async () => {
+    const { write, set } = await open();
+    const text = "danke @Mia!";
+    await write(text);
+    await set({ named: { text, memberCount: null } });
+    await frames();
+    await set({ overdue: true });
+    await frames();
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await set({ overdue: true, named: { text, memberCount: null } });
+    await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: text });
+  });
+
+  it("goes out at once where the @ names nobody", async () => {
+    const { write } = await open();
+    await write("schreib an mia@example.org");
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    expect(lookUp).not.toHaveBeenCalled();
+  });
+
+  it("asks before an @everyone with the size of the server", async () => {
+    const { screen, write, set } = await open(true);
+    await write("Hallo @everyone!");
+    await set({ named: { text: "Hallo @everyone!", memberCount: 9001 } });
+    await expect.element(screen.getByText(/9.?000/)).toBeVisible();
+    expect(sent.mutate).not.toHaveBeenCalled();
   });
 });
