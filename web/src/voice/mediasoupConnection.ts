@@ -195,31 +195,56 @@ type Publication = {
   sharp: boolean;
   /** Until when its full layer is left out, by `performance.now()`. */
   sparedUntil: number;
-  /** The frames of its layers when no viewer took the full one. */
-  spareFrames: LayerFrames | null;
+  /** What it had sent when no viewer took the full layer. */
+  sentUnwanted: LayersSent | null;
 };
-/** Frames encoded so far for the full layer and for the smallest one. */
-type LayerFrames = { full: number; least: number };
-/** Share of the smallest layer's frames a full layer has on a line that
- * carries it. */
-const CARRIED_SHARE = 0.9;
-async function layerFrames(
+/** What was sent so far of the full layer, and the frames of the smallest. */
+type LayersSent = {
+  at: number;
+  frames: number;
+  bytes: number;
+  /** Bitrate cap of the full layer. */
+  cap: number;
+  leastFrames: number;
+};
+async function layersSent(
   sender: RTCRtpSender | undefined,
-): Promise<LayerFrames | null> {
+): Promise<LayersSent | null> {
   const layers = [...(sender?.getParameters().encodings ?? [])].sort(
     (a, b) => (a.scaleResolutionDownBy ?? 1) - (b.scaleResolutionDownBy ?? 1),
   );
-  if (!sender || layers.length < 2) return null;
-  const frames = new Map<unknown, unknown>();
+  const [full, least] = [layers[0], layers.at(-1)];
+  if (!sender || !full?.maxBitrate || full === least) return null;
+  const sent = new Map<unknown, RTCOutboundRtpStreamStats>();
   for (const entry of (await sender.getStats()).values())
-    if (entry.type === "outbound-rtp" && entry.rid)
-      frames.set(entry.rid, entry.framesEncoded);
-  const [full, least] = [layers[0], layers.at(-1)].map((layer) =>
-    frames.get(layer?.rid),
+    if (entry.type === "outbound-rtp" && entry.rid) sent.set(entry.rid, entry);
+  const frames = sent.get(full.rid)?.framesEncoded;
+  const bytes = sent.get(full.rid)?.bytesSent;
+  const leastFrames = sent.get(least?.rid)?.framesEncoded;
+  return frames === undefined ||
+    bytes === undefined ||
+    leastFrames === undefined
+    ? null
+    : {
+        at: performance.now(),
+        frames,
+        bytes,
+        cap: full.maxBitrate,
+        leastFrames,
+      };
+}
+/** Whether the line carried the full layer between two looks and had room for
+ * it: every frame, at a quarter of its bitrate cap or more. Where it only just
+ * fits, or not at all, a layer that was left out does not come back cleanly:
+ * the browser tries it, gives up, and the picture stands still for 1.6 s. */
+function carried(before: LayersSent, now: LayersSent): boolean {
+  const smallest = now.leastFrames - before.leastFrames;
+  const rate = ((now.bytes - before.bytes) * 8_000) / (now.at - before.at);
+  return (
+    smallest > 0 &&
+    now.frames - before.frames >= 0.9 * smallest &&
+    rate >= now.cap / 4
   );
-  return typeof full === "number" && typeof least === "number"
-    ? { full, least }
-    : null;
 }
 const VIDEO_KINDS: readonly TrackKind[] = ["v", "s"];
 /** The sound sent with a video source; the server ends it with its parent. */
@@ -821,7 +846,7 @@ export class MediasoupConnection implements MediaConnection {
       paused: input.paused ?? false,
       sharp: false,
       sparedUntil: 0,
-      spareFrames: null,
+      sentUnwanted: null,
     };
     this.publications.set(input.kind, held);
     emitMediaHook("gelabber:media-producer", {
@@ -873,25 +898,22 @@ export class MediasoupConnection implements MediaConnection {
   private wantFullLayer(held: Publication): void {
     const spared = held.sender.sparesFullLayer;
     held.sparedUntil = 0;
-    held.spareFrames = null;
+    held.sentUnwanted = null;
     if (spared) this.options.onFullLayer?.();
   }
-  /** No viewer takes the full layer. It is left out only when the line
-   * carried it since the server said so before: on a line that does not,
-   * there is nothing to save, and trying it anew stops the picture. */
+  /** No viewer takes the full layer. It is left out when the line carried it
+   * since the server said so before. */
   private async spareFullLayer(held: Publication): Promise<void> {
     if (held.sender.sparesFullLayer) {
       held.sparedUntil = performance.now() + SPARED_MS;
       return;
     }
-    const before = held.spareFrames;
-    const now = await layerFrames(held.producer.rtpSender);
+    const before = held.sentUnwanted;
+    const now = await layersSent(held.producer.rtpSender);
     // Wanted, or said again, while the browser counted.
-    if (held.spareFrames !== before) return;
-    held.spareFrames = now;
-    if (!before || !now) return;
-    const least = now.least - before.least;
-    if (least <= 0 || now.full - before.full < CARRIED_SHARE * least) return;
+    if (held.sentUnwanted !== before) return;
+    held.sentUnwanted = now;
+    if (!before || !now || !carried(before, now)) return;
     held.sparedUntil = performance.now() + SPARED_MS;
     this.options.onFullLayer?.();
   }

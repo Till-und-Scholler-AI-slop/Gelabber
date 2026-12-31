@@ -2832,19 +2832,20 @@ describe("the full layer of the own camera (GEL-1078)", () => {
       .flatMap((transport) => transport.producers)
       .find((producer) => producer.id === camera.producerId)!;
     const frames = { r0: 0, r1: 0, r2: 0 };
+    let bytes = 0;
     Object.assign(native.rtpSender, {
       getParameters: () => ({
         encodings: [
           { rid: "r0", scaleResolutionDownBy: 4 },
           { rid: "r1", scaleResolutionDownBy: 2 },
-          { rid: "r2", scaleResolutionDownBy: 1 },
+          { rid: "r2", scaleResolutionDownBy: 1, maxBitrate: 2_000_000 },
         ],
       }),
       getStats: async () =>
         new Map(
           Object.entries(frames).map(([rid, framesEncoded]) => [
             rid,
-            { type: "outbound-rtp", rid, framesEncoded },
+            { type: "outbound-rtp", rid, framesEncoded, bytesSent: bytes },
           ]),
         ),
     });
@@ -2855,8 +2856,9 @@ describe("the full layer of the own camera (GEL-1078)", () => {
         f.connection.handleEvent({ op: "fullLayer", producerId, wanted });
         await tick();
       },
-      /** 20 s of frames, the full layer with `share` of them. */
-      run: (share: number) => {
+      /** 20 s in which the full layer has `share` of the frames, at `rate`. */
+      run: (share: number, rate = 1_000_000) => {
+        bytes += (rate / 8) * 20;
         vi.advanceTimersByTime(20_000);
         frames.r0 += 600;
         frames.r1 += 600;
@@ -2912,8 +2914,13 @@ describe("the full layer of the own camera (GEL-1078)", () => {
   it("is left alone on a line that does not carry it", async () => {
     const { camera, say, run, onFullLayer } = await sending();
     await say(false);
-    for (const share of [0, 0.5]) {
-      run(share);
+    for (const [share, rate] of [
+      [0, 0],
+      [0.5, 1_000_000],
+      // It only just fits.
+      [1, 400_000],
+    ]) {
+      run(share!, rate);
       await say(false);
       expect(camera.sparesFullLayer).toBe(false);
     }
