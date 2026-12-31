@@ -1713,6 +1713,7 @@ async fn a_deleted_channel_keeps_no_realtime_keys(pool: PgPool) {
     // A row of the channel still queued at the delete (the outbox has no
     // foreign key), held back so no worker delivers it first.
     let mut tx = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut tx, c).await.unwrap();
     let id = delivery::revision(&mut tx).await.unwrap();
     delivery::enqueue(
         &mut tx,
