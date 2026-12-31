@@ -1501,6 +1501,12 @@ async fn a_camera_gets_its_full_layer_back_when_it_is_its_turn() {
     f.ready(&f.video).await;
     turn_over().await;
     assert_eq!(preferred(), Some(2));
+
+    // Its turn came before the half size was set: the full layer stays.
+    rest::lower_until_turn(&f.room.engine, &f.video)
+        .await
+        .unwrap();
+    assert_eq!(preferred(), Some(2));
     f.leave().await;
 }
 

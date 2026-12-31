@@ -98,10 +98,23 @@ async fn sharpen(
         }
     });
     if lower {
-        let _gate = sub.gate.lock().await;
-        prefer(engine, sub, FULL_LAYER - 1).await?;
+        lower_until_turn(engine, sub).await?;
     }
     Ok(())
+}
+
+/// The layer below the full one, unless the camera's turn came first: that one
+/// would then stay at half its size.
+pub(super) async fn lower_until_turn(
+    engine: &Arc<Engine>,
+    sub: &Arc<Subscription>,
+) -> Result<(), SfuError> {
+    let _gate = sub.gate.lock().await;
+    if !sub.waits_for_turn.load(Ordering::SeqCst) || sub.layer.load(Ordering::SeqCst) != FULL_LAYER
+    {
+        return Ok(());
+    }
+    prefer(engine, sub, FULL_LAYER - 1).await
 }
 
 /// The full layer, unless the viewer asked for less or hid it meanwhile.
