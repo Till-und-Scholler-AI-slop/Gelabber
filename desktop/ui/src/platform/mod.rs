@@ -616,6 +616,11 @@ impl Platform {
             .unwrap_or_default()
     }
 
+    /// Whether the window is in the tray or minimised.
+    pub fn away(&self, ctx: &Context) -> bool {
+        self.hidden || ctx.input(|i| i.viewport().minimized) == Some(true)
+    }
+
     /// Closes the window for good: it does not go to the tray.
     fn quit(&mut self, ctx: &Context) {
         self.quitting = true;
