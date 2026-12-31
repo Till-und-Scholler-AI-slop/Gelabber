@@ -738,6 +738,14 @@ fn classify(causes: &[String], fallback: String, timeout: bool, connect: bool) -
     Failure::new(message, Some(causes.last().cloned().unwrap_or(fallback)))
 }
 
+#[cfg(all(test, unix))]
+impl Drop for Launcher {
+    fn drop(&mut self) {
+        let ctx = self.ctx.clone();
+        crate::app::testkit::asleep::check(self, &ctx);
+    }
+}
+
 impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();

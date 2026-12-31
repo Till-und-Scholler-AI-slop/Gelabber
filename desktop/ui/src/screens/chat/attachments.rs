@@ -1095,9 +1095,10 @@ pub(super) fn paint_image(
     let original = attachment_url(att.id);
     if !matches!(state, ImageState::Ready(_))
         && url != original
-        && let Some(texture) = images.peek(&original, fit)
+        && images.peek(&original, fit).is_some()
     {
-        state = ImageState::Ready(texture);
+        // Counted as drawn: on screen it must not be dropped.
+        state = images.shown(ui.ctx(), &original, fit);
     }
     if !matches!(state, ImageState::Ready(_))
         && let Some(color) = pictures::placeholder(att)
@@ -4489,6 +4490,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// GEL-1056: an original on screen in place of a thumbnail that does not
+    /// come is in use, however long that takes.
+    #[test]
+    fn an_original_standing_in_is_not_dropped() {
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+        let images = Images::new(client);
+        let ctx = egui::Context::default();
+        let att = photo(1);
+        let original = attachment_url(att.id);
+        images.put(&ctx, &original, [800, 600]);
+        let thumbnail = format!("{original}?size=800");
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(500.0, 375.0));
+        for _ in 0..5 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                paint_image(ui, &images, &att, &thumbnail, (rect, RADIUS), false, false);
+            });
+            output.textures_delta.clear();
+        }
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        images.drop_unseen(&ctx, false, later);
+        assert!(images.peek(&original, Fit::Full).is_some());
     }
 
     /// A page's card and a picture's card show the picture the server kept.
