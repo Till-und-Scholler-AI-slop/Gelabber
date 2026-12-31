@@ -2820,7 +2820,7 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
 describe("the full layer of the own camera (GEL-1078)", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("is spared from the server's word until it is wanted, or the word grows old", async () => {
+  async function sending() {
     vi.useFakeTimers({ toFake: ["performance"] });
     const onFullLayer = vi.fn();
     const f = fixture(undefined, { onFullLayer });
@@ -2828,26 +2828,89 @@ describe("the full layer of the own camera (GEL-1078)", () => {
     const camera = await f.connection.publish(
       publication("v", new Capture("camera", "video")),
     );
-    const say = (wanted: boolean, producerId = camera.producerId) =>
-      f.connection.handleEvent({ op: "fullLayer", producerId, wanted });
-    expect(camera.sparesFullLayer).toBe(false);
+    const native = f.device.transports
+      .flatMap((transport) => transport.producers)
+      .find((producer) => producer.id === camera.producerId)!;
+    const frames = { r0: 0, r1: 0, r2: 0 };
+    Object.assign(native.rtpSender, {
+      getParameters: () => ({
+        encodings: [
+          { rid: "r0", scaleResolutionDownBy: 4 },
+          { rid: "r1", scaleResolutionDownBy: 2 },
+          { rid: "r2", scaleResolutionDownBy: 1 },
+        ],
+      }),
+      getStats: async () =>
+        new Map(
+          Object.entries(frames).map(([rid, framesEncoded]) => [
+            rid,
+            { type: "outbound-rtp", rid, framesEncoded },
+          ]),
+        ),
+    });
+    return {
+      camera,
+      onFullLayer,
+      say: async (wanted: boolean, producerId = camera.producerId) => {
+        f.connection.handleEvent({ op: "fullLayer", producerId, wanted });
+        await tick();
+      },
+      /** 20 s of frames, the full layer with `share` of them. */
+      run: (share: number) => {
+        vi.advanceTimersByTime(20_000);
+        frames.r0 += 600;
+        frames.r1 += 600;
+        frames.r2 += 600 * share;
+      },
+    };
+  }
 
-    say(false, "an-older-camera");
+  it("is left out once it was not wanted for a while, until it is wanted", async () => {
+    const { camera, say, run, onFullLayer } = await sending();
+    await say(false);
     expect(camera.sparesFullLayer).toBe(false);
-    say(false);
+    run(1);
+    await say(false, "an-older-camera");
+    expect(camera.sparesFullLayer).toBe(false);
+    await say(false);
     expect(camera.sparesFullLayer).toBe(true);
-    say(true);
-    expect(camera.sparesFullLayer).toBe(false);
-    expect(onFullLayer).toHaveBeenCalledTimes(2);
-
     // Said again and again, it holds.
     for (let round = 0; round < 5; round += 1) {
-      say(false);
-      vi.advanceTimersByTime(20_000);
+      run(0);
+      await say(false);
       expect(camera.sparesFullLayer).toBe(true);
     }
-    expect(onFullLayer).toHaveBeenCalledTimes(3);
+    expect(onFullLayer).toHaveBeenCalledTimes(1);
+    await say(true);
+    expect(camera.sparesFullLayer).toBe(false);
+    expect(onFullLayer).toHaveBeenCalledTimes(2);
+    // The count starts over.
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(false);
+  });
+
+  it("is sent again when the server says no more", async () => {
+    const { camera, say, run } = await sending();
+    await say(false);
+    run(1);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(true);
     vi.advanceTimersByTime(60_000);
     expect(camera.sparesFullLayer).toBe(false);
+  });
+
+  it("is left alone on a line that does not carry it", async () => {
+    const { camera, say, run, onFullLayer } = await sending();
+    await say(false);
+    for (const share of [0, 0.5]) {
+      run(share);
+      await say(false);
+      expect(camera.sparesFullLayer).toBe(false);
+    }
+    expect(onFullLayer).not.toHaveBeenCalled();
+    // The line got better.
+    run(1);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(true);
   });
 });

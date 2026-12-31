@@ -193,9 +193,34 @@ type Publication = {
   paused: boolean;
   /** The mode the server last heard for this screen producer. */
   sharp: boolean;
-  /** Until when no viewer takes its full layer, by `performance.now()`. */
+  /** Until when its full layer is left out, by `performance.now()`. */
   sparedUntil: number;
+  /** The frames of its layers when no viewer took the full one. */
+  spareFrames: LayerFrames | null;
 };
+/** Frames encoded so far for the full layer and for the smallest one. */
+type LayerFrames = { full: number; least: number };
+/** Share of the smallest layer's frames a full layer has on a line that
+ * carries it. */
+const CARRIED_SHARE = 0.9;
+async function layerFrames(
+  sender: RTCRtpSender | undefined,
+): Promise<LayerFrames | null> {
+  const layers = [...(sender?.getParameters().encodings ?? [])].sort(
+    (a, b) => (a.scaleResolutionDownBy ?? 1) - (b.scaleResolutionDownBy ?? 1),
+  );
+  if (!sender || layers.length < 2) return null;
+  const frames = new Map<unknown, unknown>();
+  for (const entry of (await sender.getStats()).values())
+    if (entry.type === "outbound-rtp" && entry.rid)
+      frames.set(entry.rid, entry.framesEncoded);
+  const [full, least] = [layers[0], layers.at(-1)].map((layer) =>
+    frames.get(layer?.rid),
+  );
+  return typeof full === "number" && typeof least === "number"
+    ? { full, least }
+    : null;
+}
 const VIDEO_KINDS: readonly TrackKind[] = ["v", "s"];
 /** The sound sent with a video source; the server ends it with its parent. */
 const CHILD: Partial<Record<TrackKind, TrackKind>> = { s: "sa" };
@@ -796,6 +821,7 @@ export class MediasoupConnection implements MediaConnection {
       paused: input.paused ?? false,
       sharp: false,
       sparedUntil: 0,
+      spareFrames: null,
     };
     this.publications.set(input.kind, held);
     emitMediaHook("gelabber:media-producer", {
@@ -843,6 +869,31 @@ export class MediasoupConnection implements MediaConnection {
       ),
       vp9Svc,
     };
+  }
+  private wantFullLayer(held: Publication): void {
+    const spared = held.sender.sparesFullLayer;
+    held.sparedUntil = 0;
+    held.spareFrames = null;
+    if (spared) this.options.onFullLayer?.();
+  }
+  /** No viewer takes the full layer. It is left out only when the line
+   * carried it since the server said so before: on a line that does not,
+   * there is nothing to save, and trying it anew stops the picture. */
+  private async spareFullLayer(held: Publication): Promise<void> {
+    if (held.sender.sparesFullLayer) {
+      held.sparedUntil = performance.now() + SPARED_MS;
+      return;
+    }
+    const before = held.spareFrames;
+    const now = await layerFrames(held.producer.rtpSender);
+    // Wanted, or said again, while the browser counted.
+    if (held.spareFrames !== before) return;
+    held.spareFrames = now;
+    if (!before || !now) return;
+    const least = now.least - before.least;
+    if (least <= 0 || now.full - before.full < CARRIED_SHARE * least) return;
+    held.sparedUntil = performance.now() + SPARED_MS;
+    this.options.onFullLayer?.();
   }
   private noteVideoCodecs(next: VideoCodecs): void {
     // The event can overtake the `capabilities` result, and the other way.
@@ -1084,13 +1135,10 @@ export class MediasoupConnection implements MediaConnection {
       return;
     }
     if (event.op === "fullLayer") {
-      for (const held of this.publications.values()) {
-        if (held.producer.id !== event.producerId) continue;
-        const before = held.sender.sparesFullLayer;
-        held.sparedUntil = event.wanted ? 0 : performance.now() + SPARED_MS;
-        if (held.sender.sparesFullLayer !== before)
-          this.options.onFullLayer?.();
-      }
+      for (const held of this.publications.values())
+        if (held.producer.id === event.producerId)
+          if (event.wanted) this.wantFullLayer(held);
+          else void this.spareFullLayer(held).catch(() => {});
       return;
     }
     if (event.op === "codecs") {

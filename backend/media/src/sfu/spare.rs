@@ -2,17 +2,18 @@
 //!
 //! Viewers with small tiles take half of a camera (GEL-1035) and hidden pages
 //! none of it (GEL-1033). Once nobody has wanted the full layer for a while,
-//! its sender is told and stops it; the first viewer to want it brings it back
-//! at once. A viewer that cannot say what it needs wants it all the time, and
+//! its sender is told and stops it, provided its line carries it at all; the
+//! first viewer to want it brings it back at once. A viewer that cannot say what it needs wants it all the time, and
 //! a sender that does not know the frame goes on as before. The word that the
 //! layer is spared holds for a while only (`SPARED_MS` in the web client), so
 //! it is repeated: a sender that hears no more of it sends everything again.
 use super::*;
 use mediasoup::producer::ProducerType;
 
-/// How long nobody must have wanted the layer: longer than a look into the
-/// chat, as it takes the sender seconds to be back at its full bitrate.
-const PATIENCE: Duration = Duration::from_secs(30);
+/// How long nobody must have wanted the layer before the sender hears of it.
+/// It counts its frames until it hears it again and then leaves the layer out,
+/// so after half a minute: it needs seconds to be back at its full bitrate.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// How often the sender hears again that nobody wants it.
 const REPEAT: Duration = Duration::from_secs(20);
 const SWEEP: Duration = Duration::from_secs(5);
@@ -138,13 +139,13 @@ mod tests {
             told
         };
         assert_eq!(
-            [0, 25, 30, 35, 50].map(spared),
+            [0, 5, 10, 15, 30].map(spared),
             [false, false, true, false, true]
         );
         assert!(asked());
         // It has the layer on already.
         assert!(!asked());
         // The wait starts over.
-        assert_eq!([55, 80, 85].map(spared), [false, false, true]);
+        assert_eq!([35, 40, 45].map(spared), [false, false, true]);
     }
 }
