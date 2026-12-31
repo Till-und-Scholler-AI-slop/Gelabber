@@ -210,7 +210,13 @@ impl ChannelMessages {
     /// The first page (or a refetch after a gap) replaces what was loaded.
     /// Rows newer than the page came live while it was requested and stay;
     /// before the first load, every row held came that way.
-    pub fn replace(&mut self, mut page: MessagePage) {
+    pub fn replace(&mut self, page: MessagePage) {
+        self.replace_after(page, None);
+    }
+
+    /// [`Self::replace`]; what is held up to `before` came before the page
+    /// was read, so rows it lacks were deleted.
+    fn replace_after(&mut self, mut page: MessagePage, before: Option<(Timestamp, Uuid)>) {
         let first_load = !self.loaded;
         self.without_deleted(&mut page.messages);
         let newest = page.messages.last().map(Message::order_key);
@@ -226,7 +232,7 @@ impl ChannelMessages {
             let keep = if first_load {
                 oldest.is_none_or(|o| message.order_key() >= o)
             } else {
-                newest.is_some_and(|n| message.order_key() > n)
+                Some(message.order_key()) > newest.max(before)
             };
             if keep {
                 self.upsert(message);
@@ -368,21 +374,27 @@ impl ChannelMessages {
         let joined = self.joined.or_else(|| self.newest());
         let first = page.messages.first().map(Message::order_key);
         let overlaps = self.loaded && first.is_some() && first <= joined;
+        // The page was read after the last missed event.
+        let before = self.joined.filter(|_| self.gaps == gaps);
         // Events missed since the page was asked for may be missing in it.
         self.joined = (self.gaps != gaps).then(|| {
             let newest = page.messages.last().map(Message::order_key);
             newest.unwrap_or_default()
         });
         if !overlaps {
-            self.replace(page);
+            self.replace_after(page, before);
             return;
         }
         let start = page.messages[0].order_key();
         let end = page.messages[page.messages.len() - 1].order_key();
-        // Rows past the page's end came live after it was read.
+        // Rows before the page are older ones, if there are any. Rows past
+        // its end came live after it was read, except those from before the
+        // missed events.
         self.messages.retain(|m| {
             let key = m.order_key();
-            key < start || key > end || page.messages.iter().any(|p| p.id == m.id)
+            page.has_more && key < start
+                || Some(key) > before.max(Some(end))
+                || page.messages.iter().any(|p| p.id == m.id)
         });
         for message in page.messages {
             self.upsert(message);
