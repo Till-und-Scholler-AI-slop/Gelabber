@@ -20,7 +20,7 @@ const BEFORE: Duration = Duration::from_millis(250);
 
 /// Frames until a page that moves (a spinner, a skeleton) is left alone: it
 /// draws on by itself.
-const SETTLES: usize = 30;
+const SETTLES: usize = 12;
 
 thread_local! {
     /// How far this thread's clocks are ahead, in ns.
@@ -125,7 +125,8 @@ fn texts(shapes: &[ClippedShape]) -> Vec<String> {
 
 /// Draws until two frames are alike and nothing is on its way.
 fn settle(app: &mut Launcher, ctx: &egui::Context) -> Option<Frame> {
-    let step = Duration::from_millis(16);
+    // Short animations are over after a few.
+    let step = Duration::from_millis(100);
     let mut last = draw(app, ctx, step);
     for _ in 0..SETTLES {
         if last.moves {
