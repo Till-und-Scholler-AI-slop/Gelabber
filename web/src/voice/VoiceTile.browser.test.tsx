@@ -18,6 +18,7 @@ import {
   waitingStream,
 } from "./pictureStream.testing.ts";
 import { stubWakeLock } from "./wakeLock.testing.ts";
+import { finger } from "../components/touch.testing.ts";
 
 // GEL-152: a mouse-driven browser let the screen go dark during a Live.
 describe("screen wake lock of a video tile", () => {
@@ -156,6 +157,55 @@ describe("the sound of one watched Live (GEL-215)", () => {
     await expect
       .element(quality.getByRole("menuitemradio", { name: /^Automatisch/ }))
       .toBeChecked();
+  });
+});
+
+// GEL-1076: after a tap Safari keeps the tile hovered, so its buttons stay on
+// show long after the tap counts as over.
+describe('a finger on a camera\'s "…"', () => {
+  afterEach(stopPictures);
+  const more = () =>
+    page.getByRole("button", { name: "Weitere Aktionen: mia" });
+  const menu = () => page.getByRole("menu", { name: "Weitere Aktionen: mia" });
+  const shown = () =>
+    getComputedStyle(document.querySelector(".voice-video-actions")!).opacity;
+  const tap = () => {
+    const button = more().element() as HTMLElement;
+    const touch = finger(button);
+    touch.down();
+    touch.up();
+    button.click();
+  };
+  const show = async () => {
+    await render(
+      <>
+        <p>Neben der Kamera</p>
+        <VoiceTile
+          stream={pictureStream()}
+          label="mia"
+          onTogglePin={() => {}}
+        />
+      </>,
+    );
+    await userEvent.hover(page.getByText("Neben der Kamera"));
+    await expect.poll(shown).toBe("0");
+  };
+
+  it("opens the menu while the button is on show", async () => {
+    await show();
+    await userEvent.hover(page.getByRole("figure", { name: "mia" }));
+    await expect.poll(shown).toBe("1");
+    tap();
+    await expect.element(menu()).toBeVisible();
+  });
+
+  it("only shows the button that was out of sight, and the next tap opens it", async () => {
+    await show();
+    tap();
+    await expect.poll(shown).toBe("1");
+    await expect.element(menu()).not.toBeInTheDocument();
+    tap();
+    await expect.element(menu()).toBeVisible();
   });
 });
 
