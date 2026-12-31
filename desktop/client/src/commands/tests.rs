@@ -2925,3 +2925,70 @@ fn an_older_page_goes_when_its_place_is_gone() {
         assert!(h.has_more);
     });
 }
+
+/// At the start of the app the newest page is read again while the rows
+/// around the first unread message load: the later answer keeps them.
+#[test]
+fn a_late_newest_page_keeps_the_rows_around_the_first_unread_message() {
+    let dm = Uuid::from_u128(5);
+    let row = move |n: u128| {
+        serde_json::json!({
+            "id": Uuid::from_u128(n), "channel_id": dm, "content": format!("m{n}"),
+            "author": {"id": Uuid::from_u128(2), "name": "Jonas", "avatar_url": null},
+            "created_at": chrono::DateTime::from_timestamp(n as i64, 0), "revision": 1,
+            "created_order": n as i64, "attachments": [], "reactions": [],
+        })
+    };
+    let page = move |rows: &[u128], more: bool| {
+        let rows: Vec<_> = rows.iter().map(|n| row(*n)).collect();
+        serde_json::json!({"messages": rows, "has_more": more})
+    };
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let held = parking_lot::Mutex::new(held);
+    let (url, seen) = recorded(move |line| {
+        if line.contains("/context") {
+            let rows = [row(100), row(101)];
+            let around = serde_json::json!({
+                "target_id": Uuid::from_u128(100), "messages": rows, "before": "", "after": "",
+            });
+            return ("200 OK", around.to_string());
+        }
+        if !line.contains(&format!("/channels/{dm}/messages")) {
+            return unknown();
+        }
+        if line.contains("after=") {
+            return ("200 OK", page(&[100, 101], true).to_string());
+        }
+        let _ = held.lock().recv();
+        ("200 OK", page(&[900], true).to_string())
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, dm);
+    client.write(|s| {
+        s.channel_mut(dm)
+            .replace(serde_json::from_value(page(&[900], true)).unwrap());
+        let read = serde_json::json!({
+            "channel_id": dm, "server_id": null, "read_message_id": Uuid::from_u128(100),
+            "read_at": chrono::DateTime::from_timestamp(100, 0), "read_order": 100,
+            "membership_at": chrono::DateTime::from_timestamp(1, 0), "latest_order": 900,
+            "unread_count": 100, "mention_count": 0, "suppress_everyone": false,
+            "content_hidden": false,
+        });
+        s.read.insert(dm, serde_json::from_value(read).unwrap());
+    });
+    let asked = |what: &str| seen.lock().iter().any(|line| line.contains(what));
+    let shown = || -> Vec<i64> {
+        client.with_state(|s| {
+            let rows = &s.channels[&dm].messages;
+            rows.iter().map(|m| m.created_order).collect()
+        })
+    };
+    client.on_gateway(GatewayEvent::Ready);
+    wait("the newest page", || asked("/messages?limit="));
+    client.load_unread(dm);
+    wait("the rows around", || shown() == [100, 101]);
+    answer.send(()).unwrap();
+    wait("its answer", || asked("after=") || shown() == [900]);
+    assert_eq!(shown(), [100, 101]);
+    assert!(client.with_state(|s| s.channels[&dm].apart.is_some()));
+}
