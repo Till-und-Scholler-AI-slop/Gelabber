@@ -117,7 +117,8 @@ pub fn plays(ui: &Ui, rect: Rect, open: bool) -> bool {
 /// picture, or while it [`plays`] its animation, the still standing in
 /// until that is there. The animation is fetched only while it plays: an
 /// uploaded animated avatar's `/animated` file, or a linked picture itself
-/// (its first frame is the still).
+/// (its first frame is the still). A row keeps an uploaded still small; the
+/// open card keeps it large, for the viewer it opens in.
 pub fn texture(
     ui: &Ui,
     images: &Images,
@@ -125,13 +126,22 @@ pub fn texture(
     url: &str,
     open: bool,
 ) -> Option<TextureHandle> {
-    // A linked picture is one download and one cache entry for both.
-    let (animation, still) = match crate::screens::settings::profile::animated_avatar_url(url) {
-        Some(animation) => (Some(Cow::Owned(animation)), Fit::Full),
-        None if !url.starts_with('/') => (Some(Cow::Borrowed(url)), Fit::Avatar),
-        None => (None, Fit::Full),
+    let uploaded = if open {
+        Fit::Full
+    } else {
+        Fit::of_avatar(rect.width(), ui.pixels_per_point())
     };
-    let still = images.shown(ui.ctx(), url, still).texture().cloned();
+    // A linked picture is one download and one cache entry for both.
+    let (animation, fit) = match crate::screens::settings::profile::animated_avatar_url(url) {
+        Some(animation) => (Some(Cow::Owned(animation)), uploaded),
+        None if !url.starts_with('/') => (Some(Cow::Borrowed(url)), Fit::Avatar),
+        None => (None, uploaded),
+    };
+    let still = images
+        .shown(ui.ctx(), url, fit)
+        .texture()
+        .cloned()
+        .or_else(|| images.stand_in(ui.ctx(), url, fit));
     animation
         .filter(|_| plays(ui, rect, open))
         .and_then(|url| {
@@ -525,6 +535,63 @@ mod tests {
         let first = settle(LARGEST_AVATAR, 50.0, Some(rect.center()), [256, 256]);
         let second = settle(LARGEST_AVATAR, 61.0, Some(rect.center()), [256, 256]);
         assert_ne!(first, second, "the largest upload's second frame");
+    }
+
+    /// GEL-1055: a row holds an uploaded avatar as large as it is drawn, not
+    /// as large as it was uploaded; the open card and a sharper screen get
+    /// their larger one, and never show the initials on the way there.
+    #[test]
+    fn a_row_keeps_a_small_avatar_and_the_card_a_large_one() {
+        const URL: &str = "/api/avatars/x/1.png";
+        let origin = serve(vec![(URL, png(256, 256))]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let draw = |width: f32, scale: f32, open: bool| {
+            ctx.set_pixels_per_point(scale);
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(width));
+            let mut drawn = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                drawn = texture(ui, &images, rect, URL, open);
+            });
+            output.textures_delta.clear();
+            drawn.map(|t| t.resolution()[0])
+        };
+        let settle = |width: f32, scale: f32, open: bool, side: usize| {
+            crate::app::testkit::eventually("the avatar's size", || {
+                draw(width, scale, open) == Some(side)
+            });
+        };
+        // The scale holds from the pass after it was set.
+        draw(36.0, 1.0, false);
+        settle(36.0, 1.0, false, 128);
+        assert_eq!(draw(64.0, 1.0, true), Some(128), "the card's stand-in");
+        settle(64.0, 1.0, true, 256);
+        assert_eq!(draw(36.0, 1.0, false), Some(128));
+        assert_eq!(draw(65.0, 1.0, false), Some(256), "wider than a row");
+        // A window moved to a sharper screen, and on to one that the small
+        // size is not enough for.
+        draw(64.0, 2.0, false);
+        assert_eq!(draw(64.0, 2.0, false), Some(128));
+        draw(36.0, 3.0, false);
+        assert_eq!(draw(36.0, 3.0, false), Some(256));
+    }
+
+    /// A row whose own size cannot load shows the size that is there.
+    #[test]
+    fn an_avatar_that_fails_in_one_size_shows_in_another() {
+        const URL: &str = "/api/avatars/x/1.png";
+        let images = Images::new(Client::new("http://127.0.0.1:9").expect("client"));
+        let ctx = egui::Context::default();
+        images.put(&ctx, URL, [256, 256]);
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(36.0));
+        crate::app::testkit::eventually("the row's size to fail", || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let shown = texture(ui, &images, rect, URL, false).expect("the large one");
+                assert_eq!(shown.resolution(), [256, 256]);
+            });
+            output.textures_delta.clear();
+            images.failed_at(URL).is_some()
+        });
     }
 
     /// GEL-111: each presence has its own shape, not only its colour, and

@@ -68,8 +68,11 @@ impl Animation {
 /// How large a picture is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
-    /// Up to what covers the monitor (the lightbox, artwork, avatars).
+    /// Up to what covers the monitor (the lightbox, artwork, a large avatar).
     Full,
+    /// An avatar in a row ([`Fit::of_avatar`]): up to what covers a square of
+    /// [`ROW_SIDE`] pixels.
+    Row,
     /// Up to what covers [`AVATAR`]: an avatar that plays, wherever it does.
     Avatar,
     /// Inside the chat: up to what covers [`INLINE`] at the screen's scale.
@@ -77,6 +80,48 @@ pub enum Fit {
     /// What stands in a spoiler's place: its colours, and nothing one could
     /// read or recognise.
     Blurred,
+}
+
+/// The widest place, in points, that shows an avatar at [`Fit::Row`].
+const ROW: f32 = 64.0;
+/// The side of a [`Fit::Row`] in pixels. The renderer has no mipmaps: from
+/// 64 pixels a row's 36 points look softer than from the whole picture.
+const ROW_SIDE: u32 = 128;
+
+impl Fit {
+    /// For an uploaded avatar `width` points wide at the screen's `scale`.
+    pub fn of_avatar(width: f32, scale: f32) -> Self {
+        if width <= ROW && ROW * scale <= ROW_SIDE as f32 {
+            Self::Row
+        } else {
+            Self::Full
+        }
+    }
+}
+
+/// `image` for a [`Fit::Row`], scaled so that its detail stays sharp.
+fn row_sized(image: ColorImage) -> ColorImage {
+    let [w, h] = image.resolution();
+    let limit = Limit {
+        max_side: usize::MAX,
+        cover: Some([ROW_SIDE; 2]),
+    };
+    let [to_w, to_h] = fitted(w as u32, h as u32, &limit);
+    if [to_w as usize, to_h as usize] == [w, h] {
+        return image;
+    }
+    let whole = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+        image::Rgba(image[(x as usize, y as usize)].to_array())
+    });
+    let filter = image::imageops::FilterType::Lanczos3;
+    let mut small = image::imageops::resize(&whole, to_w, to_h, filter);
+    // The filter overshoots; a premultiplied colour stays within its alpha.
+    for image::Rgba([r, g, b, a]) in small.pixels_mut() {
+        for colour in [r, g, b] {
+            *colour = (*colour).min(*a);
+        }
+    }
+    ColorImage::from_rgba_premultiplied([to_w as usize, to_h as usize], small.as_raw())
 }
 
 /// A blurred picture's size in pixels, and how far each of them spreads.
@@ -320,7 +365,7 @@ impl Images {
         let scale = ctx.pixels_per_point().max(1.0);
         let cover = match fit {
             Fit::Full => ctx.input(|i| i.viewport().monitor_size).map(|m| m * scale),
-            Fit::Avatar => Some(Vec2::from(AVATAR)),
+            Fit::Row | Fit::Avatar => Some(Vec2::from(AVATAR)),
             Fit::Inline => Some(Vec2::from(INLINE) * scale),
             Fit::Blurred => Some(Vec2::from(BLURRED)),
         };
@@ -354,11 +399,17 @@ impl Images {
                 };
                 let frames = match (fit, frames.first()) {
                     (Fit::Blurred, Some((first, _))) => vec![(blurred(first), 0.0)],
+                    (Fit::Row, Some(_)) => frames
+                        .into_iter()
+                        .take(1)
+                        .map(|(first, delay)| (row_sized(first), delay))
+                        .collect(),
                     _ => frames,
                 };
                 let bytes: usize = frames.iter().map(|(i, _)| i.pixels().len() * 4).sum();
                 let name = match fit {
                     Fit::Full => url.clone(),
+                    Fit::Row => format!("{url}@row"),
                     Fit::Avatar => format!("{url}@avatar"),
                     Fit::Inline => format!("{url}@inline"),
                     Fit::Blurred => format!("{url}@blurred"),
@@ -468,6 +519,18 @@ impl Images {
         }
     }
 
+    /// The avatar at `url` in its other size, if that is there, counted as
+    /// drawn: it stands in while `fit` loads or when that failed.
+    pub fn stand_in(&self, ctx: &egui::Context, url: &str, fit: Fit) -> Option<TextureHandle> {
+        let other = match fit {
+            Fit::Row => Fit::Full,
+            Fit::Full => Fit::Row,
+            _ => return None,
+        };
+        self.peek(url, other)
+            .and_then(|_| self.shown(ctx, url, other).texture().cloned())
+    }
+
     /// Whether the picture at `fit` failed for good because it is too
     /// large to show, without counting as drawn.
     pub fn too_large(&self, url: &str, fit: Fit) -> bool {
@@ -497,19 +560,10 @@ impl Images {
 
     /// Asks for a picture that failed again ("Erneut laden").
     pub fn retry(&self, url: &str) {
-        let mut cache = self.cache.lock();
-        for fit in [Fit::Full, Fit::Avatar, Fit::Inline, Fit::Blurred] {
-            let key = (url.to_owned(), fit);
-            if matches!(
-                cache.entries.get(&key),
-                Some(Entry {
-                    kind: Kind::Failed { .. },
-                    ..
-                })
-            ) {
-                cache.entries.remove(&key);
-            }
-        }
+        self.cache
+            .lock()
+            .entries
+            .retain(|(at, _), entry| at != url || !matches!(entry.kind, Kind::Failed { .. }));
     }
 
     /// When the picture at `url` last failed to load, if it did.
@@ -1352,6 +1406,30 @@ pub(crate) mod tests {
             done
         });
         settled.expect("drawn")
+    }
+
+    /// A row's avatar keeps the fine detail of a large one, its proportions
+    /// and its transparent edge; a small one is kept as it is.
+    #[test]
+    fn a_row_avatar_is_small_and_sharp() {
+        let mut stripes = ColorImage::filled([256, 512], egui::Color32::TRANSPARENT);
+        for y in 0..512 {
+            for x in 0..128 {
+                let light = if x / 4 % 2 == 0 { 255 } else { 0 };
+                stripes[(x, y)] = egui::Color32::from_gray(light);
+            }
+        }
+        let small = row_sized(stripes);
+        assert_eq!(small.resolution(), [128, 256]);
+        let row: Vec<u8> = (8..56).map(|x| small[(x, 128)].r()).collect();
+        let (low, high) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(*low < 20 && *high > 235, "{row:?}");
+        for colour in small.pixels() {
+            let [r, g, b, a] = colour.to_array();
+            assert!(r <= a && g <= a && b <= a, "{colour:?}");
+        }
+        let tiny = ColorImage::filled([40, 30], egui::Color32::GOLD);
+        assert_eq!(row_sized(tiny.clone()), tiny);
     }
 
     /// A spoiler's stand-in keeps the colours and none of the shapes.
