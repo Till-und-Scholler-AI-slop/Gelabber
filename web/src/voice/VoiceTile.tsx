@@ -467,7 +467,8 @@ function VideoSurface({
     }
   };
   // Under a finger the actions show on a first tap; that tap does not also
-  // press one of them unseen.
+  // press one of them unseen. They also stay for as long as the tile keeps the
+  // finger's hover or the focus, so what counts is what was on show.
   const shownOnPress = useRef(true);
 
   return (
@@ -490,7 +491,11 @@ function VideoSurface({
         zooming.onPointerDown(event);
         if (immersive) wake();
         else if (event.pointerType !== "mouse") {
-          shownOnPress.current = awake;
+          const actions = event.currentTarget.querySelector(
+            ".voice-video-actions",
+          );
+          shownOnPress.current =
+            awake || (!!actions && getComputedStyle(actions).opacity === "1");
           wake();
         }
       }}
