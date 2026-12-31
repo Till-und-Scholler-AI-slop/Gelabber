@@ -234,7 +234,7 @@ async function layersSent(
       };
 }
 /** Whether the line carried the full layer between two looks and had room for
- * it: every frame, at a quarter of its bitrate cap or more. Where it only just
+ * it: every frame, at a third of its bitrate cap or more. Where it only just
  * fits, or not at all, a layer that was left out does not come back cleanly:
  * the browser tries it, gives up, and the picture stands still for 1.6 s. */
 function carried(before: LayersSent, now: LayersSent): boolean {
@@ -243,7 +243,7 @@ function carried(before: LayersSent, now: LayersSent): boolean {
   return (
     smallest > 0 &&
     now.frames - before.frames >= 0.9 * smallest &&
-    rate >= now.cap / 4
+    rate >= now.cap / 3
   );
 }
 const VIDEO_KINDS: readonly TrackKind[] = ["v", "s"];

@@ -2918,7 +2918,7 @@ describe("the full layer of the own camera (GEL-1078)", () => {
       [0, 0],
       [0.5, 1_000_000],
       // It only just fits.
-      [1, 400_000],
+      [1, 600_000],
     ]) {
       run(share!, rate);
       await say(false);
