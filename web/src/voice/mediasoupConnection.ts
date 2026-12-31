@@ -902,8 +902,10 @@ export class MediasoupConnection implements MediaConnection {
     if (spared) this.options.onFullLayer?.();
   }
   /** No viewer takes the full layer. It is left out when the line carried it
-   * since the server said so before. */
+   * since the server said so before. Only in VP8: H.264 comes from a hardware
+   * encoder, and Safari's took up to 4 s until viewers had the layer again. */
   private async spareFullLayer(held: Publication): Promise<void> {
+    if (held.mime !== "video/vp8") return;
     if (held.sender.sparesFullLayer) {
       held.sparedUntil = performance.now() + SPARED_MS;
       return;

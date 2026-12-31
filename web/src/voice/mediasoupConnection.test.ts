@@ -2820,10 +2820,33 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
 describe("the full layer of the own camera (GEL-1078)", () => {
   afterEach(() => vi.useRealTimers());
 
-  async function sending() {
+  async function sending(codec = "video/vp8") {
     vi.useFakeTimers({ toFake: ["performance"] });
     const onFullLayer = vi.fn();
-    const f = fixture(undefined, { onFullLayer });
+    const f = fixture(undefined, {
+      onFullLayer,
+      hardwareVideo: async () => ({ av1: false, h264: true, vp9Svc: false }),
+    });
+    f.device.sendRtpCapabilities = {
+      codecs: [
+        ...capabilities.codecs!,
+        {
+          kind: "video",
+          mimeType: "video/H264",
+          preferredPayloadType: 102,
+          clockRate: 90000,
+          parameters: {
+            "packetization-mode": 1,
+            "profile-level-id": "42e01f",
+          },
+        },
+      ],
+    };
+    f.intercept((method) =>
+      method === "capabilities"
+        ? Promise.resolve({ codecs: { video: [codec], revision: 1 } })
+        : undefined,
+    );
     await f.start();
     const camera = await f.connection.publish(
       publication("v", new Capture("camera", "video")),
@@ -2909,6 +2932,15 @@ describe("the full layer of the own camera (GEL-1078)", () => {
     await say(true);
     await counting;
     expect(camera.sparesFullLayer).toBe(false);
+  });
+
+  it("is always sent in H.264", async () => {
+    const { camera, say, run, onFullLayer } = await sending("video/h264");
+    await say(false);
+    run(1);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(false);
+    expect(onFullLayer).not.toHaveBeenCalled();
   });
 
   it("is left alone on a line that does not carry it", async () => {
