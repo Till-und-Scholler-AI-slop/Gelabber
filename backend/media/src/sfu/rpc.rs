@@ -235,6 +235,9 @@ impl Sfu {
                 let s = self
                     .own_consumer(&room, id, &consumer_id, generation)
                     .await?;
+                if s.layer.load(Ordering::SeqCst) == rest::FULL_LAYER {
+                    self.ask_full_layer(&s.publication);
+                }
                 rest::wake(&room, &s, |s| &s.unseen).await;
                 let _gate = s.gate.lock().await;
                 if !s.valid() {
@@ -369,7 +372,12 @@ impl Sfu {
                     return Err(SfuError::Forbidden);
                 }
                 if s.consumer.layered() {
-                    rest::resize(&room.engine, &s, layer.unwrap_or(rest::FULL_LAYER)).await?;
+                    let layer = layer.unwrap_or(rest::FULL_LAYER);
+                    if layer == rest::FULL_LAYER {
+                        // Before its turn: the sender needs a moment.
+                        self.ask_full_layer(&s.publication);
+                    }
+                    rest::resize(&room.engine, &s, layer).await?;
                 }
                 Ok(json!({}))
             }
@@ -479,6 +487,7 @@ impl Sfu {
                 gate: Mutex::new(()),
                 packet_samples: StdMutex::new(HashMap::new()),
                 sharp: AtomicBool::new(false),
+                full_layer: Default::default(),
             });
             let verdict = match self.authorize(&peer.authority).await {
                 Ok(()) if !pubn.valid() => Err(SfuError::Revoked),

@@ -124,6 +124,12 @@ describe("media v4 envelopes", () => {
     ])
       expect(decodeMediaFrame({ ...consumer, ...change })).toBeNull();
   });
+  it("takes whether a camera's full layer is wanted", () => {
+    const frame = { op: "fullLayer", producerId: "camera", wanted: false };
+    expect(decodeMediaFrame(frame)).toEqual(frame);
+    for (const change of [{ producerId: undefined }, { wanted: undefined }])
+      expect(decodeMediaFrame({ ...frame, ...change })).toBeNull();
+  });
   it("takes the room's video codecs with a revision", () => {
     const codecs = {
       op: "codecs",

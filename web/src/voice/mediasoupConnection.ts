@@ -41,8 +41,13 @@ const VIDEO_START_BITRATE_KBPS = 5000;
  * refuses more than 64 of all kinds. */
 const CONSUMER_REQUESTS = 32;
 
+/** How long "no viewer takes the full layer" holds. The server repeats it
+ * every 20 s (sfu/spare.rs); without word from it the layer is sent again. */
+const SPARED_MS = 60_000;
+
 export type RtpSenderParameters = {
   encodings: Array<{
+    active?: boolean;
     maxBitrate?: number;
     maxFramerate?: number;
     priority?: MediaPriority;
@@ -59,6 +64,8 @@ export type MediaSender = {
   readonly producerId: string;
   readonly track: MediaStreamTrack | null;
   readonly rtpSender: RTCRtpSender | undefined;
+  /** No viewer takes its full layer: it need not be sent now. */
+  readonly sparesFullLayer?: boolean;
   replaceTrack(track: MediaStreamTrack | null): Promise<void>;
   getParameters(): RtpSenderParameters;
   setParameters(params: RtpSenderParameters): Promise<void>;
@@ -94,6 +101,8 @@ export type MediaConnectionOptions = {
   /** Video sources went out again in another codec: their senders are new
    * and have none of the old ones' parameters. */
   onRepublished?(): void;
+  /** A sender's `sparesFullLayer` changed. */
+  onFullLayer?(): void;
   deviceFactory?: () => Promise<Device>;
   /** Test injection; production asks the browser. */
   hardwareVideo?: () => Promise<HardwareVideo>;
@@ -184,6 +193,8 @@ type Publication = {
   paused: boolean;
   /** The mode the server last heard for this screen producer. */
   sharp: boolean;
+  /** Until when no viewer takes its full layer, by `performance.now()`. */
+  sparedUntil: number;
 };
 const VIDEO_KINDS: readonly TrackKind[] = ["v", "s"];
 /** The sound sent with a video source; the server ends it with its parent. */
@@ -752,6 +763,9 @@ export class MediasoupConnection implements MediaConnection {
       get rtpSender() {
         return held.producer.rtpSender;
       },
+      get sparesFullLayer() {
+        return performance.now() < held.sparedUntil;
+      },
       replaceTrack: async (track) => {
         this.live();
         if (this.publications.get(input.kind) !== held)
@@ -781,6 +795,7 @@ export class MediasoupConnection implements MediaConnection {
       mime,
       paused: input.paused ?? false,
       sharp: false,
+      sparedUntil: 0,
     };
     this.publications.set(input.kind, held);
     emitMediaHook("gelabber:media-producer", {
@@ -1066,6 +1081,16 @@ export class MediasoupConnection implements MediaConnection {
           this.publications.delete(kind);
           held.producer.close();
         }
+      return;
+    }
+    if (event.op === "fullLayer") {
+      for (const held of this.publications.values()) {
+        if (held.producer.id !== event.producerId) continue;
+        const before = held.sender.sparesFullLayer;
+        held.sparedUntil = event.wanted ? 0 : performance.now() + SPARED_MS;
+        if (held.sender.sparesFullLayer !== before)
+          this.options.onFullLayer?.();
+      }
       return;
     }
     if (event.op === "codecs") {

@@ -87,6 +87,87 @@ describe("the upload budget on a resized capture", () => {
   });
 });
 
+describe("a camera's full layer that no viewer takes (GEL-1078)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function camera(scales: number[]) {
+    let params: RtpSenderParameters = {
+      encodings: scales.map((scaleResolutionDownBy) => ({
+        scaleResolutionDownBy,
+      })),
+    };
+    const sender = {
+      sourceKind: "v",
+      sparesFullLayer: false,
+      refuses: false,
+      track: {
+        kind: "video",
+        readyState: "live",
+        getSettings: () => ({ width: 1280, height: 720 }),
+      },
+      getParameters: () => structuredClone(params),
+      setParameters: async (next: RtpSenderParameters) => {
+        if (sender.refuses) throw new DOMException("", "InvalidStateError");
+        params = structuredClone(next);
+      },
+    };
+    const pc = { senders: () => [sender] } as unknown as MediaConnection;
+    const seat = { generation: 1, connection: pc } as unknown as MediaPeer;
+    const limits = new VideoLimits(
+      () => seat,
+      () => "balanced",
+    );
+    return {
+      sender,
+      limits,
+      update: () => limits.enqueue(pc),
+      sent: () => params.encodings.map((e) => e.active),
+      caps: () => params.encodings.map((e) => e.maxBitrate),
+    };
+  }
+
+  it("is left out while it is spared, and the smaller ones stay as they were", async () => {
+    const c = camera([4, 2, 1]);
+    await c.update();
+    expect(c.sent()).not.toContain(false);
+    const caps = c.caps();
+    c.sender.sparesFullLayer = true;
+    await c.update();
+    expect(c.sent().map((on) => on !== false)).toEqual([true, true, false]);
+    expect(c.caps()).toEqual(caps);
+    c.sender.sparesFullLayer = false;
+    await c.update();
+    expect(c.sent()).not.toContain(false);
+    c.limits.reset();
+  });
+
+  it("comes back even when the browser refused it once, or nobody said so", async () => {
+    vi.useFakeTimers();
+    const c = camera([4, 2, 1]);
+    c.sender.sparesFullLayer = true;
+    await c.update();
+    expect(c.sent()).toContain(false);
+    c.sender.sparesFullLayer = false;
+    c.sender.refuses = true;
+    await c.update();
+    expect(c.sent()).toContain(false);
+    c.sender.refuses = false;
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(c.sent()).not.toContain(false);
+    c.limits.reset();
+  });
+
+  it("is always sent when it is the only one", async () => {
+    const c = camera([1]);
+    c.sender.sparesFullLayer = true;
+    await c.update();
+    expect(c.sent()).not.toContain(false);
+    c.limits.reset();
+  });
+});
+
 describe("a Live that keeps text sharp (GEL-26)", () => {
   afterEach(() => {
     resetMediaSettingsForTests();

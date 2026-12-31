@@ -2816,3 +2816,38 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
     expect(f.asked()).toEqual([]);
   });
 });
+
+describe("the full layer of the own camera (GEL-1078)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is spared from the server's word until it is wanted, or the word grows old", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const onFullLayer = vi.fn();
+    const f = fixture(undefined, { onFullLayer });
+    await f.start();
+    const camera = await f.connection.publish(
+      publication("v", new Capture("camera", "video")),
+    );
+    const say = (wanted: boolean, producerId = camera.producerId) =>
+      f.connection.handleEvent({ op: "fullLayer", producerId, wanted });
+    expect(camera.sparesFullLayer).toBe(false);
+
+    say(false, "an-older-camera");
+    expect(camera.sparesFullLayer).toBe(false);
+    say(false);
+    expect(camera.sparesFullLayer).toBe(true);
+    say(true);
+    expect(camera.sparesFullLayer).toBe(false);
+    expect(onFullLayer).toHaveBeenCalledTimes(2);
+
+    // Said again and again, it holds.
+    for (let round = 0; round < 5; round += 1) {
+      say(false);
+      vi.advanceTimersByTime(20_000);
+      expect(camera.sparesFullLayer).toBe(true);
+    }
+    expect(onFullLayer).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(60_000);
+    expect(camera.sparesFullLayer).toBe(false);
+  });
+});

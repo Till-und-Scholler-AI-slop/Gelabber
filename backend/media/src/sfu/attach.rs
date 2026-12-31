@@ -317,6 +317,7 @@ impl Sfu {
                 .insert(sub.consumer.id().to_string(), sub.clone());
             self.counters.consumers.fetch_add(1, Ordering::Relaxed);
         }
+        self.ask_full_layer(&sub.publication);
         self.observe_consumer(room, &sub);
         self.emit(
             &sub.peer,

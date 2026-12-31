@@ -116,6 +116,9 @@ export type MediaEvent =
       paused: boolean;
     }
   | { op: "producerClosed"; producerId: string; epoch: string }
+  /** Whether a viewer takes the full layer of the own camera. A server of
+   * v0.33 never says so. */
+  | { op: "fullLayer"; producerId: string; wanted: boolean }
   | {
       op: "layers";
       consumerId: string;
@@ -283,6 +286,10 @@ export function decodeMediaFrame(raw: unknown): MediaServerFrame | null {
   }
   if (raw.op === "producerClosed")
     return id(raw.producerId) && uuid(raw.epoch) ? (raw as MediaEvent) : null;
+  if (raw.op === "fullLayer")
+    return id(raw.producerId) && typeof raw.wanted === "boolean"
+      ? (raw as MediaEvent)
+      : null;
   if (raw.op === "codecs")
     return isVideoCodecs(raw) ? (raw as MediaEvent) : null;
   if (!id(raw.consumerId) || !uuid(raw.generation)) return null;

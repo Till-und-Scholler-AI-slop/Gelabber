@@ -1262,6 +1262,7 @@ Mic (`a`) and camera (`v`) are consumed automatically by every other peer; no wa
 | `consumerState` | `{"op":"consumerState","consumerId":"…","generation":"<uuid>","paused":true}` | pause/resume local consumer |
 | `producerClosed` | `{"op":"producerClosed","producerId":"…","epoch":"<uuid>"}` | close own producer with that id+epoch |
 | `codecs` | `{"op":"codecs","video":["video/vp8","video/h264"],"revision":4}` | video codecs every receiver can decode; publisher must use one; higher `revision` wins (may overtake the `capabilities` result) |
+| `fullLayer` | `{"op":"fullLayer","producerId":"…","wanted":false}` | own camera, simulcast: no viewer takes its full layer (`false`, repeated every 20 s, holds 60 s) or one does again (`true`); a sender may ignore it and send every layer (`sfu/spare.rs`) |
 | `layers` | `{"op":"layers","consumerId":"…","generation":"<uuid>","spatialLayer":2,"temporalLayer":null}` | diagnostics only |
 
 Event queue cap in the web client: 3×1024 queued, 1024 pending consumes; overflow fails the recv side (`mediasoupConnection.ts:1046-1080`).

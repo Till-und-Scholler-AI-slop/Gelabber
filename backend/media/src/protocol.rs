@@ -269,6 +269,15 @@ pub enum ServerFrame {
     /// the `capabilities` result: the higher revision is the newer set.
     #[serde(rename = "codecs")]
     Codecs { video: Vec<String>, revision: u64 },
+    /// Whether any viewer takes the full layer of the receiver's own camera.
+    /// "Not wanted" is repeated and holds for a while only (sfu/spare.rs).
+    /// Clients before v0.34 ignore the frame.
+    #[serde(rename = "fullLayer")]
+    FullLayer {
+        #[serde(rename = "producerId")]
+        producer_id: String,
+        wanted: bool,
+    },
     #[serde(rename = "layers")]
     Layers {
         #[serde(rename = "consumerId")]
