@@ -55,6 +55,7 @@ describe("the size a camera is asked for in (GEL-1035)", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     for (const stop of stops.splice(0)) stop();
   });
   function follow(track: MediaStreamTrack) {
@@ -128,5 +129,47 @@ describe("the size a camera is asked for in (GEL-1035)", () => {
     send(180);
     await pictures(screen, 180);
     await expect.poll(() => change.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("is full for a flat video that crops the picture, and half without it", async () => {
+    const { stream, track } = camera();
+    const change = follow(track);
+    const screen = await render(<Tile stream={stream} height={216} />);
+    await pictures(screen, 720);
+    await small();
+    const { style } = screen.container.querySelector("video")!;
+    Object.assign(style, { width: "800px", height: "216px", maxWidth: "none" });
+    await large();
+    await screen.unmount();
+    await small();
+    vi.advanceTimersByTime(SMALL_AFTER_MS);
+    expect(change.mock.calls).toEqual([[true]]);
+  });
+
+  it("is full in the browser's own window and in an iPhone's full screen", async () => {
+    const { stream, track } = camera();
+    const change = follow(track);
+    const screen = await render(<Tile stream={stream} height={216} />);
+    await pictures(screen, 720);
+    await small();
+    const video = screen.container.querySelector("video")!;
+    const inWindow = vi
+      .spyOn(document, "pictureInPictureElement", "get")
+      .mockReturnValue(video);
+    video.dispatchEvent(new Event("enterpictureinpicture"));
+    vi.advanceTimersByTime(SMALL_AFTER_MS);
+    expect(change).not.toHaveBeenCalled();
+    inWindow.mockReturnValue(null);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    vi.advanceTimersByTime(SMALL_AFTER_MS);
+    expect(change.mock.calls).toEqual([[true]]);
+
+    const player = Object.assign(video, { webkitDisplayingFullscreen: true });
+    video.dispatchEvent(new Event("webkitbeginfullscreen"));
+    expect(change.mock.calls).toEqual([[true], [false]]);
+    player.webkitDisplayingFullscreen = false;
+    video.dispatchEvent(new Event("webkitendfullscreen"));
+    vi.advanceTimersByTime(SMALL_AFTER_MS);
+    expect(change.mock.calls).toEqual([[true], [false], [true]]);
   });
 });

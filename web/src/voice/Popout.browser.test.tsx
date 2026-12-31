@@ -27,6 +27,7 @@ vi.mock("./callPlace.ts", () => ({
 import { useSession } from "../auth/store.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import "../index.css";
+import { followCameraSize, SMALL_AFTER_MS } from "./cameraSizes.ts";
 import { FloatingLiveHost } from "./FloatingLiveHost.tsx";
 import { FloatingLivePart } from "./floatingLivePart.ts";
 import { popIn } from "./popout.ts";
@@ -208,6 +209,23 @@ describe("a picture in a window of its own (GEL-238)", () => {
     frames[1]!.contentDocument!.querySelector("button")!.click();
     await expect.poll(() => playsIn("Mira")).toBe(camera);
     expect(frames[1]!.isConnected).toBe(false);
+  });
+
+  it("gets the full size of a camera there (GEL-1035)", async () => {
+    await render(<App />);
+    await popOutFrom("Mira");
+    await expect
+      .poll(
+        () => frames[0]?.contentDocument?.querySelector("video")?.videoHeight,
+      )
+      .toBeGreaterThan(0);
+    const change = vi.fn();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stop = followCameraSize(camera.getVideoTracks()[0]!, change);
+    vi.advanceTimersByTime(SMALL_AFTER_MS);
+    stop();
+    vi.useRealTimers();
+    expect(change).not.toHaveBeenCalled();
   });
 
   it("has one window: a second picture takes it, the first goes back", async () => {
