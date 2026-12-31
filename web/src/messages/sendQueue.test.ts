@@ -560,6 +560,24 @@ describe("several files of one message", () => {
     expect(stores).toHaveLength(4);
   });
 
+  it("go up one after another where the first took long", async () => {
+    await login(ada.email, "password");
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const puts = held();
+    const send = sendMessageAttempt("c", author, {
+      content: "A",
+      files: named(["a", "b", "c"]),
+    });
+    for (const [at, name] of ["a", "b", "c"].entries()) {
+      await running([name], puts);
+      expect(presigned).toHaveLength(at + 1);
+      now.mockReturnValue(1500 * (at + 1));
+      puts.end(name);
+    }
+    await send;
+    expect(stores).toEqual(["a", "b", "c"]);
+  });
+
   it("are not sent twice when one of them breaks off", async () => {
     await login(ada.email, "password");
     const socket = gateway();

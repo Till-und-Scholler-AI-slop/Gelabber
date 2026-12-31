@@ -78,6 +78,10 @@ const AT_ONCE = 3;
  *  overlapping would only make files share the upload link, and their time
  *  limits. */
 const AT_ONCE_BYTES = 1024 * 1024;
+/** Where the first file takes longer the line is slow: the others then go
+ *  one after another, which leaves pauses for messages, and loses one upload
+ *  when the line breaks. */
+const SLOW_MS = 1000;
 
 /** Uploads the files from `from` on, started in order. The first goes alone:
  *  where the connection or the server fails it, one upload is lost, not
@@ -92,15 +96,17 @@ export async function uploadEach(
   const running = new Set<Promise<void>>();
   const failures: { index: number; error: unknown }[] = [];
   let bytes = 0;
+  let atOnce = 1;
+  const began = performance.now();
   for (const [index, file] of files.entries()) {
     if (index < from) continue;
     while (
       running.size > 0 &&
-      (index === from + 1 ||
-        running.size >= AT_ONCE ||
-        bytes + file.size > AT_ONCE_BYTES)
+      (running.size >= atOnce || bytes + file.size > AT_ONCE_BYTES)
     )
       await Promise.race(running);
+    if (index === from + 1 && performance.now() - began < SLOW_MS)
+      atOnce = AT_ONCE;
     if (failures.length > 0) break;
     bytes += file.size;
     const going = upload(file, index)
