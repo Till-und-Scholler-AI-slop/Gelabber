@@ -123,7 +123,7 @@ const PAGE_CSP =
 const LANDING_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-const unquote = (word) => word.replace(/^"(.*)"$/, "$1");
+const unquote = (word) => word.replace(/^(["'])(.*)\1$/, "$2");
 
 /** A map's value for `key` as nginx picks it: an exact entry, else the first
  *  matching regex, else default. `included` are the lines of the files its
@@ -391,6 +391,33 @@ describe("production nginx config", () => {
     );
     expect(block).toContain("add_header Vary $gelabber_copy_vary");
     expect(ownDirectives("^~ /br/")).toEqual(["return 404"]);
+  });
+
+  // Browsers keep a dictionary for the files its `match` names: with a
+  // pattern that took in another file, that one would replace the entry.
+  it("offers the entry script and stylesheet for the next release (GEL-1060)", () => {
+    const block = location("/assets/");
+    expect(block).toContain(
+      "add_header Use-As-Dictionary $gelabber_use_as_dictionary",
+    );
+    const header = (path) =>
+      lookup("map $uri $gelabber_use_as_dictionary", path);
+    const vary = (path) => lookup("map $uri $gelabber_copy_vary", path);
+    for (const type of ["js", "css"]) {
+      const name = `index-a1_B-2.${type}`;
+      for (const path of [`/assets/${name}`, `/br/assets/${name}`])
+        expect(header(path), path).toBe(`match="/assets/index-*.${type}"`);
+      // A cache on the way must not hand a difference to everyone. nginx
+      // itself adds `Vary: Accept-Encoding` where no brotli copy is sent.
+      expect(vary(`/br/assets/${name}`)).toBe(
+        "Accept-Encoding, Available-Dictionary",
+      );
+      expect(vary(`/assets/${name}`)).toBe("Available-Dictionary");
+    }
+    for (const path of ["/br/assets/pdf-a1.js", "/assets/Inter-d4.woff2"]) {
+      expect(header(path), path).toBe("");
+      expect(vary(path), path).not.toContain("Available-Dictionary");
+    }
   });
 
   it("compresses DeepFilterNet3's module alone among the wasm files (GEL-28)", () => {
