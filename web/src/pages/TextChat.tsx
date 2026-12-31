@@ -34,6 +34,7 @@ import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { ModeratesHere } from "../messages/spoilers.ts";
 import { nameStyle } from "../people/nameStyle.ts";
+import { useMentionMembers } from "../servers/namedMembers.ts";
 import { channelTag } from "../servers/overview.ts";
 import { TopicText } from "../components/ChannelTopic.tsx";
 import { startInvites } from "../servers/channelStart.ts";
@@ -86,11 +87,7 @@ export function TextChat({
   const canSend = canWrite && !post?.closed;
   const typing = useTypingInput(server.id, chatId, canSend);
   const partial = server.members_left_out === true;
-  const overdue = server.members_overdue === true;
-  const members = useMemo(
-    () => mentionMembers(server.members, partial, overdue),
-    [server.members, partial, overdue],
-  );
+  const { members, lookUp } = useMentionMembers(server);
   // `@…` offers only who can read the channel; names in messages still
   // resolve against every member.
   const seeing = useMemo(
@@ -205,6 +202,7 @@ export function TextChat({
                           canPin={!preview && mayPin(server)}
                           canMentionEveryone={can(server, "mention_everyone")}
                           members={members}
+                          lookUpNames={lookUp}
                           mentionable={mentionable}
                           roles={roles}
                           channels={channels}

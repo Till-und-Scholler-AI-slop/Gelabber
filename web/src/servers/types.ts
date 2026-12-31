@@ -766,3 +766,6 @@ export type TemplatePreview = {
   updated_at: string;
   layout: Layout;
 };
+
+/** The answer to `POST /api/servers/{id}/members/named` (v0.34). */
+export type NamedMembers = { members: Member[]; member_count: number };

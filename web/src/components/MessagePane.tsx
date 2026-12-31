@@ -190,6 +190,7 @@ export function MessagePane({
   mention = "#",
   voice = false,
   members = NO_MEMBERS,
+  lookUpNames,
   mentionable,
   roles = NO_ROLES,
   channels = NO_CHANNELS,
@@ -245,6 +246,8 @@ export function MessagePane({
   voice?: boolean;
   /** Who can be mentioned here: the server's members, a DM's two people. */
   members?: MentionMembers;
+  /** Asks who a draft can mean while `members` is `partial`. */
+  lookUpNames?: (text: string) => void;
   /** Who the `@…` suggestions offer, when not all of `members`: in a
    * channel limited to roles, those who can read it. */
   mentionable?: readonly MentionMember[];
@@ -840,8 +843,17 @@ export function MessagePane({
       channels,
       me: user?.id,
       keywords: canMentionEveryone,
+      lookUp: lookUpNames,
     }),
-    [members, mentionable, roles, channels, user?.id, canMentionEveryone],
+    [
+      members,
+      mentionable,
+      roles,
+      channels,
+      user?.id,
+      canMentionEveryone,
+      lookUpNames,
+    ],
   );
 
   const quoteFolds = useQuoteFolds(!peer);

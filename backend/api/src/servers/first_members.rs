@@ -5,13 +5,26 @@
 
 use std::collections::BTreeSet;
 
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::membership::Membership;
+use super::membership::{self, Membership};
+use super::{Listed, Member, list_members, members_seen_by};
+use crate::auth::session::CurrentUser;
+use crate::auth::validate::NAME_MAX;
 use crate::error::ApiError;
 use crate::gateway::roster_seen_by;
+use crate::json::Body;
 use crate::messages::{self, mentions};
+use crate::path::Id;
 use crate::state::AppState;
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/api/servers/{id}/members/named", post(named))
+}
 
 /// A server with at most this many members answers with all of them: their
 /// list is small, and a second request would take longer than it.
@@ -61,4 +74,51 @@ pub async fn load(
         }
     }
     Ok(Some(people.into_iter().collect()))
+}
+
+#[derive(Deserialize)]
+struct NamedBody {
+    /// What follows each `@` of a draft.
+    texts: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct NamedMembers {
+    /// Everyone whose name one of the texts starts with.
+    members: Vec<Member>,
+    /// How many the server has, for the question before an `@everyone`.
+    member_count: i64,
+}
+
+/// `POST /api/servers/{id}/members/named` (GEL-1054): who the names in a draft
+/// can mean, while the client still waits for the whole member list. A `POST`
+/// for the body only: a draft does not belong into an address. Texts beyond
+/// what a message may mention are left out.
+async fn named(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Body(body): Body<NamedBody>,
+) -> Result<Json<NamedMembers>, ApiError> {
+    let member = membership::load(&state.db, server_id, user.id).await?;
+    let texts: Vec<String> = body
+        .texts
+        .iter()
+        .take(mentions::MAX_USERS)
+        .map(|text| text.chars().take(NAME_MAX).collect())
+        .collect();
+    let (rows, member_count) = tokio::try_join!(
+        list_members(&state, server_id, user.id, Listed::Named(&texts)),
+        async {
+            sqlx::query_scalar("SELECT count(*) FROM server_members WHERE server_id = $1")
+                .bind(server_id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(ApiError::from)
+        },
+    )?;
+    Ok(Json(NamedMembers {
+        members: members_seen_by(&member, rows),
+        member_count,
+    }))
 }

@@ -93,6 +93,7 @@ pub fn router() -> Router<AppState> {
         .merge(content_warning::router())
         .merge(emoji::router())
         .merge(events::router())
+        .merge(first_members::router())
         .merge(flags::router())
         .merge(image::router())
         .merge(invite::router())
@@ -542,7 +543,7 @@ async fn load_detail(
 ) -> Result<ServerDetail, ApiError> {
     let db = &state.db;
     let server_id = member.server.id;
-    let owner_id = member.server.owner_id;
+    let listed = only.as_deref().map_or(Listed::All, Listed::Ids);
     let (
         categories,
         channels,
@@ -556,7 +557,7 @@ async fn load_detail(
     ) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
-        list_members(state, server_id, member.user_id, only.as_deref()),
+        list_members(state, server_id, member.user_id, listed),
         roles::list(db, server_id),
         emoji::list(db, server_id),
         welcome::load(db, server_id),
@@ -566,32 +567,7 @@ async fn load_detail(
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
-    let moderates = member.can(Permission::ModerateMembers);
-    let members = members
-        .into_iter()
-        .map(
-            |ListedMember {
-                 row: mut user,
-                 card_whole,
-             }| {
-                let id = user.profile.user_id;
-                if !moderates && id != member.user_id {
-                    user.timeout_until = None;
-                }
-                if !card_whole {
-                    user.profile = user.profile.reduced();
-                }
-                Member {
-                    role: if id == owner_id {
-                        Role::Owner
-                    } else {
-                        Role::Member
-                    },
-                    user,
-                }
-            },
-        )
-        .collect();
+    let members = members_seen_by(&member, members);
     Ok(ServerDetail {
         members_left_out: only.is_some(),
         forums: true,
@@ -606,6 +582,35 @@ async fn load_detail(
         rules,
         channel_notices,
     })
+}
+
+/// The rows as `caller` may read them.
+fn members_seen_by(caller: &Membership, rows: Vec<ListedMember>) -> Vec<Member> {
+    let moderates = caller.can(Permission::ModerateMembers);
+    rows.into_iter()
+        .map(
+            |ListedMember {
+                 row: mut user,
+                 card_whole,
+             }| {
+                let id = user.profile.user_id;
+                if !moderates && id != caller.user_id {
+                    user.timeout_until = None;
+                }
+                if !card_whole {
+                    user.profile = user.profile.reduced();
+                }
+                Member {
+                    role: if id == caller.server.owner_id {
+                        Role::Owner
+                    } else {
+                        Role::Member
+                    },
+                    user,
+                }
+            },
+        )
+        .collect()
 }
 
 /// What of the server's layout the caller sees: the channels [`Membership::sees`]
@@ -670,30 +675,47 @@ struct ListedMember {
     card_whole: bool,
 }
 
+/// Which members [`list_members`] lists.
+#[derive(Clone, Copy)]
+enum Listed<'a> {
+    All,
+    Ids(&'a [Uuid]),
+    /// Those whose name one of the texts starts with.
+    Named(&'a [String]),
+}
+
 async fn list_members(
     state: &AppState,
     server_id: Uuid,
     viewer: Uuid,
-    only: Option<&[Uuid]>,
+    listed: Listed<'_>,
 ) -> Result<Vec<ListedMember>, ApiError> {
-    let sql = if only.is_some() {
-        concat!(
-            member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
-            " AND m.user_id = ANY($4) ORDER BY m.joined_at, m.user_id"
-        )
-    } else {
-        concat!(
-            member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
-            " ORDER BY m.joined_at, m.user_id"
-        )
+    macro_rules! listed {
+        ($which:literal) => {
+            concat!(
+                member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
+                $which,
+                " ORDER BY m.joined_at, m.user_id"
+            )
+        };
+    }
+    let sql = match listed {
+        Listed::All => listed!(""),
+        Listed::Ids(_) => listed!(" AND m.user_id = ANY($4)"),
+        Listed::Named(_) => listed!(
+            " AND u.name <> '' \
+              AND EXISTS (SELECT 1 FROM unnest($4::text[]) t (text) WHERE starts_with(t.text, u.name))"
+        ),
     };
-    let mut query = sqlx::query_as::<_, ListedMember>(sql)
+    let query = sqlx::query_as::<_, ListedMember>(sql)
         .bind(server_id)
         .bind(state.directory)
         .bind(viewer);
-    if let Some(only) = only {
-        query = query.bind(only);
-    }
+    let query = match listed {
+        Listed::All => query,
+        Listed::Ids(ids) => query.bind(ids),
+        Listed::Named(texts) => query.bind(texts),
+    };
     Ok(query.fetch_all(&state.db).await?)
 }
 
