@@ -181,3 +181,69 @@ async fn every_other_answer_keeps_all_members(pool: PgPool) {
         assert_eq!(detail.get("members_left_out"), None, "{asked}");
     }
 }
+
+/// Before the whole list is there (GEL-1054), a client asks who the names in a draft can
+/// mean, or the mention would go out as plain text.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn the_names_in_a_draft_are_found_without_the_list(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let World {
+        mut ada,
+        mut bob,
+        server,
+        ..
+    } = world(&state).await;
+    let named = async |client: &mut common::Client, texts: Value| {
+        let path = format!("/api/servers/{server}/members/named");
+        ok(client, Method::POST, path, json!({ "texts": texts })).await
+    };
+    crowd(&pool, &server, 12).await;
+    let mut twin = person(&state, "Twin").await;
+    let mut elsewhere = person(&state, "Fern").await;
+    join(&mut ada, &mut twin, &server).await;
+    sqlx::query("UPDATE users SET name = 'Crowd 1' WHERE name IN ('Twin', 'Fern')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let names = |found: &Value| {
+        let mut names: Vec<String> = found["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|member| member["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    // Both of one name, so that the client sees that it is not clear; the
+    // shorter name too, which the client's own rule leaves out.
+    let found = named(&mut bob, json!(["Crowd 12 kommst du?", "crowd 3"])).await;
+    assert_eq!(names(&found), ["Crowd 1", "Crowd 1", "Crowd 12"]);
+    assert_eq!(found["member_count"], 15);
+    // The rows are those of the whole list.
+    let whole = ok(
+        &mut bob,
+        Method::GET,
+        format!("/api/servers/{server}"),
+        None,
+    )
+    .await;
+    for row in found["members"].as_array().unwrap() {
+        assert!(whole["members"].as_array().unwrap().contains(row), "{row}");
+    }
+    assert_eq!(names(&named(&mut bob, json!([])).await), [""; 0]);
+    assert_eq!(
+        names(&named(&mut bob, json!(["", "%", "_"])).await),
+        [""; 0]
+    );
+
+    expect(
+        &mut elsewhere,
+        StatusCode::NOT_FOUND,
+        Method::POST,
+        &format!("/api/servers/{server}/members/named"),
+        Some(json!({ "texts": ["Crowd 1"] })),
+    )
+    .await;
+}

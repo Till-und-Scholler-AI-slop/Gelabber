@@ -98,7 +98,12 @@ import { personName } from "./personName.ts";
 import { PollDialog } from "./PollDialog.tsx";
 import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useSuggestions } from "./useSuggestions.tsx";
-import { fromWire, toWire, withTokens } from "../messages/mentions.ts";
+import {
+  fromWire,
+  textsAfterAt,
+  toWire,
+  withTokens,
+} from "../messages/mentions.ts";
 import {
   pasteTooLong,
   plainLineBreaks,
@@ -322,7 +327,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members, roles, channels } = useMentions();
+  const { members, roles, channels, lookUp } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -616,14 +621,23 @@ export function Composer({
     if (keepKeyboard.current) event.preventDefault();
   };
 
-  // A name typed while members are on their way may be anyone's: the message
-  // waits for them, unless their list failed to come.
+  // A name typed while members are on their way may be anyone's: the server
+  // says who can be meant. The message waits for that or for the whole list,
+  // and goes out without an answer only once both failed.
+  const unnamed = members.partial === true && textsAfterAt(draft).length > 0;
+  const answer = members.named?.text === draft ? members.named : undefined;
   const readyToSend =
     emojiCodes.ready &&
-    !(members.partial && !members.overdue && draft.includes("@"));
-  const submitReady = useWhenReady(readyToSend, `${channelId} ${draft}`, () =>
+    (!unnamed ||
+      (answer !== undefined &&
+        (answer.memberCount !== null || members.overdue === true)));
+  const whenReady = useWhenReady(readyToSend, `${channelId} ${draft}`, () =>
     submit(plan),
   );
+  const submitReady = () => {
+    if (unnamed) lookUp?.(draft);
+    whenReady();
+  };
   /** Enter on a command of the list. */
   const runCommand = (text: string): boolean => {
     const plan = planOf(text);
@@ -668,6 +682,7 @@ export function Composer({
 
   const scheduleFor = (sendAt: Date) => {
     scheduleAt.current = sendAt;
+    if (unnamed) lookUp?.(draft);
     scheduleReady();
   };
 

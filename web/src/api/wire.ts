@@ -25,6 +25,7 @@ import type {
   Layout,
   Member,
   MemberJoin,
+  NamedMembers,
   OwnTemplate,
   Rules,
   Server,
@@ -254,6 +255,11 @@ export const isMember: Check<Member> = (value): value is Member =>
   absentOr(value.timeout_until, textOrNull) &&
   absentOr(value.nickname, textOrNull) &&
   absentOr(value.server_avatar_url, textOrNull);
+
+export const isNamedMembers: Check<NamedMembers> = (
+  value,
+): value is NamedMembers =>
+  record(value) && listOf(value.members, isMember) && count(value.member_count);
 
 const isInviter = (value: unknown) =>
   record(value) && text(value.id) && text(value.name);
