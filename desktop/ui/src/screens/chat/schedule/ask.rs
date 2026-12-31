@@ -85,6 +85,10 @@ impl AskTime {
 const LEVEL: usize = 2;
 
 fn menu(ui: &Ui, purpose: Purpose, (anchor, at_end): (Rect, bool), now: DateTime<Utc>) -> Menu {
+    // "In 1 Std." names its minute.
+    let into = now.timestamp_millis().rem_euclid(60_000).unsigned_abs();
+    let left = std::time::Duration::from_millis(60_000 - into);
+    ui.ctx().request_repaint_after(left);
     let shown = |at: DateTime<Utc>| time::format_moment(at.timestamp(), TimeStyle::Date, now);
     let offered = match purpose {
         Purpose::Remind => presets::reminders(now, &Local),

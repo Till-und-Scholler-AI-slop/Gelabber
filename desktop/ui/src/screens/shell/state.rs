@@ -306,10 +306,13 @@ impl<T: Clone + Send + 'static> Refetched<T> {
                 self.retry_at = None;
             } else {
                 self.retry_at = Some(Instant::now() + RETRY_AFTER);
-                ctx.request_repaint_after(RETRY_AFTER);
             }
         }
-        let retry = self.retry_at.is_some_and(|at| Instant::now() >= at);
+        let left = (self.retry_at).map(|at| at.saturating_duration_since(Instant::now()));
+        let retry = left.is_some_and(|left| left.is_zero());
+        if let Some(left) = left {
+            ctx.request_repaint_after(left);
+        }
         if (self.key != key || retry) && self.pending.is_none() {
             self.key = key;
             self.retry_at = None;
@@ -393,5 +396,36 @@ pub fn memory(ctx: &egui::Context, user: Option<Uuid>) -> Memory {
 pub fn remember(ctx: &egui::Context, user: Option<Uuid>, f: impl FnOnce(&mut Memory)) {
     if let Some(user) = user {
         with(ctx, |s| f(s.memory.entry(user).or_default()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window sleeps until a failed fetch is tried again: each frame asks
+    /// to be woken for it, not only the one that saw it fail.
+    #[test]
+    fn a_failed_fetch_wakes_the_window_to_try_again() {
+        let ctx = egui::Context::default();
+        let failed = || Pending::<Option<u8>>::thread(&ctx, || None, || None);
+        let mut card = Refetched::new(None, failed());
+        let mut frame = || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                card.follow(ui.ctx(), None, failed);
+            });
+            out.textures_delta.clear();
+            let wake = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            (card.retry_at.is_some(), wake)
+        };
+        while !frame().0 {
+            std::thread::yield_now();
+        }
+        // The answer itself asks for the next frames.
+        for _ in 0..5 {
+            frame();
+        }
+        let (waits, wake) = frame();
+        assert!(waits && wake <= RETRY_AFTER, "{wake:?}");
     }
 }

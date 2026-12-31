@@ -39,6 +39,9 @@ use serde_json::{Value, json};
 
 use crate::setup::Launcher;
 
+#[cfg(unix)]
+pub mod asleep;
+
 /// One answer of the stand-in API.
 pub struct Reply {
     pub status: u16,
