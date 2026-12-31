@@ -2820,13 +2820,14 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
 describe("the full layer of the own camera (GEL-1078)", () => {
   afterEach(() => vi.useRealTimers());
 
-  async function sending(codec = "video/vp8") {
+  async function sending(codec = "video/vp8", handler = "Chrome111") {
     vi.useFakeTimers({ toFake: ["performance"] });
     const onFullLayer = vi.fn();
     const f = fixture(undefined, {
       onFullLayer,
       hardwareVideo: async () => ({ av1: false, h264: true, vp9Svc: false }),
     });
+    f.device.handlerName = handler;
     f.device.sendRtpCapabilities = {
       codecs: [
         ...capabilities.codecs!,
@@ -2934,8 +2935,11 @@ describe("the full layer of the own camera (GEL-1078)", () => {
     expect(camera.sparesFullLayer).toBe(false);
   });
 
-  it("is always sent in H.264", async () => {
-    const { camera, say, run, onFullLayer } = await sending("video/h264");
+  it.each([
+    ["in H.264", "video/h264", "Chrome111"],
+    ["from Safari", "video/vp8", "Safari12"],
+  ])("is always sent %s", async (_, codec, handler) => {
+    const { camera, say, run, onFullLayer } = await sending(codec, handler);
     await say(false);
     run(1);
     await say(false);
