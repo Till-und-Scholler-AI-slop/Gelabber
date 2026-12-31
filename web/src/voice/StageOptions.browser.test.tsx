@@ -253,6 +253,8 @@ describe("the stage as each person wants it", () => {
     await screen.getByRole("menuitem", { name: "Vollbild" }).click();
     await full().toBe(room);
     expect(pictures()).toEqual(["Rafi (du)", "Mia", "Ben"]);
+    // It takes the keys from the closing menu once it knows it is full.
+    await expect.poll(() => document.activeElement).toBe(room);
     await userEvent.keyboard("m");
     expect(fixture.muted).toHaveBeenCalledTimes(1);
 
