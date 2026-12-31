@@ -90,7 +90,7 @@ COPY backend/media ./media
 COPY backend/shared ./shared
 RUN cargo build --locked --release -p gelabber-media
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # Bootstrap HTTPS APT with the untouched, digest-pinned public CA bundle.
 # Build-time proxy certificates must never be copied into the runtime image.
 COPY --from=toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
