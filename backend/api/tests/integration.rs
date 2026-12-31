@@ -50,6 +50,7 @@ mod http;
 mod inbox;
 mod invite_roles;
 mod join_approval;
+mod leaving;
 mod limits;
 mod live_preview;
 mod locale;

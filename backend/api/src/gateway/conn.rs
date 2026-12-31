@@ -260,7 +260,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
         Ok(blockers) => blockers,
         Err(err) => {
             warn!(error = err.code(), user_id = %user.id, "blockers not read");
-            return detach(&state, conn, user.id).await;
+            return state.gateway.leave(conn, None).await;
         }
     };
     // The upgrade itself just checked the session.
@@ -280,6 +280,10 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // client opens (GEL-164); the manual mode is back first (#590).
     if person {
         announce_everywhere(&state, conn, user.id).await;
+        // Back again: the socket it replaces no longer has a say in what the
+        // others see, such as when this one reports idle.
+        let back = super::hub::Recheck::Session(session.key());
+        state.gateway.connections.end_waits(&back);
     }
 
     let mut last_client = Instant::now();
@@ -328,7 +332,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // position, so events queued behind the second answer would be lost.
     let mut resync = false;
     if person && greet(&state, user.id, &mut sink).await.is_err() {
-        return detach(&state, conn, user.id).await;
+        return state.gateway.leave(conn, None).await;
     }
 
     loop {
@@ -608,6 +612,14 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
         }
     }
 
+    // Whoever just lost the connection is mostly back in a moment. Not so
+    // after a close with a reason: the session ended, or the process does.
+    // Nobody sees a bot come or go.
+    let place = if person && close.is_none() {
+        state.gateway.wait_to_leave(conn, user.id, session.key())
+    } else {
+        None
+    };
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(1),
         sink.send(Message::Close(close)),
@@ -630,7 +642,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             let _ = state.gateway.publish_notifiers(user.id).await;
         }
     }
-    detach(&state, conn, user.id).await;
+    let wait = place.map(|place| (place, state.ws_offline_wait));
+    state.gateway.leave(conn, wait).await;
+    debug!(user_id = %user.id, "ws disconnected");
 }
 
 /// What the account's own sockets learn as they connect.
@@ -700,17 +714,6 @@ async fn announce_on_servers(
     state.gateway.announce_servers(conn, &servers).await?;
     tx.commit().await?;
     Ok(())
-}
-
-/// Lets the socket go: its presence, subscriptions and typing.
-async fn detach(state: &AppState, conn: ConnId, user_id: Uuid) {
-    if let Some((user_id, servers, typing)) = state.gateway.detach(conn).await {
-        state
-            .gateway
-            .clear_conn(conn, user_id, &servers, &typing)
-            .await;
-    }
-    debug!(%user_id, "ws disconnected");
 }
 
 /// The socket's own idle timer, each heartbeat: `true` when it goes idle

@@ -4,10 +4,11 @@
 //! never enter the chat replay log and never bump a topic seq.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use uuid::Uuid;
 
-use super::hub::{ConnId, Gateway};
+use super::hub::{ConnId, Gateway, LeaveWait};
 use super::protocol::{
     LiveTopic, PresenceEntry, PresenceMode, PresenceStatus, REDIS_PREFIX, ServerFrame,
 };
@@ -683,6 +684,15 @@ impl Gateway {
         let Some((user_id, servers)) = self.socket_meta(id).await else {
             return Ok(());
         };
+        self.keep_presence(id, user_id, &servers).await
+    }
+
+    async fn keep_presence(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        servers: &HashSet<Uuid>,
+    ) -> Result<(), ApiError> {
         let ck = conn_key(user_id, id);
         let uk = user_key(user_id);
         let nk = conn_index_key(user_id);
@@ -707,7 +717,7 @@ impl Gateway {
         if st.is_empty() {
             return Ok(());
         }
-        let targets = self.presence_targets(user_id, &servers).await?;
+        let targets = self.presence_targets(user_id, servers).await?;
         self.expire_server_sets(user_id, &targets).await?;
         Ok(())
     }
@@ -1004,20 +1014,38 @@ impl Gateway {
         Ok(snap)
     }
 
-    /// Drop this socket: stop its typing immediately, then recompute presence.
+    /// Lets the socket `id` go: its voice seats, cursors and typing end now.
+    /// Its presence goes too, or once `wait` is over: someone back by then
+    /// was never away for the others (GEL-1080). It goes connection by
+    /// connection, so another device or a new socket, on any API process,
+    /// keeps the account connected.
     /// Offline / idle fan-out uses `gb:p:u:{user}:s`, not only this socket.
-    pub async fn clear_conn(
-        &self,
-        id: ConnId,
-        user_id: Uuid,
-        servers: &HashSet<Uuid>,
-        typing: &HashSet<(Uuid, Uuid)>,
-    ) {
-        for (server_id, channel_id) in typing {
+    pub(super) async fn leave(&self, id: ConnId, wait: Option<(LeaveWait, Duration)>) {
+        let Some((user_id, servers, typing)) = self.detach(id).await else {
+            return;
+        };
+        for (server_id, channel_id) in &typing {
             if let Err(err) = self.stop_typing(*server_id, *channel_id, user_id).await {
                 tracing::debug!(error = err.code(), "typing stop on detach failed");
             }
         }
+        let Some((place, wait)) = wait else {
+            return self.forget_conn(id, user_id, &servers).await;
+        };
+        // The last heartbeat may be long ago: without this the keys that say
+        // whom to tell could run out during the wait.
+        if let Err(err) = self.keep_presence(id, user_id, &servers).await {
+            tracing::debug!(error = err.code(), "presence not kept for the wait");
+        }
+        let gateway = self.clone();
+        tokio::spawn(async move {
+            place.over(wait).await;
+            gateway.forget_conn(id, user_id, &servers).await;
+            drop(place);
+        });
+    }
+
+    async fn forget_conn(&self, id: ConnId, user_id: Uuid, servers: &HashSet<Uuid>) {
         if let Err(err) = self.drop_conn_presence(id, user_id, servers).await {
             tracing::debug!(error = err.code(), "presence cleanup failed");
         }
@@ -1343,7 +1371,6 @@ fn parse_st(raw: &str) -> PresenceStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use tokio::sync::mpsc;
 
     /// The account's view takes the claims that still hold: the channels
@@ -1427,5 +1454,57 @@ mod tests {
             ServerFrame::presence(server, gone, PresenceStatus::Offline)
         );
         g.detach(watcher).await;
+    }
+
+    /// A socket that was silent for long leaves with its keys almost run out:
+    /// the servers it never opened still hear that it went, after the wait.
+    #[tokio::test]
+    async fn the_wait_outlives_keys_about_to_run_out() {
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let g = Gateway::new(redis.clone(), 8, Duration::from_secs(10));
+        g.wait_ready(Duration::from_secs(2)).await.unwrap();
+        let (server, user) = (Uuid::new_v4(), Uuid::new_v4());
+        let (tx, mut rx) = mpsc::channel(128);
+        let (watcher, _) = g.attach_session(Uuid::new_v4(), "watcher".into(), tx).await;
+        g.watch_server(watcher, server).await;
+        let (tx, _rx) = mpsc::channel(128);
+        let (conn, _) = g.attach_session(user, "leaving".into(), tx).await;
+        g.announce_servers(conn, &[server]).await.unwrap();
+        let mut raw = redis.get_multiplexed_async_connection().await.unwrap();
+        let mut pipe = redis::pipe();
+        for key in [conn_key(user, conn), user_key(user), user_servers_key(user)] {
+            pipe.cmd("PEXPIRE").arg(key).arg(200).ignore();
+        }
+        pipe.query_async::<()>(&mut raw).await.unwrap();
+
+        let place = g.wait_to_leave(conn, user, "leaving".into()).unwrap();
+        g.leave(conn, Some((place, Duration::from_millis(400))))
+            .await;
+        let offline = ServerFrame::presence(server, user, PresenceStatus::Offline);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.recv().await.expect("watcher's frames") != offline {}
+        })
+        .await
+        .expect("offline frame");
+        g.detach(watcher).await;
+    }
+
+    /// Beyond the limit a socket gets no place, and one that is over gives
+    /// its place back.
+    #[tokio::test]
+    async fn only_so_many_sockets_wait() {
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let g = Gateway::new(redis, 8, Duration::from_secs(10));
+        let (tx, _rx) = mpsc::channel(1);
+        let user = Uuid::new_v4();
+        let mut places = Vec::new();
+        for _ in 0..crate::gateway::hub::MAX_LEAVING {
+            let conn = g.attach(user, tx.clone()).await;
+            places.push(g.wait_to_leave(conn, user, "a".into()).expect("a place"));
+        }
+        let conn = g.attach(user, tx).await;
+        assert!(g.wait_to_leave(conn, user, "a".into()).is_none());
+        places.pop();
+        assert!(g.wait_to_leave(conn, user, "a".into()).is_some());
     }
 }

@@ -124,6 +124,7 @@ impl ConnTable {
             match serde_json::from_str::<Recheck>(raw) {
                 Ok(target) => {
                     Self::recheck_local(&mut *self.inner.sockets.write().await, &target);
+                    self.end_waits(&target);
                 }
                 Err(_) => warn!(channel, "redis payload is not a recheck notice"),
             }
