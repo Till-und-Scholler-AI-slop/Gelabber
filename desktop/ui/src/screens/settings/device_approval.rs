@@ -130,7 +130,15 @@ fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut Dialog) -> bool {
                     ui.add_space(20.0);
                 }
                 Step::Confirm { device, .. } => {
-                    let line = device_line(device, app.client.http().server_now());
+                    let now = app.client.http().server_now();
+                    let line = device_line(device, now);
+                    // Its minutes count on.
+                    let into = (now - device.created_at)
+                        .num_milliseconds()
+                        .rem_euclid(60_000);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(
+                        60_000 - into.unsigned_abs(),
+                    ));
                     let strong = text::BODY.weight(600.0);
                     paragraph(ui, &line, strong, theme.c.text, egui::Role::Label);
                     ui.add_space(8.0);
@@ -290,6 +298,7 @@ mod tests {
 
     use crate::app::testkit::{
         FakeApi, Reply, click_last, launcher, password_only, pressable, wait_for, wait_for_label,
+        wait_until_idle,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into, wait_for_painted};
@@ -311,6 +320,11 @@ mod tests {
     /// Lena's devices; `ABCD2345` waits with Firefox 133 on Windows,
     /// her code is `123456`, and `ZZZZ2345` waited too long.
     fn server(two_factor: bool) -> (FakeApi, Sent) {
+        server_with_code(two_factor, chrono::Duration::zero())
+    }
+
+    /// [`server`], its codes made `age` ago.
+    fn server_with_code(two_factor: bool, age: chrono::Duration) -> (FakeApi, Sent) {
         let sent: Sent = Arc::default();
         let seen = sent.clone();
         let api = FakeApi::start(true, move |method, at, body| {
@@ -333,7 +347,7 @@ mod tests {
                 ("POST", "/auth/device-sign-in/lookup") if body["device_code"] == "ABCD2345" => {
                     Reply::json(json!({
                         "client": "firefox", "os": "windows", "version": "133",
-                        "created_at": chrono::Utc::now().to_rfc3339(),
+                        "created_at": (chrono::Utc::now() - age).to_rfc3339(),
                         "two_factor": two_factor, "passkey": true
                     }))
                 }
@@ -460,6 +474,20 @@ mod tests {
             sent.lock().last().expect("sent").1,
             json!({"device_code": "ABCD2345"})
         );
+    }
+
+    /// The age of the code counts on while the question waits (the test
+    /// kit's `asleep` looks at the page a test ends on).
+    #[test]
+    fn the_question_stays_open_with_its_age() {
+        let _config = TempConfig::new("security-device-approve-age");
+        let (api, _sent) = server_with_code(false, chrono::Duration::seconds(90));
+        let mut h = devices(&api);
+        open(&mut h);
+        type_into(&mut h, FIELD, "ABCD-2345");
+        h.key_press(egui::Key::Enter);
+        wait_for_label(&mut h, "Dieses Gerät anmelden?");
+        wait_until_idle(&mut h);
     }
 
     /// A code that cannot be one is said at once; one the server does not

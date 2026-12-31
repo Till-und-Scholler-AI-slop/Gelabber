@@ -349,6 +349,20 @@ fn next_hour(now: chrono::DateTime<chrono::Local>) -> Duration {
     Duration::from_millis(3_600_000 - into)
 }
 
+/// How long an idle app may sleep: until the next thing ends that no page
+/// watches.
+pub(crate) fn next_end(client: &Client) -> Duration {
+    // Ends are read against this device's clock and the server's.
+    let ends = [chrono::Utc::now(), client.http().server_now()].map(|now| {
+        let end = client.with_state(|s| s.next_end(now));
+        end.and_then(|end| (end - now).to_std().ok())
+    });
+    ends.into_iter()
+        .flatten()
+        .chain([next_hour(chrono::Local::now())])
+        .fold(ASLEEP, Duration::min)
+}
+
 type Wake = Arc<Mutex<Option<Context>>>;
 
 fn waker(slot: &Wake) -> Arc<dyn Fn() + Send + Sync> {
@@ -866,16 +880,8 @@ impl Platform {
         if awake || news {
             return TICK;
         }
-        // Ends are read against this device's clock and the server's.
-        let ends = [chrono::Utc::now(), client.http().server_now()].map(|now| {
-            let end = client.with_state(|s| s.next_end(now));
-            end.and_then(|end| (end - now).to_std().ok())
-        });
-        ends.into_iter()
-            .chain([client.next_refresh()])
-            .flatten()
-            .chain([next_hour(chrono::Local::now())])
-            .fold(ASLEEP, Duration::min)
+        let read = client.next_refresh().unwrap_or(ASLEEP);
+        next_end(client).min(read)
     }
 
     /// The sign-in, the tray's dot, the window title, what is remembered.
