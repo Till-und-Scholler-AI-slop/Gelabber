@@ -2899,6 +2899,16 @@ describe("the full layer of the own camera (GEL-1078)", () => {
     expect(camera.sparesFullLayer).toBe(false);
   });
 
+  it("is sent when it is wanted while the frames are being counted", async () => {
+    const { camera, say, run } = await sending();
+    await say(false);
+    run(1);
+    const counting = say(false);
+    await say(true);
+    await counting;
+    expect(camera.sparesFullLayer).toBe(false);
+  });
+
   it("is left alone on a line that does not carry it", async () => {
     const { camera, say, run, onFullLayer } = await sending();
     await say(false);

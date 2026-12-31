@@ -4638,6 +4638,21 @@ describe("source and transport continuity", () => {
     expect(exported.settings.screenProfile).toBe("detail");
   });
 
+  it("leaves out the camera's full layer as soon as the connection says so", async () => {
+    const env = await connected();
+    toggleCamera();
+    await until(() => expect(useVoice.getState().localCamera).toBeTruthy());
+    const peer = env.peers[0]!;
+    const camera = peer.sender("v")!;
+    const sent = () => camera.getParameters().encodings.map((e) => e.active);
+    for (const spared of [true, false]) {
+      Object.assign(camera, { sparesFullLayer: spared });
+      peer.options.onFullLayer!();
+      // Well before the look every 2 s would notice.
+      await until(() => expect(sent().includes(false)).toBe(spared), 1_000);
+    }
+  });
+
   it("applies 4K/60 to camera and Live and updates the shared upload cap live", async () => {
     useMediaSettings
       .getState()
