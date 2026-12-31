@@ -807,31 +807,42 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
     const ids = [...attempt.uploadedIds];
     const stages: SendAttempt["stage"][] = [];
     try {
-      await uploadEach(attempt.files, ids.length, async (file, index) => {
-        ids[index] = await uploadFile(channelId, file, {
-          userId: attempt.stamp.userId,
-          signal: attempt.controller.signal,
-          check: () => requireAttempt(attempt),
-          onStage: (stage) => {
-            stages[index] = stage;
-            attempt = { ...attempt, stage };
-            saveAttempt(attempt);
-            if (stage === "presign")
-              markUpload(channelId, uploading, index, "uploading");
-          },
-          onPercent: (percent) =>
-            markUpload(channelId, uploading, index, "uploading", percent / 100),
-        });
-        requireAttempt(attempt);
-        // Without the ones that arrived before a file ahead of them.
-        const missing = attempt.files.findIndex((_, at) => !ids[at]);
-        attempt = {
-          ...attempt,
-          uploadedIds: missing < 0 ? ids : ids.slice(0, missing),
-        };
-        saveAttempt(attempt);
-        markUpload(channelId, uploading, index, "done");
-      });
+      await uploadEach(
+        attempt.files,
+        ids.length,
+        (file, index) =>
+          uploadFile(channelId, file, {
+            userId: attempt.stamp.userId,
+            signal: attempt.controller.signal,
+            check: () => requireAttempt(attempt),
+            onStage: (stage) => {
+              stages[index] = stage;
+              attempt = { ...attempt, stage };
+              saveAttempt(attempt);
+              if (stage === "presign")
+                markUpload(channelId, uploading, index, "uploading");
+            },
+            onPercent: (percent) =>
+              markUpload(
+                channelId,
+                uploading,
+                index,
+                "uploading",
+                percent / 100,
+              ),
+          }),
+        (index, id) => {
+          ids[index] = id;
+          // Without the ones that arrived before a file ahead of them.
+          const missing = attempt.files.findIndex((_, at) => !ids[at]);
+          attempt = {
+            ...attempt,
+            uploadedIds: missing < 0 ? ids : ids.slice(0, missing),
+          };
+          saveAttempt(attempt);
+          markUpload(channelId, uploading, index, "done");
+        },
+      );
     } catch (error) {
       // It failed on the first file that is not up; others may have got
       // further.

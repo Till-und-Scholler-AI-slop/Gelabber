@@ -83,45 +83,64 @@ const AT_ONCE_BYTES = 1024 * 1024;
  *  when the line breaks. */
 const SLOW_MS = 1000;
 
-/** Uploads the files from `from` on, started in order. The first goes alone:
- *  where the connection or the server fails it, one upload is lost, not
- *  several. After a failure no other file starts, and it is thrown once the
- *  running ones ended, so a retry finds what arrived and nothing under way.
- *  Of several failures the first file's counts. */
-export async function uploadEach(
+/** Uploads the files from `from` on, started in order, and says of each that
+ *  it arrived. The first goes alone: where the connection or the server fails
+ *  it, one upload is lost, not several. After a failure no other file starts,
+ *  and it is thrown once the running ones ended, so a retry finds what
+ *  arrived and nothing under way. Of several failures the first file's
+ *  counts. */
+export function uploadEach(
   files: readonly File[],
   from: number,
-  upload: (file: File, index: number) => Promise<void>,
+  upload: (file: File, index: number) => Promise<string>,
+  arrived: (index: number, id: string) => void,
 ): Promise<void> {
-  const running = new Set<Promise<void>>();
-  const failures: { index: number; error: unknown }[] = [];
-  let bytes = 0;
-  let atOnce = 1;
-  const began = performance.now();
-  for (const [index, file] of files.entries()) {
-    if (index < from) continue;
-    while (
-      running.size > 0 &&
-      (running.size >= atOnce || bytes + file.size > AT_ONCE_BYTES)
-    )
-      await Promise.race(running);
-    if (index === from + 1 && performance.now() - began < SLOW_MS)
-      atOnce = AT_ONCE;
-    if (failures.length > 0) break;
-    bytes += file.size;
-    const going = upload(file, index)
-      .catch((error: unknown) => {
-        failures.push({ index, error });
-      })
-      .finally(() => {
+  return new Promise((resolve, reject) => {
+    const failures: { index: number; error: unknown }[] = [];
+    const began = performance.now();
+    let next = from;
+    let atOnce = 1;
+    let running = 0;
+    let bytes = 0;
+    const start = (file: File, index: number) => {
+      running += 1;
+      bytes += file.size;
+      // Starts the next file at once, before anything is drawn.
+      const ended = () => {
+        running -= 1;
         bytes -= file.size;
-        running.delete(going);
-      });
-    running.add(going);
-  }
-  await Promise.all(running);
-  const [first] = failures.sort((a, b) => a.index - b.index);
-  if (first) throw first.error;
+        if (index === from && performance.now() - began < SLOW_MS)
+          atOnce = AT_ONCE;
+        goOn();
+      };
+      upload(file, index).then(
+        (id) => {
+          arrived(index, id);
+          ended();
+        },
+        (error: unknown) => {
+          failures.push({ index, error });
+          ended();
+        },
+      );
+    };
+    const goOn = () => {
+      while (failures.length === 0) {
+        const file = files[next];
+        const room =
+          running === 0 ||
+          (running < atOnce && bytes + (file?.size ?? 0) <= AT_ONCE_BYTES);
+        if (!file || !room) break;
+        start(file, next);
+        next += 1;
+      }
+      if (running > 0) return;
+      const [first] = failures.sort((a, b) => a.index - b.index);
+      if (first) reject(first.error as Error);
+      else resolve();
+    };
+    goOn();
+  });
 }
 
 /** Bound to a message now; attaching a file again needs a new upload. */
