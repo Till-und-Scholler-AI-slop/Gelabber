@@ -351,6 +351,10 @@ pub fn draft_to_wire(
     members: &[Member],
     picked: &HashMap<String, Uuid>,
 ) -> String {
+    // Every frame asks, mostly about nothing typed.
+    if draft.is_empty() {
+        return String::new();
+    }
     let wire = mentions::to_wire(draft, members, picked);
     let own = members
         .iter()
