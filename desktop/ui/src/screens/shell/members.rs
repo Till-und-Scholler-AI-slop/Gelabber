@@ -245,7 +245,7 @@ impl Rows {
     /// The rows of the last frame, made anew when something they follow
     /// from changed.
     fn of(ui: &Ui, s: &State, seen: Seen) -> Option<Arc<Self>> {
-        let id = Id::unique("member-rows");
+        let id = Self::kept_id();
         let kept = ui.data(|d| d.get_temp::<Arc<Self>>(id));
         if let Some(rows) = kept.filter(|rows| rows.seen == seen) {
             return Some(rows);
@@ -253,6 +253,16 @@ impl Rows {
         let rows = Arc::new(Self::new(ui, s, seen)?);
         ui.data_mut(|d| d.insert_temp(id, rows.clone()));
         Some(rows)
+    }
+
+    fn kept_id() -> Id {
+        Id::unique("member-rows")
+    }
+
+    /// The next frame makes them anew.
+    fn forget(ctx: &egui::Context) {
+        ctx.data_mut(|d| d.remove::<Arc<Self>>(Self::kept_id()));
+        ctx.request_repaint();
     }
 
     fn new(ui: &Ui, s: &State, seen: Seen) -> Option<Self> {
@@ -566,6 +576,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         Vec2::new(right - left, place.h),
                     );
                     let response = common::click(ui, row, row_id(server, e.id));
+                    // Tab and a screen reader bring their row into view; a
+                    // press is where the pointer is.
+                    if response.gained_focus() && !ui.input(|i| i.pointer.any_pressed()) {
+                        ui.scroll_to_rect(row, None);
+                    }
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, true, e.label())
                     });
@@ -596,6 +611,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         text_width(list.width()),
                         c.muted,
                     );
+                    // Text that is as tall as another font makes it.
+                    if text.row_h(sizes) != place.h {
+                        Rows::forget(ui.ctx());
+                    }
                     let response = response.on_hover_text(format!("{}, @{}", e.shown, e.username));
                     let fill = row_fill_held(
                         &response,
@@ -1089,7 +1108,7 @@ mod tests {
         const MORE: u32 = 80;
 
         fn open() -> Self {
-            use crate::app::testkit::{FakeApi, HOME, add_members, eventually, workspace};
+            use crate::app::testkit::{FakeApi, HOME, add_members, workspace};
             let api = FakeApi::with_gateway(true, |method, path, _| {
                 let mut reply = workspace(method, path)?;
                 if path == format!("/servers/{HOME}") {
@@ -1101,6 +1120,11 @@ mod tests {
                 }
                 Some(reply)
             });
+            Self::on(api)
+        }
+
+        fn on(api: crate::app::testkit::FakeApi) -> Self {
+            use crate::app::testkit::{HOME, eventually};
             let ctx = egui::Context::default();
             let client = gelabber_client::Client::new(&api.origin).unwrap();
             let route = Some(format!("/s/{HOME}"));
@@ -1128,7 +1152,7 @@ mod tests {
             super::row_id(crate::app::testkit::HOME.parse().unwrap(), Self::person(n))
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
             self.time += 1.0 / 60.0;
             let size = egui::vec2(1280.0, 800.0);
             let input = egui::RawInput {
@@ -1142,6 +1166,13 @@ mod tests {
             let app = &mut self.app;
             let mut out = (self.ctx).run_ui(input, |ui| eframe::App::ui(app, ui, &mut window));
             out.textures_delta.clear();
+            out.shapes
+        }
+
+        /// Whether `n`'s row lies in the list's view.
+        fn in_view(&self, n: u32) -> bool {
+            let row = self.ctx.read_response(Self::row(n)).map(|r| r.rect);
+            row.is_some_and(|row| row.top() >= 52.0 && row.bottom() <= 800.0)
         }
 
         fn settle(&mut self) {
@@ -1164,6 +1195,20 @@ mod tests {
                 modifiers,
             }]);
             self.frame(vec![]);
+        }
+
+        fn scroll(&mut self, by: f32) {
+            self.frame(vec![
+                egui::Event::PointerMoved(egui::pos2(1180.0, 400.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, by),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ]);
+            self.settle();
         }
 
         fn focused(&self) -> Option<egui::Id> {
@@ -1205,12 +1250,16 @@ mod tests {
             long.tab(false);
             assert_eq!(long.focused(), Some(Long::row(n)), "Person {n}");
         }
+        long.settle();
+        assert!(long.in_view(Long::MORE - 1), "Tab scrolls the list");
         long.tab(false);
         assert_ne!(long.focused(), Some(Long::row(Long::MORE - 1)));
         long.tab(true);
         assert_eq!(long.focused(), Some(Long::row(Long::MORE - 1)));
-        // Its row is not in view and keeps the focus all the same.
+        // Scrolled out of view, its row keeps the focus.
         long.settle();
+        long.scroll(1e5);
+        assert!(long.in_view(0) && !long.in_view(Long::MORE - 1));
         assert_eq!(long.focused(), Some(Long::row(Long::MORE - 1)));
         long.tab(true);
         assert_eq!(long.focused(), Some(Long::row(Long::MORE - 2)));
@@ -1238,6 +1287,131 @@ mod tests {
         // egui answers with a widget's place in the frame before.
         long.frame(vec![]);
         assert!(y(&long, 0).expect("in view") > first);
+    }
+
+    /// Whatever changes in whatever order, the kept rows draw what rows made
+    /// anew would: people who come, go, move between roles and voice
+    /// channels while the list is scrolled, other row sizes and fonts.
+    #[test]
+    fn the_kept_list_draws_what_a_new_one_would() {
+        use crate::app::testkit::{EPOCH, FakeApi, HOME, add_members, roles, workspace};
+        use crate::screens::settings::prefs::{self, Density};
+        use crate::theme::Theme;
+        use serde_json::json;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Any fixed order will do (xorshift).
+        fn next(seed: &mut u64) -> u32 {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            (*seed >> 32) as u32
+        }
+        const ROOM: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _config = crate::platform::paths::testing::TempConfig::new("members-kept");
+        let detail = Arc::new(AtomicU64::new(1));
+        let served = detail.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                let mut seed = served.load(Ordering::SeqCst);
+                let all: Vec<_> = roles()
+                    .as_array()?
+                    .iter()
+                    .map(|r| r["id"].clone())
+                    .collect();
+                let here: Vec<_> = (0..Long::MORE)
+                    .filter(|_| !next(&mut seed).is_multiple_of(8))
+                    .collect();
+                let names: Vec<_> = (here.iter())
+                    .map(|n| format!("Person {}", next(&mut seed) % 100 + n))
+                    .collect();
+                let people = here.iter().map(|n| Long::person(*n));
+                add_members(
+                    &mut reply.body,
+                    people.zip(names.iter().map(String::as_str)),
+                );
+                for role in reply.body["roles"].as_array_mut()? {
+                    role["hoist"] = json!(next(&mut seed).is_multiple_of(2));
+                }
+                reply.body["channels"][1]["name"] = json!(
+                    ["Kino", "Lernen in der grossen Bibliothek hinten"]
+                        [next(&mut seed) as usize % 2]
+                );
+                for member in reply.body["members"].as_array_mut()? {
+                    let role = next(&mut seed) as usize % 4;
+                    member["role_ids"] = all.get(role).map_or(json!([]), |role| json!([role]));
+                    if next(&mut seed).is_multiple_of(4) {
+                        member["status_text"] = json!("Gerade beim Kochen");
+                    }
+                }
+            }
+            Some(reply)
+        });
+        let mut long = Long::on(api);
+        let mut seed = 0x9E37_79B9_7F4A_7C15;
+        for step in 0..60 {
+            let n = next(&mut seed);
+            let some = |seed: &mut u64| -> Vec<_> {
+                let here = (0..Long::MORE).filter(|_| next(seed).is_multiple_of(4));
+                here.map(Long::person).collect()
+            };
+            match n % 8 {
+                0 | 1 => {
+                    let here = some(&mut seed);
+                    let state = |i: usize| ["o", "i", "d"][i % 3];
+                    let here = here.iter().enumerate();
+                    let snap: Vec<_> = here.map(|(i, u)| json!({"u": u, "st": state(i)})).collect();
+                    let frame = json!({"op": "p", "s": HOME, "ep": EPOCH, "snap": snap});
+                    long.api.gateway.push(frame);
+                }
+                2 => {
+                    let snap = some(&mut seed);
+                    let snap: Vec<_> = snap.iter().map(|u| json!({"u": u, "c": ROOM})).collect();
+                    let frame = json!({"op": "sig", "t": "r", "s": HOME, "snap": snap});
+                    long.api.gateway.push(frame);
+                }
+                3 => {
+                    detail.store(u64::from(n) + 1, Ordering::SeqCst);
+                    long.api.gateway.push(json!({"op": "gap", "s": HOME}));
+                }
+                4 | 5 => long.scroll([-700.0, -90.0, 250.0, 1e5][n as usize / 8 % 4]),
+                6 => {
+                    let density = Density::ALL[n as usize / 8 % 3];
+                    prefs::update(&long.ctx, |p| p.density = density);
+                }
+                _ => {
+                    let mut theme = Theme::dark();
+                    if (n / 8).is_multiple_of(2) {
+                        theme.definition.style = crate::theme::Style::Terminal;
+                    }
+                    crate::theme::set(&long.ctx, theme);
+                }
+            }
+            // The answers come from other threads.
+            for _ in 0..10 {
+                long.frame(vec![]);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            loop {
+                long.settle();
+                let revision = |long: &Long| long.app.client().with_state(|s| s.revision());
+                let before = revision(&long);
+                let kept = long.frame(vec![]);
+                // Rows given up again and again would keep the window awake.
+                let rows = |d: &egui::util::IdTypeMap| {
+                    d.get_temp::<Arc<super::Rows>>(super::Rows::kept_id())
+                };
+                let still = long.ctx.data(|d| rows(d)).is_some();
+                super::Rows::forget(&long.ctx);
+                let new = long.frame(vec![]);
+                if revision(&long) == before {
+                    assert!(still, "step {step}, change {}: made anew for ever", n % 8);
+                    assert!(kept == new, "step {step}, change {}", n % 8);
+                    break;
+                }
+            }
+        }
     }
 
     /// GEL-63: in a narrow member list a long voice line wraps, and its

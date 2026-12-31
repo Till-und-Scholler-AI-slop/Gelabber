@@ -1,12 +1,11 @@
 use super::AccountChoice;
 use crate::Client;
-use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 use crate::models::{
     EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
     VOICE_STATUS, WHITEBOARD,
 };
-use crate::store::{CallAnswers, Notice, PAGE_SIZE, SessionEnd, State};
+use crate::store::{CallAnswers, Notice, SessionEnd, State};
 use futures_util::future::join_all;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -667,20 +666,9 @@ impl Client {
             }
         });
         if let Some(channel) = visible
-            && let Some((gaps, apart)) = self.with_state(|s| {
-                let history = s.channels.get(&channel).filter(|h| h.loaded);
-                history.map(|h| (h.gaps, h.apart.is_some()))
-            })
+            && self.with_state(|s| s.channels.get(&channel).is_some_and(|h| h.loaded))
         {
-            let read = if apart {
-                self.reread_apart(channel, epoch).await
-            } else {
-                let query = HistoryQuery::latest(PAGE_SIZE);
-                self.http().messages(channel, &query).await.map(|page| {
-                    self.write_in(epoch, |s| s.channel_mut(channel).merge_latest(page, gaps));
-                })
-            };
-            match read {
+            match self.read_again(channel, epoch).await {
                 Ok(()) => {}
                 Err(e) if e.is_gone() => {}
                 Err(_) => {

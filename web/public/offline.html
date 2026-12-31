@@ -147,6 +147,10 @@
           retry();
         });
       addEventListener("online", retry);
+      // The network answered after the worker had given up on it (sw.js).
+      navigator.serviceWorker?.addEventListener("message", (event) => {
+        if (event.data?.type === "gelabber:answered") retry();
+      });
       // A phone can suspend this page while it is in the background and never
       // deliver `online`; check again when the user comes back to it.
       document.addEventListener("visibilitychange", () => {

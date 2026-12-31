@@ -667,6 +667,20 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
     let Some((mut tx, keep)) = begin(state, user_id).await? else {
         return Ok(false);
     };
+    // The DMs that stay. Their events need the channel lock, taken before
+    // anything a writer there may wait for, in one order for all purges.
+    let peers: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT p.user_id, me.channel_id FROM channel_members me \
+         JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
+         JOIN channel_members p ON p.channel_id = me.channel_id AND p.user_id <> me.user_id \
+         WHERE me.user_id = $1 ORDER BY me.channel_id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for &(_, channel_id) in &peers {
+        delivery::lock_channel(&mut tx, channel_id).await?;
+    }
     let (email, locale, avatar_url, banner_url): (String, Locale, Option<String>, Option<String>) =
         sqlx::query_as(
             "SELECT email, locale, avatar_url, banner_url FROM users WHERE id = $1 FOR UPDATE",
@@ -733,15 +747,6 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
             .await?;
     }
     // The DMs that stay: their peers' lists reload and show a deleted user.
-    let peers: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT p.user_id, me.channel_id FROM channel_members me \
-         JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
-         JOIN channel_members p ON p.channel_id = me.channel_id AND p.user_id <> me.user_id \
-         WHERE me.user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_all(&mut *tx)
-    .await?;
     for &(peer, channel_id) in &peers {
         delivery::enqueue_dm(&mut tx, peer, channel_id).await?;
     }

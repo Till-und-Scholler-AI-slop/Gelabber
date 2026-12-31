@@ -166,7 +166,7 @@ fn a_live_row_hides_no_hole_behind_missed_events() {
     assert!(c.has_more, "3 to 6 load by scrolling up");
     // It all joins now: the next page keeps what is held.
     c.upsert(message(10, 100, 10));
-    c.merge_latest(page(vec![message(9, 90, 9), message(10, 100, 10)]), c.gaps);
+    c.merge_latest(more(vec![message(9, 90, 9), message(10, 100, 10)]), c.gaps);
     assert_eq!(shown(&c), [id(7), id(8), id(9), id(10)]);
 
     let c = after_missed(false, vec![message(2, 20, 2), message(8, 80, 8)]);
@@ -2904,4 +2904,38 @@ fn the_newest_page_replaces_rows_apart_from_it() {
     c.merge_latest(more(rows(25..=30)), c.gaps);
     assert!(c.apart.is_none() && c.has_more);
     assert_eq!(orders(&c.messages), [25, 26, 27, 28, 29, 30, 31]);
+}
+
+/// The conversation was empty when the page was read; a message came live
+/// before the answer did.
+#[test]
+fn an_empty_page_keeps_a_message_that_came_live_meanwhile() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![]));
+    c.upsert(message(1, 10, 1));
+    c.merge_latest(page(vec![]), c.gaps);
+    assert_eq!(shown(&c), [id(1)]);
+
+    // The same behind missed events.
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![]));
+    c.missed();
+    c.upsert(message(1, 10, 1));
+    c.merge_latest(page(vec![]), c.gaps);
+    assert_eq!(shown(&c), [id(1)]);
+}
+
+/// Deleted while the events were missed: also the newest rows go, and the
+/// oldest of a conversation that is one page long.
+#[test]
+fn rows_deleted_during_missed_events_go_with_the_newest_page() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(rows(1..=4)));
+    c.missed();
+    c.upsert(message(9, 90, 9));
+    c.merge_latest(page(rows(2..=3)), c.gaps);
+    assert_eq!(shown(&c), [id(2), id(3), id(9)]);
+    c.missed();
+    c.merge_latest(page(vec![]), c.gaps);
+    assert!(shown(&c).is_empty());
 }

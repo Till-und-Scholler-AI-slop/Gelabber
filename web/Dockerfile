@@ -1,4 +1,11 @@
 # syntax=docker/dockerfile:1
+# The entry files of the last releases, a folder for each. None here: only
+# publish-images.yml puts them in this stage's place (`build-contexts`). The
+# one file matters: BuildKit takes a layer copied from an empty stage for any
+# other it has in its cache, so this image could get another build's files.
+FROM scratch AS previous
+COPY package.json /none/
+
 FROM node:26.15.0-trixie AS build
 WORKDIR /src
 # `.npmrc` has `legacy-peer-deps=true` (TS 7 vs typescript-eslint 8.70).
@@ -8,6 +15,8 @@ COPY package.json package-lock.json .npmrc ./
 RUN --mount=type=cache,id=gelabber-npm,target=/root/.npm npm ci
 COPY . .
 RUN npm run build
+COPY --from=previous / /previous/
+RUN node scripts/release-differences.mjs dist /previous
 
 FROM nginx:1.31.11-alpine
 ARG OCI_REVISION=unknown

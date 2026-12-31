@@ -271,7 +271,7 @@ impl Client {
 
     /// The newest page, for the account of `epoch`: nothing once it
     /// signed out, also when that happened before this started.
-    pub(super) async fn load_latest(&self, channel: Uuid, epoch: u64) {
+    async fn load_latest(&self, channel: Uuid, epoch: u64) {
         let started = self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
             h.loading = true;
@@ -304,18 +304,59 @@ impl Client {
         });
     }
 
-    /// What the conversation shows, read again after missed events.
+    /// [`Self::read_again`], with `loading` and the error row.
     pub(super) async fn reread(&self, channel: Uuid, epoch: u64) {
-        let apart = self.with_state(|s| s.messages(channel).is_some_and(|h| h.apart.is_some()));
-        if !apart {
-            self.load_latest(channel, epoch).await;
-        } else if let Err(error) = self.reread_apart(channel, epoch).await {
-            self.write_in(epoch, |s| s.channel_mut(channel).error = Some(error));
+        let started = self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            if h.apart.is_none() {
+                h.loading = true;
+                h.error = None;
+            }
+            h.apart.is_none()
+        });
+        let Some(newest) = started else {
+            return;
+        };
+        let result = self.read_again(channel, epoch).await;
+        self.write_in(epoch, |s| {
+            let h = s.channel_mut(channel);
+            if newest {
+                h.loading = false;
+            }
+            if let Err(error) = result {
+                h.error = Some(error);
+            }
+        });
+    }
+
+    /// What the conversation shows, read again after missed events: the
+    /// newest page, or the rows apart from it. These also when they came
+    /// while the newest page was on its way: it would take their place.
+    pub(super) async fn read_again(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
+        let gaps = self.with_state(|s| {
+            let h = s.messages(channel);
+            h.is_none_or(|h| h.apart.is_none())
+                .then(|| h.map_or(0, |h| h.gaps))
+        });
+        if let Some(gaps) = gaps {
+            let query = HistoryQuery::latest(PAGE_SIZE);
+            let page = self.http().messages(channel, &query).await?;
+            let apart = self.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                if h.apart.is_none() {
+                    h.merge_latest(page, gaps);
+                }
+                h.apart.is_some()
+            });
+            if apart != Some(true) {
+                return Ok(());
+            }
         }
+        self.reread_apart(channel, epoch).await
     }
 
     /// Reads the rows apart from the newest again, page by page.
-    pub(super) async fn reread_apart(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
+    async fn reread_apart(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
         let range = self.with_state(|s| {
             let rows = &s.messages(channel)?.messages;
             Some((rows.first()?.created_at, rows.last()?.order_key()))
@@ -430,12 +471,11 @@ impl Client {
         let epoch = self.epoch();
         let started = self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
-            let from = h.messages.last()?.order_key();
             let gaps = h.gaps;
             let apart = h.apart.as_mut().filter(|apart| !apart.loading)?;
             apart.loading = true;
             apart.failed = false;
-            Some((from, gaps))
+            Some((apart.end, gaps))
         });
         let Some(Some((from, gaps))) = started else {
             return;
@@ -446,7 +486,7 @@ impl Client {
             let result = this.http().messages(channel, &query).await;
             this.write_in(epoch, |s| {
                 let h = s.channel_mut(channel);
-                let follows = h.messages.last().map(|m| m.order_key()) == Some(from);
+                let follows = h.apart.as_ref().is_some_and(|apart| apart.end == from);
                 match result {
                     Ok(page) if follows => h.take_newer(page, from, gaps),
                     result => {

@@ -1409,6 +1409,107 @@ async fn a_viewer_takes_a_lower_layer_of_a_camera_and_the_highest_again() {
     f.leave().await;
 }
 
+/// GEL-1033: with the first camera the estimate falls, so the later ones say
+/// nothing about the line; neither does another transport.
+#[tokio::test]
+async fn the_first_camera_to_rest_tells_what_the_line_carried() {
+    let f = layer_fixture().await;
+    let line = &f.viewer_peer.line;
+    let pause = || ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: f.video.consumer.id().to_string(),
+        generation: f.video.generation,
+    };
+    line.carries(20_000_000);
+    f.send(pause()).await.unwrap();
+    assert_eq!(line.rested(), Some(20_000_000));
+    f.ready(&f.video).await;
+
+    line.carries(1_000_000);
+    f.audio.unseen.store(true, Ordering::SeqCst);
+    f.send(pause()).await.unwrap();
+    assert_eq!(line.rested(), Some(20_000_000));
+
+    let transport = f.video.consumer.transport();
+    estimate::steady_estimate(&f.room.engine, transport, line, Arc::default()).await;
+    assert_eq!(line.rested(), None);
+    f.leave().await;
+}
+
+/// GEL-1065: another camera took its full layer just now, so this one waits
+/// for its turn.
+#[tokio::test]
+async fn a_camera_gets_its_full_layer_back_when_it_is_its_turn() {
+    let f = layer_fixture().await;
+    let preferred = || {
+        let layers = f.video.consumer.resource.with(|c| c.preferred_layers());
+        layers.flatten().map(|l| l.spatial_layer)
+    };
+    let turn_over = async || {
+        let over = async {
+            while f.video.waits_for_turn.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // The turn holds the gate until the layer is set.
+            drop(f.video.gate.lock().await);
+        };
+        tokio::time::timeout(Duration::from_secs(30), over)
+            .await
+            .expect("the turn comes");
+    };
+    let another = || {
+        f.viewer_peer.line.forget();
+        assert!(f.viewer_peer.line.turn(Instant::now()).is_zero());
+    };
+    let pause = || ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: f.video.consumer.id().to_string(),
+        generation: f.video.generation,
+    };
+    f.ready(&f.video).await;
+
+    // Shown large again.
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    another();
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+    turn_over().await;
+    assert_eq!(preferred(), Some(2));
+
+    // Back from a hidden page: there at once, in half its size.
+    f.send(pause()).await.unwrap();
+    another();
+    f.ready(&f.video).await;
+    assert!(!f.video.consumer.paused());
+    assert_eq!(preferred(), Some(1));
+    turn_over().await;
+    assert_eq!(preferred(), Some(2));
+
+    // Small, or hidden, again before its turn.
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    another();
+    f.prefer(&f.video, None).await.unwrap();
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    turn_over().await;
+    assert_eq!(preferred(), Some(1));
+    another();
+    f.prefer(&f.video, None).await.unwrap();
+    f.send(pause()).await.unwrap();
+    turn_over().await;
+    assert_eq!(preferred(), Some(1));
+    // Nothing is lost: it gets the full layer once it is back.
+    f.ready(&f.video).await;
+    turn_over().await;
+    assert_eq!(preferred(), Some(2));
+
+    // Its turn came before the half size was set: the full layer stays.
+    rest::lower_until_turn(&f.room.engine, &f.video)
+        .await
+        .unwrap();
+    assert_eq!(preferred(), Some(2));
+    f.leave().await;
+}
+
 /// GEL-489's layer probe on a real viewer transport of a real worker.
 #[tokio::test]
 async fn a_layer_probe_caps_a_real_viewer_transport_and_lifts_the_cap() {

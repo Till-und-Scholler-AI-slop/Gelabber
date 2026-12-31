@@ -415,6 +415,21 @@ fn the_paperclip_plans_a_message_but_no_gif() {
     assert!(shown.iter().any(|(text, _)| text == why), "{shown:?}");
 }
 
+/// "In 1 Std." names another minute once this one is over, also when nobody
+/// moves the pointer (the test kit's `asleep` looks at the page a test ends
+/// on).
+#[test]
+fn the_times_stay_open_and_count_on() {
+    let _config = TempConfig::new("schedule-open");
+    let kept = Kept::with(Vec::new());
+    let api = api(&kept);
+    let mut harness = open(&api);
+    composer(&harness, |c| c.draft = "Hallo".into());
+    harness.run_steps(2);
+    open_times(&mut harness);
+    wait_until_idle(&mut harness);
+}
+
 /// Held down, "Senden" opens the times as a right click does, and letting
 /// go sends nothing.
 #[test]

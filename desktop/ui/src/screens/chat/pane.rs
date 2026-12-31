@@ -348,8 +348,8 @@ pub struct PaneState {
     pub last_marked: Option<Uuid>,
     /// The oldest row older history was last asked before.
     older_asked: Option<Uuid>,
-    /// The last row newer history was last asked after.
-    newer_asked: Option<Uuid>,
+    /// The end newer history was asked after, until the client loads it.
+    newer_asked: Option<(DateTime<Utc>, Uuid)>,
     /// The messages around the first unread one were asked for.
     unread_asked: bool,
     /// The newest messages were asked for, to go to them.
@@ -977,6 +977,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let loading_older = history.is_some_and(|h| h.loading_older);
     let error = history.and_then(|h| h.error.as_ref());
     let apart = history.and_then(|h| h.apart.as_ref());
+    if apart.is_none_or(|apart| apart.loading || apart.failed) {
+        pane.newer_asked = None;
+    }
     let painter = ui.painter_at(rect);
     crate::gradient::paint_page(&painter, rect);
 
@@ -1403,16 +1406,14 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     // Newer ones likewise, when the last rows come into view.
     let bottom_in_view = starts.iter().rev().nth(4).is_none_or(|s| *s < view_bottom);
-    let last = items.last().map(|it| it.msg.id);
-    if newer_failed {
-        pane.newer_asked = None;
-    } else if apart.is_some_and(|apart| !apart.loading)
+    let end = apart.map(|apart| apart.end);
+    if apart.is_some_and(|apart| !apart.loading && !apart.failed)
         && pane.opened
         && !pane.to_latest
         && bottom_in_view
-        && pane.newer_asked != last
+        && pane.newer_asked != end
     {
-        pane.newer_asked = last;
+        pane.newer_asked = end;
         actions.push(ListAction::LoadNewer);
     }
     if let Some(held) = pane.hold {

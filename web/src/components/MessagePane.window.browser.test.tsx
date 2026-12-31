@@ -490,3 +490,106 @@ it("reads one stretch on the next visit after a reconnect far from it", async ()
   await paused();
   expect(reads.filter((url) => url !== "?limit=50")).toEqual(["/m199/context"]);
 });
+
+it("reads on without a hole after a whole page was deleted", async () => {
+  const { client } = await open();
+  await opened(200);
+  await scroll(600, () => inView().at(-1)! >= 250);
+  await paused();
+  // The page after the 61 messages around the last one read.
+  for (let i = 230; i < 280; i++) {
+    all = all.filter((m) => m.id !== `m${i}`);
+    applyMessageDeleted(client, ...signed(), `m${i}`, 3);
+  }
+  const seen = new Set<number>();
+  await scroll(
+    300,
+    () => inView().at(-1) === COUNT - 1 && atEnd(),
+    () => inView().forEach((i) => seen.add(i)),
+  );
+  const missing = all.filter((m) => m.created_order! >= 280);
+  expect(missing.filter((m) => !seen.has(m.created_order!))).toEqual([]);
+});
+
+it("reads both sides at once when the last message read was deleted", async () => {
+  all = all.filter((m) => m.id !== "m199");
+  await open();
+  await opened(200);
+  await paused();
+  expect(reads.filter((url) => url.includes("before="))).toHaveLength(1);
+});
+
+it("shows what changed while the first unread message was loading", async () => {
+  const around = Promise.withResolvers<void>();
+  hold = (url) =>
+    url.pathname.endsWith("/context") ? around.promise : undefined;
+  const { client } = await open();
+  await expect
+    .poll(() => reads.some((url) => url.includes("context")))
+    .toBe(true);
+  // The server read its answer before both.
+  applyMessageEdited(client, ...signed(), {
+    ...message(201),
+    content: "Geändert.",
+    edited_at: "2026-12-01T00:00:00.000Z",
+    revision: 2,
+  });
+  applyMessageDeleted(client, ...signed(), "m202", 3);
+  around.resolve();
+  await opened(200);
+  await expect.element(page.getByText("Geändert.")).toBeVisible();
+  expect(inView()).not.toContain(202);
+});
+
+it("opens without a connection at the messages it has", async () => {
+  const client = newClient();
+  const around = Promise.withResolvers<void>();
+  hold = (url) =>
+    url.pathname.endsWith("/context") ? around.promise : undefined;
+  const { screen } = await open(client);
+  await expect
+    .poll(() => reads.some((url) => url.includes("context")))
+    .toBe(true);
+  // Left before the first unread message came.
+  await screen.unmount();
+  await paused();
+  onlineManager.setOnline(false);
+  await open(client);
+  await expect.poll(() => inView().at(-1)).toBe(COUNT - 1);
+});
+
+it("reads the stretch again on the next visit after a change in between", async () => {
+  const client = newClient();
+  const { screen } = await open(client);
+  await opened(200);
+  await paused();
+  await screen.unmount();
+  // Events were missed, then one came.
+  all = all.filter((m) => m.id !== "m202");
+  await client.invalidateQueries();
+  applyMessageEdited(client, ...signed(), { ...message(201), revision: 2 });
+  await open(client);
+  await opened(200);
+  await expect.poll(inView).not.toContain(202);
+});
+
+it("goes to a linked message that only the conversation's end has", async () => {
+  await open();
+  await opened(200);
+  requestMessageJump({ channelId: "c1", messageId: "m480" });
+  await expect.poll(inView).toContain(480);
+});
+
+it("goes back to the newest message from the first unread one", async () => {
+  await open();
+  await opened(200);
+  await latest().click();
+  await expect.poll(() => inView().at(-1)).toBe(COUNT - 1);
+  requestMessageJump({ channelId: "c1", messageId: "m480" });
+  const back = page.getByRole("button", { name: /vorherigen Stelle/ });
+  await expect.element(back).toBeVisible();
+  await userEvent.keyboard("{Shift>}{PageUp}{/Shift}");
+  await opened(200);
+  await back.click();
+  await expect.poll(() => inView().at(-1)).toBe(COUNT - 1);
+});

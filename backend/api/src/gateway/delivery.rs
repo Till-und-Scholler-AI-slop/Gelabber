@@ -21,11 +21,55 @@ pub(crate) const POLL: Duration = Duration::from_millis(200);
 /// IDs allocated while held therefore follow committed channel write order, and
 /// every row delivery can see precedes the ones still being written. So
 /// delivery needs no lock against writers, only against other deliveries.
+/// Debug builds check it when a row is queued ([`assert_writer`]).
 pub async fn lock_channel(db: &mut PgConnection, channel: Uuid) -> Result<(), ApiError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 507))")
         .bind(channel.to_string())
+        .execute(&mut *db)
+        .await?;
+    only_writer(db, channel).await
+}
+
+/// Says that until this transaction ends nobody else can queue an event for
+/// `channel`: it holds the channel's lock, or has just created the channel.
+/// Debug builds note the newest revision at that moment, in a setting that
+/// ends with the transaction as the lock does; release builds do nothing.
+pub(crate) async fn only_writer(db: &mut PgConnection, channel: Uuid) -> Result<(), ApiError> {
+    if cfg!(debug_assertions) {
+        sqlx::query(
+            "SELECT set_config($1, COALESCE(NULLIF(current_setting($1, true), ''), \
+               (last_value - (NOT is_called)::int)::text), true) FROM gateway_revision_seq",
+        )
+        .bind(writer_note(channel))
         .execute(db)
         .await?;
+    }
+    Ok(())
+}
+
+fn writer_note(channel: Uuid) -> String {
+    format!("gelabber.writer_{}", channel.simple())
+}
+
+/// In debug builds, and so in every test: fails the writer that queues
+/// `revision` without the channel's lock, or drew it before it had the lock.
+/// Readers would lose such an event or see it out of order.
+async fn assert_writer(
+    db: &mut PgConnection,
+    channel: Uuid,
+    revision: i64,
+) -> Result<(), ApiError> {
+    if cfg!(debug_assertions) {
+        let before: Option<i64> =
+            sqlx::query_scalar("SELECT NULLIF(current_setting($1, true), '')::bigint")
+                .bind(writer_note(channel))
+                .fetch_one(db)
+                .await?;
+        assert!(
+            before.is_some_and(|before| before < revision),
+            "take delivery::lock_channel before you draw the revision and queue the event"
+        );
+    }
     Ok(())
 }
 pub async fn revision(db: &mut PgConnection) -> Result<i64, ApiError> {
@@ -34,8 +78,12 @@ pub async fn revision(db: &mut PgConnection) -> Result<i64, ApiError> {
         .await?)
 }
 pub async fn enqueue(db: &mut PgConnection, id: i64, draft: EventDraft) -> Result<(), ApiError> {
+    let channel = draft
+        .channel_id
+        .ok_or_else(|| ApiError::Internal("message outbox requires channel".into()))?;
+    assert_writer(db, channel, id).await?;
     sqlx::query("INSERT INTO gateway_outbox (id, channel_id, server_id, kind, entity_id, delta) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(id).bind(draft.channel_id.ok_or_else(||ApiError::Internal("message outbox requires channel".into()))?).bind(draft.server_id).bind(draft.kind.as_str()).bind(draft.entity_id).bind(draft.delta).execute(db).await?;
+        .bind(id).bind(channel).bind(draft.server_id).bind(draft.kind.as_str()).bind(draft.entity_id).bind(draft.delta).execute(db).await?;
     Ok(())
 }
 pub async fn enqueue_dm(db: &mut PgConnection, user: Uuid, channel: Uuid) -> Result<(), ApiError> {
@@ -56,6 +104,7 @@ async fn enqueue_discovery(
     op: &'static str,
 ) -> Result<(), ApiError> {
     let id = revision(db).await?;
+    assert_writer(db, channel, id).await?;
     sqlx::query("INSERT INTO gateway_outbox (id, channel_id, server_id, target_user, kind) VALUES ($1,$2,$2,$3,$4)")
         .bind(id).bind(channel).bind(user).bind(op).execute(db).await?;
     Ok(())

@@ -114,11 +114,16 @@ pub(super) fn refresh(ui: &Ui, key: &'static str, load: impl FnOnce()) {
     let id = Id::unique(("friends-loaded", key));
     let now = ui.input(|i| i.time);
     let last = ui.data(|d| d.get_temp::<f64>(id));
-    if last.is_none_or(|at| now - at > REFRESH.as_secs_f64()) {
+    let left = last.map_or(0.0, |at| at + REFRESH.as_secs_f64() - now);
+    let left = if left <= 0.0 {
         ui.data_mut(|d| d.insert_temp(id, now));
         load();
-    }
-    ui.ctx().request_repaint_after(REFRESH);
+        REFRESH.as_secs_f64()
+    } else {
+        left
+    };
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(left));
 }
 
 /// Everyone the page shows, by group.
@@ -1029,6 +1034,33 @@ mod lists {
         for not in ["zz", "@ömer"] {
             assert!(!matches(&mia, not), "{not:?}");
         }
+    }
+
+    /// The window sleeps between two reads: each frame asks to be woken for
+    /// the next one, however many frames came in between.
+    #[test]
+    fn the_page_wakes_for_its_next_read() {
+        let ctx = egui::Context::default();
+        let reads = std::cell::Cell::new(0);
+        let frame = |time: f64| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                refresh(ui, "test", || reads.set(reads.get() + 1));
+            });
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        // The first frames of a context ask for one more.
+        frame(0.0);
+        frame(1.0);
+        frame(2.0);
+        assert!(frame(50.0) <= Duration::from_secs(10));
+        assert_eq!(reads.get(), 1);
+        assert!(frame(60.0) <= Duration::from_secs(60));
+        assert_eq!(reads.get(), 2);
     }
 
     /// The line under a friend says what the group does not: away or do not

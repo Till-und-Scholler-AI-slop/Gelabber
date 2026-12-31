@@ -508,6 +508,27 @@ describe("message list: each row is drawn once as the list opens (GEL-1037)", ()
     expect(ends(list).top).toBe(0);
     expect(ends(list).bottom).toBeGreaterThanOrEqual(300);
   });
+
+  it.each([40, 200])(
+    "at the first of a few unread messages, without older ones, with rows of %i px (GEL-1068)",
+    async (height) => {
+      asks = 0;
+      const list = await open(
+        <List
+          start={[]}
+          newAfter={{ id: "m49", order: 49 }}
+          older={[message(-1)]}
+          height={height}
+        />,
+        () => setRows(() => messages),
+      );
+      const first = list.querySelector('[data-index="50"]')!;
+      const top = first.getBoundingClientRect().top;
+      expect(top - list.getBoundingClientRect().top).toBe(100);
+      expect(asks).toBe(0);
+      expect(drawn).not.toContain("m20");
+    },
+  );
 });
 
 /** The newest `count` messages are deleted (by their author, a moderator):

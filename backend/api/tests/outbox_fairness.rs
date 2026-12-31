@@ -357,3 +357,52 @@ async fn a_wake_delivers_without_waiting_for_the_poll(pool: PgPool) {
         .expect("the woken worker delivers the row");
     }
 }
+
+async fn queue(tx: &mut sqlx::PgConnection, channel: Uuid, revision: i64) {
+    let draft = EventDraft {
+        kind: EventKind::C,
+        server_id: channel,
+        channel_id: Some(channel),
+        entity_id: None,
+        delta: None,
+    };
+    delivery::enqueue(tx, revision, draft).await.unwrap();
+}
+
+/// The relay takes no lock against writers, so a writer without the channel's
+/// lock would make readers miss messages. It fails here, not at a user's.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+#[should_panic(expected = "take delivery::lock_channel before")]
+async fn a_writer_without_the_channel_lock_is_caught(pool: PgPool) {
+    let channel = Uuid::new_v4();
+    // An earlier transaction of the same connection held it.
+    let mut db = pool.acquire().await.unwrap();
+    let mut earlier = sqlx::Connection::begin(&mut *db).await.unwrap();
+    delivery::lock_channel(&mut earlier, channel).await.unwrap();
+    earlier.commit().await.unwrap();
+    let mut tx = sqlx::Connection::begin(&mut *db).await.unwrap();
+    delivery::lock_channel(&mut tx, Uuid::new_v4())
+        .await
+        .unwrap();
+    let id = delivery::revision(&mut tx).await.unwrap();
+    queue(&mut tx, channel, id).await;
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+#[should_panic(expected = "take delivery::lock_channel before")]
+async fn a_revision_drawn_before_the_channel_lock_is_caught(pool: PgPool) {
+    let channel = Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    let id = delivery::revision(&mut tx).await.unwrap();
+    delivery::lock_channel(&mut tx, channel).await.unwrap();
+    queue(&mut tx, channel, id).await;
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+#[should_panic(expected = "take delivery::lock_channel before")]
+async fn a_list_event_without_the_channel_lock_is_caught(pool: PgPool) {
+    let mut tx = pool.begin().await.unwrap();
+    delivery::enqueue_dm(&mut tx, Uuid::new_v4(), Uuid::new_v4())
+        .await
+        .unwrap();
+}

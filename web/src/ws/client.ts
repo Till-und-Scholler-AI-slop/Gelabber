@@ -74,7 +74,8 @@ export type GatewayOptions = {
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEAD_MS = 30_000;
-/** How long an open socket has to answer once the network came back. */
+/** How long an open socket has to answer once the network or the user came
+ * back. */
 const DEFAULT_PROBE_MS = 2_500;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
@@ -540,6 +541,8 @@ export class Gateway {
     this.retryAttempt = 0;
     if (typeof window !== "undefined")
       window.addEventListener("online", this.onOnline);
+    if (typeof document !== "undefined")
+      document.addEventListener("visibilitychange", this.onVisibility);
     this.networkType = network()?.type;
     network()?.addEventListener("change", this.onNetworkChange);
     this.open();
@@ -549,6 +552,8 @@ export class Gateway {
     this.stopped = true;
     if (typeof window !== "undefined")
       window.removeEventListener("online", this.onOnline);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", this.onVisibility);
     network()?.removeEventListener("change", this.onNetworkChange);
     this.clearTimers();
     this.endCatchUp();
@@ -1022,6 +1027,15 @@ export class Gateway {
   private readonly onOnline = (): void => {
     if (this.currentStatus === "open") this.probe();
     else this.reconnect();
+  };
+
+  /** Back in the app: the connection may have died unnoticed. One that spoke,
+   * or an attempt that began, within `probeMs` is left alone: neither quick
+   * tab switches nor a server that is just restarting get more traffic. */
+  private readonly onVisibility = (): void => {
+    if (document.visibilityState !== "visible") return;
+    if (this.opts.now() - this.lastServerAt >= this.opts.probeMs)
+      this.onOnline();
   };
 
   /** From Wi-Fi to mobile without a moment offline, which `online` does not
