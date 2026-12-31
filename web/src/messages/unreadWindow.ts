@@ -37,9 +37,10 @@ import type { MessagePage } from "./types.ts";
 /** The server counts a conversation's unread messages up to this many. */
 export const UNREAD_COUNTED = 100;
 
-/** A page of the window; `newer` is where the page below it begins. As in
- * the history, the first page is the newest and `older` pages follow. */
-export type WindowPage = MessagePage & { newer: string };
+/** A page of the window; `newer` is where the page below it begins, `end`
+ * that the server had no message there. As in the history, the first page is
+ * the newest and `older` pages follow. */
+export type WindowPage = MessagePage & { newer: string; end?: boolean };
 
 export type WindowParam =
   { around: ReadMark } | { before: string } | { after: string };
@@ -105,6 +106,7 @@ export async function readWindow(
         ? encodeCursor(first)
         : `${param.after.slice(0, param.after.lastIndexOf("|"))}|${MAX}`,
       newer: last ? encodeCursor(last) : param.after,
+      end: page.messages.length === 0,
     };
   }
   const mark = param.around;
@@ -149,14 +151,14 @@ export function opensInWindow(
 /** Whether the window reaches down to the loaded history: no message can be
  * missing between them. */
 export function meets(
-  window: readonly MessagePage[],
+  window: readonly WindowPage[],
   history: readonly MessagePage[],
 ): boolean {
   const oldest = history.at(-1);
   if (!oldest) return false;
   if (!oldest.has_more) return true;
-  // The server has nothing below the last row.
-  if (window[0]?.messages.length === 0) return true;
+  // Not by its rows: a page also gets empty as its messages are deleted.
+  if (window[0]?.end) return true;
   const start = snapshotStart(oldest);
   const last = flattenPages([...window]).at(-1);
   return Boolean(start && last && chronological(start, last) <= 0);
