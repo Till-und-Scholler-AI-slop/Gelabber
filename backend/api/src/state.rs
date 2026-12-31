@@ -27,6 +27,11 @@ use crate::storage::ObjectStore;
 /// of holding its own loop for minutes.
 pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 
+/// How long a "stopped typing" without its message waits (GEL-1079). A client
+/// sends both at the same moment; the message takes longer, as it is stored
+/// first. Much longer than that, and a line nobody types stays visible.
+pub const STOP_WAIT: Duration = Duration::from_millis(150);
+
 /// Shared handles for request handlers. Both clients are created lazily so
 /// the process boots even while Postgres/Redis are still starting; `/ready`
 /// reports the live state instead.
@@ -63,6 +68,9 @@ pub struct AppState {
     pub ws_idle: Duration,
     /// How long one subscribe's replay may take to write ([`REPLAY_DEADLINE`]).
     pub ws_replay_deadline: Duration,
+    /// How long a typing stop waits for the message it comes with
+    /// ([`STOP_WAIT`]).
+    pub ws_stop_wait: Duration,
     pub ice_servers: Vec<IceServer>,
     pub turn_auth_secret: Option<String>,
     pub turn_cred_ttl: Duration,
@@ -461,6 +469,7 @@ impl AppState {
             ws_dead: config.ws_dead,
             ws_idle: config.ws_idle,
             ws_replay_deadline: REPLAY_DEADLINE,
+            ws_stop_wait: STOP_WAIT,
             ice_servers: config.ice_servers.clone(),
             turn_auth_secret: config.turn_auth_secret.clone(),
             turn_cred_ttl: config.turn_cred_ttl,

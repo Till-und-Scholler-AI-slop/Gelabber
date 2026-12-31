@@ -917,7 +917,9 @@ Send rules: on input change with non-empty text and not yet typing → send
 `{"op":"y","s","c","on":true}` and start the 3 s refresh; empty text, message
 sent, or channel change → `{"op":"y",…,"on":false}` once (to the channel it
 was started in). Receive: `on:true` → `byChannel[c][u] = now+6000`; `on:false`
-→ delete. Display excludes the own user and people the user blocks.
+→ delete. Display excludes the own user and people the user blocks. An
+`on:false` may arrive up to 150 ms late: the server holds it for the message
+that usually follows and sends both together, the stop first (GEL-1079).
 
 Style (v0.23, GEL-81): the server adds the account's own style
 (`users.typing_style`, `GET`/`PUT /api/me/typing-style`) to each `on:true` as

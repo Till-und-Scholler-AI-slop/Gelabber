@@ -327,6 +327,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // topic: for one whose first answer it does not have yet that names no
     // position, so events queued behind the second answer would be lost.
     let mut resync = false;
+    // Typing stops held for the message they come with, and until when.
+    let mut stops: Vec<(ServerFrame, String)> = Vec::new();
+    let mut stops_until = tokio::time::Instant::now();
     if person && greet(&state, user.id, &mut sink).await.is_err() {
         return detach(&state, conn, user.id).await;
     }
@@ -391,6 +394,18 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                             break;
                         }
                     }
+                }
+            }
+            // No message came with them.
+            _ = tokio::time::sleep_until(stops_until), if !stops.is_empty() => {
+                let held = std::mem::take(&mut stops);
+                match deliver(&state, &session, user.id, conn, &mut sink, held, &mut rosters).await {
+                    Ok(_) => checked = Instant::now(),
+                    Err(ApiError::Unauthenticated) => {
+                        close = Some(ended(&state, &session).await);
+                        break;
+                    }
+                    Err(_) => break,
                 }
             }
             // The budget comes before the session lock: a frame over it
@@ -595,6 +610,19 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     }
                     continue;
                 }
+                // "Stopped typing" comes right before the message. Alone it
+                // waits a moment, so that both leave under one check and the
+                // message does not wait for the stop's (GEL-1079).
+                if only_stops(&batch) && stops.len() < BATCH_FRAMES {
+                    if stops.is_empty() {
+                        stops_until = tokio::time::Instant::now() + state.ws_stop_wait;
+                    }
+                    stops.append(&mut batch);
+                    continue;
+                }
+                // In their order: the held ones came first.
+                stops.append(&mut batch);
+                let batch = std::mem::take(&mut stops);
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
                     Ok(false) => {}
@@ -1810,6 +1838,12 @@ fn only_cursors(batch: &[(ServerFrame, String)]) -> bool {
     batch
         .iter()
         .all(|(frame, _)| matches!(frame, ServerFrame::WhiteboardCursor(_)))
+}
+
+fn only_stops(batch: &[(ServerFrame, String)]) -> bool {
+    batch
+        .iter()
+        .all(|(frame, _)| matches!(frame, ServerFrame::Typing { on: false, .. }))
 }
 
 async fn send_cursors(
