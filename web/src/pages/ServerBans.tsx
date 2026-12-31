@@ -4,6 +4,7 @@
 import { confirmAction } from "../components/confirm.ts";
 import { LoadError } from "../components/LoadError.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
+import { latePicture } from "../components/latePicture.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -42,7 +43,7 @@ export function ServerBans({ server }: { server: ServerDetail }) {
   return (
     <>
       <ul className="server-settings-list">
-        {bans.map((ban) => {
+        {bans.map((ban, index) => {
           const by = ban.banned_by_name
             ? t("bans.bannedBy", { name: ban.banned_by_name })
             : t("bans.bannedByDeleted");
@@ -53,6 +54,7 @@ export function ServerBans({ server }: { server: ServerDetail }) {
                 name={ban.name}
                 url={ban.avatar_url}
                 status="x"
+                lazy={latePicture(index)}
               />
               <div className="server-settings-row__main">
                 <span className="server-settings-row__name">{ban.name}</span>

@@ -16,6 +16,7 @@ export function PresenceAvatar({
   accent,
   decorative = false,
   animate,
+  lazy,
 }: {
   /** The account id; see `Avatar`. */
   id: string | null;
@@ -30,6 +31,8 @@ export function PresenceAvatar({
   /** The name is written right next to it: only the dot is read out. */
   decorative?: boolean;
   animate?: AvatarAnimate;
+  /** See `Avatar`. */
+  lazy?: boolean;
 }) {
   const t = useT(shell);
   return (
@@ -42,6 +45,7 @@ export function PresenceAvatar({
           size={size}
           decorative={decorative}
           animate={animate}
+          lazy={lazy}
         />
       </AvatarFrame>
       <span

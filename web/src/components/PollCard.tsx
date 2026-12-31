@@ -24,6 +24,7 @@ import {
 } from "../messages/polls.ts";
 import type { Message, MessageAuthor, Poll } from "../messages/types.ts";
 import { Avatar } from "./Avatar.tsx";
+import { latePicture } from "./latePicture.ts";
 import { confirmAction } from "./confirm.ts";
 import { CheckIcon } from "./Icons.tsx";
 import { LoadError } from "./LoadError.tsx";
@@ -263,13 +264,14 @@ function VoterList({ voters }: { voters: MessageAuthor[] }) {
   const shown = useShownPerson();
   return (
     <ul className="lr-poll-voters">
-      {voters.map((voter) => (
+      {voters.map((voter, index) => (
         <li key={voter.id}>
           <Avatar
             id={voter.id}
             name={voter.name}
             url={shown(voter).avatarUrl}
             decorative
+            lazy={latePicture(index)}
           />
           <span>{personName(voter)}</span>
         </li>

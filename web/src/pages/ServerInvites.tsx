@@ -4,6 +4,7 @@
 import { useState } from "react";
 
 import { Avatar } from "../components/Avatar.tsx";
+import { latePicture } from "../components/latePicture.ts";
 import { confirmAction } from "../components/confirm.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { LoadError } from "../components/LoadError.tsx";
@@ -93,12 +94,13 @@ export function ServerInvites({ server }: { server: ServerDetail }) {
         <p className="settings-hint">{t("invites.empty")}</p>
       ) : (
         <ul className="server-settings-list">
-          {invites.map((invite) => (
+          {invites.map((invite, index) => (
             <InviteRow
               key={invite.code}
               server={server}
               invite={invite}
               now={now}
+              lazyPicture={latePicture(index)}
               onCopy={() => copy(invite)}
               onRevoke={() => void askRevoke(invite)}
             />
@@ -114,12 +116,14 @@ function InviteRow({
   server,
   invite,
   now,
+  lazyPicture,
   onCopy,
   onRevoke,
 }: {
   server: ServerDetail;
   invite: Invite;
   now: number;
+  lazyPicture: boolean;
   onCopy: () => Promise<boolean>;
   onRevoke: () => void;
 }) {
@@ -138,6 +142,7 @@ function InviteRow({
         name={name}
         url={invite.creator_avatar_url}
         decorative
+        lazy={lazyPicture}
       />
       <div className="server-settings-row__main">
         <span className="server-settings-row__name">
