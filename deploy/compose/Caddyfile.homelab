@@ -72,8 +72,10 @@
 	# those reads reach the API together, the rest wait here: more would take the
 	# database from the sockets and from posts, cost the API memory and fail
 	# after 2 s (GEL-1028). The buffer frees the place of an answer that a client
-	# takes slowly. Posts and uploads do not wait here, nor does what depends on
-	# more than the database: files, pictures, GIF search, sign-in.
+	# takes slowly, so it has to hold the largest one: the detail of a server with
+	# 10,000 members is 6 MB before compression (GEL-1053). Posts and uploads do
+	# not wait here, nor does what depends on more than the database: files,
+	# pictures, GIF search, sign-in.
 	@reads {
 		method GET
 		path /api/*
@@ -85,7 +87,7 @@
 		reverse_proxy {$GELABBER_API_UPSTREAM:127.0.0.1:18080} {
 			header_up Host {hostport}
 			header_up X-Forwarded-For {client_ip}
-			response_buffers 4MiB
+			response_buffers 32MiB
 			transport http {
 				max_conns_per_host 16
 				dial_timeout 5s
