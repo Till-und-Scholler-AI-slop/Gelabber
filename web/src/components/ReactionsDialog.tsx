@@ -9,6 +9,7 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { reactorsOf } from "../messages/reactions.ts";
 import { Avatar } from "./Avatar.tsx";
+import { latePicture } from "./latePicture.ts";
 import { BotLabel } from "./BotLabel.tsx";
 import { dialogFocusWhen } from "./dialogFocus.ts";
 import { useMentions } from "./mentionContext.ts";
@@ -72,6 +73,7 @@ function Reactors({
   const openProfile = useContext(OpenProfile);
   const showPerson = useShownPerson();
   const people = useRef<HTMLDivElement>(null);
+  const reactors = reactorsOf(shown.user_ids, members);
   return (
     <div className="lr-reactors">
       <div
@@ -127,7 +129,7 @@ function Reactors({
         className="lr-reactors-people"
       >
         <ul>
-          {reactorsOf(shown.user_ids, members).map(({ id: userId, member }) => {
+          {reactors.map(({ id: userId, member }, index) => {
             const own = userId === me?.id;
             const name = member?.name ?? (own ? me.name : undefined);
             const person = (
@@ -146,6 +148,7 @@ function Reactors({
                       }).avatarUrl
                     }
                     decorative
+                    lazy={latePicture(index)}
                   />
                 )}
                 <span>
