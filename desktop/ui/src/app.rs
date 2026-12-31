@@ -14,7 +14,7 @@ use session::mail_check;
 pub use session::{Session, SessionStatus, account_locale, account_time_format};
 pub(crate) use session::{retry_wait, unanswered};
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::Ui;
 use gelabber_client::store::conversation_call;
@@ -197,6 +197,32 @@ impl GelabberApp {
             } else {
                 gelabber_i18n::voice::call_resumed(name)
             });
+    }
+
+    /// Every pass, also while no page is drawn: pictures unseen for long go,
+    /// sooner while the window is `away` (minimised or in the tray). Asks for
+    /// no pass of its own. Without a connection all stay, as none could be
+    /// loaded again.
+    pub fn drop_unseen_pictures(
+        &self,
+        ctx: &egui::Context,
+        away: bool,
+        now: Instant,
+        renderer: Option<&eframe::egui_wgpu::RenderState>,
+    ) {
+        if self.client.with_state(|s| s.gateway) != gelabber_client::GatewayStatus::Open {
+            return;
+        }
+        let textures = self.images.drop_unseen(ctx, away, now);
+        // egui frees textures with the next frame, and a window that is not
+        // visible draws none.
+        let drawn = ctx.input(|i| i.viewport().visible()) != Some(false);
+        if let Some(renderer) = renderer.filter(|_| !drawn && !textures.is_empty()) {
+            let mut renderer = renderer.renderer.write();
+            for id in &textures {
+                renderer.free_texture(id);
+            }
+        }
     }
 
     pub fn navigate(&mut self, href: &str) {
