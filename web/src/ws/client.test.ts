@@ -594,6 +594,100 @@ describe("gateway client", () => {
     });
   });
 
+  describe("when the app becomes visible again", () => {
+    function app(options: Parameters<typeof connect>[0] = {}) {
+      vi.useFakeTimers();
+      const page = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+      });
+      vi.stubGlobal("document", page);
+      const { gateway, sockets } = connect({
+        heartbeatMs: 15_000,
+        deadMs: 30_000,
+        probeMs: 2_500,
+        holdClose: true,
+        ...options,
+      });
+      gateway.start();
+      const show = (state: "visible" | "hidden") => {
+        page.visibilityState = state;
+        page.dispatchEvent(new Event("visibilitychange"));
+      };
+      return {
+        gateway,
+        sockets,
+        show,
+        probes: () =>
+          sockets.flatMap(({ sent }) => sent).filter((f) => f === '{"op":"?"}')
+            .length,
+      };
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("replaces a connection that died meanwhile within seconds", async () => {
+      const { gateway, sockets, show, probes } = app();
+      sockets[0]?.emit("open");
+      show("hidden");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(probes()).toBe(0);
+      show("visible");
+      await vi.advanceTimersByTimeAsync(2_501);
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+
+    it("keeps a working connection, at one question per 2.5 s of tab switches", async () => {
+      const { gateway, sockets, show, probes } = app();
+      sockets[0]?.emit("open");
+      let answered = 0;
+      for (let i = 0; i < 100; i++) {
+        show("hidden");
+        await vi.advanceTimersByTimeAsync(50);
+        show("visible");
+        await vi.advanceTimersByTimeAsync(50);
+        while (answered < probes()) {
+          answered++;
+          sockets[0]?.emit("message", '{"op":"err","e":"bad_request"}');
+        }
+      }
+      expect(probes()).toBeGreaterThan(0);
+      expect(probes()).toBeLessThanOrEqual(4);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sockets).toHaveLength(1);
+      gateway.stop();
+    });
+
+    it("leaves the waits between attempts to a restarting server as they are", async () => {
+      const { gateway, sockets, show } = app({
+        retryMs: 2_000,
+        maxRetryMs: 2_000,
+        holdClose: false,
+      });
+      sockets[0]?.emit("open");
+      await vi.advanceTimersByTimeAsync(5_000);
+      sockets[0]?.emit("close");
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[1]?.emit("close");
+      show("hidden");
+      show("visible");
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+    });
+
+    it("starts over an attempt that got no answer", async () => {
+      const { gateway, sockets, show } = app();
+      show("hidden");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sockets).toHaveLength(1);
+      show("visible");
+      expect(sockets).toHaveLength(2);
+      gateway.stop();
+      await vi.advanceTimersByTimeAsync(5_000);
+      show("visible");
+      expect(sockets).toHaveLength(2);
+    });
+  });
+
   it("probes an open socket when a phone changes its network without going offline", async () => {
     vi.useFakeTimers();
     const connection = Object.assign(new EventTarget(), { type: "wifi" });

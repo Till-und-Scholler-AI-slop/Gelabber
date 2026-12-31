@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  cp,
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
@@ -26,6 +28,7 @@ import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { chromium, devices } from "playwright";
 
 import { compressible } from "./compress-assets.mjs";
+import { writeDifferences } from "./release-differences.mjs";
 
 const origin = new URL(process.env.GELABBER_PWA_URL ?? "http://127.0.0.1:4173");
 assert(
@@ -323,13 +326,17 @@ async function encodings() {
   for (const { name, raw: file } of files) {
     const path = `/assets/${name}`;
     const etags = new Map();
+    // The entry files may go out as a difference to an older one (GEL-1060).
+    const vary = name.startsWith("index-")
+      ? "Accept-Encoding, Available-Dictionary"
+      : "Accept-Encoding";
     for (const [accepted, encoding, decode] of cases) {
       const what = `${path} for ${accepted}`;
       const headers = accepted ? { "accept-encoding": accepted } : {};
       const answer = await raw(path, headers);
       assert.equal(answer.status, 200, what);
       assert.equal(answer.headers["content-encoding"], encoding, what);
-      assert.equal(answer.headers.vary, "Accept-Encoding", what);
+      assert.equal(answer.headers.vary, vary, what);
       assert.match(
         answer.headers["content-type"],
         name.endsWith(".js") ? /javascript/ : /text\/css/,
@@ -439,6 +446,12 @@ async function serving() {
     assert.match(
       response.headers.get("content-type"),
       asset.endsWith(".js") ? /javascript/ : /text\/css/,
+      asset,
+    );
+    // Kept as a dictionary for the next release's file (GEL-1060).
+    assert.equal(
+      response.headers.get("use-as-dictionary"),
+      `match="/assets/index-*.${asset.endsWith(".js") ? "js" : "css"}"`,
       asset,
     );
     secured(response, asset);
@@ -1620,6 +1633,7 @@ async function secondDeployment() {
   const { atime, mtime } = await stat(indexFile);
   const weeksAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const profile = await mkdtemp(join(tmpdir(), "gelabber-pwa-smoke-"));
+  const previous = await mkdtemp(join(tmpdir(), "gelabber-pwa-previous-"));
   const entryOf = (page) =>
     page.evaluate(
       () =>
@@ -1656,12 +1670,26 @@ async function secondDeployment() {
     assert.equal(await entryOf(page), `/assets/${entry}`);
     await page.goto(`http://127.0.0.1:${elsewhere.address().port}/`);
 
-    // Deploy: same code under a new hashed name, the old file is gone.
-    await rename(join(dist, "assets", entry), join(dist, "assets", nextEntry));
+    // Deploy: same code under a new hashed name, the old file is gone. The
+    // image build writes the difference to it (GEL-1061).
+    await mkdir(join(previous, "old"));
+    await cp(join(dist, "assets", entry), join(previous, "old", entry));
+    for (const folder of [["assets"], ["br", "assets"]])
+      await rename(
+        join(dist, ...folder, entry),
+        join(dist, ...folder, nextEntry),
+      );
+    await writeDifferences(dist, previous);
     await writeFile(indexFile, html.replace(entry, nextEntry));
 
+    const script = page.waitForResponse(url(`/assets/${nextEntry}`));
     await page.goBack();
     assert.equal(page.url(), url("/login"));
+    assert.equal(
+      (await (await script).allHeaders())["content-encoding"],
+      "dcz",
+      "a browser with the old build must get the new entry as a difference to it",
+    );
     assert.equal(
       await entryOf(page),
       `/assets/${nextEntry}`,
@@ -1692,16 +1720,19 @@ async function secondDeployment() {
     await context?.close().catch(() => {});
     elsewhere.close();
     elsewhere.closeAllConnections();
-    await rename(
-      join(dist, "assets", nextEntry),
-      join(dist, "assets", entry),
-    ).catch(() => {});
+    for (const folder of [["assets"], ["br", "assets"]])
+      await rename(
+        join(dist, ...folder, nextEntry),
+        join(dist, ...folder, entry),
+      ).catch(() => {});
+    await rm(join(dist, "dcz"), { recursive: true, force: true });
     await writeFile(indexFile, html);
     await utimes(indexFile, atime, mtime);
     await rm(profile, { recursive: true, force: true });
+    await rm(previous, { recursive: true, force: true });
   }
   console.log(
-    "PASS: second deployment with new asset names is loaded when going back to the app, on the next launch and after reload; removed chunk is a 404",
+    "PASS: second deployment with new asset names is loaded, as a difference to the old one, when going back to the app, on the next launch and after reload; removed chunk is a 404",
   );
 }
 
