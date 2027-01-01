@@ -35,6 +35,10 @@ struct Demand {
     spared: Option<Instant>,
 }
 impl FullLayer {
+    #[cfg(test)]
+    pub(super) fn is_watched(&self) -> bool {
+        self.watched.load(Ordering::SeqCst)
+    }
     /// The sender was told that it may leave the layer out.
     pub(super) fn is_spared(&self) -> bool {
         self.demand.lock().unwrap().spared.is_some()

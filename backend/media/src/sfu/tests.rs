@@ -1554,6 +1554,15 @@ async fn a_sender_hears_when_no_viewer_takes_its_full_layer_and_when_one_does() 
     assert_eq!(swept(&mut f, 240).await, Some(false));
     f.prefer(&f.video, None).await.unwrap();
     assert_eq!(told(&mut f), Some(true));
+    // Its line may not carry it any more (GEL-1084).
+    let watched = async {
+        while !f.video.publication.full_layer.is_watched() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), watched)
+        .await
+        .expect("the layer is watched");
 
     // Its page hidden, then back.
     f.send(pause(&f)).await.unwrap();
