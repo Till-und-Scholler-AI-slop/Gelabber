@@ -788,6 +788,46 @@ async fn klipys_429_pauses_every_klipy_call_and_says_so(pool: PgPool) {
     );
 }
 
+/// A load whose body is not read yet: it holds its slot.
+async fn open_load(client: &Client, path: &str) -> Response {
+    let jar = client.jar.iter().map(|(k, v)| format!("{k}={v}"));
+    let request = Request::builder()
+        .uri(path)
+        .header(COOKIE, jar.collect::<Vec<_>>().join("; "))
+        .body(Body::empty())
+        .unwrap();
+    client.app.clone().oneshot(request).await.unwrap()
+}
+
+/// Many people load the GIF just posted in the same moment (GEL-1112): the
+/// 129th load gets its picture as soon as one of the others is through.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_load_past_the_limit_waits_for_a_free_slot(pool: PgPool) {
+    let klipy = klipy().await;
+    let state = app_state(pool, Some(&klipy), &[]);
+    let path = media_path(&format!("{}/media/a.webp", klipy.origin));
+    let mut held = Vec::new();
+    for name in ["Ada", "Bob", "Cem", "Dora"] {
+        let client = user(&state, &format!("{name}@example.com"), name).await;
+        for _ in 0..32 {
+            held.push(open_load(&client, &path).await);
+        }
+    }
+    assert!(held.iter().all(|res| res.status() == StatusCode::OK));
+    let emil = user(&state, "emil@example.com", "Emil").await;
+    let late = tokio::spawn({
+        let path = path.clone();
+        async move { open_load(&emil, &path).await }
+    });
+    // It waits until then, or is refused before.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(held.pop());
+    let late = late.await.unwrap();
+    assert_eq!(late.status(), StatusCode::OK);
+    let picture = to_bytes(late.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(picture, WEBP);
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn oversized_media_is_refused_or_cut_off(pool: PgPool) {
     let klipy = klipy().await;
