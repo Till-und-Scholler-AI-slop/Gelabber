@@ -32,6 +32,7 @@ pub const API_SESSION_IDLE_HOURS: &str = "API_SESSION_IDLE_HOURS";
 pub const API_WS_HEARTBEAT_MS: &str = "API_WS_HEARTBEAT_MS";
 pub const API_WS_DEAD_MS: &str = "API_WS_DEAD_MS";
 pub const API_WS_REPLAY: &str = "API_WS_REPLAY";
+pub const API_WS_SHARED_CHECKS: &str = "API_WS_SHARED_CHECKS";
 pub const API_WS_IDLE_MS: &str = "API_WS_IDLE_MS";
 pub const API_WS_PRESENCE_TTL_MS: &str = "API_WS_PRESENCE_TTL_MS";
 pub const TURN_URLS: &str = "TURN_URLS";
@@ -192,6 +193,9 @@ pub struct Config {
     pub ws_dead: Duration,
     /// Bounded Redis replay buffer per topic, for reconnect catch-up.
     pub ws_replay: usize,
+    /// Sockets that wait to write frames of the same server share one access
+    /// check. `false`: each runs its own, as before v0.34.
+    pub ws_shared_checks: bool,
     /// Per-connection idle timeout. Heartbeat is liveness only and does
     /// not reset this; after it elapses the connection is `idle`.
     pub ws_idle: Duration,
@@ -658,6 +662,7 @@ impl Config {
             ));
         }
         let ws_replay = positive_or(&get, API_WS_REPLAY, DEFAULT_WS_REPLAY)?;
+        let ws_shared_checks = flag_or(&get, API_WS_SHARED_CHECKS, true)?;
         let ws_idle_ms = positive_or(&get, API_WS_IDLE_MS, DEFAULT_WS_IDLE_MS)?;
         let ws_presence_ttl_ms =
             positive_or(&get, API_WS_PRESENCE_TTL_MS, DEFAULT_WS_PRESENCE_TTL_MS)?;
@@ -797,6 +802,7 @@ impl Config {
             ws_heartbeat: Duration::from_millis(ws_heartbeat_ms),
             ws_dead: Duration::from_millis(ws_dead_ms),
             ws_replay,
+            ws_shared_checks,
             ws_idle: Duration::from_millis(ws_idle_ms),
             ws_presence_ttl: Duration::from_millis(ws_presence_ttl_ms),
             ice_servers,
@@ -1432,6 +1438,7 @@ mod tests {
         assert_eq!(config.ws_heartbeat, Duration::from_millis(15_000));
         assert_eq!(config.ws_dead, Duration::from_millis(30_000));
         assert_eq!(config.ws_replay, 256);
+        assert!(config.ws_shared_checks);
         assert_eq!(config.ws_idle, Duration::from_millis(300_000));
         assert_eq!(config.ws_presence_ttl, Duration::from_millis(45_000));
         assert!(config.ice_servers.is_empty());

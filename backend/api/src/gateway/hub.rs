@@ -319,6 +319,7 @@ pub struct Gateway {
     pub connections: ConnTable,
     pub events: EventLog,
     pub voice: VoiceRoster,
+    pub(super) checks: super::checks::SharedChecks,
     presence_ttl: Duration,
 }
 
@@ -589,6 +590,7 @@ impl Gateway {
                 connections: connections.clone(),
             },
             voice: VoiceRoster { connections },
+            checks: Default::default(),
             presence_ttl,
         }
     }
@@ -958,6 +960,17 @@ impl Gateway {
             .await
             .get(&id)
             .is_some_and(|socket| !socket.rooms.is_empty())
+    }
+
+    /// The membership of `server_id` as of the socket's last access check;
+    /// `None` for a conversation or a server it holds no access to.
+    pub(super) async fn held_revision(
+        &self,
+        id: ConnId,
+        server_id: Uuid,
+    ) -> Option<crate::servers::membership::Revision> {
+        let sockets = self.connections.inner.sockets.read().await;
+        sockets.get(&id)?.access.get(&server_id).copied()
     }
 
     /// Where this socket's user reads `server_id`'s history from, as of the

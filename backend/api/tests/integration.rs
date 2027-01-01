@@ -99,6 +99,7 @@ mod server_tags;
 mod server_templates;
 mod servers;
 mod session_lifetime;
+mod shared_checks;
 mod shared_files;
 mod shared_profile;
 mod signal;

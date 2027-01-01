@@ -11,6 +11,7 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::budget::{Admit, Class, FrameBudget};
+use super::checks::Claim;
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
@@ -30,14 +31,14 @@ use crate::typing_style;
 /// layer, which refuses a bigger one before buffering it and ends the socket.
 pub(super) const MAX_CLIENT_BYTES: usize = 16 * 1024;
 
-/// How long a socket without a voice seat goes without a session and access
-/// check while it sends at most heartbeats and receives nothing. Revocations
-/// reach it at once through [`super::hub::Recheck`]; this bounds a lost
-/// notice (Redis down included). A socket with a seat still checks every
-/// second: each check gates a 5 s lease renewal, and renewing on a lost
-/// notice would keep a revoked user in the roster for up to this backstop
-/// instead of one tick. Seat holders are the few sockets in a call, so that
-/// poll stays cheap.
+/// How long a socket without a voice seat goes without a check of its session
+/// and everything it follows. Frames out and in are checked on their own, by
+/// what they are about. Revocations reach it at once through
+/// [`super::hub::Recheck`]; this bounds a lost notice (Redis down included).
+/// A socket with a seat still checks every second: each check gates a 5 s
+/// lease renewal, and renewing on a lost notice would keep a revoked user in
+/// the roster for up to this backstop instead of one tick. Seat holders are
+/// the few sockets in a call, so that poll stays cheap.
 const SECURITY_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A socket with a voice seat from which nothing arrived for this long, its
@@ -404,7 +405,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             _ = tokio::time::sleep_until(stops_until), if !stops.is_empty() => {
                 let held = std::mem::take(&mut stops);
                 match deliver(&state, &session, user.id, conn, &mut sink, held, &mut rosters).await {
-                    Ok(_) => checked = Instant::now(),
+                    Ok(true) => checked = Instant::now(),
+                    Ok(false) => {}
                     Err(ApiError::Unauthenticated) => {
                         close = Some(ended(&state, &session).await);
                         break;
@@ -900,10 +902,10 @@ async fn renew(
 /// `false` ends the socket. A socket with a seat checks on every tick, since
 /// a renewal follows only a passed check; one without a seat only when
 /// `forced` (a [`super::hub::Recheck`] notice) or after `SECURITY_BACKSTOP`
-/// without any check. Every delivered batch and every frame in but heartbeats
-/// and whiteboard cursors runs the same check anyway. The transaction is
-/// read-only and ends before the renewal, which does Redis I/O and waits on
-/// the process-wide `voice_ops` mutex.
+/// without this check, which every frame in but heartbeats and whiteboard
+/// cursors runs too. The transaction is read-only and ends before the
+/// renewal, which does Redis I/O and waits on the process-wide `voice_ops`
+/// mutex.
 async fn security_tick(
     state: &AppState,
     session: &CurrentSession,
@@ -1673,7 +1675,7 @@ const BATCH_FRAMES: usize = 64;
 const SESSION_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 const BATCH_BYTES: usize = 16 * 1024;
 
-type Scope = (Uuid, Option<Uuid>);
+pub(super) type Scope = (Uuid, Option<Uuid>);
 
 /// The voice roster this socket last received per server, as filtered for
 /// its user. A roster pass that changes only a hidden room filters to the
@@ -1730,15 +1732,92 @@ fn take_batch(
     Ok(batch)
 }
 
-/// Write a batch as consecutive runs of frames for one server, each checked
-/// in its own live-session transaction: one `reconcile_access`, one
-/// authorization per scope, then end it and write. No transaction holds more
-/// than one server row, and none is open while the socket is written to: a
-/// client that stops reading must not hold off a kick or ban (GEL-42). Every
-/// frame of a run was queued before its check, so a removal that commits
-/// after the check only sees frames from before it go out; later frames are
-/// checked again. Unscoped frames join the current run; queue order is kept.
-/// `true` once a run passed its check.
+/// The server and the channels of a run that a shared check covers
+/// ([`super::checks`]): message events, typing and presence of one server.
+/// `None` for a run with any other frame, and for one of which the reader
+/// gets a part of their own, which takes more reads.
+fn plain_run(run: &[(ServerFrame, String)]) -> Option<(Uuid, Vec<Uuid>)> {
+    let mut server = None;
+    let mut channels = Vec::new();
+    for (frame, _) in run {
+        let (s, c) = match frame {
+            ServerFrame::Event { s, c, .. }
+                if frame.card_owner().is_none() && frame.forward().is_none() =>
+            {
+                (*s, *c)
+            }
+            ServerFrame::Typing { s, c, .. } => (*s, Some(*c)),
+            ServerFrame::Presence { s, .. } => (*s, None),
+            _ => return None,
+        };
+        server = Some(s);
+        if let Some(c) = c
+            && !channels.contains(&c)
+        {
+            channels.push(c);
+        }
+    }
+    Some((server?, channels))
+}
+
+/// Whether the socket may write `run` by a check it shares with the others
+/// that wait for the same server. `false` also for what such a check does not
+/// cover. It reads only what the run needs, so it is no check of the whole
+/// socket and leaves [`SECURITY_BACKSTOP`] running.
+async fn passes_shared_check(
+    state: &AppState,
+    session: &CurrentSession,
+    conn: ConnId,
+    run: &[(ServerFrame, String)],
+) -> bool {
+    if !state.ws_shared_checks || session.bot.is_some() {
+        return false;
+    }
+    let Some((server_id, channels)) = plain_run(run) else {
+        return false;
+    };
+    // A conversation has none.
+    let Some(revision) = state.gateway.held_revision(conn, server_id).await else {
+        return false;
+    };
+    let claim = Claim::new(session, revision, channels);
+    let checks = &state.gateway.checks;
+    checks.holds(&state.gateway_db, server_id, claim).await
+}
+
+/// The frames of a checked [`plain_run`] the socket still listens to, as the
+/// start of its history leaves them.
+async fn plain_texts(
+    state: &AppState,
+    conn: ConnId,
+    run: Vec<(ServerFrame, String)>,
+) -> Result<Vec<String>, ApiError> {
+    let mut texts = Vec::with_capacity(run.len());
+    for (frame, json) in run {
+        if !state.gateway.wants_frame(conn, &frame).await {
+            continue;
+        }
+        let from = match &frame {
+            ServerFrame::Event { s, c: Some(_), .. } => state.gateway.history_from(conn, *s).await,
+            _ => None,
+        };
+        texts.extend(read_from(frame, json, from)?.map(|(_, json)| json));
+    }
+    Ok(texts)
+}
+
+/// Write a batch as consecutive runs of frames for one server. A run of
+/// events, typing and presence passes by a check shared with the other
+/// sockets that wait for that server ([`super::checks`]). Any other run, and
+/// one that did not pass, is checked in its own live-session transaction: one
+/// `reconcile_access`, one authorization per scope, then end it and write. No
+/// transaction holds more than one server row, and none is open while the
+/// socket is written to: a client that stops reading must not hold off a kick
+/// or ban (GEL-42). Every frame of a run was queued before its check, so a
+/// removal that commits after the check only sees frames from before it go
+/// out; later frames are checked again. Unscoped frames join the current run;
+/// queue order is kept.
+/// `true` once a run passed a check of its own, which covers the whole socket.
 async fn deliver(
     state: &AppState,
     session: &CurrentSession,
@@ -1751,6 +1830,10 @@ async fn deliver(
     let mut checked = false;
     let dms = state.gateway.socket_dms(conn).await;
     for run in server_runs(batch) {
+        if passes_shared_check(state, session, conn, &run).await {
+            send_texts(sink, plain_texts(state, conn, run).await?).await?;
+            continue;
+        }
         let mut db = session
             .lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT)
             .await?
@@ -1953,7 +2036,7 @@ fn dequeue_scope(frame: &ServerFrame, dms: &HashSet<Uuid>) -> Option<Scope> {
 /// Check at dequeue time too: already queued events cannot leak after removal.
 /// The server row lock stays held in `db`'s transaction until the run's
 /// check is done, so no removal commits in the middle of it.
-async fn scope_allowed(
+pub(super) async fn scope_allowed(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     (sid, cid): Scope,
