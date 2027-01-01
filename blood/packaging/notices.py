@@ -21,6 +21,7 @@ PARTS = [
     ("libvpx", "VP8 for the pictures of calls, in the programs for macOS and Windows only.", [root / "media/mac/vpx/c/LICENSE", root / "media/mac/vpx/c/PATENTS"]),
     ("ngtcp2", "The connection of calls (QUIC).", [own / "ngtcp2.txt"]),
     ("OpenSSL", "The encryption of that connection.", [own / "openssl.txt"]),
+    ("AWS-LC", "The encryption of every other connection (HTTPS), with Argon2 beside it.", [own / "awslc.txt"]),
     ("RNNoise", "The noise filter: a port to Blood and the trained weights, whose archive names no licence of its own.", [own / "rnnoise.txt"]),
     ("DeepFilterNet", "The strong noise filter: a port of libDF to Blood and the weights of DeepFilterNet3.", [own / "deepfilternet.txt"]),
     ("Inter", "The typeface, cut to four weights and to the characters of European languages.", [own / "inter.txt"]),

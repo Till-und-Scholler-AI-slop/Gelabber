@@ -111,7 +111,7 @@ fn Hands.bind(mut h: Hands, name: u32, interface: str, version: u32, id: u32) {
 }
 
 /// Tells until `stop` rings or the compositor is gone.
-pub fn watch_hands(path: str, signs: std.sync.Channel<host.system.Sign>, stop: host.net.Bell, window: host.net.Bell) needs { host.net.Pipes, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+pub fn watch_hands(path: str, signs: std.sync.Channel<host.system.Sign>, stop: host.net.Bell, window: host.net.Bell) needs { host.net.Pipes, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     let dialed = try std.sys.Unix.connect(path)
     let .Ok(fd) = move dialed else { return }
     let h = Hands.begin()

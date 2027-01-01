@@ -16,7 +16,7 @@ with the Skill tool before you write Blood.
 - The old app is in the same worktree next to `blood/` (`backend/`, `web/`, `desktop/`, `docs/native/*.md`). Read only.
 - The function list is the specification: `docs/functions/*.tsv` (id, surface, function, rules, source), `slices.tsv`,
   `decisions.tsv`, `merge-notes.tsv`.
-- Blood's source at v0.0.24, read only: `~/.local/share/gelabber-blood/blood-0.0.24`.
+- Blood's source at v0.0.30, read only: `~/.local/share/gelabber-blood/blood-0.0.30`.
 - Keep nothing you need tomorrow in `/private/tmp` or `$TMPDIR`: a restart empties both.
 
 ## Memory is what this computer runs out of

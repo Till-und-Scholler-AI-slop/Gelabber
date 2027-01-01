@@ -27,7 +27,7 @@ Each decision names the prototype that carries it. The reports are in `prototype
 ```
 
 An operator runs one program with one data folder. Postgres, Redis, MinIO and coturn are gone. A
-proxy such as Caddy stays in front for TLS, because Blood's own TLS is unaudited and there is no
+proxy such as Caddy stays in front for TLS, because the server speaks plain HTTP and there is no
 ACME client.
 
 ## Five rules everything follows

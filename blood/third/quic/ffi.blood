@@ -28,6 +28,7 @@ priv const BQ_ERR_BUF_TOO_SMALL: i32 = -15i32
 priv const BQ_ERR_VERSION_NEG: i32 = -16i32
 priv const BQ_ERR_DROP_CONN: i32 = -17i32
 priv const BQ_ERR_DISCARD: i32 = -19i32
+priv const BQ_ERR_STREAM_RESET: i32 = -20i32
 
 priv const BQ_EV_HANDSHAKE_COMPLETED: u32 = 1u32
 priv const BQ_EV_STREAM_OPENED: u32 = 2u32
@@ -389,6 +390,14 @@ priv fn raw_addr_of(addr: std.sys.SocketAddr) -> RawAddr {
     }
 }
 
+/// Largest valid `ngtcp2_duration` in nanoseconds; ngtcp2 reserves `UINT64_MAX` as its
+/// invalid/unset sentinel (and forbids it for `max_idle_timeout`).
+priv const MAX_NGTCP2_DURATION_NS: u64 = std.u64.MAX - 1u64
+
+priv fn ms_to_ngtcp2_duration(ms: u64) -> u64 {
+    std.num.min(ms_to_ns_sat(ms), MAX_NGTCP2_DURATION_NS)
+}
+
 priv fn raw_transport_cfg(cfg: TransportConfig) -> RawTransportCfg {
     let cc_algo: u32 = match cfg.congestion_control {
         .Reno => 0u32,
@@ -397,7 +406,7 @@ priv fn raw_transport_cfg(cfg: TransportConfig) -> RawTransportCfg {
     }
     let dgram_max = if cfg.enable_datagrams { cfg.max_datagram_frame_size } else { 0u64 }
     RawTransportCfg {
-        max_idle_timeout_ns: cfg.max_idle_timeout_ms * 1_000_000u64,
+        max_idle_timeout_ns: ms_to_ngtcp2_duration(cfg.max_idle_timeout_ms),
         initial_max_data: cfg.initial_max_data,
         initial_max_stream_data_bidi_local: cfg.initial_max_stream_data_bidi_local,
         initial_max_stream_data_bidi_remote: cfg.initial_max_stream_data_bidi_remote,
@@ -406,8 +415,8 @@ priv fn raw_transport_cfg(cfg: TransportConfig) -> RawTransportCfg {
         initial_max_streams_uni: cfg.initial_max_streams_uni,
         max_udp_payload_size: cfg.max_udp_payload_size,
         max_datagram_frame_size: dgram_max,
-        keep_alive_ns: cfg.keep_alive_ms * 1_000_000u64,
-        handshake_timeout_ns: cfg.handshake_timeout_ms * 1_000_000u64,
+        keep_alive_ns: ms_to_ngtcp2_duration(cfg.keep_alive_ms),
+        handshake_timeout_ns: ms_to_ngtcp2_duration(cfg.handshake_timeout_ms),
         cc_algo,
         grease_quic_bit: if cfg.grease_quic_bit { 1u32 } else { 0u32 },
         initial_rtt_ns: cfg.initial_rtt_ms * 1_000_000u64,
@@ -497,6 +506,7 @@ priv fn map_ffi_err(rc: i32, stream_id: u64) -> Error {
     if rc == BQ_ERR_STREAM_NOT_FOUND { return .StreamNotFound { id: stream_id } }
     if rc == BQ_ERR_STREAM_LIMIT { return .StreamLimit }
     if rc == BQ_ERR_STREAM_STATE { return .StreamState { detail: "stream is closed or not writable" } }
+    if rc == BQ_ERR_STREAM_RESET { return .StreamState { detail: "stream reset by peer" } }
     if rc == BQ_ERR_FLOW_CONTROL { return .FlowControl }
     if rc == BQ_ERR_WOULD_BLOCK { return .WouldBlock }
     if rc == BQ_ERR_CLOSING { return .Closed { is_application: false, code: ERR_NO_ERROR, reason: "closing" } }

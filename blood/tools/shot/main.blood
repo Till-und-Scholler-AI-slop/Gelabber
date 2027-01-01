@@ -6,7 +6,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut s: host.stage.Stag
     provide { host.desk.TextHost.Live(handle) } {
         let _ = r.next(mut s,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "shot", ui.app.WindowSpec { theme: if s.desk.dark { .Dark } else { .Light }, kind: .Standard { initial_size: ui.app.Size.new(w, h) } })
+                sh.window_with(ui.app.MAIN, "shot", ui.app.WindowSpec { theme: if s.desk.dark { .Dark } else { .Light }, kind: .Standard { initial_size: ui.Size.new(w, h) } })
                 sh.on_change { info => .Sized { w: info.w, h: info.h } }
                 sh.frame()
             },

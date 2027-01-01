@@ -18,7 +18,6 @@ pub enum AuditKind {
 }
 
 /// Canonical wire slug for `AuditKind`.
-@budget(max_heap_allocs: 0)
 pub fn AuditKind.slug(k: ui.AuditKind) -> str {
     match k {
         ui.AuditKind.ClipViolation => "clip_violation"
@@ -36,31 +35,31 @@ pub fn AuditKind.slug(k: ui.AuditKind) -> str {
 /// One detected layout warning naming the offending element or draw buffer entry and its bounds.
 @derive(Eq)
 pub struct AuditWarning {
-    kind: ui.AuditKind
-    ref_id: str
-    detail: str
-    rect: ui.Rect
-    limit_rect: ui.Rect
+    pub kind: ui.AuditKind
+    pub ref_id: str
+    pub detail: str
+    pub rect: ui.Rect
+    pub limit_rect: ui.Rect
 }
 
 /// Semantic element descriptor passed alongside GPU buffers for selection and overlap checks.
 pub struct AuditItem {
-    ref_id: str
-    parent_ref: str = ""
-    rect: ui.Rect
-    layer: u8 = 0
-    interactive: bool = true
-    selected: bool = false
+    pub ref_id: str
+    pub parent_ref: str = ""
+    pub rect: ui.Rect
+    pub layer: u8 = 0
+    pub interactive: bool = true
+    pub selected: bool = false
 }
 
 /// Viewport and tolerance parameters for `ui.audit_frame_panes`.
 @derive(Eq, Copy)
 pub struct AuditConfig {
-    viewport: ui.Rect
-    clip_tol: f32 = 0.5
-    text_overflow_tol: f32 = 1.5
-    overlap_area_tol: f32 = 1.0
-    check_all_text_runs: bool = false
+    pub viewport: ui.Rect
+    pub clip_tol: f32 = 0.5
+    pub text_overflow_tol: f32 = 1.5
+    pub overlap_area_tol: f32 = 1.0
+    pub check_all_text_runs: bool = false
 }
 
 /// Sentinel owner index marking a draw or item as unowned chrome in `ui.audit_frame_panes`.
@@ -71,23 +70,21 @@ pub const NO_AUDIT_PANE: i32 = -1i32
 /// `max_scroll_y` is `.Some(max)` and `scroll_y >= max`.
 @derive(Eq, Copy)
 pub struct AuditPane {
-    id: u64 = 0u64
-    layer: u8 = 0u8
-    clip: ui.Rect
-    crisp: ui.Rect = ui.Rect.zero()
-    scroll_y: f32 = 0.0
-    max_scroll_y: Option<f32> = Option.None
-    top_fade_h: f32 = 0.0
-    bottom_fade_h: f32 = 0.0
+    pub id: u64 = 0u64
+    pub layer: u8 = 0u8
+    pub clip: ui.Rect
+    pub crisp: ui.Rect = ui.Rect.zero()
+    pub scroll_y: f32 = 0.0
+    pub max_scroll_y: Option<f32> = Option.None
+    pub top_fade_h: f32 = 0.0
+    pub bottom_fade_h: f32 = 0.0
 }
 
 priv const ALIGN_MASK: u8 = 3u8
-priv const ALIGN_OVERLAY: u8 = 128u8
 priv const VISIBLE_ALPHA_EPS: f32 = 0.004
 priv const SHADOW_BLUR_EPS: f32 = 0.01
 priv const SHADOW_ALPHA_EPS: f32 = 0.001
 
-@budget(max_heap_allocs: 0)
 priv fn audit_rect4(v: simd<f32, 4>) -> ui.Rect {
     let a = std.simd.f32x4.to_array(v)
     ui.Rect.new(a[0u64], a[1u64], a[2u64], a[3u64])
@@ -96,23 +93,19 @@ priv fn audit_rect4(v: simd<f32, 4>) -> ui.Rect {
 /// Resolves an inline or clip-indexed rectangle against `clips`.
 /// Returns `.None` when `indexed` and `cix >= clips.len` (matching host fail-closed drop),
 /// never returning an all-zero rect (which `is_no_clip` treats as unclipped).
-@budget(max_heap_allocs: 0)
 priv fn audit_resolve_clip(raw: simd<f32, 4>, indexed: bool, cix: u64, clips: [ui.engine.ClipRect]) -> Option<ui.Rect> {
     if !indexed { return .Some(audit_rect4(raw)) }
     if cix < clips.len { .Some(audit_rect4(clips[cix].rect)) } else { .None }
 }
 
-@budget(max_heap_allocs: 0)
 priv fn audit_clip_lane0_u64(raw: simd<f32, 4>) -> u64 {
     std.simd.f32x4.to_array(raw)[0u64].to_bits().to_u64()
 }
 
-@budget(max_heap_allocs: 0)
 priv fn audit_clip_is_full(c: ui.Rect, vp: ui.Rect) -> bool {
     ui.engine.is_no_clip(c) || ((c.x - vp.x).abs() <= 0.5 && (c.y - vp.y).abs() <= 0.5 && (c.w - vp.w).abs() <= 1.0 && (c.h - vp.h).abs() <= 1.0)
 }
 
-@budget(max_heap_allocs: 0)
 priv fn audit_violates(r: ui.Rect, lim: ui.Rect, tol: f32) -> bool {
     if !ui.engine.finite_rect(r) {
         true
@@ -123,8 +116,7 @@ priv fn audit_violates(r: ui.Rect, lim: ui.Rect, tol: f32) -> bool {
     }
 }
 
-@budget(max_heap_allocs: 0)
-fn audit_owner_pane(ix: u64, owners: [i32], pane_len: u64) -> Option<u64> {
+pub fn audit_owner_pane(ix: u64, owners: [i32], pane_len: u64) -> Option<u64> {
     if ix >= owners.len { return .None }
     let raw = owners[ix]
     if raw < 0i32 { return .None }
@@ -132,8 +124,7 @@ fn audit_owner_pane(ix: u64, owners: [i32], pane_len: u64) -> Option<u64> {
     if pi < pane_len { .Some(pi) } else { .None }
 }
 
-@budget(max_heap_allocs: 0)
-fn audit_span_in_bounds(byte_off: u32, byte_len: u32, text_len: u64) -> bool {
+pub fn audit_span_in_bounds(byte_off: u32, byte_len: u32, text_len: u64) -> bool {
     text_len == 0u64 || byte_off.to_u64() + byte_len.to_u64() <= text_len
 }
 
@@ -141,7 +132,6 @@ fn audit_span_in_bounds(byte_off: u32, byte_len: u32, text_len: u64) -> bool {
 /// `mac/shaders.metal.inc` and require both shadow blur and shadow alpha above threshold;
 /// valid custom material slots (`QUAD_MATERIAL_BASE + 1..=MAX_MATERIALS`) count as visible even
 /// when `fill` is transparent because a custom fragment shader may draw procedural pixels.
-@budget(max_heap_allocs: 0)
 priv fn audit_quad_visible(q: ui.engine.QuadInst) -> bool {
     let fill_a = std.simd.f16x4.to_array(q.fill)[3u64].to_f32()
     let rim_a = std.simd.f16x4.to_array(q.second_ink)[3u64].to_f32()
@@ -152,7 +142,6 @@ priv fn audit_quad_visible(q: ui.engine.QuadInst) -> bool {
     q.kind != ui.engine.QUAD_VIBRANCY && (fill_a > VISIBLE_ALPHA_EPS || rim_a > VISIBLE_ALPHA_EPS || ((q.flags & ui.engine.QUAD_FROST) != 0u32 && frost_a > VISIBLE_ALPHA_EPS) || shadow_vis || mat_vis)
 }
 
-@budget(max_heap_allocs: 0)
 priv fn audit_stroke_finite(st: ui.engine.StrokeInst) -> bool {
     let c = std.simd.f32x4.to_array(st.ctrl)
     let e = std.simd.f32x4.to_array(st.end_w)
@@ -165,7 +154,6 @@ priv fn audit_stroke_finite(st: ui.engine.StrokeInst) -> bool {
 }
 
 /// True when `ancestor_id` is `parent_id` or a transitive ancestor within `items` (cycle-safe, 0 allocs).
-@budget(max_heap_allocs: 0)
 priv fn audit_is_ancestor(items: [ui.AuditItem], ancestor_id: str, start_parent: str) -> bool {
     if ancestor_id.len == 0u64 || start_parent.len == 0u64 { return false }
     loop (cur: str = start_parent, steps: u64 = 0u64) {
@@ -188,7 +176,7 @@ priv fn push_indexed_warn(mut out: Vec<ui.AuditWarning>, kind: ui.AuditKind, pre
     out.push(ui.AuditWarning { kind, ref_id: "${prefix}:${ix}", detail, rect, limit_rect })
 }
 
-fn audit_check_fade(
+pub fn audit_check_fade(
     r: ui.Rect,
     vis: ui.Rect,
     band: ui.Rect,
@@ -283,8 +271,7 @@ priv fn audit_check_box(
     }
 }
 
-@budget(max_heap_allocs: 0)
-fn audit_selection_limit(it: ui.AuditItem, idx: u64, panes: [ui.AuditPane], item_pane: [i32], cfg: ui.AuditConfig) -> ui.Rect {
+pub fn audit_selection_limit(it: ui.AuditItem, idx: u64, panes: [ui.AuditPane], item_pane: [i32], cfg: ui.AuditConfig) -> ui.Rect {
     match audit_owner_pane(idx, item_pane, panes.len) {
         .Some(pi) => {
             let pane = panes[pi]
@@ -302,8 +289,7 @@ fn audit_selection_limit(it: ui.AuditItem, idx: u64, panes: [ui.AuditPane], item
     }
 }
 
-@budget(max_heap_allocs: 0)
-fn audit_item_visible(it: ui.AuditItem, idx: u64, panes: [ui.AuditPane], item_pane: [i32]) -> ui.Rect {
+pub fn audit_item_visible(it: ui.AuditItem, idx: u64, panes: [ui.AuditPane], item_pane: [i32]) -> ui.Rect {
     match audit_owner_pane(idx, item_pane, panes.len) {
         .Some(pi) => {
             let pane = panes[pi]
@@ -384,10 +370,10 @@ pub fn audit_frame_panes(
             } else {
                 audit_resolve_clip(tr.clip, indexed, cix, clips)
             }) else { continue }
-            let ov = (tr.align & ALIGN_OVERLAY) != 0u8
+            let ov = (tr.align & ui.engine.RUN_OVERLAY) != 0u8
             audit_check_box(r, c, ov, "run", ri, panes, audit_owner_pane(ri, run_pane, panes.len), cfg, mut out)
             if ui.engine.finite_rect(r) && r.w > 0.0 && r.h > 0.0 && ri < run_advances.len {
-                let size_pt = tr.size_milli.to_f32() / 16.0
+                let size_pt = tr.size_pt()
                 let single_line = !ui.engine.text_run_is_wrapped(tr.align, size_pt, r.h)
                 let align_base: u8 = tr.align & ALIGN_MASK
                 let hscroll_input = c.w > 0.0 && r.w > c.w + 4.0

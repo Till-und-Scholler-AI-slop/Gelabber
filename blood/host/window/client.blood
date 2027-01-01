@@ -607,7 +607,7 @@ pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.Window
     let point = c.desk.pointer()
     if point != c.point {
         c.point = point
-        // The toolkit cannot do it on X11, and does not say so when it is asked for the arrow.
+        // third/ui leaves the shape to us: a text that can be marked is no control, and the toolkit would show the arrow over it.
         let _ = win.set_cursor(point)
         host.system.Outside.point(point.raw())
     }

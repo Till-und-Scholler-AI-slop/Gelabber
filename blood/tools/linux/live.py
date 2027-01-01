@@ -49,7 +49,7 @@ def settings(**want):
 
 
 def start(*args, env=None):
-    return subprocess.Popen([".out/host.window", *args], env=env)
+    return subprocess.Popen([".out/host.program", *args], env=env)
 
 
 def secret():
@@ -150,7 +150,7 @@ try:
     picture("4-menu")
     keys("Escape")
     desk.portal.files = ["/tmp/desk/home/saved ü.txt"]
-    click(w, 959, 390)
+    click(w, 959, 423)
     until("the desktop is asked where to save", lambda: desk.portal.asked[-1][0] == "SaveFile")
     assert desk.portal.asked[-1][2]["current_name"] == "a b.txt", desk.portal.asked
     until("the file is saved there", lambda: os.path.exists(desk.portal.files[0]) and open(desk.portal.files[0]).read() == "from Linux\n")

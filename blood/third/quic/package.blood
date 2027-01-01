@@ -16,7 +16,7 @@ Package {
     name: "quic"
     src: "."
     caps: [.Net, .Clock, .Fs]
-    test_caps: [.Fs, .Process, .Random, .Scheduler]
+    test_caps: [.Scheduler]
     deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
     ffi: Ffi {
         symbols: [
@@ -79,8 +79,4 @@ Package {
             libs: ["ngtcp2_crypto_ossl", "ngtcp2", "ssl", "crypto", "ws2_32", "crypt32", "bcrypt", "advapi32", "user32"]
         }
     }
-    batches: [
-        Batch { name: "quic", include: ["third/quic/*.blood"], exclude: ["third/quic/*_tests.blood"] }
-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["third/quic/*_tests.blood"] }
-    ]
 }

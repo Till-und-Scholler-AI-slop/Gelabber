@@ -77,23 +77,28 @@ pub fn Bus.post(mut b: Bus, m: Message) -> bool needs { std.sys.Net, std.sys.Pol
 
 /// Waits, however long it takes, until something came from the bus or `other` can be read. False when
 /// the bus is gone.
-pub fn Bus.wait_with(b: Bus, other: i32) -> bool needs { std.sys.Poll } { wait_either(b.fd, other).is_some() }
+pub fn Bus.wait_with(b: Bus, other: i32) -> bool needs { std.os.Libc, std.sys.Poll } { wait_either(b.fd, other).is_some() }
 
 @derive(Copy, Eq, Show)
 pub enum Speaks { This, Other }
 
 /// Waits, however long it takes, until one of the two can be read; both at once count as `other`. `.None` when that
 /// is not possible.
-pub fn wait_either(fd: std.os.Fd, other: i32) -> Option<Speaks> needs { std.sys.Poll } {
+pub fn wait_either(fd: std.os.Fd, other: i32) -> Option<Speaks> needs { std.os.Libc, std.sys.Poll } {
+    if other < 0 { return wait_for(fd, .None) }
+    let lent = std.os.from_raw(other)
+    let who = wait_for(fd, .Some(lent.borrow()))
+    let _ = std.os.into_raw(move lent)
+    who
+}
+
+fn wait_for(fd: std.os.Fd, other: Option<std.os.BorrowedFd>) -> Option<Speaks> needs { std.sys.Poll } {
     let opened = try std.sys.Poll.open()
     let .Ok(p) = move opened else { return .None }
     defer { let _ = try std.sys.Poll.close(mut p) }
     if (try std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))) is .Err(_) { return .None }
-    if other >= 0 {
-        let lent = std.os.from_raw(other)
-        let added = (try std.sys.Poll.register_fd(mut p, lent.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok()
-        let _ = std.os.into_raw(move lent)
-        if !added { return .None }
+    if other is .Some(o) {
+        if (try std.sys.Poll.register_fd(mut p, o, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))) is .Err(_) { return .None }
     }
     let events: Vec<std.sys.PollEvent> = []
     if (try std.sys.Poll.wait(mut p, mut events, .None)) is .Err(_) { return .None }
@@ -104,7 +109,7 @@ pub fn wait_either(fd: std.os.Fd, other: i32) -> Option<Speaks> needs { std.sys.
 pub fn Bus.next(mut b: Bus) -> Option<Message> needs { std.sys.Net, std.sys.Poll } {
     while true {
         if b.take() is .Some(m) { return .Some(m) }
-        if !b.wait_with(-1) || !b.read() { return .None }
+        if wait_for(b.fd, .None) is .None || !b.read() { return .None }
     }
     .None
 }

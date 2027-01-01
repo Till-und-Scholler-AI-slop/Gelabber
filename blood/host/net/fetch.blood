@@ -1,6 +1,6 @@
 namespace host.net
 
-pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, Pipes }
+pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, Pipes }
 
 /// Pictures larger than this are not shown.
 const PICTURE_MOST: u64 = 64 * 1024 * 1024

@@ -126,7 +126,7 @@ pub fn turn(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, m
     let open = provide { host.desk.TextHost.Live(handle) } {
         r.next(mut c,
             { c, mut sh =>
-                sh.window_with(host.desk.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: title_bar(c), kind: .Standard { initial_size: ui.app.Size.new(c.desk.w, c.desk.h), min: .Some(ui.app.Size.new(host.system.LEAST_W, host.system.LEAST_H)), close: .Ask, visible: !hidden } })
+                sh.window_with(host.desk.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: title_bar(c), kind: .Standard { initial_size: ui.Size.new(c.desk.w, c.desk.h), min: .Some(ui.Size.new(host.system.LEAST_W, host.system.LEAST_H)), close: .Ask, visible: !hidden } })
                 sh.on_close(.Closing)
                 sh.on_change { info => .Sized { w: info.w, h: info.h } }
                 sh.fd(bells.news.hears, .Bell)
@@ -135,7 +135,7 @@ pub fn turn(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, m
                 if moves { sh.frame() }
                 for a in c.aparts {
                     let win = a.win
-                    sh.window_with(win, a.want.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(640.0, 360.0), min: .Some(ui.app.Size.new(240.0, 135.0)), close: .Ask } })
+                    sh.window_with(win, a.want.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(640.0, 360.0), min: .Some(ui.Size.new(240.0, 135.0)), close: .Ask } })
                     sh.on_close(.Apart { win, what: .Shut })
                     sh.on_change { info => .Apart { win, what: .Sized { w: info.w, h: info.h } } }
                 }

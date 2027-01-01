@@ -3,17 +3,17 @@ Package {
     name: "edge"
     deps: [
         Dep { name: "model", caps: [.Clock] }
-        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "jobs", caps: [.Clock, .Fs] }
-        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "srv.pages", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "srv.bots", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "srv.app", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "srv.pages", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "srv.bots", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     test_deps: [
         Dep { name: "edge.client", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

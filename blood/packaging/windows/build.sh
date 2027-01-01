@@ -4,11 +4,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=$(mkdir -p "${1:?usage: build.sh OUT_DIR}" && cd "$1" && pwd)
-[ -n "${NOBUILD:-}" ] || { blood pkg fetch; tools/native.sh x86_64-pc-windows-msvc; BLOOD_CC=$PWD/tools/cross/mingw/cc tools/build.sh host.window.main --target x86_64-pc-windows-msvc; }
-[ "$(head -c 2 .out/host.window)" = MZ ] || { echo ".out/host.window is no program for Windows" >&2; exit 1; }
+[ -n "${NOBUILD:-}" ] || { blood pkg fetch; tools/native.sh x86_64-pc-windows-msvc; BLOOD_CC=$PWD/tools/cross/mingw/cc tools/build.sh host.program.main --target x86_64-pc-windows-msvc; }
+[ "$(head -c 2 .out/host.program)" = MZ ] || { echo ".out/host.program is no program for Windows" >&2; exit 1; }
 version=$(sed -n 's/^pub const RELEASE: str = "\(.*\)"$/\1/p' model/release.blood)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-cp .out/host.window "$work/gelabber.exe"
+cp .out/host.program "$work/gelabber.exe"
 cp packaging/icon.ico packaging/THIRD-PARTY-NOTICES.txt "$work/"
 # With a byte order mark, without which older Windows editors misread the umlauts.
 { printf '\357\273\277'; sed 's/$/\r/' packaging/windows/README.txt; } > "$work/README.txt"

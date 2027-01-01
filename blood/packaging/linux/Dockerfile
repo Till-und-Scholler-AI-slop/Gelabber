@@ -1,8 +1,8 @@
 # Builds the desktop program for every Linux since glibc 2.31:
-#   docker build -t blood-linux-release:0.0.24 packaging/linux
+#   docker build -t blood-linux-release:0.0.30 packaging/linux
 # The start is the same as in deploy/Dockerfile and tools/linux/Dockerfile.desk, on an older Debian.
 FROM debian:bullseye-slim
-ENV VERSION=0.0.24 WGPU=29.0.1.1 DEBIAN=20260901T000000Z
+ENV VERSION=0.0.30 WGPU=29.0.1.1 DEBIAN=20260901T000000Z
 RUN printf "deb [check-valid-until=no] http://snapshot.debian.org/archive/%s\n" "debian/$DEBIAN bullseye main" "debian-security/$DEBIAN bullseye-security main" > /etc/apt/sources.list; \
     apt-get update -qq && apt-get install -y -qq --no-install-recommends clang-19 lld-19 libc6-dev libgcc-10-dev libstdc++-10-dev ca-certificates git curl unzip patchelf python3 \
       libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libpulse-dev \
@@ -18,8 +18,8 @@ RUN echo "deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/2
 RUN ln -s /usr/bin/clang-19 /usr/local/bin/clang; ln -s /usr/bin/ld.lld-19 /usr/local/bin/ld.lld
 RUN for d in /usr/include/*-linux-gnu; do cp -rL $d/asm $d/asm.real && rm -r $d/asm && mv $d/asm.real $d/asm; done
 RUN set -eu; case $(uname -m) in \
-      aarch64) a=arm64 h=668b100fa33ad18a6ecd06977bf758c0c24eccdcdf2ea8f813d37d83c7f483d9 w=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a;; \
-      x86_64) a=x86_64 h=e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94 w=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a;; esac; \
+      aarch64) a=arm64 h=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387 w=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a;; \
+      x86_64) a=x86_64 h=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab w=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a;; esac; \
     curl -fsSL -o /tmp/b.tgz "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-linux-$a.tar.gz"; \
     curl -fsSL -o /tmp/w.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-$(uname -m)-release.zip"; \
     printf '%s\n' "$h  /tmp/b.tgz" "$w  /tmp/w.zip" | sha256sum -c -; \

@@ -6,11 +6,11 @@ cd "$(dirname "$0")/../.."
 out=$(mkdir -p "${1:?usage: tarball.sh OUT_DIR}" && cd "$1" && pwd)
 case ${2:-$(uname -m)} in x86_64|x64) arch=x64 cpu=x86_64;; aarch64|arm64) arch=arm64 cpu=aarch64;; *) echo "no package for ${2:-$(uname -m)}" >&2; exit 1;; esac
 lib=/usr/local/lib; [ "$cpu" = "$(uname -m)" ] || lib=/usr/local/lib/$cpu-linux-gnu
-[ -n "${NOBUILD:-}" ] || { blood pkg fetch; tools/native.sh "$cpu-unknown-linux-gnu"; BLOOD_CC=$PWD/packaging/linux/cc tools/build.sh host.window.main --target "$cpu-unknown-linux-gnu"; }
+[ -n "${NOBUILD:-}" ] || { blood pkg fetch; tools/native.sh "$cpu-unknown-linux-gnu"; BLOOD_CC=$PWD/packaging/linux/cc tools/build.sh host.program.main --target "$cpu-unknown-linux-gnu"; }
 name=gelabber-blood-linux-$arch
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 pkg=$work/$name; mkdir "$pkg"
-cp .out/host.window "$pkg/gelabber-blood"; cp "$lib/libwgpu_native.so" "$pkg/"
+cp .out/host.program "$pkg/gelabber-blood"; cp "$lib/libwgpu_native.so" "$pkg/"
 chmod 755 "$pkg/gelabber-blood" "$pkg/libwgpu_native.so"
 patchelf --set-rpath '$ORIGIN' "$pkg/gelabber-blood"
 install -m755 packaging/linux/install.sh "$pkg/"

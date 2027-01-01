@@ -1,0 +1,20 @@
+/// The desktop program that people start: `host.window` on the real machine. It stands alone because only a package that
+/// nobody else uses may open the machine.
+Package {
+    name: "host.program"
+    entry: "host.program.main"
+    deps: [
+        Dep { name: "host.window", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "host.outside", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "host.faces", allow_ffi: true }
+        Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "media.mac", allow_ffi: true }
+        Dep { name: "opus", allow_ffi: true }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+    // Allowed to hand on the window's own functions; it names none itself.
+    ffi: Ffi { symbols: [] }
+}

@@ -357,7 +357,7 @@ fn follow(first: str, folder: str, move look: Look) -> bool needs { host.faces.N
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, host.faces.Native, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake, media.host.NoPrograms } {
+    provide { ui.WindowHost, host.faces.Native, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake, media.host.NoPrograms, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"

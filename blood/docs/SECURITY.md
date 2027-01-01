@@ -20,8 +20,9 @@ What protects a Gelabber server, what it depends on, and how it was checked. To 
 
 ## Where we depend on Blood's own cryptography
 
-`std.crypto` and the package `tls` of Blood 0.0.22 were never audited, and neither did this review look at the
-ciphers. These are the places that use them, what follows if one breaks, and what helps.
+`std.crypto` was never audited, and neither did this review look at the ciphers. TLS is no longer Blood's own: since
+Blood 0.0.28 connections that we open go through AWS-LC (`tls.awslc`), and only the thin wrapper around it is unaudited.
+These are the places that use them, what follows if one breaks, and what helps.
 
 | Place | Uses | If it breaks | What helps |
 |---|---|---|---|
@@ -30,15 +31,15 @@ ciphers. These are the places that use them, what follows if one breaks, and wha
 | Secrets of second factors, `srv/accounts/second.blood` | ChaCha20-Poly1305, key from the file `secret` | Whoever has the database has the second factors, not the passwords | Encrypt backups and disk |
 | Codes of second factors | HMAC-SHA1 | The second factor falls, the password stays | Passkeys |
 | Passkeys, `srv/passkeys` | P-256, RSA and Ed25519 signatures | **Sign-in to any account that has a passkey, without a password** | Nothing in front helps. Remove passkeys until there is a repair |
-| OpenID providers, `srv/accounts/providers.blood` | TLS as a client, PKCE | **Sign-in to any account of that provider** for whoever sits between the server and the provider. We do not check the signature of the ID token, because it comes straight over this TLS | Leave providers out, or send the server's traffic through a proxy of your own that ends TLS |
-| Mail, `outside/post.blood` | TLS as a client | Whoever sits between reads the links for confirming and resetting, and takes over accounts without a second factor | A mail relay on the same machine or in your own network |
+| OpenID providers, `srv/accounts/providers.blood` | TLS as a client (AWS-LC), PKCE | **Sign-in to any account of that provider** for whoever sits between the server and the provider. We do not check the signature of the ID token, because it comes straight over this TLS | Leave providers out, or send the server's traffic through a proxy of your own that ends TLS |
+| Mail, `outside/post.blood` | TLS as a client (AWS-LC) | Whoever sits between reads the links for confirming and resetting, and takes over accounts without a second factor | A mail relay on the same machine or in your own network |
 | Tickets of calls, `media/wire/ticket.blood` | HMAC-SHA256, new key with each start | Joining calls uninvited | Close the UDP port; the way through the website needs a ticket too, so this is not enough: turn calls off |
 | Push, `push/wire.blood` | P-256, HKDF, AES-128-GCM | The push service reads the notices | Leave `GELABBER_PUSH_KEY` out |
-| Previews of links and GIFs | TLS as a client | Wrong pictures and texts in previews | Turn previews off on the configuration page |
-| Desktop app, `host/net` | TLS as a client | **Whoever sits between the app and the server takes over the session** | Use the browser |
+| Previews of links and GIFs | TLS as a client (AWS-LC) | Wrong pictures and texts in previews | Turn previews off on the configuration page |
+| Desktop app, `host/net` | TLS as a client (AWS-LC) | **Whoever sits between the app and the server takes over the session** | Use the browser |
 | Updates of the desktop app, `host/system/update.blood` | Ed25519, BLAKE2b | **Foreign programs on the computers of everybody who updates** | Install by hand from a source you trust |
 
-The calls themselves use QUIC with OpenSSL and ngtcp2 (`third/quic`), not Blood's TLS. The certificate lasts 13 days
+The calls themselves use QUIC with OpenSSL and ngtcp2 (`third/quic`), not this TLS. The certificate lasts 13 days
 and is known to clients by its hash, which they get over the website. So calls are as safe as the website's TLS.
 
 ## What is limited
@@ -82,7 +83,7 @@ belongs to a hole fails without the repair.
 
 - A running server. The review ended before the attempts from outside at a server with the repairs; what it found is
   repaired and tested in the simulation and with real sockets in the tests.
-- The ciphers and TLS of Blood, OpenSSL, ngtcp2, the codecs and SQLite.
+- The ciphers of Blood, AWS-LC, OpenSSL, ngtcp2, the codecs and SQLite.
 - The readers of films and music that the systems bring along. The desktop app gives them files of other people once somebody presses play.
 - The desktop app beyond the links it opens, its updates and its sound programs.
 - Most of the browser's own code in `host/web/site`. The page allows no scripts from texts: it never writes HTML, and

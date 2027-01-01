@@ -3,7 +3,7 @@
 namespace ui.kit
 
 @derive(Copy)
-pub struct SwitchSize { w: f32, h: f32, thumb_w: f32 }
+pub struct SwitchSize { pub w: f32, pub h: f32, pub thumb_w: f32 }
 
 pub const REGULAR_SWITCH: SwitchSize = SwitchSize { w: 44.0, h: 20.0, thumb_w: 26.0 }
 pub const COMPACT_SWITCH: SwitchSize = SwitchSize { w: 36.0, h: 22.0, thumb_w: 18.0 }
@@ -22,7 +22,7 @@ pub fn SwitchSize.thumb(size: SwitchSize, position: f32, stretch: f32) -> ui.Rec
 }
 
 @derive(Copy)
-pub struct SwitchPose { x: f32 = 0.0, v: f32 = 0.0 }
+pub struct SwitchPose { pub x: f32 = 0.0, pub v: f32 = 0.0 }
 
 @budget(max_heap_allocs: 0)
 pub fn SwitchPose.rest(checked: bool) -> SwitchPose {
@@ -35,8 +35,8 @@ pub fn SwitchPose.rest(checked: bool) -> SwitchPose {
 pub fn SwitchPose.step(mut p: SwitchPose, checked: bool, dt: f32) -> bool {
     let goal: f32 = if checked { 1.0 } else { 0.0 }
     if p.x == goal && p.v == 0.0 { return false }
-    let curve = ui.motion.segment(ui.motion.SNAP.enter, p.x, p.v, goal)
-    let next = ui.motion.pose(curve, ui.nonneg_f32(dt))
+    let curve = motion.segment(motion.SNAP.enter, p.x, p.v, goal)
+    let next = motion.pose(curve, ui.nonneg_f32(dt))
     let moving = std.f32.abs(next.x - goal) >= 0.001 || std.f32.abs(next.v) >= 0.02
     p.x = if moving { next.x } else { goal }
     p.v = if moving { next.v } else { 0.0 }
@@ -46,7 +46,7 @@ pub fn SwitchPose.step(mut p: SwitchPose, checked: bool, dt: f32) -> bool {
 /// Advance once per presented frame, including frames with no switches.
 /// Reducing motion starts a new sequence so every switch snaps on that frame.
 @derive(Copy)
-pub struct SwitchClock { previous_ns: u64 = 0, now_ns: u64 = 0 }
+pub struct SwitchClock { pub previous_ns: u64 = 0, pub now_ns: u64 = 0 }
 
 @budget(max_heap_allocs: 0)
 pub fn SwitchClock.advance(mut c: SwitchClock, now_ns: u64, snap: bool) {
@@ -59,8 +59,8 @@ pub fn SwitchClock.advance(mut c: SwitchClock, now_ns: u64, snap: bool) {
 /// before the first tap must not consume the first half of its animation.
 @derive(Copy)
 pub struct SwitchTrack {
-    pose: SwitchPose = SwitchPose {}
-    seen: u64 = 0
+    pub pose: SwitchPose = SwitchPose {}
+    pub seen: u64 = 0
 }
 
 @budget(max_heap_allocs: 0)
@@ -94,12 +94,14 @@ priv fn switch_sized<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bo
     let t = kit_theme(theme)
     let on_color = t.accent
     let off_color = t.subtle.with_alpha(0.40)
-    let thumb_color = t.text
+    let thumb_color = if theme is .Dark { t.text } else { t.bg }
+    let ink = t.text
     v.stack(key, ui.Box { h: .Fixed { pt: 42.0 } }, |mut v| {
         let owner = v.scope_id().child("action")
         let action_st = v.style(ui.Style {
             pad: ui.Insets { left: 16.0, top: 12.0, right: size.w + 32.0, bottom: 12.0 }
             bg: .Some(ui.Color.clear())
+            color: .Some(ink)
         })
         v.button_box("action", label, ui.Sizing.Fill, ui.Sizing.Fill, action_st, move msg)
         v.describe_switch(checked)
@@ -111,7 +113,7 @@ priv fn switch_sized<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bo
             v.spacer("lead", ui.Sizing.Fill, ui.Sizing.Fill)
             // The accent and knob share one response curve. Relayout of the parent
             // still uses the regular reflow spring, independent of the switch.
-            let response = ui.motion.SNAP.enter
+            let response = motion.SNAP.enter
             let track_st = v.style(ui.Style { corners: .Capsule, bg: .Some(off_color), focus_for: owner })
             v.stack("track", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: track_st }, |mut v| {
                 let accent_st = v.style(ui.Style {

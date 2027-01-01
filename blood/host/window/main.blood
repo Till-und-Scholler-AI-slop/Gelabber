@@ -171,7 +171,7 @@ fn listen(folder: str, news: std.sync.Channel<host.net.News>, bell: host.net.Bel
     }
 }
 
-bundle Machine = { host.faces.Native, host.net.Reach, host.outside.Native, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
+bundle Machine = { host.faces.Native, host.net.Reach, host.outside.Native, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
 
 /// One life of the program.
 struct Life {
@@ -386,32 +386,31 @@ fn system_language() -> str needs { host.outside.Native, std.sys.Env, std.sys.Pr
     linux_language(std.sys.Env.var("LC_ALL") ?? "", std.sys.Env.var("LC_MESSAGES") ?? "", std.sys.Env.var("LANG") ?? "")
 }
 
-pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, host.faces.Native, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.mac.Native, ui.MacUnsafeHost } {
-        provide { ui.desktop.Host.Live } {
-            let system = this_system()
-            let folder = home(system)
-            let own = "$folder/private"
-            let start = host.system.Start.read(std.os.args().view_of())
-            let _ = try std.sys.Fs.make_dir_all(folder)
-            let _ = try std.sys.Fs.create_dir_mode(own, 0x1C0)
-            try {
-                let program = std.sys.Process.self_path()?
-                let lock = std.sys.Fs.open("$own/lock", .ReadWriteCreateNoFollow)?
-                defer std.sys.Fs.close_quiet(move lock)
-                if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(why) && why.kind is .WouldBlock { return hand_over(own, start) }
-                host.system.turn_log("$folder/gelabber.log", host.system.LOG_MOST)
-                let _ = host.outside.log_to("$folder/gelabber.log")
-                host.system.empty("$own/loaded")
-                let kept = read_kept("$own/state.json")
-                let at = place_for(start, std.sys.Env.var("GELABBER_SERVER") ?? "", kept.address)
-                kept.address = at.address()
-                run_with_devices(Life { at, kept: move kept, start, system, folder, program }, lock)?
-                0
-            } catch {
-                std.sys.IoError { .. } => failed()
-                std.os.Errno { .. } => failed()
-            }
-        }
+/// Everything that the client asks of the machine.
+pub bundle Whole = { Machine, quic.Native, opus.Native, media.mac.Native, ui.MacUnsafeHost }
+
+pub fn program() -> u8 needs { Whole } {
+    let system = this_system()
+    let folder = home(system)
+    let own = "$folder/private"
+    let start = host.system.Start.read(std.os.args().view_of())
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let _ = try std.sys.Fs.create_dir_mode(own, 0x1C0)
+    try {
+        let program = std.sys.Process.self_path()?
+        let lock = std.sys.Fs.open("$own/lock", .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move lock)
+        if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(why) && why.kind is .WouldBlock { return hand_over(own, start) }
+        host.system.turn_log("$folder/gelabber.log", host.system.LOG_MOST)
+        let _ = host.outside.log_to("$folder/gelabber.log")
+        host.system.empty("$own/loaded")
+        let kept = read_kept("$own/state.json")
+        let at = place_for(start, std.sys.Env.var("GELABBER_SERVER") ?? "", kept.address)
+        kept.address = at.address()
+        run_with_devices(Life { at, kept: move kept, start, system, folder, program }, lock)?
+        0
+    } catch {
+        std.sys.IoError { .. } => failed()
+        std.os.Errno { .. } => failed()
     }
 }

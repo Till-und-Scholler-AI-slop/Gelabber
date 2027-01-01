@@ -1,8 +1,8 @@
 diff --git a/ui/a11y.blood b/ui/a11y.blood
-index f52e593..e616f1f 100644
+index 6d0e25c..bf8ba7e 100644
 --- a/ui/a11y.blood
 +++ b/ui/a11y.blood
-@@ -891,6 +891,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
+@@ -996,6 +996,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
          let flags: u8 = 0u8
          let vat: u32 = 0u32
          let vlen: u32 = 0u32
@@ -10,40 +10,41 @@ index f52e593..e616f1f 100644
          m = loop (q: u64 = m) {
              if q < decl.marks.len() && decl.marks[q].node.to_u64() == i {
                  let mk = decl.marks[q]
-@@ -904,6 +905,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
-                 is_input_handler = is_input_handler || mk.input_handler
-                 if mk.field_label is .Some(_) { field_label = mk.field_label }
+@@ -1026,6 +1027,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
+                     flags = flags & (255u8 ^ ui.CHECKED)
+                 }
                  flags = flags | mk.flags
 +                if !(mk.seat is .Plain) { told = mk.seat }
-                 if mk.value_len > 0u32 {
+                 if mk.extra == 0u8 && mk.value_len > 0u32 {
                      vat = mk.value_at
                      vlen = mk.value_len
-@@ -1005,7 +1007,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
+@@ -1105,7 +1107,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
+         } else if is_dialog {
+             .Some(.Dialog)
+         } else {
+-            let base: Option<ui.engine.Role> = match role_of(k, seat, clickable) {
++            let base: Option<ui.engine.Role> = match role_of(k, if told is .Header { told } else { seat }, clickable) {
+                 .Some(v) => if secondary_only && v is .Button { .None } else { .Some(v) }
+                 .None => .None
              }
-         }
-         if origins.sp > 0u64 { origins.pop_to(i) }
--        let role: Option<ui.engine.Role> = match role_of(k, seat, clickable) {
-+        let role: Option<ui.engine.Role> = match role_of(k, if told is .Header { told } else { seat }, clickable) {
-             .Some(v) => .Some(v),
-             .None => if !(k is ui.engine.Kind.Scroll) && decl.has_routes && is_input_handler && (k is ui.engine.Kind.Spacer | ui.engine.Kind.Icon) { .Some(ui.engine.Role.Group) } else { .None }
-         }
-@@ -1030,6 +1032,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
+@@ -1134,6 +1136,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
+             }
              let (lat, llen) = if label_len != 0u32 { put_text(mut a.curr, decl.bytes, label_at, label_len) } else { (0u32, 0u32) }
-             let final_role = if field_label is .Some(_) { ui.engine.Role.TextField } else if is_switch { ui.engine.Role.Switch } else if is_dialog { ui.engine.Role.Dialog } else { value }
              let (vstart, vcopied) = if vlen == 0u32 { (0u32, 0u32) } else { put_text(mut a.curr, decl.bytes, vat, vlen) }
 +            let seat = if told is .Plain { seat } else { told }
              let pos: u64 = if seat is ui.engine.Seat.Row { pos, of: _ } { pos } else { 0 }
              let of: u64 = if seat is ui.engine.Seat.Row { pos: _, of } { of } else { 0 }
              let id = decl.id[i]
-@@ -1201,6 +1204,7 @@ fn mark_signature(decl: Decl) -> u64 {
+@@ -1322,7 +1325,7 @@ pub fn mark_signature(decl: Decl) -> u64 {
              | (if mark.field_label is .Some(_) { 16u64 } else { 0u64 })
              | (if mark.draggable { 32u64 } else { 0u64 })
-             | (if mark.input_handler { 64u64 } else { 0u64 })
-+            | (if mark.seat is .Header { 128u64 } else { 0u64 })
+             | (if mark.input_mask != 0u16 { 64u64 } else { 0u64 })
+-            | (if mark.is_heading { 128u64 } else { 0u64 })
++            | (if mark.is_heading || mark.seat is .Header { 128u64 } else { 0u64 })
+             | (if mark.right_click is .Some(_) { 256u64 } else { 0u64 })
          h = (h ^ mark.node.to_u64()).wrapping_mul(std.hash.FNV_PRIME)
-         h = (h ^ ((mark.flags.to_u64() << 8u64) | bits)).wrapping_mul(std.hash.FNV_PRIME)
-         if mark.field_label is .Some((lat, llen)) {
-@@ -1209,6 +1213,7 @@ fn mark_signature(decl: Decl) -> u64 {
+         let packed = (mark.input_mask.to_u64() << 32u64)
+@@ -1341,6 +1344,7 @@ pub fn mark_signature(decl: Decl) -> u64 {
                  h = (h ^ text_hash(decl.bytes, lat, llen)).wrapping_mul(std.hash.FNV_PRIME)
              }
          }
@@ -51,57 +52,25 @@ index f52e593..e616f1f 100644
          if mark.value_len != 0 {
              h = (h ^ text_hash(decl.bytes, mark.value_at, mark.value_len)).wrapping_mul(std.hash.FNV_PRIME)
          }
-diff --git a/ui/app/package.blood b/ui/app/package.blood
-index 3f7b92c..6877c65 100644
---- a/ui/app/package.blood
-+++ b/ui/app/package.blood
-@@ -7,8 +7,4 @@ Package {
-         Dep { name: "ui", allow_ffi: true },
-         Dep { name: "ui.tokens" },
-     ]
--    batches: [
--        Batch { name: "ui.app", include: ["pkg/ui/app/*.blood"], exclude: ["pkg/ui/app/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/app/*_tests.blood"] }
--    ]
- }
-\ No newline at end of file
 diff --git a/ui/app/runner.blood b/ui/app/runner.blood
-index b6a8fd3..9958217 100644
+index fb4e9bb..1f4092d 100644
 --- a/ui/app/runner.blood
 +++ b/ui/app/runner.blood
-@@ -1994,6 +1994,14 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
-         // Match polled event by monotonic window sequence id (safe across removals mid-batch).
-         let .Some(ix) = find_live_seq(r, seq) else { continue }
-         if ev.kind == ui.engine.EV_QUIT {
-+            // Quitting the app is not closing its window, which may only hide it.
-+            if ev.mods & ui.QUIT_APP != 0u32 && handle_quit_request(mut r, true) {
-+                commit_all_carried_wakes(mut r)
-+                clear_pending_shell(mut r)
-+                clear_carried_on_quit(mut r)
-+                r.phase = .Idle
-+                return .Done
-+            }
-             let wid = r.live[ix].id
-             let slot_seq = r.live[ix].seq
-             let close_idx = live_close_msg_idx(r, ix)
-diff --git a/ui/authority/package.blood b/ui/authority/package.blood
-index a78b769..40ec03b 100644
---- a/ui/authority/package.blood
-+++ b/ui/authority/package.blood
-@@ -2,8 +2,4 @@
- Package {
-     name: "ui.authority"
-     caps: []
--    batches: [
--        Batch { name: "ui.authority", include: ["pkg/ui/authority/*.blood"], exclude: ["pkg/ui/authority/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/authority/*_tests.blood"] }
--    ]
- }
-diff --git a/ui/build-shaders.sh b/ui/build-shaders.sh
-old mode 100755
-new mode 100644
+@@ -2121,12 +2121,6 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if use_host_clock { let _ = sample_host_clock(mut r) }
+-    for i in 0..r.live.len() {
+-        if r.live[i].sh.is_open() {
+-            let cursor = r.live[i].session.scene.cursor()
+-            let _ = r.live[i].sh.set_cursor(cursor)
+-        }
+-    }
+     let wait_ms = compute_wait_ms(r)
+     r.wake_now_flag = false
+     let wn = r.live.len()
 diff --git a/ui/desktop/package.blood b/ui/desktop/package.blood
-index 83e4f3a..d588304 100644
+index 29fb0f0..d588304 100644
 --- a/ui/desktop/package.blood
 +++ b/ui/desktop/package.blood
 @@ -6,7 +6,6 @@ Package {
@@ -112,43 +81,8 @@ index 83e4f3a..d588304 100644
      deps: []
      ffi: Ffi {
          symbols: ["blood_ui_desktop_*"]
-@@ -26,8 +25,4 @@ Package {
-             libs: ["shell32", "ole32", "oleaut32", "user32", "uuid"]
-         }
-     }
--    batches: [
--        Batch { name: "ui.desktop", include: ["pkg/ui/desktop/*.blood"], exclude: ["pkg/ui/desktop/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/desktop/*_tests.blood"] }
--    ]
- }
-diff --git a/ui/doc/package.blood b/ui/doc/package.blood
-index 7ad57cc..fecf7f7 100644
---- a/ui/doc/package.blood
-+++ b/ui/doc/package.blood
-@@ -2,8 +2,4 @@
- Package {
-     name: "ui.doc"
-     caps: []
--    batches: [
--        Batch { name: "ui.doc", include: ["pkg/ui/doc/*.blood"], exclude: ["pkg/ui/doc/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/doc/*_tests.blood"] }
--    ]
- }
-diff --git a/ui/handoff/package.blood b/ui/handoff/package.blood
-index ced0191..18f177c 100644
---- a/ui/handoff/package.blood
-+++ b/ui/handoff/package.blood
-@@ -2,8 +2,4 @@
- Package {
-     name: "ui.handoff"
-     caps: []
--    batches: [
--        Batch { name: "ui.handoff", include: ["pkg/ui/handoff/*.blood"], exclude: ["pkg/ui/handoff/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/handoff/*_tests.blood"] }
--    ]
- }
 diff --git a/ui/linux/shell_linux.c b/ui/linux/shell_linux.c
-index 7577119..e01ed15 100644
+index ed6c338..cb1a59a 100644
 --- a/ui/linux/shell_linux.c
 +++ b/ui/linux/shell_linux.c
 @@ -4,10 +4,21 @@
@@ -173,19 +107,7 @@ index 7577119..e01ed15 100644
  #if UI_LINUX_HAS_SHELL
  UI_LINUX_DEP_LIB("wayland-client");
  UI_LINUX_DEP_LIB("xkbcommon");
-@@ -388,6 +399,11 @@ UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, uint32_t mods, d
-     push(s, (HostEvent){ .kind = kind, .mods = mods, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
- }
- 
-+// The right button, marked in `mods` as on the Mac.
-+UI_LINUX_INTERNAL void push_right(LinuxShell *s, uint32_t kind, double x_pt, double y_pt) {
-+    push(s, (HostEvent){ .kind = kind, .mods = 1u << 16, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
-+}
-+
- UI_LINUX_INTERNAL float ui_scale_of(const LinuxShell *s) {
-     return (s && s->ui_scale > 0.0f) ? s->ui_scale : 1.0f;
- }
-@@ -681,6 +697,22 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
+@@ -945,6 +956,22 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
      }
  }
  
@@ -208,15 +130,7 @@ index 7577119..e01ed15 100644
  // One pressed key (an xkb keycode) as the HostEvent the Mac host would send for it.
  UI_LINUX_INTERNAL void key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat) {
      if (!s->xkb_st) return;
-@@ -798,6 +830,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
-     s->is_panel = base_kind == UI_WINDOW_FLOATING_PANEL || s->is_overlay;
-     s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
-     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
-+    s->theme_light = (kind & UI_WINDOW_LIGHT) != 0;
-     s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
-     if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0) {
-         s->headless_daemon = true;
-@@ -1736,6 +1769,16 @@ uint64_t blood_linux_present(
+@@ -2112,6 +2139,16 @@ uint64_t blood_linux_present(
                           strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
  }
  
@@ -230,10 +144,10 @@ index 7577119..e01ed15 100644
 +    return s->xwin;
 +}
 +
- // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
- 
- // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
-@@ -1881,7 +1924,7 @@ uint64_t blood_ui_capabilities(void) {
+ // Shows or hides the window; returns 1 when a live windowed shell is in the requested state
+ // (0 when invalid, dead, headless, or a Wayland remap fails). Wayland unmaps by committing no
+ // buffer, and maps again once the compositor configures the next commit and a present attaches.
+@@ -2290,7 +2327,7 @@ uint64_t blood_ui_capabilities(void) {
      return 0uLL;
  #endif
  #if UI_LINUX_HAS_WGPU
@@ -242,17 +156,18 @@ index 7577119..e01ed15 100644
      // Before open, only an X11-only session guarantees positioning. Window.open
      // also probes the selected backend in case Wayland falls back to X11.
      const char *wl = getenv("WAYLAND_DISPLAY");
-@@ -2028,7 +2071,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
+@@ -2445,8 +2482,9 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
      BORROW_SHELL(s, host);
      if (!s || s->dead || light > 1uLL) return 0u;
      s->theme_light = light != 0uLL;
--    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
 +    if (s->kind == UI_SURFACE_XCB) x11_set_theme(s);
+     if (s->gpu) ui_gpu_set_theme(s->gpu, s->theme_light);
+-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
 +    return s->kind == UI_SURFACE_WAYLAND ? 0u : 1u;
  }
  
  uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
-@@ -2255,10 +2299,16 @@ uint64_t blood_ui_upload_external_pixels(
+@@ -2680,10 +2718,16 @@ uint64_t blood_ui_upload_external_pixels(
      uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
      uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
  ) {
@@ -272,7 +187,7 @@ index 7577119..e01ed15 100644
  // This backend has no external texture leases.
  uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { (void)host; (void)token; return 0u; }
  uint64_t blood_ui_evict_icon(uint64_t host, const uint8_t *key, uint64_t key_len) {
-@@ -2480,6 +2530,11 @@ uint64_t blood_linux_present(
+@@ -2926,6 +2970,11 @@ uint64_t blood_linux_present(
      return 0;
  }
  
@@ -285,233 +200,145 @@ index 7577119..e01ed15 100644
      (void)host;
      errno = ENOSYS;
 diff --git a/ui/linux/shell_linux.h b/ui/linux/shell_linux.h
-index 17cd2bd..0d6af0e 100644
+index a200655..c652c8b 100644
 --- a/ui/linux/shell_linux.h
 +++ b/ui/linux/shell_linux.h
-@@ -295,6 +295,7 @@ UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
- UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
- UI_LINUX_INTERNAL int32_t  clamp_fp16(double v);
- UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, uint32_t mods, double x_pt, double y_pt);
-+UI_LINUX_INTERNAL void     push_right(LinuxShell *s, uint32_t kind, double x_pt, double y_pt);
- UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
- UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);
- UI_LINUX_INTERNAL void     ui_linux_wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out);
-@@ -305,6 +306,7 @@ UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
+@@ -339,6 +339,7 @@ UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
  UI_LINUX_INTERNAL void     compose_reset(LinuxShell *s);
  UI_LINUX_INTERNAL void     key_down(LinuxShell *s, uint32_t key);
  UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
 +UI_LINUX_INTERNAL void     hand(LinuxShell *s, uint32_t code, bool down);
  UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
  #if UI_LINUX_HAS_TEXT_INPUT
- UI_LINUX_INTERNAL void     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes, uint32_t len, bool composed, uint64_t ts);
+ UI_LINUX_INTERNAL bool     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes,
 diff --git a/ui/linux/text_linux.c b/ui/linux/text_linux.c
-index 2ba0579..5140bbb 100644
+index 0044fe7..50c9a1f 100644
 --- a/ui/linux/text_linux.c
 +++ b/ui/linux/text_linux.c
-@@ -22,6 +22,7 @@ UI_LINUX_DEP_LIB("freetype");
- #include FT_TRUETYPE_TABLES_H
+@@ -24,6 +24,7 @@ UI_LINUX_DEP_LIB("freetype");
  #include <hb.h>
  #include <hb-ft.h>
+ #include "hb_linux.h"
 +#include "ui_text_runs.h"
  
  #define FONT_CACHE   96u
  // The glyph map is open-addressed; GLYPH_BITS sizes it, a power of two.
-@@ -38,7 +39,7 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_CAP, "SHAPE_CACHE_MAX_GLYPHS must
- #define MAX_LINES    64u
- #define PATH_CAP     1024u
- #define GLYPH_MAX_PX 256u
--// The fallback face takes the slot after the last registrable one.
-+// The fallback face takes the slot after the last registrable one, the faces of ui_found_face those after it.
+@@ -47,6 +48,8 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_INIT_CAP, "SHAPE_CACHE_MAX_GLYPHS
+ // The fallback and color-emoji faces take the slots after the last registrable one.
  #define FALLBACK_SLOT UI_FACE_SLOTS
+ #define EMOJI_SLOT    (UI_FACE_SLOTS + 1u)
++// The faces of ui_found_face come after them.
++#define FOUND_SLOT    (UI_FACE_SLOTS + 2u)
  
  // Where a face slot's glyphs come from: a font file and the face inside it.
-@@ -51,6 +52,7 @@ typedef struct {
- // One face at one pixel size. key is (slot << 16) | (pixel size in quarter pixels).
  typedef struct {
-     uint32_t   key;
-+    uint16_t   size_milli;
-     FT_Face    ft;
-     hb_font_t *hb;
-     float      ascent_px;
-@@ -68,12 +70,12 @@ typedef struct {
-     bool     used;
- } GlyphEntry;
- 
--// One shaped glyph: its id in its face (the fallback face when fb), its advance and offsets in pixels.
-+// One shaped glyph: its id in its face (as ui_text_runs numbers them), its advance and offsets in pixels.
- typedef struct {
-     uint32_t gid;
-     uint32_t cluster;
-     float    adv, dx, dy;
--    bool     fb;
-+    uint32_t face;
+@@ -86,6 +89,8 @@ typedef struct {
+     bool     fb;
+     bool     emoji;
+     bool     blank;
++    // The slot of a face from ui_found_face, or 0.
++    uint32_t found;
  } Shaped;
  
  // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
-@@ -103,6 +105,7 @@ struct UiText {
-     float        scale;
+@@ -116,6 +121,7 @@ struct UiText {
      FaceFile     faces[UI_FACE_SLOTS];
      FaceFile     fallback;
+     FaceFile     emoji;
 +    UiFoundFaces found;
      SizedFont    fonts[FONT_CACHE];
+     SizedFont   *cur_emoji;
      uint64_t     clock;
-     GlyphEntry   glyphs[GLYPH_CAP];
-@@ -219,6 +222,7 @@ void ui_text_destroy(UiText *t) {
-     }
-     if (t->buf) hb_buffer_destroy(t->buf);
+@@ -226,6 +232,7 @@ void ui_text_destroy(UiText *t) {
      if (t->ft) FT_Done_FreeType(t->ft);
+     free(t->shaped);
+     free(t->color_atlas);
 +    ui_found_free(&t->found);
      free(t->atlas);
      forget_shapes(t);
      free(t);
-@@ -276,8 +280,14 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
-     // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
-     if (!t || size_milli == 0u) return NULL;
+@@ -285,7 +292,13 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
+ static SizedFont *get_font_q4(UiText *t, uint32_t slot, uint32_t px_q4) {
+     if (!t) return NULL;
      const FaceFile *ff;
+-    if (slot == EMOJI_SLOT) {
 +    FaceFile found = { .set = false };
-     if (slot == FALLBACK_SLOT) {
-         ff = &t->fallback;
-+    } else if (slot > FALLBACK_SLOT) {
-+        const char *file = ui_found_file(&t->found, slot - FALLBACK_SLOT - 1u + UI_FACE_FOUND, &found.index);
-+        if (!file) return NULL;
-+        snprintf(found.path, sizeof(found.path), "%s", file);
++    if (slot >= FOUND_SLOT) {
++        const char *file = ui_found_file(&t->found, slot - FOUND_SLOT + UI_FACE_FOUND, &found.index);
++        if (!file || strlen(file) >= sizeof(found.path)) return NULL;
++        strcpy(found.path, file);
 +        ff = &found;
-     } else {
-         if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
-         ff = &t->faces[slot];
-@@ -316,6 +326,7 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
-         return NULL;
-     }
-     f->key = key;
-+    f->size_milli = size_milli;
-     f->ft = face;
-     f->hb = hb;
-     f->ascent_px = (float)face->size->metrics.ascender / 64.0f;
-@@ -417,7 +428,31 @@ static uint64_t hash_shape_key(uint32_t font_key, uint32_t fb_key, const uint8_t
-     return h ^ (h >> 31);
++    } else if (slot == EMOJI_SLOT) {
+         if (!t->emoji.set) return NULL;
+         ff = &t->emoji;
+     } else if (slot == FALLBACK_SLOT) {
+@@ -606,7 +619,43 @@ static uint32_t ensure_shaped(UiText *t, uint32_t need) {
+     return need;
  }
  
 -// Shapes 'len' bytes; a glyph 'f' lacks comes from the fallback face. Answers the glyph count
-+// The slot of a face that ui_text_runs named, for text set in 'own'.
-+static uint32_t face_slot(uint32_t own, uint32_t face) {
-+    return face == UI_FACE_OWN ? own : FALLBACK_SLOT + face - UI_FACE_HOST;
-+}
-+
-+// Adds what HarfBuzz has shaped to t->shaped; false when the face lacks a glyph.
-+static bool take_shaped(UiText *t, uint32_t face, uint32_t *n, float *w) {
-+    unsigned int count = 0;
-+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
-+    const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);
-+    bool all = true;
-+    for (unsigned int i = 0; i < count && *n < SHAPE_CAP; i++) {
-+        t->shaped[*n] = (Shaped){
-+            .gid = info[i].codepoint, .cluster = info[i].cluster,
-+            .adv = (float)pos[i].x_advance / 64.0f,
-+            .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
-+            .face = face,
-+        };
-+        if (info[i].codepoint == 0) all = false;
-+        *w += t->shaped[(*n)++].adv;
++// Shapes text that stands from right to left, or that needs more faces than 'f', 'fb' and the emoji: run by run.
++static uint32_t shape_runs(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, float *width_px) {
++    UiTextRun runs[UI_RUN_CAP];
++    // So that none of the faces below takes the place of these two.
++    f->last_use = ++t->clock;
++    if (fb) fb->last_use = ++t->clock;
++    uint32_t own = f->key >> 16, px_q4 = f->key & 0xFFFFu, n = 0;
++    SizedFont *ef = t->emoji.set ? get_emoji_font(t, f, fb) : NULL;
++    uint32_t run_count = ui_text_runs(&t->found, f->ft, fb ? fb->ft : NULL, ef ? ef->ft : NULL, s, len, runs, UI_RUN_CAP);
++    float w = 0.0f;
++    for (uint32_t r = 0; r < run_count; r++) {
++        uint32_t face = runs[r].face;
++        uint32_t slot = face == UI_FACE_OWN ? own : face == UI_FACE_HOST ? FALLBACK_SLOT : face == UI_FACE_EMOJI ? EMOJI_SLOT : FOUND_SLOT + face - UI_FACE_FOUND;
++        SizedFont *rf = get_font_q4(t, slot, px_q4);
++        if (!rf) continue;
++        ui_run_shape(t->buf, rf->hb, s, len, &runs[r]);
++        unsigned int count = 0;
++        const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
++        const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);
++        if (ensure_shaped(t, n + count) < n + count) break;
++        for (unsigned int i = 0; i < count; i++) {
++            bool blank = ui_run_blank(&info[i], s, len);
++            t->shaped[n] = (Shaped){
++                .gid = info[i].codepoint, .cluster = info[i].cluster,
++                .adv = blank ? 0.0f : ((float)pos[i].x_advance / 64.0f) * rf->bitmap_scale,
++                .dx = ((float)pos[i].x_offset / 64.0f) * rf->bitmap_scale, .dy = ((float)pos[i].y_offset / 64.0f) * rf->bitmap_scale,
++                .fb = face == UI_FACE_HOST, .emoji = face == UI_FACE_EMOJI, .blank = blank,
++                .found = face >= UI_FACE_FOUND ? slot : 0u,
++            };
++            w += t->shaped[n++].adv;
++        }
 +    }
-+    return all;
++    *width_px = w;
++    return n;
 +}
 +
-+// Shapes 'len' bytes; a glyph 'f' lacks comes from another face. Answers the glyph count
++// Shapes 'len' bytes; a glyph 'f' lacks comes from the fallback face or one that is looked for. Answers the glyph count
  // and, through width_px, their whole advance, and returns the glyphs in *out_glyphs.
  static uint32_t shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, float *width_px, const Shaped **out_glyphs) {
      if (!s || len == 0u) {
-@@ -448,33 +483,32 @@ static uint32_t shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s,
-             }
-         }
-     }
--    hb_buffer_clear_contents(t->buf);
-     // HarfBuzz's UTF-8 entry points take int lengths; a run longer than int can hold is cut there.
--    int hb_len = len > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)len;
--    hb_buffer_add_utf8(t->buf, (const char *)s, hb_len, 0, hb_len);
--    hb_buffer_guess_segment_properties(t->buf);
--    hb_shape(f->hb, t->buf, NULL, 0);
--    unsigned int count = 0;
--    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
--    const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);
--    uint32_t n = count < SHAPE_CAP ? (uint32_t)count : SHAPE_CAP;
-+    if (len > 0x7FFFFFFFu) len = 0x7FFFFFFFu;
-+    uint32_t n = 0;
+@@ -648,6 +697,10 @@ static uint32_t shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s,
+     bool truncated = false;
+     uint32_t n = 0u;
      float w = 0.0f;
--    for (uint32_t i = 0; i < n; i++) {
--        Shaped g = {
--            .gid = info[i].codepoint, .cluster = info[i].cluster,
--            .adv = (float)pos[i].x_advance / 64.0f,
--            .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
--            .fb = false,
--        };
--        if (g.gid == 0 && fb) {
--            FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(s, len, g.cluster));
--            if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
--                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = true };
--            }
--        }
--        t->shaped[i] = g;
--        w += g.adv;
-+    bool whole = !ui_text_turns(s, len);
-+    if (whole) {
-+        hb_buffer_clear_contents(t->buf);
-+        hb_buffer_add_utf8(t->buf, (const char *)s, (int)len, 0, (int)len);
-+        hb_buffer_guess_segment_properties(t->buf);
-+        hb_shape(f->hb, t->buf, NULL, 0);
-+        whole = take_shaped(t, UI_FACE_OWN, &n, &w);
-     }
-+    if (!whole) {
-+        UiTextRun runs[UI_RUN_CAP];
-+        uint32_t own = f->key, size_milli = f->size_milli;
-+        uint32_t run_count = ui_text_runs(&t->found, f->ft, fb ? fb->ft : NULL, s, len, runs, UI_RUN_CAP);
-+        n = 0;
-+        w = 0.0f;
-+        for (uint32_t i = 0; i < run_count; i++) {
-+            SizedFont *rf = get_font(t, face_slot(own >> 16, runs[i].face), (uint16_t)size_milli);
-+            if (!rf) continue;
-+            ui_run_shape(t->buf, rf->hb, s, len, &runs[i]);
-+            take_shaped(t, runs[i].face, &n, &w);
-+        }
++    if (ui_line_needs_runs(t->buf, fb ? fb->ft : NULL, has_emoji, s, len)) {
++        n = shape_runs(t, f, fb, s, len, &w);
++        count = 0;
 +    }
-+    uint32_t count = n;
-     *width_px = w;
-     if (cacheable && victim && count <= SHAPE_CACHE_MAX_GLYPHS) {
-         size_t glyph_bytes = (size_t)n * sizeof(Shaped);
-@@ -535,11 +569,12 @@ static void emit_glyph(UiText *t, Emit *em, SizedFont *f, uint32_t gid, float gx
- }
- 
- // Shaped glyphs [i0, i1) from pen x_px on the baseline base_px.
--static void emit_range(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const Shaped *shaped, uint32_t i0, uint32_t i1, float x_px, float base_px) {
-+static void emit_range(UiText *t, Emit *em, SizedFont *f, const Shaped *shaped, uint32_t i0, uint32_t i1, float x_px, float base_px) {
-     float pen = x_px;
+     for (uint32_t i = 0; i < (uint32_t)count; ) {
+         Shaped g = {
+             .gid = info[i].codepoint, .cluster = info[i].cluster,
+@@ -823,7 +876,7 @@ static void emit_range(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const S
      for (uint32_t i = i0; i < i1; i++) {
          const Shaped *g = &shaped[i];
--        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
-+        SizedFont *gf = g->face == UI_FACE_OWN ? f : get_font(t, face_slot(f->key >> 16, g->face), f->size_milli);
-+        if (gf) emit_glyph(t, em, gf, g->gid, pen + g->dx, base_px, g->dy);
+         if (!g->blank) {
+-            SizedFont *gf = g->emoji ? get_emoji_font(t, f, fb) : (g->fb ? fb : f);
++            SizedFont *gf = g->found ? get_font_q4(t, g->found, f->key & 0xFFFFu) : g->emoji ? get_emoji_font(t, f, fb) : (g->fb ? fb : f);
+             if (gf) emit_glyph(t, em, gf, g->gid, pen + g->dx, base_px, g->dy);
+         }
          pen += g->adv;
-     }
- }
-@@ -569,7 +604,7 @@ static void emit_line(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const ui
-     float base = ((tr->align & UI_RUN_TRIM_CAP) != 0u && f->cap_px > 0.0f)
-         ? (tr->rect[1] * sc + (tr->rect[3] * sc + f->cap_px) * 0.5f)
-         : (tr->rect[1] * sc + (tr->rect[3] * sc + f->ascent_px - f->descent_px) * 0.5f);
--    emit_range(t, em, f, fb, shaped, 0, keep, ox, base);
-+    emit_range(t, em, f, shaped, 0, keep, ox, base);
-     if (keep < n && ell) {
-         float pen = ox;
-         for (uint32_t i = 0; i < keep; i++) pen += shaped[i].adv;
-@@ -611,7 +646,7 @@ static void emit_wrapped(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const
-             }
-             uint32_t end = i, next = i;
-             if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1; }
--            emit_range(t, em, f, fb, shaped, start, end, box_x, base);
-+            emit_range(t, em, f, shaped, start, end, box_x, base);
-             lines++;
-             base += pitch;
-             start = next;
 diff --git a/ui/linux/ui_linux.h b/ui/linux/ui_linux.h
-index aba7165..bfe8191 100644
+index 5345197..78d2b35 100644
 --- a/ui/linux/ui_linux.h
 +++ b/ui/linux/ui_linux.h
 @@ -24,6 +24,8 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
@@ -523,7 +350,7 @@ index aba7165..bfe8191 100644
  // Optional desktop headers: headless Linux hosts without -dev packages compile fail-closed stubs
  // (NULL / 0 / false with errno = ENOSYS) instead of failing the whole batch at C compile time.
  #if defined(__has_include)
-@@ -239,6 +241,7 @@ uint64_t ui_gpu_render_scene(
+@@ -275,6 +277,7 @@ uint64_t ui_gpu_render_scene(
  void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
  bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
  uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
@@ -533,10 +360,10 @@ index aba7165..bfe8191 100644
  UiText  *ui_gpu_text(UiGpu *g);
 diff --git a/ui/linux/ui_text_runs.h b/ui/linux/ui_text_runs.h
 new file mode 100644
-index 0000000..0555fa3
+index 0000000..a8c82d1
 --- /dev/null
 +++ b/ui/linux/ui_text_runs.h
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,268 @@
 +// Text that one face cannot draw, or that is written from right to left: a line cut into runs of one
 +// face, one script and one direction, in the order they stand on the screen. The renderer
 +// (text_linux.c) and the measurer (wgpu_linux.c) cut a line alike, so a drawn line is as wide as it was
@@ -550,14 +377,16 @@ index 0000000..0555fa3
 +#include FT_TRUETYPE_TABLES_H
 +#include <hb.h>
 +#include <hb-ft.h>
++#include "hb_linux.h"
 +
 +#define UI_RUN_CAP      512u
 +// Faces that a character is found in beside the face it was set in: 0 is that face, 1 the fallback
-+// face of the host, and 2 + i the i-th face that Fontconfig was asked for.
++// face of the host, 2 its coloured emoji, and 3 + i the i-th face that Fontconfig was asked for.
 +#define UI_FOUND_CAP    64u
 +#define UI_FACE_OWN     0u
 +#define UI_FACE_HOST    1u
-+#define UI_FACE_FOUND   2u
++#define UI_FACE_EMOJI   2u
++#define UI_FACE_FOUND   3u
 +
 +// The order in which Fontconfig offers sans-serif faces at one weight, and those taken from it.
 +typedef struct {
@@ -675,8 +504,9 @@ index 0000000..0555fa3
 +}
 +
 +// Cuts 's' into runs in the order of the screen and answers how many. What does not fit in 'cap' is
-+// left out. 'own' and 'host' are the face that was asked for and the host's fallback, which may be NULL.
-+static inline uint32_t ui_text_runs(UiFoundFaces *ff, FT_Face own, FT_Face host, const uint8_t *s, uint32_t len, UiTextRun *out, uint32_t cap) {
++// left out. 'own', 'host' and 'emoji' are the face that was asked for, the host's fallback and its coloured emoji;
++// the last two may be NULL.
++static inline uint32_t ui_text_runs(UiFoundFaces *ff, FT_Face own, FT_Face host, FT_Face emoji, const uint8_t *s, uint32_t len, UiTextRun *out, uint32_t cap) {
 +    hb_unicode_funcs_t *u = hb_unicode_funcs_get_default();
 +    bool bold = ui_face_bold(own);
 +    // The first letter gives the direction of the whole line.
@@ -703,9 +533,12 @@ index 0000000..0555fa3
 +            if (!ui_run_joins(next, hb_unicode_general_category(u, next))) break;
 +            end = ui_utf8_step(s, len, end);
 +        }
++        uint32_t shown = emoji ? ui_emoji_span_end(s, len, i, FT_Get_Char_Index(own, cp) == 0) : i;
++        bool is_emoji = shown > i && FT_Get_Char_Index(emoji, cp) != 0;
++        if (is_emoji) end = shown;
 +        uint32_t want[3] = { UI_FACE_OWN, last_face, UI_FACE_HOST }, face = UI_FACE_OWN;
 +        bool drawn = false;
-+        for (uint32_t w = 0; w < 3u && !drawn; w++) {
++        for (uint32_t w = 0; w < 3u && !drawn && !is_emoji; w++) {
 +            if (want[w] >= UI_FACE_FOUND) {
 +                FcCharSet *has = NULL;
 +                drawn = FcPatternGetCharSet(ff->found[want[w] - UI_FACE_FOUND], FC_CHARSET, 0, &has) == FcResultMatch && FcCharSetHasChar(has, cp);
@@ -715,8 +548,9 @@ index 0000000..0555fa3
 +            }
 +            if (drawn) face = want[w];
 +        }
-+        if (!drawn) face = ui_found_face(ff, cp, bold);
-+        last_face = face;
++        if (is_emoji) face = UI_FACE_EMOJI;
++        else if (!drawn) face = ui_found_face(ff, cp, bold);
++        if (!is_emoji) last_face = face;
 +
 +        hb_script_t sc = hb_unicode_script(u, cp);
 +        hb_unicode_general_category_t cat = hb_unicode_general_category(u, cp);
@@ -776,11 +610,33 @@ index 0000000..0555fa3
 +    hb_buffer_set_language(buf, hb_language_get_default());
 +    hb_shape(font, buf, NULL, 0);
 +}
++
++// Whether a shaped line needs ui_text_runs: it is written from right to left, or has a sign that neither
++// its own face nor the host's draws and that is no emoji.
++static inline bool ui_line_needs_runs(hb_buffer_t *buf, FT_Face host, bool has_emoji, const uint8_t *s, uint32_t len) {
++    if (ui_text_turns(s, len)) return true;
++    unsigned int count = 0;
++    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &count);
++    for (unsigned int i = 0; i < count; i++) {
++        if (info[i].codepoint != 0u) continue;
++        uint32_t at = info[i].cluster, cp = ui_utf8_scalar_at(s, len, at);
++        if (cp < 0x20u || ui_is_emoji_ignorable(cp) || (host && FT_Get_Char_Index(host, cp) != 0)) continue;
++        if (has_emoji && ui_emoji_span_end(s, len, at, true) > at) continue;
++        return true;
++    }
++    return false;
++}
++
++// Whether a glyph of a run takes no room: a control character, or a joiner that the face lacks.
++static inline bool ui_run_blank(const hb_glyph_info_t *g, const uint8_t *s, uint32_t len) {
++    uint32_t cp = ui_utf8_scalar_at(s, len, g->cluster);
++    return cp < 0x20u || (g->codepoint == 0u && ui_is_emoji_ignorable(cp));
++}
 diff --git a/ui/linux/wayland_linux.c b/ui/linux/wayland_linux.c
-index e9cc922..131ac22 100644
+index 64debaa..eb8686d 100644
 --- a/ui/linux/wayland_linux.c
 +++ b/ui/linux/wayland_linux.c
-@@ -470,6 +470,7 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, ui
+@@ -775,6 +775,7 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, ui
      (void)k; (void)t;
      LinuxShell *s = d;
      if (s->no_key) return;
@@ -788,20 +644,15 @@ index e9cc922..131ac22 100644
      uint32_t kc = key + 8u;
      if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
          wl_clip_set_serial(s, ser);
-@@ -571,10 +572,11 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+@@ -886,6 +887,7 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
      (void)p; (void)t;
      LinuxShell *s = d;
      if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
 +    if (button == 0x113u || button == 0x114u) hand(s, button, state == WL_POINTER_BUTTON_STATE_PRESSED);
-     if (button == 0x110u) {
-         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
-         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
--    }
-+    } else if (button == 0x111u) push_right(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, s->ptr_x, s->ptr_y);
- }
- // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
- static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
-@@ -1088,7 +1090,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
+     uint32_t btn = 0u;
+     if (wayland_button_code(button, &btn)) {
+         bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+@@ -1714,7 +1716,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
          wl_surface_set_buffer_scale(s->wl_surf, sc);
          s->wl_buffer_scale = sc;
      }
@@ -812,18 +663,9 @@ index e9cc922..131ac22 100644
          reg->request = has_staged_layer ? staged_layer : (LayerRequest){
              .layer = s->is_overlay ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP,
 diff --git a/ui/linux/wgpu_linux.c b/ui/linux/wgpu_linux.c
-index f2313a6..3082545 100644
+index 4c58f3c..43aba55 100644
 --- a/ui/linux/wgpu_linux.c
 +++ b/ui/linux/wgpu_linux.c
-@@ -51,7 +51,7 @@ UI_LINUX_DEP_LIB("wgpu_native");
- _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
- #define MAX_IMAGE_INSTS 1024u
- // Image ids are 1..MAX_IMAGES; 0 names none.
--#define MAX_IMAGES      256u
-+#define MAX_IMAGES      2048u
- 
- // One uploaded image: its texture and the bind group image_fs reads it through. Releasing them
- // while a submitted frame still reads them is safe: wgpu keeps a resource alive for its work.
 @@ -59,6 +59,7 @@ typedef struct {
      WGPUTexture     tex;
      WGPUTextureView view;
@@ -832,7 +674,7 @@ index f2313a6..3082545 100644
  } Image;
  
  // Refcounted device-lost latch shared by UiGpu and async wait states (DeviceWait, MapWait) whose
-@@ -912,6 +913,43 @@ static uint32_t image_index(uint32_t id) {
+@@ -983,6 +984,43 @@ static uint32_t image_index(uint32_t id) {
      return id && id <= MAX_IMAGES ? id - 1 : UINT32_MAX;
  }
  
@@ -876,7 +718,7 @@ index f2313a6..3082545 100644
  // Copies tight RGBA rows into a w by h texture, through as many staging buffers as the device's
  // largest one calls for. False, with nothing submitted, when there is no memory for them.
  static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_t w, uint32_t h) {
-@@ -2026,6 +2064,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+@@ -2205,6 +2243,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
      return 0;
  }
  
@@ -889,96 +731,77 @@ index f2313a6..3082545 100644
  void ui_gpu_release_image(UiGpu *g, uint32_t image) {
      (void)g; (void)image;
  }
-@@ -2184,6 +2228,7 @@ UI_LINUX_DEP_LIB("freetype");
+@@ -2364,7 +2408,7 @@ UI_LINUX_DEP_LIB("freetype");
  #include FT_FREETYPE_H
  #include <hb.h>
  #include <hb-ft.h>
+-#include "hb_linux.h"
 +#include "ui_text_runs.h"
  
  #define MEASURE_PATH_CAP  1024u
  #define MEASURE_FONT_CAP  64u
-@@ -2222,6 +2267,7 @@ typedef struct {
-     hb_buffer_t      *buf;
+@@ -2406,6 +2450,7 @@ typedef struct {
      MeasureFaceFile   sys_faces[UI_FACE_USER];
      MeasureFaceFile   fallback;
+     MeasureFaceFile   emoji;
 +    UiFoundFaces      found;
      MeasureRegFace    reg_faces[MEASURE_REG_CAP];
      MeasureSizedFont  fonts[MEASURE_FONT_CAP];
      uint64_t          clock;
-@@ -2461,6 +2507,19 @@ static void ui_measure_forget_text(const UiText *t) {
+@@ -2621,6 +2666,37 @@ static void ui_measure_forget_text(const UiText *t) {
  }
  #endif
  
-+// Adds the advances of what HarfBuzz has shaped; false when the face lacks a glyph.
-+static bool ui_measure_add_width_locked(double *w_px) {
-+    unsigned int count = 0;
-+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
-+    const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
-+    bool all = true;
-+    for (unsigned int i = 0; i < count; i++) {
-+        if (info[i].codepoint == 0u) all = false;
-+        *w_px += (double)pos[i].x_advance / 64.0;
++// The width in pixels of a line that ui_text_runs has to cut. 'f' and 'fb' may not be used after it.
++static double ui_measure_runs_locked(const MeasureSizedFont *f, const MeasureFaceFile *ff, const MeasureSizedFont *fb, uint32_t px_q4, const uint8_t *text, uint32_t len) {
++    UiTextRun runs[UI_RUN_CAP];
++    FT_Face own = f->ft, host = fb ? fb->ft : NULL;
++    MeasureSizedFont *ef = g_measure.emoji.set ? ui_measure_get_sized_locked(&g_measure.emoji, px_q4) : NULL;
++    if (ef && !FT_HAS_COLOR(ef->ft)) ef = NULL;
++    uint32_t run_count = ui_text_runs(&g_measure.found, own, host, ef ? ef->ft : NULL, text, len, runs, UI_RUN_CAP);
++    double w_px = 0.0;
++    for (uint32_t r = 0; r < run_count; r++) {
++        uint32_t face = runs[r].face;
++        MeasureFaceFile file = face == UI_FACE_OWN ? *ff : face == UI_FACE_EMOJI ? g_measure.emoji : g_measure.fallback;
++        if (face >= UI_FACE_FOUND) {
++            const char *path = ui_found_file(&g_measure.found, face, &file.face_ix);
++            int nw = path ? snprintf(file.path, sizeof(file.path), "%s", path) : 0;
++            if (nw <= 0 || (size_t)nw >= sizeof(file.path)) continue;
++            file.path_hash = ui_measure_fnv1a((const uint8_t *)file.path, (size_t)nw);
++            file.set = true;
++        }
++        MeasureSizedFont *rf = ui_measure_get_sized_locked(&file, px_q4);
++        if (!rf) continue;
++        ui_run_shape(g_measure.buf, rf->hb, text, len, &runs[r]);
++        unsigned int count = 0;
++        const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
++        const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
++        for (unsigned int i = 0; i < count; i++) {
++            if (!ui_run_blank(&info[i], text, len)) w_px += ((double)pos[i].x_advance / 64.0) * (double)rf->bitmap_scale;
++        }
 +    }
-+    return all;
++    return w_px;
 +}
 +
  // Single-pass non-rasterizing HarfBuzz width measurement: never calls ui_text_shape or
  // ui_text_begin_frame, so it never writes to or wipes the live glyph atlas.
  float ui_text_measure(
-@@ -2540,23 +2599,34 @@ float ui_text_measure(
-     }
-     if (fb == f) fb = NULL;
- 
--    hb_buffer_clear_contents(g_measure.buf);
--    hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
--    hb_buffer_guess_segment_properties(g_measure.buf);
--    hb_shape(f->hb, g_measure.buf, NULL, 0);
--    unsigned int count = 0;
--    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
--    const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
+@@ -2709,6 +2785,10 @@ float ui_text_measure(
+     uint32_t failed_emoji_start = 0u;
+     uint32_t failed_emoji_end = 0u;
      double w_px = 0.0;
--    for (unsigned int i = 0; i < count; i++) {
--        if (info[i].codepoint == 0u && fb && fb->used) {
--            FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
--            if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
--                w_px += (double)fb->ft->glyph->advance.x / 64.0;
--                continue;
-+    bool whole = !ui_text_turns(text, (uint32_t)text_len);
-+    if (whole) {
-+        hb_buffer_clear_contents(g_measure.buf);
-+        hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
-+        hb_buffer_guess_segment_properties(g_measure.buf);
-+        hb_shape(f->hb, g_measure.buf, NULL, 0);
-+        whole = ui_measure_add_width_locked(&w_px);
++    if (ui_line_needs_runs(g_measure.buf, fb ? fb->ft : NULL, has_emoji, text, tlen)) {
++        w_px = ui_measure_runs_locked(f, ff, fb, px_q4, text, tlen);
++        count = 0;
 +    }
-+    if (!whole) {
-+        UiTextRun runs[UI_RUN_CAP];
-+        MeasureFaceFile own = *ff;
-+        w_px = 0.0;
-+        uint32_t run_count = ui_text_runs(&g_measure.found, f->ft, fb ? fb->ft : NULL, text, (uint32_t)text_len, runs, UI_RUN_CAP);
-+        for (uint32_t i = 0; i < run_count; i++) {
-+            MeasureFaceFile file = runs[i].face == UI_FACE_OWN ? own : g_measure.fallback;
-+            if (runs[i].face >= UI_FACE_FOUND) {
-+                const char *path = ui_found_file(&g_measure.found, runs[i].face, &file.face_ix);
-+                int nw = path ? snprintf(file.path, sizeof(file.path), "%s", path) : 0;
-+                if (nw <= 0 || (size_t)nw >= sizeof(file.path)) continue;
-+                file.path_hash = ui_measure_fnv1a((const uint8_t *)file.path, (size_t)nw);
-+                file.set = true;
-             }
-+            MeasureSizedFont *rf = ui_measure_get_sized_locked(&file, px_q4);
-+            if (!rf) continue;
-+            ui_run_shape(g_measure.buf, rf->hb, text, (uint32_t)text_len, &runs[i]);
-+            ui_measure_add_width_locked(&w_px);
-         }
--        w_px += (double)pos[i].x_advance / 64.0;
-     }
-     float out_pt = w_px > 0.0 ? (float)(w_px / (double)sc) : 0.0f;
-     if (cacheable) {
+     for (unsigned int i = 0; i < count; ) {
+         uint32_t cl = info[i].cluster;
+         uint8_t ch = cl < tlen ? text[cl] : 0u;
 diff --git a/ui/linux/x11_linux.c b/ui/linux/x11_linux.c
-index 3d807a5..f2b1b52 100644
+index b9a8c25..39e2e51 100644
 --- a/ui/linux/x11_linux.c
 +++ b/ui/linux/x11_linux.c
-@@ -365,6 +365,15 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
+@@ -390,6 +390,15 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
      return a;
  }
  
@@ -994,7 +817,7 @@ index 3d807a5..f2b1b52 100644
  static void x11_set_identity(LinuxShell *s) {
      // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
      char host[256];
-@@ -394,7 +403,7 @@ static void x11_set_identity(LinuxShell *s) {
+@@ -419,7 +428,7 @@ static void x11_set_identity(LinuxShell *s) {
      // ICCCM WM_CLASS: two consecutive NUL-terminated STRINGs (instance\0Class\0) derived from the
      // executable name so multiple windows of the same app share a stable class.
      char buf[512];
@@ -1003,24 +826,24 @@ index 3d807a5..f2b1b52 100644
      xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8u, (uint32_t)pos, buf);
  }
  
-@@ -1128,6 +1137,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
-         }
+@@ -1468,6 +1477,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+         (void)x11_write_wm_state_prop(s, states);
      }
      x11_set_identity(s);
 +    x11_set_theme(s);
-     if (ui_shell_core_is_visible(&s->core)) xcb_map_window(s->xcb, s->xwin);
-     xcb_flush(s->xcb);
-     UiSurface sd = { .kind = UI_SURFACE_XCB, .display = s->xcb, .xcb_window = s->xwin };
-@@ -1160,6 +1170,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+     if (ui_shell_core_is_visible(&s->core)) {
+         xcb_void_cookie_t mc = xcb_map_window(s->xcb, s->xwin);
+         s->x11_map_seq = (uint32_t)mc.sequence;
+@@ -1539,6 +1549,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
      X11ClipState *cs = x11_clip_find(s);
      xcb_generic_event_t *ev;
      bool exposed = false;
 +    // A key that repeats comes up and goes down in one moment, so one that came up waits for what follows.
 +    uint32_t up = 0u;
+     bool scale_dirty = false;
      while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
          uint8_t type = ev->response_type & 0x7Fu;
-         bool synthetic = (ev->response_type & 0x80u) != 0u;
-@@ -1182,6 +1194,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+@@ -1566,6 +1578,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
              bool is_rep = x11_repeat_consume_press(
                  &s->x11_has_rel, s->x11_last_rel_detail, s->x11_last_rel_time,
                  synthetic, (uint8_t)kp->detail, (uint32_t)kp->time, (uint32_t)XCB_CURRENT_TIME);
@@ -1029,7 +852,7 @@ index 3d807a5..f2b1b52 100644
              if (!s->no_key && s->xkb_st) {
                  uint32_t eff_group = x11_effective_group(kp->state, s->x11_has_xkb, s->x11_mod_mode_switch);
                  xkb_state_update_mask(s->xkb_st, x11_state_mods(s, kp->state), 0, 0, 0, 0, eff_group);
-@@ -1195,12 +1209,15 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+@@ -1579,12 +1593,15 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                  } else {
                      key_down_repeat(s, kp->detail, is_rep);
                  }
@@ -1045,26 +868,24 @@ index 3d807a5..f2b1b52 100644
          } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
              s->x11_has_rel = false;
              compose_reset(s);
-@@ -1221,6 +1238,11 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
-                 if (bp->detail == 1) {
-                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
-                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
-+                } else if (bp->detail == 3) {
-+                    push_right(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+@@ -1629,6 +1646,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+                 if (x11_button_code(bp->detail, &btn)) {
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
+                         bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
 +                } else if (bp->detail == 8 || bp->detail == 9) {
 +                    if (s->xkb_st) xkb_state_update_mask(s->xkb_st, x11_state_mods(s, bp->state), 0, 0, 0, 0, x11_effective_group(bp->state, s->x11_has_xkb, s->x11_mod_mode_switch));
 +                    hand(s, bp->detail == 8 ? 0x113u : 0x114u, type == XCB_BUTTON_PRESS);
                  } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
-                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
-                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
-@@ -1312,6 +1334,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
-         }
+                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
+                     // the wheel hits the event's logical position with no tick in between.
+@@ -1766,6 +1786,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
          free(ev);
+         if (s->dead) break;
      }
 +    if (up) hand(s, up - 8u, false);
-     if (exposed) ui_linux_request_repaint(s);
- }
- 
+     if (s->x11_withdraw_state == X11_WITHDRAW_SHOW_PENDING && !s->dead
+         && mono_ns() >= s->x11_withdraw_deadline_ns) {
+         x11_finish_withdraw(s);
 diff --git a/ui/mac/a11y_mac.m b/ui/mac/a11y_mac.m
 index 4a3964e..551ebe0 100644
 --- a/ui/mac/a11y_mac.m
@@ -1079,27 +900,11 @@ index 4a3964e..551ebe0 100644
          case UI_A11Y_ROLE_LABEL:       return NSAccessibilityStaticTextRole;
          case UI_A11Y_ROLE_BUTTON:      return NSAccessibilityButtonRole;
          case UI_A11Y_ROLE_TEXT_FIELD:  return NSAccessibilityTextFieldRole;
-diff --git a/ui/mac/build-metallib.sh b/ui/mac/build-metallib.sh
-old mode 100755
-new mode 100644
-diff --git a/ui/mac/metal_mac.m b/ui/mac/metal_mac.m
-index 1522eb3..08e50ac 100644
---- a/ui/mac/metal_mac.m
-+++ b/ui/mac/metal_mac.m
-@@ -92,7 +92,7 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
- #define WIDTH_MAX_BYTES   96
- #define CTFRAME_CACHE_SIZE 128
- // Image ids are 1..MAX_IMAGES; 0 names none.
--#define MAX_IMAGES       256
-+#define MAX_IMAGES       2048
- // TextRun.face slots 0..6 are the system faces; from FACE_USER on an app registers its own.
- #define FACE_MONO         4
- #define FACE_LIGHT        5
 diff --git a/ui/mac/shell_mac.m b/ui/mac/shell_mac.m
-index 42c9c2e..931a385 100644
+index cd96802..051904c 100644
 --- a/ui/mac/shell_mac.m
 +++ b/ui/mac/shell_mac.m
-@@ -52,6 +52,9 @@
+@@ -54,6 +54,9 @@
  // displays with triple buffering while rejecting stale or bogus post-sleep/mock timestamps).
  #define UI_DISPLAY_LINK_MAX_LEAD_NS 100000000uLL
  
@@ -1109,7 +914,7 @@ index 42c9c2e..931a385 100644
  typedef struct {
      float x;
      float y;
-@@ -2905,6 +2908,7 @@ static uint64_t blood_ui_poll_impl(
+@@ -3800,6 +3803,7 @@ static uint64_t blood_ui_poll_impl(
          NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
          while (e) {
              NSEventType t = e.type;
@@ -1118,26 +923,33 @@ index 42c9c2e..931a385 100644
                  uint64_t dst_handle = 0uLL;
                  MacShell *dst __attribute__((cleanup(shell_borrow_cleanup))) =
 diff --git a/ui/package.blood b/ui/package.blood
-index ce00934..b24459b 100644
+index 7f33bc1..1e48fd2 100644
 --- a/ui/package.blood
 +++ b/ui/package.blood
-@@ -4,7 +4,6 @@
+@@ -4,19 +4,17 @@
  Package {
      name: "ui"
      caps: []
 -    test_caps: [.Env, .Fs, .Process, .Stdio]
      deps: [
          Dep { name: "abi" },
+-        Dep { name: "color" },
+-        Dep { name: "gpu" },
+-        Dep { name: "motion" },
++        Dep { name: "color", source: .Blood },
++        Dep { name: "gpu", source: .Blood },
++        Dep { name: "motion", source: .Blood },
          Dep { name: "ui.authority" },
-@@ -13,7 +12,6 @@ Package {
+         Dep { name: "ui.doc" },
+         Dep { name: "ui.handoff" },
          Dep { name: "ui.render_plan" },
          Dep { name: "ui.tokens" },
      ]
 -    test_deps: [Dep { name: "verify" }]
      ffi: .Some { value: Ffi {
-         symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*"]
+         symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*", "blood_win_*", "blood_android_*"]
          // Common C sources would root desktop callbacks even in a zero-import WebAssembly build.
-@@ -50,11 +48,7 @@ Package {
+@@ -52,7 +50,7 @@ Package {
              c_sources: ["linux/wayland_stubs.c", "win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
              include_dirs: ["win", "mac"]
              c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
@@ -1145,51 +957,45 @@ index ce00934..b24459b 100644
 +            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32", "ws2_32"]
          }
      } }
--    batches: [
--        Batch { name: "ui", include: ["pkg/ui/*.blood"], exclude: ["pkg/ui/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/*_tests.blood"] }
--    ]
  }
 diff --git a/ui/render_plan/package.blood b/ui/render_plan/package.blood
-index 9e73f6a..ff01b0c 100644
+index dff01bb..891c07c 100644
 --- a/ui/render_plan/package.blood
 +++ b/ui/render_plan/package.blood
-@@ -2,8 +2,4 @@
+@@ -2,5 +2,5 @@
  Package {
      name: "ui.render_plan"
      caps: []
--    batches: [
--        Batch { name: "ui.render_plan", include: ["pkg/ui/render_plan/*.blood"], exclude: ["pkg/ui/render_plan/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/render_plan/*_tests.blood"] }
--    ]
+-    deps: [Dep { name: "gpu" }]
++    deps: [Dep { name: "gpu", source: .Blood }]
  }
-diff --git a/ui/tokens/package.blood b/ui/tokens/package.blood
-index a653ce9..e64af33 100644
---- a/ui/tokens/package.blood
-+++ b/ui/tokens/package.blood
-@@ -4,8 +4,4 @@
- Package {
-     name: "ui.tokens"
-     caps: []
--    batches: [
--        Batch { name: "ui.tokens", include: ["pkg/ui/tokens/*.blood"], exclude: ["pkg/ui/tokens/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/tokens/*.blood"] }
--    ]
- }
+diff --git a/ui/ui_host_abi.h b/ui/ui_host_abi.h
+index 0500dfa..104a2b3 100644
+--- a/ui/ui_host_abi.h
++++ b/ui/ui_host_abi.h
+@@ -243,7 +243,7 @@ static inline uint64_t ui_clamp_scale_milli(uint64_t scale_milli, bool is_panel)
+ // Uploaded image ids are 1..UI_MAX_IMAGES; 0 names none.
+ #define UI_IMAGE_EXTERNAL 0x80000000u
+ #define UI_MAX_EXTERNAL   64u
+-#define UI_MAX_IMAGES     1024u
++#define UI_MAX_IMAGES     2048u
+ 
+ // UiDisplayMetrics.flags bits (pkg/ui/display.blood's DISPLAY_*).
+ #define UI_DISPLAY_HAS_NOTCH       1u
 diff --git a/ui/view.blood b/ui/view.blood
-index 7132fbf..cb6b183 100644
+index fd5b0dd..1cb0735 100644
 --- a/ui/view.blood
 +++ b/ui/view.blood
-@@ -2942,6 +2942,8 @@ pub struct Mark {
+@@ -3367,6 +3367,8 @@ pub struct Mark {
+     field_label: Option<(u32, u32)> = Option.None
      decorative: bool = false
      draggable: bool = false
-     input_handler: bool = false
 +    /// Where the node stands among others like it, or that it is a heading, for what the app lays out itself.
 +    seat: ui.engine.Seat = .Plain
-     flags: u8
-     value_at: u32
-     value_len: u32
-@@ -2986,6 +2988,26 @@ pub fn View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str) {
+     pub input_mask: u16 = 0u16
+     pub right_click: Option<u32> = .None
+     pub extra: u8 = 0u8
+@@ -3536,6 +3538,26 @@ pub fn View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str) {
      push_describe_mark(mut v, node, flags, at, value.len().to_u32())
  }
  
@@ -1219,19 +1025,6 @@ index 7132fbf..cb6b183 100644
 diff --git a/ui/win/build-dxil.sh b/ui/win/build-dxil.sh
 old mode 100755
 new mode 100644
-diff --git a/ui/win/d3d12_win.c b/ui/win/d3d12_win.c
-index 805dcce..9504a43 100644
---- a/ui/win/d3d12_win.c
-+++ b/ui/win/d3d12_win.c
-@@ -47,7 +47,7 @@
- _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
- #define MAX_STROKES        4096u
- #define MAX_IMAGE_INSTS    1024u
--#define MAX_IMAGES         256u
-+#define MAX_IMAGES         2048u
- #define MAX_IMAGE_DIM      16384u
- 
- // Shader-visible SRV descriptor heap layout (340 slots total, 0 sampler heap):
 diff --git a/ui/win/fd_watch_win.h b/ui/win/fd_watch_win.h
 new file mode 100644
 index 0000000..fea75ac
@@ -1360,7 +1153,7 @@ index 0000000..fea75ac
 +static uint64_t fd_watch_rearm(uint64_t watch) { return fd_watch_change(watch, true); }
 +static uint64_t fd_watch_remove(uint64_t watch) { return fd_watch_change(watch, false); }
 diff --git a/ui/win/shell_win.c b/ui/win/shell_win.c
-index d1e0ae4..439266a 100644
+index ff27b1b..d2b8d41 100644
 --- a/ui/win/shell_win.c
 +++ b/ui/win/shell_win.c
 @@ -23,6 +23,7 @@
@@ -1371,29 +1164,7 @@ index d1e0ae4..439266a 100644
  #include <windows.h>
  #include <objbase.h>
  #include <dwmapi.h>
-@@ -1229,7 +1230,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
-             s->mouse_tracked = false;
-             return 0;
- 
--        // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
-+        // The right button, marked in `mods` as on the Mac.
-+        case WM_RBUTTONDOWN:
-+        case WM_RBUTTONUP: {
-+            float es = effective_scale(s);
-+            (void)push_event_shell(s, (HostEvent){
-+                .kind = msg == WM_RBUTTONDOWN ? EV_DOWN : EV_UP,
-+                .mods = win_current_mods() | 1u << 16,
-+                .a = clamp_fp16((double)win_lparam_x(lp) / (double)es),
-+                .b = clamp_fp16((double)win_lparam_y(lp) / (double)es),
-+                .t_ns = mono_ns(),
-+            });
-+            return 0;
-+        }
-+
-         case WM_LBUTTONDOWN: {
-             SetCapture(hwnd);
-             float es = effective_scale(s);
-@@ -3561,6 +3575,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+@@ -6097,6 +6098,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
      return 1uLL;
  }
  
@@ -1402,7 +1173,7 @@ index d1e0ae4..439266a 100644
  // 42. blood_ui_ime_preedit
  uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      BORROW_SHELL(s, host);
-@@ -3589,23 +3605,14 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+@@ -6119,23 +6122,14 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      return n;
  }
  
@@ -1433,7 +1204,7 @@ index d1e0ae4..439266a 100644
  // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
  uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {
 diff --git a/ui/win/uia_win.c b/ui/win/uia_win.c
-index a31d20d..77f58f2 100644
+index 9718495..c736850 100644
 --- a/ui/win/uia_win.c
 +++ b/ui/win/uia_win.c
 @@ -45,6 +45,8 @@
@@ -1445,7 +1216,7 @@ index a31d20d..77f58f2 100644
  #define UI_UIA_EditControlTypeId                50004
  #define UI_UIA_ButtonControlTypeId              50000
  #define UI_UIA_CheckBoxControlTypeId            50002
-@@ -992,6 +994,13 @@ static HRESULT STDMETHODCALLTYPE node_simple_get_prop(IRawElementProviderSimple
+@@ -1006,6 +1008,13 @@ static HRESULT STDMETHODCALLTYPE node_simple_get_prop(IRawElementProviderSimple
                          pRetVal->lVal = (LONG)n->set_size;
                      }
                      break;

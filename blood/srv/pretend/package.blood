@@ -4,6 +4,6 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "jobs", caps: [.Clock, .Fs] }
-        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

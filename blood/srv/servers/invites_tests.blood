@@ -13,6 +13,8 @@ test "SRV-125 a member makes a link, gets the same one again for the same terms,
         assert model.Invite.clean_code(invite.code) == .Some(invite.code.clone())
         assert ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: usual.clone() }))? is .Yes(.Invite(.Made { invite: same, fresh: false })) && same == invite
         // Lost answers ask again with the same key and make no second link.
+        // Links of the same moment have no order, so this one comes later.
+        wait(1)
         let first = ask(mut s, rafi, .Invite(.Make { key: "c", server, terms: usual.clone(), another: true }))?
         assert first is .Yes(.Invite(.Made { invite: other, fresh: true })) && other.code != invite.code
         assert ask(mut s, rafi, .Invite(.Make { key: "c", server, terms: usual.clone(), another: true }))? == first

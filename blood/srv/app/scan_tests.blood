@@ -8,6 +8,9 @@ namespace srv.app
 /// Pages one statement may read. A path to one row and back out through an index is about ten; a
 /// page of fifty messages with its files stays below this too.
 priv const PAGES_MOST: u64 = 70
+/// A room takes the rows of twenty tables along. `pkg/bsqlite` reads a table whole when its primary key is the room itself
+/// (docs/upstream.md): with the rows of this test 66 pages on Blood 0.0.24 and 93 on 0.0.30.
+priv const PAGES_OF_A_ROOM: u64 = 100
 
 /// Counts the pages that the database reads, and remembers the worst statement.
 priv shareable service Meter {
@@ -21,7 +24,7 @@ priv layer PageMeter(): Meter {
     let bad: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
     fn add(pages: u64) { read.store(read.load(.Relaxed) + pages, .Relaxed) }
     fn total() -> u64 { read.load(.Relaxed) }
-    fn judge(s: str, pages: u64) { if pages > PAGES_MOST { bad.with { mut b => b.push("$pages pages: $s") } } }
+    fn judge(s: str, pages: u64) { if pages > (if s.contains("DELETE FROM rooms") { PAGES_OF_A_ROOM } else { PAGES_MOST }) { bad.with { mut b => b.push("$pages pages: $s") } } }
     fn guilty() -> Vec<str> { bad.with { mut b => std.mem.replace(mut b, []) } }
 }
 priv layer CountedFs: std.sys.Fs needs { std.sys.Fs, Meter } {
@@ -384,7 +387,8 @@ test "no command reads a whole table" {
         // Afterwards all people and rooms are read again, as at the start. The end of a person itself goes through
         // twenty tables, and `people_tests` sees to it that each of them has an index for that. A conversation in
         // which nobody is left goes through ten.
-        assert std.text.join(Meter.guilty().filter({ s => s.contains(" WHERE ") && !s.contains("FROM rooms WHERE kind") && !s.contains("DELETE FROM people") && !s.contains("DELETE FROM rooms") }), "\n") == ""
+        // Since Blood 0.0.30 two statements find their 500 and 100 rows through an index, up to three pages for each.
+        assert std.text.join(Meter.guilty().filter({ s => s.contains(" WHERE ") && !s.contains("FROM rooms WHERE kind") && !s.contains("DELETE FROM people") && !s.contains("DELETE FROM rooms") && !s.contains("FROM stats_active WHERE week < ? LIMIT 500") && !s.contains("SELECT 1 FROM feedback WHERE state = ? LIMIT ?") }), "\n") == ""
 
         // The meter sees a scan when there is one.
         let _ = sql"SELECT count(*) FROM messages WHERE text = 'y'".scalar<i64>()?

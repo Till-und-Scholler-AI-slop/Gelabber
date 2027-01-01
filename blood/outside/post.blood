@@ -96,7 +96,7 @@ priv fn encrypted(move fd: std.os.Fd, by: jobs.Smtp, mut talk: jobs.Talk, first:
     for i in 0..32 { seed[i] = noise[i] }
     defer std.mem.volatile_zero(mut seed)
     let until = std.sys.Clock.now() + PATIENCE
-    let hello = tls.io.Handshake.client_manual(tls.ClientConfig { server_name: name, roots, alpn: [] }, move fd, seed, std.sys.Clock.wall())
+    let hello = tls.io.Handshake.client_manual(tls.ClientConfig { server_name: name, roots, alpn: [] }, move fd, seed, std.sys.Clock.wall()) catch { _ => fail broken("the encryption with ${by.host} failed") }
     let got: Option<http.Socket> = try http.Socket.handshake(move hello, until)
     let .Some(s) = move got else { fail broken("the encryption with ${by.host} failed") }
     defer s.close()

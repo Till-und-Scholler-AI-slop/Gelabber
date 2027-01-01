@@ -1,6 +1,6 @@
 namespace outside
 
-pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks }
+pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls }
 
 /// The real network. Every call waits, so only a thread for jobs may use it.
 pub layer Internet: jobs.Outside needs { Reach } {

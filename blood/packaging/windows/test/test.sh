@@ -2,7 +2,7 @@
 # usage: packaging/windows/test/test.sh SETUP : installs, updates, starts and removes what build.sh made as a person and
 # the program's updater would, in a fresh Wine. What the window shows cannot be seen there: Wine draws none of it.
 # On a computer without an x64 processor the emulator lacks AVX2, which the program needs. There build.sh packs a stand-in:
-#   x86_64-w64-mingw32-gcc -mwindows -o .out/host.window packaging/windows/test/standin.c; NOBUILD=1 packaging/windows/build.sh DIR
+#   x86_64-w64-mingw32-gcc -mwindows -o .out/host.program packaging/windows/test/standin.c; NOBUILD=1 packaging/windows/build.sh DIR
 # Logs and pictures go to $OUT.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

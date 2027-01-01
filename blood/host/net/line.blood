@@ -129,7 +129,7 @@ fn open(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, by: u64) -
                     std.sys.Net.close_quiet(move fd)
                     fail .NoAddress { host: at.host.clone() }
                 }
-                let hello = tls.io.Handshake.client_manual(tls.ClientConfig { server_name: name, roots: roots.clone(), alpn: ["http/1.1"] }, move fd, seed, std.sys.Clock.wall())
+                let hello = tls.io.Handshake.client_manual(tls.ClientConfig { server_name: name, roots: roots.clone(), alpn: ["http/1.1"] }, move fd, seed, std.sys.Clock.wall()) catch { why => fail .Tls { err: why } }
                 return http.Socket.handshake(move hello, by) catch {
                     std.sys.IoError { kind, path } => fail .Network { err: std.sys.IoError { kind, path } }
                     why => fail .Tls { err: why }

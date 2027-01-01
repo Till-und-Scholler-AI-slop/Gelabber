@@ -75,7 +75,7 @@ On Linux, a build without the development packages still supports headless tests
 
 ### Linux: install wgpu-native outside the system search paths
 
-Blood clears `CPATH` and `C_INCLUDE_PATH` when compiling native packages. To use an unpacked wgpu-native v29 release, point `BLOOD_CC` at a Clang wrapper. Save this as `wgpu-cc` and set `prefix` to the directory containing `include/webgpu/` and `lib/libwgpu_native.so`:
+Blood clears `CPATH` and `C_INCLUDE_PATH` when compiling native packages. To use an unpacked wgpu-native v29 release, point `BLOOD_CC` at a Clang wrapper. Set `prefix` to the directory containing `include/webgpu/` and `lib/libwgpu_native.so`, and save this as `$prefix/bin/wgpu-clang` (with no `.sh` suffix, so Blood recognizes it as Clang for LTO, PGO, and linking). Placing the wrapper inside `$prefix/bin` lets Blood treat `$prefix/include` as a toolchain header root when `ui` is built as an external dependency:
 
 ```sh
 #!/bin/sh
@@ -83,11 +83,14 @@ prefix="$HOME/.local/wgpu-native"
 exec clang -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" "$@"
 ```
 
-`UI_LINUX_HAS_WGPU=1` makes missing headers a build error. The runtime search path lets the executable find the shared library. To check the setup from the repository root:
+`UI_LINUX_HAS_WGPU=1` makes missing headers a build error. The runtime search path lets the executable find the shared library. If you customize the wrapper to filter flags by invocation, keep passing `-L` and `-Wl,-rpath,...` through on `-###` linker probes so Blood's direct `ld.lld` probe either falls back to the wrapper or keeps those flags instead of bypassing the wrapper without them. To check the setup from the repository root:
 
 ```sh
-chmod +x wgpu-cc
-BLOOD_CC="$PWD/wgpu-cc" blood build ui.smoke.main -o smoke
+prefix="$HOME/.local/wgpu-native"
+mkdir -p "$prefix/bin"
+# Save the script above to "$prefix/bin/wgpu-clang", then:
+chmod +x "$prefix/bin/wgpu-clang"
+BLOOD_CC="$prefix/bin/wgpu-clang" blood build ui.smoke.main -o smoke
 ./smoke --headless-render out.png --frames 2
 ```
 
@@ -140,7 +143,7 @@ With `col_rev` and `row_rev`, change `rev` whenever anything inside changes, inc
 | `v.toggle(key, label, checked, on_toggle)` | an on/off button. `on_toggle` is a plain function; `v.toggle_on` takes a closure. |
 | `v.field(key, label, value, spec, send)` | a single-line text field. `spec` is a `ui.FieldSpec`, and `send` turns the new text into a message. |
 | `v.text_field(key, label, field, spec, send)` | a text field that keeps a `ui.TextField` with undo and selection. `send` gets a `ui.FieldChange`. |
-| `v.editor(key, label, doc, owner)` | a multi-line editor over a `ui.SharedDocument` |
+| `v.editor(key, label, doc, owner, spec, send)` | a multi-line editor over a `ui.SharedDocument`. `spec` defaults to `ui.EditorSpec {}`; `Scene.input` (keys, `Enter`/`Shift+Enter`, `.Select` caret moves, clipboard, and injected `Preedit`/`Commit`) and focused `Scene.edit_field` (requiring `basis == .Some(doc.rev())`) deliver a `ui.EditorChange` to `send` for `doc.apply_change`. Focused editable panes paint 2D caret, selection, and wrapped IME preedit marks, publish `ImeCursor` for IME-capable native shells (macOS and Windows; default Linux and X11 return `0`), and scroll vertically to the caret (seeded from `pane.scroll_y` on focus, within retained editor caps), plus 2D `Up`/`Down` (with sticky goal-`x`) and 2D pointer selection (click, `Shift`-click, drag, line-clamped double-click, and logical-line `[lo, hi)` triple-click excluding trailing `\n`/`\r\n`, dispatching `.Select` on selection-changing pointer presses and drag moves). Committed-line paint and hit-testing/navigation share bounded cached monotonic LTR `GlyphStop`s (via `FieldStopHost.offsets` / 128 B-chunked `bidi_offsets_text`), with a shared uniform grapheme-cluster fallback for RTL/bidi, over-cap, and unmeasured lines (active preedit splices keep `text_line`). Per-line bidi/RTL stops, `PageUp`/`PageDown`, and internal wheel scrolling are not yet wired. |
 | `v.image(key, size, image)`, `v.icon(key, name, size, spec)` | an image or an icon |
 | `v.canvas(key, size, paint)` | vector strokes and shapes from a paint function |
 | `v.rect(key, box)` | an empty styled box |
@@ -209,14 +212,18 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 | `cmds.send(msg)` | sends another message |
 | `cmds.after(delay, msg)` | sends a message after a delay |
 | `cmds.focus(id)` | moves keyboard focus to a node |
-| `cmds.animate(id, prop, to, token)` | animates a `ui.Prop` such as `.Alpha` toward `to`, with a motion token such as `ui.motion.SETTLE` |
+| `cmds.animate(id, prop, to, token)` | animates a `ui.Prop` such as `.Alpha` toward `to`, with a motion token such as `motion.SETTLE` |
 | `cmds.quit()` | closes the app |
 | `cmds.fullscreen()` | enters or leaves full screen |
 | `cmds.push(effect)` | queues any other `ui.Effect` |
 
 ## Animation
 
-Set `animate: true` or `transition: .Curve(spring)` with a `ui.motion.Spring` on a style to animate its changes. `fade_enter` and `fade_exit` fade nodes in and out. `v.spring_size()` animates changes to a fixed width or height. Call it right after a leaf such as `v.rect`, first inside a container, or immediately after a container closes. `v.spring(name, target, token)` returns a number that springs toward `target`, for use in `draw`.
+Set `scale` on a style to scale the whole group after layout. The anchor is a fraction of the group's bounds: `anchor_x: 0.0, anchor_y: 0.0` fixes the top left and both default to 0.5 (center). A scale of 1 keeps the natural size. Picking and accessibility follow the presented bounds. For example, `ui.Style { scale: if down { 0.97 } else { 1.0 }, animate: true }` springs a button and its contents together. Use `.Scale` for an explicit track.
+
+Set `animate: true` or `transition: .Curve(spring)` with a `motion.Spring` on a style to animate its changes. `fade_enter` and `fade_exit` fade nodes in and out. `v.spring_size()` animates changes to a fixed width or height. Call it right after a leaf such as `v.rect`, first inside a container, or immediately after a container closes. `v.spring(name, target, token)` returns a number that springs toward `target`, for use in `draw`.
+To name `motion.*` types or tokens directly (such as `motion.Spring` or `motion.SETTLE`), add
+`Dep { name: "motion", source: .Blood }` to your `package.blood`.
 
 ## Test without a window
 
@@ -250,10 +257,27 @@ test "clicking Add counts up" {
 - `v.on_click` does nothing on a scroll container or a text field.
 - Reading `v.width()` or `v.height()`, or using `v.list`, rebuilds the whole frame on every resize. `v.vp()` reads the size without that.
 - The heights passed to `ui.VList.from` and the offset passed to `scroll_to` use 1/64-point units. Convert with `ui.engine.units(pt)`. `push`, `prepend` and `resize` take points.
-- `v.canvas` draws at most 256 strokes and 128 triangles; extras are counted in `Rec.dropped` and reported by `ui.lint_layout`. Use `v.tris` for larger triangle meshes.
-- A `v.key` shortcut takes its key before a focused text field's own editing and before Tab and Enter handling.
+- `v.canvas` draws at most 256 strokes and 128 triangles; extras are counted in `Ctx.dropped()`
+  (and `Rec.dropped`) and reported by `ui.lint_layout`. Use `v.tris` for larger triangle meshes.
+- Key order is `v.on_key`, then `v.on_input` (unless it returns `.Pass`; `Hotkey` skips it), then a
+  focused editable `v.field`, `v.text_field`, or `v.editor`'s own typing (plus `Enter` and
+  `Shift+Enter` on `v.editor`), caret (unmodified or shifted Up and Down on all OSes for `v.editor`
+  and on macOS for single-line fields; `Cmd+Up`/`Down` on macOS and `Ctrl+Home`/`End` elsewhere, with or without `Shift`,
+  for `v.editor` document edges), delete, select-all, paste, undo, redo, and selected-text copy and
+  cut keys, then `v.key`, then Tab, Enter (outside `v.editor`), Escape, and other defaults.
+  Empty-selection
+  copy and cut fall through
+  to `v.key`, as do keys on `v.platform_field`. `Backspace` and `Delete` stay claimed even when the
+  field is empty, so holding a key does not spill into a window-level `v.key`. Attach `v.on_key`
+  right after the field to override it (for example, `.Up` and `.Down` for a picker, or
+  `v.on_key(.Backspace, ui.Mods {}, msg)` guarded by `if query.is_empty()` for a scope chip).
 - `v.key` matches modifiers exactly. On Linux and Windows, Ctrl maps to `cmd` and Super or the Windows key maps to `ctrl`.
-- On the desktop, only the left mouse button reaches your app. Right and middle clicks are not delivered.
+- On the desktop (macOS, X11, Wayland, and Windows), left, right, and middle mouse buttons reach
+  `v.on_input` and `v.on_input_masked`, and right-button presses also reach a reachable
+  `v.on_right_click` when no covering `v.on_input` or `v.on_input_masked` claims `.Down` with
+  `.Send` or `.Take`;
+  built-in controls and text fields act only on the left button, and extra buttons beyond middle
+  are not delivered.
 - Single-line text fields turn tabs and line breaks into spaces and drop other control characters.
 - The `frost` style works only on macOS. It needs `overlay: true` and a fill that is not fully opaque, and at most 8 frosted nodes draw per frame.
 - On Linux there is no screen reader support, no input method under Wayland, and no horizontal scrolling. Triangle edges are not antialiased.
@@ -262,3 +286,9 @@ test "clicking Add counts up" {
 
 - [Native UI guide](../../docs/guide/ui.md): the short reference, also printed by `blood guide ui`.
 - [`ui.tokens`](tokens/README.md): shared themes, keys and text measurement.
+
+### Paragraph spacing
+
+Set `ui.Font.line_height` to the baseline interval in points. With `trim_line_height: true` (the default), one line has its natural height and each additional line adds one interval. Set it to false for a full line box on every line. Zero keeps host metrics.
+
+On Android, `letter_spacing` is additional space in points. Paint shapes each run with that spacing, including emoji and joining scripts. Pass the same font to measurement and drawing. The host key uses the low byte for the face and the next eleven bits for tracking (steps of 1/4096 em up to 1/16 em and 3/4096 em above it, sign in bit 18) and `tabular_digits` (bit 17). Set `tabular_digits: true` for aligned numbers. Android requests OpenType `tnum` without changing the typeface.

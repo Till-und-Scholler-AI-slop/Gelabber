@@ -8,7 +8,7 @@ priv fn all_of(mut d: Desk) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock
 priv fn databases() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.list("/backups")?.filter({ f => f.name.ends_with(".db") }).len() }
 
 test "OPS-169 the server backs itself up once a day, makes up for a missed one, and keeps as many as it should" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, std.sys.Random.Fixed, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single } {
         std.sys.Fs.make_dir_all("/data/files")?
         std.sys.write_text("/data/files/1", "one")?
         store.prepare()?
@@ -34,7 +34,7 @@ test "OPS-169 the server backs itself up once a day, makes up for a missed one, 
 }
 
 test "a backup holds the legal texts as they are now" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, std.sys.Random.Fixed, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single } {
         std.sys.Fs.make_dir_all("/data/files")?
         std.sys.Fs.make_dir_all("/data/legal")?
         std.sys.write_text("/data/legal/privacy.de.html", "old")?

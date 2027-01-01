@@ -1,6 +1,6 @@
 # Source this in every shell: . tools/env.sh
 # Test verdicts are keyed on some BLOOD_* values, so one agent with another setting reruns everything once.
-unset BLOOD_DAEMON BLOOD_JOBSERVER_SLOTS BLOOD_JOBSERVER BLOOD_TOOLCHAIN BLOOD_TOOLCHAIN_ACTIVE BLOOD_DB
+unset BLOOD_JOBSERVER_SLOTS BLOOD_JOBSERVER BLOOD_TOOLCHAIN BLOOD_TOOLCHAIN_ACTIVE BLOOD_DB
 # A script that builds can be told to use a database of its own: tools/all.sh does.
 # Since 0.0.23 Blood refuses a database inside of the checkout. Each worktree has its own here; tools/trim.sh keeps them small.
 export GELABBER_STORES="${XDG_CACHE_HOME:-$HOME/.cache}/gelabber-blood/stores/$(basename "$(dirname "$PWD")")-$(pwd -P | cksum | cut -d' ' -f1)"

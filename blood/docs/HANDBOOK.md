@@ -1,6 +1,6 @@
-# Handbook: writing Blood in this project (Blood 0.0.24)
+# Handbook: writing Blood in this project (Blood 0.0.30)
 
-Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 to 0.0.24, except where it says "(read)":
+Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 to 0.0.30, except where it says "(read)":
 that comes from Blood's guides or issues and was not tried. The times at 150,000 lines are from 0.0.19 and 0.0.20; a
 sample at 10,000 and 50,000 lines showed no difference between the two.
 `tools/testkit` holds a running example of every test tool.
@@ -30,7 +30,6 @@ tools/build.sh gelabber.main                           # the only way to build a
 - While something is refused, every `blood check` costs the full cold time (10 s). `blood check FILE` stays fast.
 - Do not `cd` into a package: Blood opens a second store there and `blood test` runs all tests cold (285 s).
 - Do not set other `BLOOD_*` variables. Some are part of the key of a test result, and everything runs again.
-- `blood daemon` does not start under a version pin. You do not need it.
 
 ## 2. Layout
 
@@ -162,7 +161,7 @@ engine (the default); `--engine vm` misses some allocations (read).
 
 ## 5. Traps
 
-**Wrong result, no message.** Tests of these fail on 0.0.24 (`tools/canary`), except that the compiler refuses the fourth now. Change values only through their full
+**Wrong result, no message.** Tests of these fail on 0.0.30 (`tools/canary`), except that the compiler refuses the fourth now. Change values only through their full
 path, never through a new name for a part.
 
 | Do not write | Write |
@@ -193,7 +192,7 @@ fixed; `tools/stale-objects.sh` tries it again with each new version.
 - `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
   `mark` reaches SIMD through `std.url`. Use `verify.property(seed: 9, trials: 50) { mut t => ... }` instead; it runs natively.
 - `Map` and `Set` can be attacked with chosen keys; use `std.SecureMap` for input from the network (read).
-- `std.crypto` and `pkg/tls` are unaudited. TLS ends in a proxy or an audited C library (read).
+- `std.crypto` is unaudited. TLS as a client is AWS-LC (`tls.awslc`), whose Blood wrapper is unaudited; for incoming connections TLS ends in a proxy.
 
 **The machine.** Never write inside `.blood`: its files can be hard links to the installed compiler (read). Delete
 or copy it only.
@@ -210,9 +209,9 @@ Docker makes them once for each version of Blood; nothing is fetched from a regi
 
 | Image | What for | Command | Size |
 |---|---|---|---|
-| `blood-linux:0.0.24` | the compiler alone: first stage of `deploy/Dockerfile`, and the start of the next one | `docker build -t blood-linux:0.0.24 --target toolchain - < deploy/Dockerfile` | 1.3 GB |
-| `blood-linux-desk:0.0.24` | `tools/full.sh`, and the desktop program with a screen (`tools/linux/desk.sh`) | `docker build -t blood-linux-desk:0.0.24 -f tools/linux/Dockerfile.desk tools/linux` | 3.5 GB |
-| `blood-linux-release:0.0.24` | only the desktop program that people download (`packaging/linux/tarball.sh`), on an old Debian | `docker build -t blood-linux-release:0.0.24 packaging/linux` | 1.9 GB |
+| `blood-linux:0.0.30` | the compiler alone: first stage of `deploy/Dockerfile`, and the start of the next one | `docker build -t blood-linux:0.0.30 --target toolchain - < deploy/Dockerfile` | 1.3 GB |
+| `blood-linux-desk:0.0.30` | `tools/full.sh`, and the desktop program with a screen (`tools/linux/desk.sh`) | `docker build -t blood-linux-desk:0.0.30 -f tools/linux/Dockerfile.desk tools/linux` | 3.5 GB |
+| `blood-linux-release:0.0.30` | only the desktop program that people download (`packaging/linux/tarball.sh`), on an old Debian | `docker build -t blood-linux-release:0.0.30 packaging/linux` | 1.9 GB |
 | `gelabber:latest` | the server as people run it. It needs none of the others: `deploy/Dockerfile` has its own compiler | `tools/image.sh` | 236 MB |
 | `blood-age` | `age` for `tools/deploy-test.sh` on a computer that has none; that script makes it | | 33 MB |
 
@@ -274,20 +273,20 @@ tools/new-worktree.sh /absolute/path/agent7 blood/agent7   # worktree + first ch
   other (`source was superseded by a newer owner`).
 - Full suites on the Mac need 2 to 3 GB each. Do not run them in every worktree; that is `tools/full.sh`.
 
-**The pin.** `toolchain: "0.0.24"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
+**The pin.** `toolchain: "0.0.30"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
 its own branch. The machine default does not matter. Blood tries to download a version that is
 missing. Two versions work side by side
 in two worktrees. Changing the version in a worktree throws its store away: 10 s for the check, then all tests again.
-The default may be newer than the pin (0.0.21 with worktrees at 0.0.20 worked).
+Since 0.0.30 a default at 0.0.30 or later refuses a pin below 0.0.30: merge the newer pin first.
 
 **Going to the next version.** One agent, on one branch in a worktree of its own:
 
 ```sh
 tools/third.sh OLD_SOURCE NEW_SOURCE   # carries our changes in third/ over, see third/README.md
-tools/upgrade.sh 0.0.25                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
+tools/upgrade.sh 0.0.31                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
 ```
 
-It ran from 0.0.19 to 0.0.24. When a package asks for a new ability, everything above it has to grant it, and each package's own `caps` too. By hand after it: put the version and hashes into `deploy/Dockerfile` and
+It ran from 0.0.19 to 0.0.24; the step to 0.0.30 was done by hand. When a package asks for a new ability, everything above it has to grant it, and each package's own `caps` too. By hand after it: put the version and hashes into `deploy/Dockerfile` and
 `packaging/linux/Dockerfile`, build the images, run `tools/full.sh`, and land. Then every worktree merges.
 `tools/env.sh` starts its database anew, because one that 0.0.20 made refused code of `http` that 0.0.21 no longer has.
 

@@ -6,12 +6,12 @@ Package {
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "kit", caps: [.Clock] }
-        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     test_deps: [
-        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "jobs", caps: [.Clock, .Fs] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

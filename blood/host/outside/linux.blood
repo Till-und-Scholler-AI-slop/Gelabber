@@ -11,7 +11,7 @@ fn dial(who: Who) -> Option<host.dbus.Bus> needs { std.sys.Clock, std.sys.Net, s
 }
 
 /// Carries messages until `asks` is closed; `wake` rings when something was put there. Without a bus it says that there is nothing.
-pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, window: host.net.Bell, who: Who) needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, window: host.net.Bell, who: Who) needs { Native, host.net.Pipes, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     let dialed = dial(who)
     if move dialed is .Some(b) {
         let t = Talk.begin(b.name, who.flatpak)
@@ -72,7 +72,7 @@ pub fn keep_looking(closet: host.system.Closet, signs: std.sync.Channel<host.sys
     }
 }
 
-fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, mut b: host.dbus.Bus, mut t: Talk, window: host.net.Bell) needs { Native, host.net.Pipes, std.sys.Net, std.sys.Poll } {
+fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, mut b: host.dbus.Bus, mut t: Talk, window: host.net.Bell) needs { Native, host.net.Pipes, std.os.Libc, std.sys.Net, std.sys.Poll } {
     while true {
         wake.quiet()
         while true {

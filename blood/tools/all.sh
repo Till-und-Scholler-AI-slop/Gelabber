@@ -41,7 +41,7 @@ part town plain town sim
 part hosts plain hosts host/net host/dbus host/outside host/system host/faces host/window host/stage host/desk host/lower host/player tools/shot tools/site tools/ride tools/demo
 part app plain app app
 # What people start. The tests never link the first two, so a function that is missing in C shows only here.
-programs() { for p in gelabber host.window tools.ride; do GELABBER_DB="$GELABBER_STORES/programs" tools/build.sh $p.main --dev || return 1; done; }
+programs() { for p in gelabber host.program tools.ride; do GELABBER_DB="$GELABBER_STORES/programs" tools/build.sh $p.main --dev || return 1; done; }
 part programs programs
 client() { blood --db "$GELABBER_STORES/client" check && plain client lang view kit tools/progress tools/testkit; }
 part client client

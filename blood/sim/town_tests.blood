@@ -3,7 +3,7 @@
 namespace sim
 
 /// Stands in for the real file system and clock, which nothing here reaches.
-priv layer Nowhere = { std.sys.MemFs, std.sys.Clock.Fixed }
+priv layer Nowhere = { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed }
 
 @timeout(secs: 120)
 test "whatever people do, nothing is lost, doubled or shown differently to a client that starts anew" (seed: u64) {

@@ -1,0 +1,8 @@
+/// See `host.window` for what it understands on the command line.
+namespace host.program
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, host.faces.Native, host.net.Pipes, host.outside.Native, std.sys.Host, std.os.Libc, std.tasks.PoolTasks, quic.Native, opus.Native, media.mac.Native, ui.MacUnsafeHost, tls.awslc.Sys, tls.awslc.Live } {
+        provide { ui.desktop.Host.Live } { host.window.program() }
+    }
+}

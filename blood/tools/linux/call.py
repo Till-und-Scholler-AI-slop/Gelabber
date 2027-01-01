@@ -24,7 +24,7 @@ def program(who, host):
     """Everyone has settings and sound cards of their own. The keyring knows a session by the host, so that differs, too."""
     env = {**os.environ, "GELABBER_CONFIG_DIR": f"/tmp/desk/{who}", "PULSE_SINK": f"{who}_out", "PULSE_SOURCE": f"{who}_mic.monitor", "GELABBER_LOG": "debug", "GELABBER_MEDIA_LOG": "1"}
     before = front()
-    p = subprocess.Popen([".out/host.window", "--server", f"http://{host}:{PORT}"], env=env)
+    p = subprocess.Popen([".out/host.program", "--server", f"http://{host}:{PORT}"], env=env)
     w = until(f"the window of {who} is there", lambda: front() != before and front())
     run("wmctrl", "-ir", w, "-e", "0,59,37,-1,-1")
     return p, w, env
@@ -99,7 +99,7 @@ try:
     p, b, env = program("b", "localhost")
     started.append(p)
     register(b, "Mira", "mira@example.org")
-    subprocess.run([".out/host.window", f"gelabber://localhost:{PORT}/invite/{code}"], env=env, check=True, timeout=30)
+    subprocess.run([".out/host.program", f"gelabber://localhost:{PORT}/invite/{code}"], env=env, check=True, timeout=30)
     until("the link opens the invite", lambda: shines(855, 520))
     keys("Return")
     until("both are on the server", lambda: "Sofa" in run("xdotool", "getwindowname", b))

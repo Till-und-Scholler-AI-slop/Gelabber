@@ -11,14 +11,16 @@
 #include FT_TRUETYPE_TABLES_H
 #include <hb.h>
 #include <hb-ft.h>
+#include "hb_linux.h"
 
 #define UI_RUN_CAP      512u
 // Faces that a character is found in beside the face it was set in: 0 is that face, 1 the fallback
-// face of the host, and 2 + i the i-th face that Fontconfig was asked for.
+// face of the host, 2 its coloured emoji, and 3 + i the i-th face that Fontconfig was asked for.
 #define UI_FOUND_CAP    64u
 #define UI_FACE_OWN     0u
 #define UI_FACE_HOST    1u
-#define UI_FACE_FOUND   2u
+#define UI_FACE_EMOJI   2u
+#define UI_FACE_FOUND   3u
 
 // The order in which Fontconfig offers sans-serif faces at one weight, and those taken from it.
 typedef struct {
@@ -136,8 +138,9 @@ static inline uint32_t ui_run_settle(UiTextRun *out, uint32_t from, uint32_t n, 
 }
 
 // Cuts 's' into runs in the order of the screen and answers how many. What does not fit in 'cap' is
-// left out. 'own' and 'host' are the face that was asked for and the host's fallback, which may be NULL.
-static inline uint32_t ui_text_runs(UiFoundFaces *ff, FT_Face own, FT_Face host, const uint8_t *s, uint32_t len, UiTextRun *out, uint32_t cap) {
+// left out. 'own', 'host' and 'emoji' are the face that was asked for, the host's fallback and its coloured emoji;
+// the last two may be NULL.
+static inline uint32_t ui_text_runs(UiFoundFaces *ff, FT_Face own, FT_Face host, FT_Face emoji, const uint8_t *s, uint32_t len, UiTextRun *out, uint32_t cap) {
     hb_unicode_funcs_t *u = hb_unicode_funcs_get_default();
     bool bold = ui_face_bold(own);
     // The first letter gives the direction of the whole line.
@@ -164,9 +167,12 @@ static inline uint32_t ui_text_runs(UiFoundFaces *ff, FT_Face own, FT_Face host,
             if (!ui_run_joins(next, hb_unicode_general_category(u, next))) break;
             end = ui_utf8_step(s, len, end);
         }
+        uint32_t shown = emoji ? ui_emoji_span_end(s, len, i, FT_Get_Char_Index(own, cp) == 0) : i;
+        bool is_emoji = shown > i && FT_Get_Char_Index(emoji, cp) != 0;
+        if (is_emoji) end = shown;
         uint32_t want[3] = { UI_FACE_OWN, last_face, UI_FACE_HOST }, face = UI_FACE_OWN;
         bool drawn = false;
-        for (uint32_t w = 0; w < 3u && !drawn; w++) {
+        for (uint32_t w = 0; w < 3u && !drawn && !is_emoji; w++) {
             if (want[w] >= UI_FACE_FOUND) {
                 FcCharSet *has = NULL;
                 drawn = FcPatternGetCharSet(ff->found[want[w] - UI_FACE_FOUND], FC_CHARSET, 0, &has) == FcResultMatch && FcCharSetHasChar(has, cp);
@@ -176,8 +182,9 @@ static inline uint32_t ui_text_runs(UiFoundFaces *ff, FT_Face own, FT_Face host,
             }
             if (drawn) face = want[w];
         }
-        if (!drawn) face = ui_found_face(ff, cp, bold);
-        last_face = face;
+        if (is_emoji) face = UI_FACE_EMOJI;
+        else if (!drawn) face = ui_found_face(ff, cp, bold);
+        if (!is_emoji) last_face = face;
 
         hb_script_t sc = hb_unicode_script(u, cp);
         hb_unicode_general_category_t cat = hb_unicode_general_category(u, cp);
@@ -236,4 +243,26 @@ static inline void ui_run_shape(hb_buffer_t *buf, hb_font_t *font, const uint8_t
     hb_buffer_set_script(buf, run->script);
     hb_buffer_set_language(buf, hb_language_get_default());
     hb_shape(font, buf, NULL, 0);
+}
+
+// Whether a shaped line needs ui_text_runs: it is written from right to left, or has a sign that neither
+// its own face nor the host's draws and that is no emoji.
+static inline bool ui_line_needs_runs(hb_buffer_t *buf, FT_Face host, bool has_emoji, const uint8_t *s, uint32_t len) {
+    if (ui_text_turns(s, len)) return true;
+    unsigned int count = 0;
+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &count);
+    for (unsigned int i = 0; i < count; i++) {
+        if (info[i].codepoint != 0u) continue;
+        uint32_t at = info[i].cluster, cp = ui_utf8_scalar_at(s, len, at);
+        if (cp < 0x20u || ui_is_emoji_ignorable(cp) || (host && FT_Get_Char_Index(host, cp) != 0)) continue;
+        if (has_emoji && ui_emoji_span_end(s, len, at, true) > at) continue;
+        return true;
+    }
+    return false;
+}
+
+// Whether a glyph of a run takes no room: a control character, or a joiner that the face lacks.
+static inline bool ui_run_blank(const hb_glyph_info_t *g, const uint8_t *s, uint32_t len) {
+    uint32_t cp = ui_utf8_scalar_at(s, len, g->cluster);
+    return cp < 0x20u || (g->codepoint == 0u && ui_is_emoji_ignorable(cp));
 }

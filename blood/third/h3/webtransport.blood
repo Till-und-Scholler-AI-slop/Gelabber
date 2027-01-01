@@ -56,7 +56,7 @@ pub fn Connection.write_webtransport(
     data: [u8],
     fin: bool,
 ) needs { quic.Native } fails { Error } {
-    write_stream_qconn(mut c.qconn, mut c.state, stream_id, data, fin)?
+    write_stream_tx(mut c.qconn, mut c.state, stream_id, data, fin, { mut q, sid, d, end => try q.stream_write(sid, d, end) })?
 }
 
 /// Gives up on a stream: the peer gets RESET_STREAM and drops what it has.
@@ -152,7 +152,9 @@ priv fn connection_poll_raw(mut c: Connection) needs { quic.Native } {
                     }
                 }
             }
-            .StreamWritable { id } => flush_one_pending_qconn(mut c.qconn, mut c.state, id)
+            .StreamWritable { id } => {
+                let _ = flush_pending_tx(mut c.qconn, mut c.state, id, { mut q, sid, d, end => try q.stream_write(sid, d, end) })
+            }
             .StreamReset { id, error_code } => c.state.events.push(.StreamReset { stream_id: id, error_code })
             .StreamStopSending { id, .. } | .StreamClosed { id, .. } => {
                 let _ = c.state.pending_tx.remove(id.raw())

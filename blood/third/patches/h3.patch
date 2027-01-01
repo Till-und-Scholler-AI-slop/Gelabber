@@ -1,5 +1,5 @@
 diff --git a/h3/conn.blood b/h3/conn.blood
-index bc472b9..1a73d02 100644
+index 6a3b123..fb30e77 100644
 --- a/h3/conn.blood
 +++ b/h3/conn.blood
 @@ -17,8 +17,14 @@ pub linear struct Connection {
@@ -33,7 +33,7 @@ index bc472b9..1a73d02 100644
      }
  }
  
-@@ -295,11 +303,12 @@ priv fn Connection.ensure_open(c: Connection) needs { quic.Native } fails { Erro
+@@ -403,11 +411,12 @@ priv fn Connection.ensure_open(c: Connection) needs { quic.Native } fails { Erro
  
  priv fn Connection.ensure_local_streams(mut c: Connection) needs { quic.Native } fails { Error } {
      if c.state.is_protocol_closed() || c.qconn.is_closed() || c.state.local_streams_ready() || !c.qconn.is_handshake_completed() { return }
@@ -47,7 +47,7 @@ index bc472b9..1a73d02 100644
      if c.qconn.streams_uni_left() < 3u64 { return }
      let ctrl = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
      let qenc = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
-@@ -338,6 +347,21 @@ priv fn Connection.apply_actions(mut c: Connection) needs { quic.Native } {
+@@ -440,6 +449,21 @@ priv fn Connection.apply_actions(mut c: Connection) needs { quic.Native } {
      }
  }
  
@@ -69,7 +69,7 @@ index bc472b9..1a73d02 100644
  priv fn peer_connect_protocol_enabled(state: State) -> bool {
      match state.peer_settings() {
          .Some(ps) => ps.enable_connect_protocol,
-@@ -353,7 +377,11 @@ priv fn Connection.fail_alpn_h3(mut c: Connection) {
+@@ -455,7 +479,11 @@ priv fn Connection.fail_alpn_h3(mut c: Connection) {
  pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Native } fails { Error } {
      let _ = now_ns
      if c.state.is_protocol_closed() { c.apply_actions(); return }
@@ -82,7 +82,7 @@ index bc472b9..1a73d02 100644
          c.fail_alpn_h3()
          c.apply_actions()
          return
-@@ -364,10 +392,15 @@ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Na
+@@ -466,10 +494,15 @@ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Na
      while c.qconn.next_event() is .Some(ev) {
          match ev {
              .HandshakeCompleted => {
@@ -99,7 +99,7 @@ index bc472b9..1a73d02 100644
                  if !c.state.is_protocol_closed() {
                      c.ensure_local_streams()?
                  }
-@@ -424,6 +457,7 @@ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Na
+@@ -520,6 +553,7 @@ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Na
              .ConnectionClosed { is_application, code } => {
                  state_emit_closed_once(mut c.state, is_application, code)
              }
@@ -108,10 +108,10 @@ index bc472b9..1a73d02 100644
          }
      }
 diff --git a/h3/endpoint.blood b/h3/endpoint.blood
-index fefcfd1..0ce6d41 100644
+index f8018eb..ad0a475 100644
 --- a/h3/endpoint.blood
 +++ b/h3/endpoint.blood
-@@ -1322,7 +1322,7 @@ priv fn Server.drain_conn_state(
+@@ -1021,7 +1021,7 @@ priv fn Server.drain_conn_state(
              .GoAway { id } => s.events.push(.GoAway { conn_id, id })
              .Datagram { stream_id, data } => s.events.push(.Datagram { conn_id, stream_id, data: move data })
              .Closed { is_application, code } => s.events.push(.PeerClosed { conn_id, is_application, code })
@@ -186,33 +186,24 @@ index 212695b..ec17e66 100644
      }
      let long_valid = "X-CUSTOM-TOKEN-0123456789!#$%&'*+-.^_`|~"
 diff --git a/h3/package.blood b/h3/package.blood
-index ddfdfd2..8890b55 100644
+index 098e83b..bbf62ab 100644
 --- a/h3/package.blood
 +++ b/h3/package.blood
-@@ -15,14 +15,14 @@
- Package {
-     name: "h3"
+@@ -17,7 +17,8 @@ Package {
      src: "."
--    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-+    caps: [.Net, .Clock, .Fs]
-     test_caps: [.Fs, .Process, .Random, .Scheduler]
+     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
      deps: [
 -        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
++        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
          Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
      ]
 +    ffi: Ffi {}
-     batches: [
--        Batch { name: "h3", include: ["pkg/http/h3/*.blood"], exclude: ["pkg/http/h3/*_tests.blood"] }
--        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/http/h3/*_tests.blood"] }
-+        Batch { name: "h3", include: ["third/h3/*.blood"], exclude: ["third/h3/*_tests.blood"] }
-+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["third/h3/*_tests.blood"] }
-     ]
  }
 diff --git a/h3/state.blood b/h3/state.blood
-index 915a9e9..ea670dd 100644
+index 2907a3f..bd34927 100644
 --- a/h3/state.blood
 +++ b/h3/state.blood
-@@ -27,6 +27,8 @@ priv enum UniKind {
+@@ -28,6 +28,8 @@ priv enum UniKind {
      Push,
      QpackEncoder,
      QpackDecoder,
@@ -221,7 +212,7 @@ index 915a9e9..ea670dd 100644
      Ignored,
  }
  
-@@ -57,6 +59,7 @@ priv enum FrameMode {
+@@ -58,6 +60,7 @@ priv enum FrameMode {
      InHeaders { rem: u64 },
      InSkip { rem: u64 },
      InPushPromiseHead { rem_payload: u64, rem_id: u64 },
@@ -229,7 +220,7 @@ index 915a9e9..ea670dd 100644
  }
  
  priv struct ReqStream {
-@@ -668,8 +671,10 @@ pub fn State.on_stream_reset(mut s: State, stream_id: quic.StreamId, error_code:
+@@ -663,8 +666,10 @@ pub fn State.on_stream_reset(mut s: State, stream_id: quic.StreamId, error_code:
          if s.enforce_critical_tx_limit() && !was_aborted {
              s.events.push(.StreamReset { stream_id, error_code })
          }
@@ -242,7 +233,7 @@ index 915a9e9..ea670dd 100644
      }
  }
  
-@@ -681,10 +686,8 @@ pub fn State.on_stop_sending(mut s: State, stream_id: quic.StreamId, error_code:
+@@ -676,10 +681,8 @@ pub fn State.on_stop_sending(mut s: State, stream_id: quic.StreamId, error_code:
          s.fail_conn(ERR_CLOSED_CRITICAL_STREAM, "peer requested STOP_SENDING on critical stream")
          return
      }
@@ -255,7 +246,7 @@ index 915a9e9..ea670dd 100644
      let _ = error_code
  }
  
-@@ -852,6 +855,9 @@ priv fn State.classify_uni_stream(mut s: State, stream_id: quic.StreamId, stream
+@@ -825,6 +828,9 @@ priv fn State.classify_uni_stream(mut s: State, stream_id: quic.StreamId, stream
          }
          return .Push
      }
@@ -265,7 +256,7 @@ index 915a9e9..ea670dd 100644
      // RFC 9114 §6.2.3: unknown/GREASE unidirectional stream types MUST be ignored
      .Ignored
  }
-@@ -902,6 +908,11 @@ priv fn State.dispatch_uni_body(mut s: State, stream_id: quic.StreamId, kind: Un
+@@ -875,6 +881,11 @@ priv fn State.dispatch_uni_body(mut s: State, stream_id: quic.StreamId, kind: Un
                  s.fail_conn(ERR_CLOSED_CRITICAL_STREAM, "peer closed QPACK decoder stream")
              }
          }
@@ -277,7 +268,7 @@ index 915a9e9..ea670dd 100644
          .Ignored => {
              if fin {
                  let _ = s.peer_unis.remove(stream_id.raw())
-@@ -911,6 +922,32 @@ priv fn State.dispatch_uni_body(mut s: State, stream_id: quic.StreamId, kind: Un
+@@ -884,6 +895,32 @@ priv fn State.dispatch_uni_body(mut s: State, stream_id: quic.StreamId, kind: Un
      }
  }
  
@@ -310,16 +301,16 @@ index 915a9e9..ea670dd 100644
  // --------------------------------------------------------------------------
  // Control stream frame parser (RFC 9114 §6.2.1 & §7.2)
  // --------------------------------------------------------------------------
-@@ -995,7 +1032,7 @@ priv fn State.feed_control_stream(mut s: State, chunk: [u8]) {
-             .InData { .. } => {
-                 s.ctrl_mode = .NeedHeader
+@@ -971,7 +1008,7 @@ priv fn State.feed_control_stream(mut s: State, chunk: [u8]) {
+                 }
              }
--            .InPushPromiseHead { .. } => {
-+            .InPushPromiseHead { .. } | .InWebTransport => {
-                 s.ctrl_mode = .NeedHeader
-             }
+             .InSkip { rem } => s.ctrl_mode = advance_skip(rem, n, mut off),
+-            .InData | .InPushPromiseHead => s.ctrl_mode = .NeedHeader,
++            .InData | .InPushPromiseHead | .InWebTransport => s.ctrl_mode = .NeedHeader,
          }
-@@ -1204,6 +1241,14 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
+     }
+ }
+@@ -1158,6 +1195,14 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
                      }
                  }
                  let .Some(fh) = hdr_opt else { break }
@@ -334,10 +325,10 @@ index 915a9e9..ea670dd 100644
                  if is_reserved_h2_frame(fh.frame_type) {
                      s.fail_conn(ERR_FRAME_UNEXPECTED, "reserved HTTP/2 frame on request stream")
                      return
-@@ -1317,6 +1362,10 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
-                 let left = rem - take
-                 st.mode = if left == 0u64 { .NeedHeader } else { .InSkip { rem: left } }
+@@ -1263,6 +1308,10 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
+                 }
              }
+             .InSkip { rem } => st.mode = advance_skip(rem, n, mut off),
 +            .InWebTransport => {
 +                state_push_webtransport_data(mut s, stream_id, chunk[off..n], false)
 +                off = n
@@ -345,7 +336,7 @@ index 915a9e9..ea670dd 100644
              .InPushPromiseHead { rem_payload, rem_id } => {
                  let next_head = s.advance_push_promise_head(rem_payload, rem_id, chunk, off, n, fin)
                  if next_head is .Some((rem_payload2, rem)) {
-@@ -1345,6 +1394,10 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
+@@ -1291,6 +1340,10 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
              s.streams.insert(raw, move st)
              return
          }
@@ -356,6 +347,18 @@ index 915a9e9..ea670dd 100644
          if st.mode is .InPushPromiseHead { .. } {
              s.fail_conn(ERR_FRAME_ERROR, "PUSH_PROMISE truncated before push id")
              return
+diff --git a/h3/state_tests.blood b/h3/state_tests.blood
+index cbfa7e6..1f85891 100644
+--- a/h3/state_tests.blood
++++ b/h3/state_tests.blood
+@@ -788,6 +788,7 @@ priv fn assert_event_eq(ea: Event, eb: Event) needs { std.r#test.Asserts } {
+             }
+             _ => std.r#test.fail_msg("event mismatch on Closed")
+         }
++        .RawReady | .WebTransportStream { .. } | .WebTransportData { .. } => std.r#test.fail_msg("no test compares WebTransport events")
+     }
+ }
+ 
 diff --git a/h3/types.blood b/h3/types.blood
 index 98da71d..d57cc01 100644
 --- a/h3/types.blood
@@ -443,10 +446,10 @@ index e3eb2ea..81b7f57 100644
 +}
 diff --git a/h3/webtransport.blood b/h3/webtransport.blood
 new file mode 100644
-index 0000000..0a73cc1
+index 0000000..fae7a47
 --- /dev/null
 +++ b/h3/webtransport.blood
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,183 @@
 +/// WebTransport over HTTP/3 (draft-ietf-webtrans-http3) on the sans-I/O `Connection`.
 +///
 +/// A client opens a session with an extended CONNECT (`:protocol: webtransport`), which arrives as
@@ -505,7 +508,7 @@ index 0000000..0a73cc1
 +    data: [u8],
 +    fin: bool,
 +) needs { quic.Native } fails { Error } {
-+    write_stream_qconn(mut c.qconn, mut c.state, stream_id, data, fin)?
++    write_stream_tx(mut c.qconn, mut c.state, stream_id, data, fin, { mut q, sid, d, end => try q.stream_write(sid, d, end) })?
 +}
 +
 +/// Gives up on a stream: the peer gets RESET_STREAM and drops what it has.
@@ -601,7 +604,9 @@ index 0000000..0a73cc1
 +                    }
 +                }
 +            }
-+            .StreamWritable { id } => flush_one_pending_qconn(mut c.qconn, mut c.state, id)
++            .StreamWritable { id } => {
++                let _ = flush_pending_tx(mut c.qconn, mut c.state, id, { mut q, sid, d, end => try q.stream_write(sid, d, end) })
++            }
 +            .StreamReset { id, error_code } => c.state.events.push(.StreamReset { stream_id: id, error_code })
 +            .StreamStopSending { id, .. } | .StreamClosed { id, .. } => {
 +                let _ = c.state.pending_tx.remove(id.raw())
