@@ -359,10 +359,11 @@ impl ChannelMessages {
     }
 
     /// Lets go of rows that are [`Self::apart`]: the conversation loads as
-    /// if for the first time.
+    /// if for the first time. What came live stays: a page on its way may
+    /// have been read before it.
     pub(crate) fn forget_apart(&mut self) {
-        if self.apart.take().is_some() {
-            self.messages.clear();
+        if let Some(apart) = self.apart.take() {
+            self.messages = apart.ahead;
             self.has_more = false;
             self.loaded = false;
             self.loading_older = false;

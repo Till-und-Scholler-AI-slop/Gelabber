@@ -3031,3 +3031,14 @@ fn a_message_sent_before_all_the_rows_is_not_still_sending() {
     assert!(c.pending.is_empty());
     assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
 }
+
+/// The newest page was read before a message came live: letting go of the
+/// rows apart from it keeps that one.
+#[test]
+fn a_live_message_outlives_the_rows_apart_from_it() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.forget_apart();
+    c.merge_latest(more(rows(25..=30)), c.gaps);
+    assert_eq!(orders(&c.messages), (25..=31).collect::<Vec<_>>());
+}
