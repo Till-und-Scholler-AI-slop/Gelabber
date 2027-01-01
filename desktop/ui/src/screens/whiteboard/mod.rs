@@ -85,6 +85,11 @@ struct Page {
     /// The size the view was last fitted to; `None` once someone moved or
     /// zoomed it, and it stays as they left it.
     fitted: Option<Vec2>,
+    /// While the board is still coming and nobody laid a hand on it: the
+    /// [`Scene::version`] the view was fitted to. It takes in the rest too.
+    follows: Option<u64>,
+    /// Since when more of the board is on its way.
+    partial_since: Option<f64>,
     /// How much of the board's height is under the bars.
     covered: f32,
     tool: Tool,
@@ -345,7 +350,12 @@ fn buttons(
                 let op = s.op(&clear_whiteboard_op(server));
                 matches!(op, Some(gelabber_client::OpState::Pending))
             });
-            let empty = running || !state(app, server).0;
+            // Nobody empties a board they have not seen.
+            let partial = |s: &gelabber_client::State| {
+                s.whiteboard(server)
+                    .is_some_and(gelabber_client::Whiteboard::partial)
+            };
+            let empty = running || !state(app, server).0 || app.client.with_state(partial);
             let pressed = Popover::new("whiteboard-menu", anchor)
                 .align_end()
                 .show(&ctx, |ui| {
@@ -391,6 +401,8 @@ impl Page {
             server,
             view: None,
             fitted: None,
+            follows: None,
+            partial_since: None,
             covered: 0.0,
             // Looking at the board leaves nothing on it by accident.
             tool: Tool::Move,

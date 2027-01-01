@@ -1918,7 +1918,7 @@ fn author_links(
 }
 
 /// A message on its way: a turning ring, a clock under reduced motion.
-fn paint_spinner(ui: &Ui, min: Pos2, color: Color32) {
+pub(crate) fn paint_spinner(ui: &Ui, min: Pos2, color: Color32) {
     if crate::theme::motion::reduced(ui.ctx()) {
         icons::paint(ui.painter(), Icon::Clock, min, 10.0, color);
         return;

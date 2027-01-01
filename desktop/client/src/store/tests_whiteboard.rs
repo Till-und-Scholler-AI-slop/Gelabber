@@ -243,3 +243,55 @@ fn an_unknown_element_is_left_out_and_counts() {
     assert_eq!(shown(&board), [(1, 1)]);
     assert!(board.full());
 }
+
+#[test]
+fn the_first_page_shows_while_the_rest_comes() {
+    let mut board = Whiteboard::default();
+    board.heard_of(4);
+    board.begin_read();
+    assert_eq!(board.page(0, page(2, 0, true, &[(1, 1), (2, 2)])), Some(2));
+    assert!(board.loaded() && board.partial());
+    assert_eq!(shown(&board), [(1, 1), (2, 2)]);
+
+    // What others do meanwhile counts as well.
+    set(&mut board, 5, 5);
+    del(&mut board, 1, 6);
+    assert_eq!(shown(&board), [(2, 2), (5, 5)]);
+    assert_eq!(board.page(2, page(4, 0, false, &[(3, 3), (4, 4)])), None);
+    assert!(board.loaded() && !board.partial());
+    assert_eq!(shown(&board), [(2, 2), (3, 3), (4, 4), (5, 5)]);
+}
+
+#[test]
+fn a_page_that_fails_leaves_what_shows_and_is_read_again() {
+    let mut board = Whiteboard::default();
+    board.begin_read();
+    board.page(0, page(2, 0, true, &[(1, 1), (2, 2)]));
+    board.read_failed();
+    assert!(board.loaded() && board.partial() && board.failed());
+    assert_eq!(shown(&board), [(1, 1), (2, 2)]);
+    assert_eq!(board.begin_read(), Some(2));
+    assert_eq!(board.page(2, page(3, 0, false, &[(3, 3)])), None);
+    assert!(!board.partial());
+}
+
+#[test]
+fn nothing_new_goes_on_a_board_whose_rest_may_fill_it() {
+    let limited = |revision, more, elements: &[(u128, u64)]| {
+        let mut page = page(revision, 0, more, elements);
+        page.limit = 4;
+        page
+    };
+    let mut board = Whiteboard::default();
+    board.heard_of(9);
+    board.begin_read();
+    board.page(0, limited(2, true, &[(1, 1), (2, 2)]));
+    assert!(board.full(), "seven changes are still to come");
+    board.page(2, limited(8, true, &[(3, 8)]));
+    assert!(
+        board.full(),
+        "three are there and the last change may be one"
+    );
+    board.page(8, limited(9, false, &[(2, 9)]));
+    assert!(!board.full());
+}
