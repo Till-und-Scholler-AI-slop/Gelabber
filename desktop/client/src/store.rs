@@ -1374,6 +1374,11 @@ impl State {
                     if let Some(typers) = self.typing.get_mut(&message.channel_id) {
                         typers.remove(&message.author.id);
                     }
+                    if event.t == EventKind::E
+                        && let Some(history) = self.channels.get_mut(&message.channel_id)
+                    {
+                        history.note_edit(&message);
+                    }
                     self.apply_message(message);
                 }
             }

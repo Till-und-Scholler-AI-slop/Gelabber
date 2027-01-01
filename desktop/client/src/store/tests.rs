@@ -2939,3 +2939,21 @@ fn rows_deleted_during_missed_events_go_with_the_newest_page() {
     c.merge_latest(page(vec![]), c.gaps);
     assert!(shown(&c).is_empty());
 }
+
+/// A page read before an edit came does not bring the old text back.
+#[test]
+fn an_edit_outlives_a_page_read_before_it() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(more(rows(10..=12)));
+    let mut edited = message(5, 50, 1);
+    edited.content = "neu".into();
+    let edit = server_event(EventKind::E, Some(id(5)), serde_json::json!(edited));
+    s.apply_event(&EventFrame {
+        c: Some(id(100)),
+        ..edit
+    });
+    let c = s.channel_mut(id(100));
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(c.get(id(5)).unwrap().content, "neu");
+    assert_eq!(orders(&c.messages), (1..=12).collect::<Vec<_>>());
+}
