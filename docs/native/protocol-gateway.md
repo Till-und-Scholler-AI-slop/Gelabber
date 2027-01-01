@@ -1311,7 +1311,7 @@ Web reactions to unsolicited errors (`web/src/voice/session.ts:1149-1199`):
 
 | Constant | Value | Ref |
 |---|---|---|
-| Seat rebuild backoff (`MediaRetry`) | attempt n (0-based): `min(250·2^n, 4000) × (0.8..1.2)` ms → 250, 500, 1000, 2000, 4000, 4000, 4000; after 7 attempts give up | `web/src/voice/mediaPeer.ts:16-43` |
+| Seat rebuild backoff (`MediaRetry`) | attempt n (0-based): `min(250·2^n, 4000) × (0.8..1.2)` ms → 250, 500, 1000, 2000, 4000, 4000, 4000; after 7 attempts give up. A try that is replaced before it ran does not count. A seat that connected in this call is tried for 180 s instead, at most 1000 ms apart in the first 15 s (v0.34, GEL-1106; web only) | `web/src/voice/mediaPeer.ts:16-43` |
 | Give-up message | `Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.`; state `connection:"failed"`, `lostCall {serverId, channelId, channelName ?? "Sprachkanal"}` | `session.ts:886-908,1489-1513` |
 | ICE `disconnected` | wait `ICE_DISCONNECTED_RESTART_DELAY_MS = 2000`, then `restartIce` | `session.ts:144,1099-1147` |
 | ICE `failed` | `restartIce` immediately | same |

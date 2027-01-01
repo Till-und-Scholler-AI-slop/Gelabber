@@ -19,6 +19,9 @@ const NEW_SEAT_ATTEMPTS = 7;
 /** How long a seat that connected in this join keeps being rebuilt after it
  * failed (GEL-290): a call outlasts a router restart or a train tunnel. */
 export const LOST_SEAT_BUDGET_MS = 180_000;
+/** A lost seat is tried every second for this long, which outlasts a restart
+ * of the media server, and less often after that. */
+export const QUICK_RETRY_MS = 15_000;
 
 export type RetryOptions = {
   /** The seat connected in this join: keep trying for `LOST_SEAT_BUDGET_MS`
@@ -31,8 +34,8 @@ export type RetryOptions = {
 export class MediaRetry {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
-  /** When this run of failures began. */
-  private since = 0;
+  /** When this run of failures began; `null` while nothing failed. */
+  private since: number | null = null;
 
   /** `random` spreads the delays, in [0, 1). */
   constructor(private readonly random: () => number = Math.random) {}
@@ -42,9 +45,15 @@ export class MediaRetry {
   }
 
   cancel(reset = true): void {
-    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      // A try that never ran does not lengthen the pauses.
+      this.attempts--;
+    }
     this.timer = null;
-    if (reset) this.attempts = 0;
+    if (!reset) return;
+    this.attempts = 0;
+    this.since = null;
   }
 
   schedule(
@@ -56,16 +65,18 @@ export class MediaRetry {
       if (!now) return;
       this.cancel(false);
     }
-    if (this.attempts === 0) this.since = Date.now();
+    this.since ??= Date.now();
+    const lostFor = Date.now() - this.since;
     if (
       patient
-        ? Date.now() - this.since >= LOST_SEAT_BUDGET_MS
+        ? lostFor >= LOST_SEAT_BUDGET_MS
         : this.attempts >= NEW_SEAT_ATTEMPTS
     ) {
       exhausted();
       return;
     }
-    const base = Math.min(250 * 2 ** this.attempts++, 4000);
+    const longest = patient && lostFor < QUICK_RETRY_MS ? 1000 : 4000;
+    const base = Math.min(250 * 2 ** this.attempts++, longest);
     const delay = now ? 0 : base * (0.8 + this.random() * 0.4);
     this.timer = setTimeout(() => {
       this.timer = null;
