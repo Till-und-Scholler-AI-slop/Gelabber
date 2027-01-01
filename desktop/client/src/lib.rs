@@ -138,6 +138,16 @@ struct ChoiceChanges {
     meanwhile: Mutex<Option<(u64, String)>>,
 }
 
+/// The newest join sent, until the server confirms its seat (GEL-1109).
+#[derive(Default)]
+struct PendingJoin {
+    /// Counts the joins; a later one makes a repeat of this one stale.
+    turn: u64,
+    waiting: bool,
+    /// The server lost it: it goes again before anything from the seat.
+    lost: bool,
+}
+
 struct Inner {
     /// `Option` so `Drop` can shut it down from any thread, even a worker.
     runtime: Option<tokio::runtime::Runtime>,
@@ -154,6 +164,7 @@ struct Inner {
     /// yet: a `w` before the `J` would be refused as a failed join. The
     /// call resends its watches when the join is confirmed.
     voice_unseated: Mutex<bool>,
+    pending_join: Mutex<PendingJoin>,
     state: RwLock<State>,
     gateway: Mutex<Option<Gateway>>,
     local: Mutex<Local>,
@@ -241,6 +252,7 @@ impl Client {
                 voice_hook: RwLock::new(None),
                 voice_jobs: Mutex::new(None),
                 voice_unseated: Mutex::new(false),
+                pending_join: Mutex::default(),
                 state: RwLock::new(State::default()),
                 gateway: Mutex::new(None),
                 local: Mutex::new(Local::default()),

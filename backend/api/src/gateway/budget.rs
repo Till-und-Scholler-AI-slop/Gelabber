@@ -6,7 +6,10 @@
 //! them. Token buckets bound that per socket, before any database or Redis
 //! work:
 //!
-//! - every frame needs a token of the frame budget. Without one the socket
+//! - a frame that runs such a check needs a token of the frame budget, and so
+//!   does a subscribe that replays events. An unsubscribe, and a subscribe
+//!   that shares the check of the one before it, need a sixteenth: changing
+//!   servers sends one per channel (GEL-1110). Without its token the socket
 //!   holds the frame and reads nothing more until the budget refills, so a
 //!   fast client is slowed down by TCP backpressure and loses nothing;
 //! - a voice signal frame also needs a signal token and waits the same way:
@@ -40,7 +43,16 @@ pub(super) enum Class {
     Signal,
     Presence,
     Cursor,
+    /// Runs no session or access check of its own: an unsubscribe, or a
+    /// subscribe that shares the check of the one before it.
+    Light,
 }
+
+/// What a [`Class::Light`] frame costs of a frame token. Changing between
+/// servers of 300 channels every second stays within the budget for eight
+/// changes (GEL-1110): each takes 300 unsubscribes, and 300 subscribes of
+/// which every sixteenth runs a check.
+const LIGHT: f64 = 1.0 / 16.0;
 
 /// What [`FrameBudget::admit`] decided for a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,21 +103,29 @@ impl Bucket {
 
     /// How long until one token is there; zero when it is.
     fn wait(&mut self, now: Instant) -> Duration {
+        self.wait_for(1.0, now)
+    }
+
+    fn wait_for(&mut self, cost: f64, now: Instant) -> Duration {
         if self.rate == 0.0 {
             return Duration::ZERO;
         }
         self.refill(now);
-        if self.tokens >= 1.0 {
+        if self.tokens >= cost {
             Duration::ZERO
         } else {
-            Duration::from_secs_f64((1.0 - self.tokens) / self.rate)
+            Duration::from_secs_f64((cost - self.tokens) / self.rate)
         }
     }
 
     /// Takes the token [`Self::wait`] found.
     fn take(&mut self) {
+        self.spend(1.0);
+    }
+
+    fn spend(&mut self, cost: f64) {
         if self.rate > 0.0 {
-            self.tokens -= 1.0;
+            self.tokens -= cost;
         }
     }
 }
@@ -135,8 +155,15 @@ impl FrameBudget {
         match class {
             Class::Signal => Some((&mut self.signal, SIG_BUCKET)),
             Class::Presence => Some((&mut self.presence, PRESENCE_BUCKET)),
-            Class::Frame | Class::Typing | Class::Cursor => None,
+            Class::Frame | Class::Typing | Class::Cursor | Class::Light => None,
         }
+    }
+
+    /// The rest of a frame token for each of `count` subscribes that came in
+    /// as [`Class::Light`] and turned out to replay events: reading and
+    /// sending those is work. The next frame waits for what is missing.
+    pub(super) fn charge_replays(&mut self, count: usize) {
+        self.frames.spend(count as f64 * (1.0 - LIGHT));
     }
 
     /// Spends the tokens a frame of `class` needs, or says why not.
@@ -145,7 +172,8 @@ impl FrameBudget {
             self.cursor.take();
             return Admit::Handle;
         }
-        let frames = self.frames.wait(now);
+        let cost = if class == Class::Light { LIGHT } else { 1.0 };
+        let frames = self.frames.wait_for(cost, now);
         if let Some((own, bucket)) = self.own(class) {
             let wait = own.wait(now);
             if !wait.is_zero() {
@@ -161,7 +189,7 @@ impl FrameBudget {
                 bucket: FRAMES_BUCKET,
             };
         }
-        self.frames.take();
+        self.frames.spend(cost);
         if let Some((own, _)) = self.own(class) {
             own.take();
         }
@@ -309,6 +337,40 @@ mod tests {
         ));
         let later = now + Duration::from_millis(100);
         assert_eq!(budget.admit(Class::Cursor, later), Admit::Handle);
+    }
+
+    #[test]
+    fn light_frames_cost_a_sixteenth_and_still_run_out() {
+        let now = Instant::now();
+        let mut budget = FrameBudget::new(&limits((60, 2), (60, 5), (60, 5)), now);
+        for _ in 0..32 {
+            assert_eq!(budget.admit(Class::Light, now), Admit::Handle);
+        }
+        assert!(matches!(
+            budget.admit(Class::Light, now),
+            Admit::Wait {
+                bucket: FRAMES_BUCKET,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_light_subscribe_that_replays_costs_a_whole_token() {
+        let now = Instant::now();
+        let mut budget = FrameBudget::new(&limits((60, 2), (60, 5), (60, 5)), now);
+        for _ in 0..3 {
+            assert_eq!(budget.admit(Class::Light, now), Admit::Handle);
+        }
+        budget.charge_replays(3);
+        // Three tokens of two are spent, and one comes back a second.
+        let second = now + Duration::from_secs(1);
+        assert!(matches!(
+            budget.admit(Class::Light, second),
+            Admit::Wait { .. }
+        ));
+        let third = now + Duration::from_secs(2);
+        assert_eq!(budget.admit(Class::Frame, third), Admit::Handle);
     }
 
     #[test]

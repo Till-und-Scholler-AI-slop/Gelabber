@@ -26,6 +26,7 @@ import {
   hintTrack,
   logVoice,
   sendPub,
+  sendSeatFrame,
   setPub,
   stopTracks,
   syncMicState,
@@ -304,7 +305,7 @@ export function announceMicrophone(): void {
   const self = currentUserId();
   if (self) setPub(self, "a", true);
   voice.announced.add("a");
-  voice.deps?.gateway.send({
+  sendSeatFrame({
     op: "sig",
     t: "p",
     s: serverId,

@@ -1143,6 +1143,18 @@ async fn a_heartbeat_does_not_wait_for_the_session_row(pool: PgPool) {
 /// long as its client sends them. Deleting the row by SQL sends no notice.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn heartbeats_do_not_keep_a_session_whose_revocation_notice_was_lost(pool: PgPool) {
+    lost_revocation_ends(pool, json!({ "op": "h" })).await;
+}
+
+/// Nor do unsubscribes, which run no check either (GEL-1110).
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unsubscribes_do_not_keep_a_session_whose_revocation_notice_was_lost(pool: PgPool) {
+    let gone = json!({ "op": "u", "s": Uuid::new_v4(), "c": Uuid::new_v4() });
+    lost_revocation_ends(pool, gone).await;
+}
+
+/// The socket ends by the backstop although the client keeps sending `frame`.
+async fn lost_revocation_ends(pool: PgPool, frame: Value) {
     let (addr, state) = serve_slow_checks(pool.clone()).await;
     let owner = register(&state, "owner").await;
     let (mut sink, mut stream) = connect(addr, &owner).await.split();
@@ -1159,7 +1171,7 @@ async fn heartbeats_do_not_keep_a_session_whose_revocation_notice_was_lost(pool:
         loop {
             tokio::select! {
                 // The socket may be closing already; then the next read ends.
-                _ = beat.tick() => drop(sink.send(Message::text(r#"{"op":"h"}"#)).await),
+                _ = beat.tick() => drop(sink.send(Message::text(frame.to_string())).await),
                 message = stream.next() => match message {
                     Some(Ok(Message::Close(frame))) => return frame.map(|f| u16::from(f.code)),
                     Some(Ok(_)) => {}
@@ -1169,7 +1181,7 @@ async fn heartbeats_do_not_keep_a_session_whose_revocation_notice_was_lost(pool:
         }
     })
     .await
-    .expect("the backstop ends the socket although heartbeats keep coming");
+    .expect("the backstop ends the socket although frames keep coming");
     assert_eq!(code, Some(4401));
 }
 

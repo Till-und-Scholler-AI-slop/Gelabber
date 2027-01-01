@@ -432,6 +432,11 @@ mod tests {
             parse_frame(r#"{"op":"produce","id":7,"k":"sa","rtp":{}}"#),
             Err(ParseError { id: Some(7) })
         ));
+        // The clients' sign of life (GEL-1107): never give `?` a meaning.
+        assert!(matches!(
+            parse_frame(r#"{"op":"?","id":7}"#),
+            Err(ParseError { id: Some(7) })
+        ));
         assert!(matches!(
             parse_frame("not-json"),
             Err(ParseError { id: None })
