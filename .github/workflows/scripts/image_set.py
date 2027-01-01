@@ -46,6 +46,12 @@ def registry_digest(ref):
     return digest
 
 
+def registry_revision(ref):
+    """The commit an image in the registry was built from, by its label."""
+    return run('docker', 'buildx', 'imagetools', 'inspect', ref, '--format',
+               '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}')
+
+
 def tag_sha(tag):
     result = subprocess.run(['git', 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}'],
                             text=True, capture_output=True)
@@ -59,8 +65,15 @@ def promotion_allowed(sha, main, existing_tag):
 def preflight(images, version):
     for item in images.values():
         existing = registry_digest(f'{item["image"]}:{version}')
-        if existing is not None and existing != item['digest']:
+        if existing is None or existing == item['digest']:
+            continue
+        # A rerun does not always build the same bytes from the same commit:
+        # the web image also holds differences to the releases it could fetch
+        # (GEL-1101). What an earlier attempt published stays and is the set's.
+        if registry_revision(f'{item["image"]}@{existing}') != item['revision']:
             raise ValueError(f'Refusing to overwrite {item["image"]}:{version}: different digest')
+        print(f'{item["image"]}:{version} is published from this commit already; keeping {existing}.')
+        item['digest'] = existing
 
 
 def promote():
