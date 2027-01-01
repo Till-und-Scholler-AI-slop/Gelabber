@@ -209,6 +209,7 @@ impl Client {
                 self.schedule_recovery(false);
             }
             GatewayEvent::Resync => {
+                self.rejoin_after_resync();
                 self.write(|s| s.events_missed(None));
                 self.reopen_whiteboards();
                 self.schedule_recovery(false);
@@ -245,6 +246,7 @@ impl Client {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as i64);
                 let at = self.http().server_now();
+                self.join_confirmed(&sig);
                 let joined = self.write(|s| {
                     s.live_event(&sig, now_ms, at);
                     s.apply_sig(&sig);
@@ -306,6 +308,10 @@ impl Client {
                 }
             }
             ServerFrame::Err { e, s, c, .. } => {
+                // A frame the server failed on comes back without its channel.
+                if e == "internal" && s.is_none() {
+                    self.join_lost();
+                }
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
                 match (e.as_str(), s, c) {
                     ("kicked", Some(server), _) => self.removed_from(server, false),
