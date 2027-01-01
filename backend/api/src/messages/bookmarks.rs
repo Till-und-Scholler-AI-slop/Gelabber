@@ -479,7 +479,7 @@ impl Due {
     async fn notice(&self, state: &AppState) -> Result<Option<ReminderNotice>, ApiError> {
         let (access, message) = match message_for(&state.db, self.message_id, self.user_id).await {
             Ok(read) => read,
-            Err(err @ ApiError::Internal(_)) => return Err(err),
+            Err(err @ (ApiError::Internal(_) | ApiError::DatabaseAway(_))) => return Err(err),
             Err(_) => return Ok(None),
         };
         let (server, voice_chat) = match &access {
