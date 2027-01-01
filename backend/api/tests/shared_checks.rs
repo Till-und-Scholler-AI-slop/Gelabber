@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::gateway::ConnId;
 use gelabber_api::gateway::protocol::{Moderated, TrackKind};
+use gelabber_api::gateway::{ConnId, WhiteboardChange};
 use gelabber_api::{AppState, EventKind, publish_channel, publish_server};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -685,4 +685,163 @@ async fn a_call_stays_in_order(pool: PgPool) {
         .map(|f| f["d"]["b"].as_str().or(f["t"].as_str()).unwrap())
         .collect();
     assert_eq!(got, ["0", "j", "1", "p", "2", "m", "l"]);
+}
+
+/// Opens the whiteboard of `server` on the socket.
+async fn open_board(ws: &mut Ws, server: Uuid) {
+    send(ws, json!({ "op": "wb", "s": server, "on": true })).await;
+    until(ws, |f| f["op"] == "wb" && f["on"] == true).await;
+}
+
+impl Club {
+    /// Change `n` of the board, which every socket at it is told.
+    async fn stroke(&self, n: i64) {
+        let change = WhiteboardChange::Del(Uuid::new_v4());
+        let gateway = &self.state.gateway;
+        gateway.publish_whiteboard(self.server, n, change).await;
+    }
+
+    /// Ada points at `x`, and it has gone to every socket at the board.
+    async fn point(&mut self, x: i32) {
+        let frame = json!({ "op": "wbc", "s": self.server, "x": x, "y": 0 });
+        send(&mut self.ada_ws, frame).await;
+    }
+}
+
+fn stroke(n: i64) -> impl Fn(&Value) -> bool {
+    move |f| f["op"] == "wb" && f["n"] == n
+}
+
+fn points(x: i32) -> impl Fn(&Value) -> bool {
+    move |f| f["op"] == "wbc" && f["x"] == x
+}
+
+/// Eight sockets at a board share the check of a stroke, too.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn viewers_share_a_check_of_a_stroke(pool: PgPool) {
+    let mut club = Club::new(pool).await;
+    let mut others = Vec::new();
+    for name in ["Cem", "Dora", "Emil", "Finn", "Gül", "Hans"] {
+        let mut client = person(&club.state, name).await;
+        join(&mut club.ada, &mut client, club.server).await;
+        others.push(listen(club.addr, &client, club.server, club.channel).await);
+    }
+    for ws in [&mut club.ada_ws, &mut club.bob_ws]
+        .into_iter()
+        .chain(&mut others)
+    {
+        open_board(ws, club.server).await;
+    }
+    club.write("bereit").await;
+    for ws in [&mut club.ada_ws, &mut club.bob_ws]
+        .into_iter()
+        .chain(&mut others)
+    {
+        until(ws, says("bereit")).await;
+    }
+    let log = crate::http::LogBuffer::default();
+    let held = club.hold().await;
+    let logging = log.capture_level("sqlx::query=debug");
+    club.stroke(1).await;
+    common::lock_waiters(&club.pool, 1, || false).await;
+    held.rollback().await.unwrap();
+    for ws in [&mut club.ada_ws, &mut club.bob_ws]
+        .into_iter()
+        .chain(&mut others)
+    {
+        until(ws, stroke(1)).await;
+    }
+    drop(logging);
+    let locks = server_locks(&log);
+    assert!(locks <= 3, "{locks} locks of the server's row");
+}
+
+/// Ada sees the strokes that Bob, whose access goes while the check of the
+/// first one waits, does not, nor where she points between them.
+async fn change_takes_bobs_board(pool: PgPool, change: &str, ends: bool) {
+    let mut club = Club::new(pool).await;
+    // At the board too, and not touched by the change.
+    let (ada, server) = (&club.ada, club.server);
+    let mut viewer = connect(club.addr, ada).await;
+    open_board(&mut viewer, server).await;
+    open_board(&mut club.ada_ws, server).await;
+    open_board(&mut club.bob_ws, server).await;
+    club.stroke(1).await;
+    until(&mut club.bob_ws, stroke(1)).await;
+    until(&mut viewer, stroke(1)).await;
+
+    let mut held = club.hold().await;
+    club.stroke(2).await;
+    common::lock_waiters(&club.pool, 1, || false).await;
+    club.point(7).await;
+    let change = change
+        .replace("$server", &format!("'{server}'"))
+        .replace("$bob", &format!("'{}'", club.bob.user_id()));
+    sqlx::raw_sql(sqlx::AssertSqlSafe(change.clone()))
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held.commit().await.unwrap();
+    club.stroke(3).await;
+    until(&mut viewer, stroke(2)).await;
+    until(&mut viewer, stroke(3)).await;
+    let frames = if ends {
+        closed(&mut club.bob_ws).await
+    } else {
+        before_marker(&club.state, &mut club.bob_ws, club.own).await
+    };
+    let told = |f: &Value| f["op"] == "wb" || f["op"] == "wbc";
+    assert!(!frames.iter().any(told), "{change}: {frames:?}");
+}
+
+macro_rules! board_changes {
+    ($($name:ident: $ends:expr, $change:expr;)*) => {$(
+        #[sqlx::test(migrator = "crate::common::MIGRATOR")]
+        async fn $name(pool: PgPool) {
+            change_takes_bobs_board(pool, $change, $ends).await;
+        }
+    )*};
+}
+
+board_changes! {
+    a_logout_counts_for_the_board: true, "DELETE FROM sessions WHERE user_id = $bob";
+    an_expired_session_counts_for_the_board: true,
+        "UPDATE sessions SET expires_at = now() WHERE user_id = $bob";
+    a_disabled_account_counts_for_the_board: true,
+        "UPDATE users SET disabled_at = now() WHERE id = $bob";
+    a_kick_counts_for_the_board: false,
+        "DELETE FROM server_members WHERE server_id = $server AND user_id = $bob";
+    a_new_membership_counts_for_the_board: false,
+        "UPDATE server_members SET joined_at = joined_at + interval '1 second' \
+         WHERE server_id = $server AND user_id = $bob";
+}
+
+/// Cursors alone keep the check of each reader's own: it lets those of the
+/// next second pass without any, here while the server's row is locked.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn cursors_alone_trust_the_last_check(pool: PgPool) {
+    let mut club = Club::new(pool).await;
+    let server = club.server;
+    open_board(&mut club.ada_ws, server).await;
+    open_board(&mut club.bob_ws, server).await;
+    // The second cursor comes within that second unless the machine is busy.
+    // Once is not enough: the first roster brings a check of its own, too.
+    let mut passed = 0;
+    for round in 0..10 {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        club.point(round * 2).await;
+        until(&mut club.bob_ws, points(round * 2)).await;
+        let held = club.hold().await;
+        // One cursor per person in 100 ms.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        club.point(round * 2 + 1).await;
+        let wait = Duration::from_millis(700);
+        let seen = within(&mut club.bob_ws, wait, points(round * 2 + 1)).await;
+        held.rollback().await.unwrap();
+        passed += i32::from(seen.is_some());
+        if passed == 3 {
+            return;
+        }
+    }
+    panic!("only {passed} cursors passed without a check");
 }

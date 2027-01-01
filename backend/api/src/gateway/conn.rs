@@ -1769,10 +1769,15 @@ fn voice_change(frame: &ServerFrame) -> Option<(Uuid, Uuid)> {
 }
 
 /// The server and the channels of a run that a shared check covers
-/// ([`super::checks`]): message events, typing, presence and voice changes of
-/// one server. `None` for a run with any other frame, and for one of which the
-/// reader gets a part of their own, which takes more reads.
+/// ([`super::checks`]): message events, typing, presence, voice and whiteboard
+/// changes of one server. `None` for a run with any other frame, and for one
+/// of which the reader gets a part of their own, which takes more reads.
+/// Nothing but cursors is none either: the check of their own lets those of
+/// the next second pass ([`CURSOR_TRUST`]), which a shared one does not.
 fn plain_run(run: &[(ServerFrame, String)]) -> Option<(Uuid, Vec<Uuid>)> {
+    if only_cursors(run) {
+        return None;
+    }
     let mut server = None;
     let mut channels = Vec::new();
     for (frame, _) in run {
@@ -1783,7 +1788,9 @@ fn plain_run(run: &[(ServerFrame, String)]) -> Option<(Uuid, Vec<Uuid>)> {
                 (*s, *c)
             }
             ServerFrame::Typing { s, c, .. } => (*s, Some(*c)),
-            ServerFrame::Presence { s, .. } => (*s, None),
+            ServerFrame::Presence { s, .. }
+            | ServerFrame::Whiteboard(WhiteboardFrame { s, .. })
+            | ServerFrame::WhiteboardCursor(WhiteboardCursor { s, .. }) => (*s, None),
             _ if let Some((s, c)) = voice_change(frame) => (s, Some(c)),
             _ => return None,
         };
@@ -1851,8 +1858,9 @@ async fn plain_texts(
 }
 
 /// Write a batch as consecutive runs of frames for one server. A run of
-/// events, typing, presence and voice changes passes by a check shared with
-/// the other sockets that wait for that server ([`super::checks`]). Any other
+/// events, typing, presence, voice and whiteboard changes passes by a check
+/// shared with the other sockets that wait for that server
+/// ([`super::checks`]). Any other
 /// run, and one that did not pass, is checked in its own live-session
 /// transaction: one `reconcile_access`, one authorization per scope, then end
 /// it and write. No transaction holds more than one server row, and none is
