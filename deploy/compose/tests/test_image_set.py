@@ -89,8 +89,10 @@ class Gates(unittest.TestCase):
             self.assertIsNone(m.registry_digest('image:version'))
 
     def test_different_release_digest_refused(self):
-        with patch.object(m, 'registry_digest', return_value=OTHER), self.assertRaises(ValueError):
-            m.preflight({'api': {'image': 'image', 'digest': DIGEST}}, 'v0.2.4')
+        for revision in ('d' * 40, ''):
+            with patch.object(m, 'registry_digest', return_value=OTHER), \
+                    patch.object(m, 'registry_revision', return_value=revision), self.assertRaises(ValueError):
+                m.preflight({'api': {'image': 'image', 'digest': DIGEST, 'revision': SHA}}, 'v0.2.4')
 
     def test_only_version_releases_start_the_desktop_build(self):
         # Publishing the build-deps mirror release once ran the whole desktop build.
@@ -155,10 +157,31 @@ class Promotion(unittest.TestCase):
     def test_preflight_whole_set_before_any_write(self):
         def digest(ref):
             return OTHER if ref.endswith('/media:v0.2.4') else DIGEST
-        with patch.object(m, 'tag_sha', return_value=None), patch.object(m, 'registry_digest', side_effect=digest), patch.object(m, 'run') as writes:
+        with patch.object(m, 'tag_sha', return_value=None), patch.object(m, 'registry_digest', side_effect=digest), \
+                patch.object(m, 'registry_revision', return_value='d' * 40), patch.object(m, 'run') as writes:
             with self.assertRaises(ValueError):
                 m.promote()
             writes.assert_not_called()
+
+    def test_a_rerun_keeps_what_an_earlier_attempt_published_from_this_commit(self):
+        """GEL-1101: the web image built again differs when the last releases'
+        files could not be fetched this time."""
+        registry = {f'ghcr.io/{REPO}/{name}:sha-build': DIGEST for name in m.SERVICES}
+        registry[f'ghcr.io/{REPO}/web:v0.2.4'] = OTHER
+
+        def docker(*args):
+            if args[3] == 'inspect':
+                self.assertEqual(args[4], f'ghcr.io/{REPO}/web@{OTHER}')
+                return SHA
+            registry[args[-2]] = args[-1].rpartition('@')[2]
+        with patch.object(m, 'tag_sha', return_value=SHA), patch.object(m, 'registry_digest', side_effect=registry.get), \
+                patch.object(m, 'run', side_effect=docker):
+            m.promote()
+        published = {name: registry[f'ghcr.io/{REPO}/{name}:v0.2.4'] for name in m.SERVICES}
+        self.assertEqual(published, {'api': DIGEST, 'web': OTHER, 'media': DIGEST})
+        # What is released is what the set records.
+        images = json.loads(Path('image-set.json').read_text())['images']
+        self.assertEqual({name: item['digest'] for name, item in images.items()}, published)
 
     def test_successful_set_preserves_exact_digest(self):
         with patch.object(m, 'tag_sha', return_value=None), patch.object(m, 'registry_digest', return_value=DIGEST), patch.object(m, 'run') as writes:

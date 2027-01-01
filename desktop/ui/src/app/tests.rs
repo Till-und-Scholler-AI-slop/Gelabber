@@ -1192,18 +1192,19 @@ fn the_session_keeps_the_operator_flag() {
     assert!(!session.operator());
 }
 
-/// GEL-1056: a minimised window draws no frames, and egui frees textures only
+/// GEL-1056: a hidden window draws no frames, and egui frees textures only
 /// with one: a picture unseen for long leaves the graphics memory at once
-/// all the same, and nothing asks for a frame. Without a connection it stays,
-/// as it could not be loaded again.
+/// all the same, also where the system does not say that the window is hidden
+/// (Wayland, GEL-1100), and nothing asks for a frame. Without a connection it
+/// stays, as it could not be loaded again.
 #[test]
-fn a_minimised_window_frees_the_pictures_it_drops() {
+fn a_hidden_window_frees_the_pictures_it_drops() {
     use crate::app::testkit::{FakeApi, account, gpu, launcher, lena, wait_until_idle};
     const URL: &str = "/big.png";
     let _config = crate::platform::paths::testing::TempConfig::new("drop-unseen");
     let me = lena();
     let render = gpu();
-    for connected in [true, false] {
+    for (connected, minimized) in [(true, Some(true)), (true, None), (false, Some(true))] {
         let me = me.clone();
         let route = move |method: &str, path: &str, _: &str| account(&me, method, path);
         let api = if connected {
@@ -1229,14 +1230,14 @@ fn a_minimised_window_frees_the_pictures_it_drops() {
         h.run_steps(3);
         ctx.input_mut(|i| {
             let window = i.raw.viewports.entry(egui::ViewportId::ROOT).or_default();
-            window.minimized = Some(true);
+            window.minimized = minimized;
         });
         let asked = ctx.has_requested_repaint();
         let app = h.state_mut().app().expect("the app");
-        let later = Instant::now() + std::time::Duration::from_secs(6 * 60);
-        app.drop_unseen_pictures(&ctx, true, later, Some(&render));
+        let later = Instant::now() + std::time::Duration::from_secs(11 * 60);
+        app.drop_unseen_pictures(&ctx, minimized.is_some(), later, Some(&render));
         let there = render.renderer.read().texture(&id).is_some();
-        assert_eq!(there, !connected, "connected: {connected}");
+        assert_eq!(there, !connected, "{connected} {minimized:?}");
         assert_eq!(ctx.has_requested_repaint(), asked);
     }
 }
