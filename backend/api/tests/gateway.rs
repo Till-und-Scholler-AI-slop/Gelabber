@@ -2603,6 +2603,166 @@ async fn frames_over_the_budget_wait_and_none_is_lost(pool: PgPool) {
     assert!(rate_limited(&state, "ws_frames") >= 1);
 }
 
+/// A socket whose frame budget is `burst` frames and as good as no refill,
+/// and the server it may follow with `channels` more channels.
+async fn on_a_budget(
+    pool: &PgPool,
+    burst: u32,
+    channels: usize,
+) -> (Ws, AppState, Uuid, Vec<Uuid>) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Budget").await;
+    let (s, _) = ids(&server);
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO channels (server_id, name, kind)
+         SELECT $1, 'c' || g, 'text' FROM generate_series(1, $2::int) g RETURNING id",
+    )
+    .bind(s)
+    .bind(i32::try_from(channels).unwrap())
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut state = common::ws_state(pool.clone());
+    state.limits.ws_frames = FrameRate { per_min: 1, burst };
+    let addr = common::serve_ws_state(state.clone()).await;
+    let ws = connect(addr, &session_cookie(&owner), None).await;
+    (ws, state, s, ids)
+}
+
+/// GEL-1110: leaving a server with many channels does not hold up what comes
+/// next, and so many unsubscribes at once still do.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unsubscribes_cost_a_sixteenth_of_the_frame_budget(pool: PgPool) {
+    let (mut ws, state, s, _) = on_a_budget(&pool, 4, 0).await;
+    for _ in 0..40 {
+        send(&mut ws, json!({ "op": "u", "s": s, "c": Uuid::new_v4() })).await;
+    }
+    send(&mut ws, json!({ "op": "nope" })).await;
+    ordered(&mut ws, |f| f["e"] == "bad_request").await;
+    assert_eq!(rate_limited(&state, "ws_frames"), 0);
+
+    // Half a token is left: eight more, and no more.
+    for _ in 0..40 {
+        send(&mut ws, json!({ "op": "u", "s": s, "c": Uuid::new_v4() })).await;
+    }
+    tokio::time::timeout(HANG, async {
+        while rate_limited(&state, "ws_frames") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the flood waits");
+}
+
+/// Sends the subscribes while the first one waits for the server's row, so
+/// that the others have arrived once it is checked.
+async fn subscribe_together(pool: &PgPool, ws: &mut Ws, s: Uuid, frames: &[Value]) {
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(s)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    send(ws, json!({ "op": "s", "s": s })).await;
+    common::lock_waiters(pool, 1, || false).await;
+    for frame in frames {
+        send(ws, frame.clone()).await;
+    }
+    lock.rollback().await.unwrap();
+    for _ in 0..=frames.len() {
+        ordered(ws, |f| f["op"] == "ok").await;
+    }
+}
+
+/// GEL-1110: subscribes that share one check cost a token together and a
+/// sixteenth each.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn subscribes_that_share_a_check_share_its_cost(pool: PgPool) {
+    // The first is checked alone. The 32 behind it take two checks, or three
+    // where the last ones arrive late.
+    let (mut ws, state, s, channels) = on_a_budget(&pool, 12, 32).await;
+    let frames: Vec<Value> = (channels.iter())
+        .map(|c| json!({ "op": "s", "s": s, "c": c }))
+        .collect();
+    subscribe_together(&pool, &mut ws, s, &frames).await;
+    assert_eq!(rate_limited(&state, "ws_frames"), 0);
+}
+
+/// One that replays events costs a token as if it came alone.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn subscribes_that_replay_events_cost_a_whole_token(pool: PgPool) {
+    let (mut ws, state, s, channels) = on_a_budget(&pool, 12, 12).await;
+    for c in &channels {
+        publish(&state, s, *c, EventKind::C, "missed").await;
+    }
+    let frames: Vec<Value> = (channels.iter())
+        .map(|c| json!({ "op": "s", "s": s, "c": c, "n": 0 }))
+        .collect();
+    subscribe_together(&pool, &mut ws, s, &frames).await;
+    // Thirteen are spent.
+    send(&mut ws, json!({ "op": "u", "s": s })).await;
+    tokio::time::timeout(HANG, async {
+        while rate_limited(&state, "ws_frames") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the next frame waits");
+}
+
+/// Entering, leaving and entering a topic again end with what came last,
+/// though a subscribe waits for its check and an unsubscribe for none.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn the_last_of_mixed_subscribes_and_unsubscribes_counts(pool: PgPool) {
+    let (mut ws, state, s, channels) = on_a_budget(&pool, 300, 2).await;
+    let (stays, goes) = (channels[0], channels[1]);
+    for _ in 0..10 {
+        send(&mut ws, json!({ "op": "s", "s": s, "c": goes })).await;
+        send(&mut ws, json!({ "op": "u", "s": s, "c": stays })).await;
+        send(&mut ws, json!({ "op": "u", "s": s, "c": goes })).await;
+        send(&mut ws, json!({ "op": "s", "s": s, "c": stays })).await;
+    }
+    send(&mut ws, json!({ "op": "nope" })).await;
+    ordered(&mut ws, |f| f["e"] == "bad_request").await;
+    publish(&state, s, goes, EventKind::C, "unheard").await;
+    publish(&state, s, stays, EventKind::C, "heard").await;
+    let event = ordered(&mut ws, |f| f["op"] == "e").await;
+    assert_eq!(event["c"], json!(stays), "{event}");
+}
+
+/// The log as the replay needs it: for every position a client can name, what
+/// comes back is what the whole log says.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_replay_holds_exactly_what_was_missed(pool: PgPool) {
+    use gelabber_api::gateway::Topic;
+    use gelabber_api::gateway::protocol::{CatchUp, plan_catch_up};
+    let state = common::ws_state(pool);
+    let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+    for _ in 0..12 {
+        publish(&state, s, c, EventKind::C, "m").await;
+    }
+    let log = state.gateway.load_log(Topic::Channel(c)).await.unwrap();
+    let epoch = log[0].ep;
+    for n in [None]
+        .into_iter()
+        .chain((0..=13).map(Some))
+        .chain([Some(u64::MAX)])
+    {
+        for ep in [None, epoch, Some(Uuid::new_v4())] {
+            let (current, _, plan) = (state.events)
+                .catch_up_epoch(Topic::Channel(c), n, ep)
+                .await
+                .unwrap();
+            let want = if ep.is_some() && ep != epoch {
+                CatchUp::Gap
+            } else {
+                plan_catch_up(n, 12, &log, |event| event.n)
+            };
+            assert_eq!((current, &plan), (12, &want), "from {n:?} of {ep:?}");
+        }
+    }
+}
+
 /// Ends a test that hangs. The tests of GEL-848 below check the order of
 /// frames, which is the same however slow the machine is.
 const HANG: Duration = Duration::from_secs(60);

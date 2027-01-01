@@ -102,6 +102,8 @@ struct Subscribed {
     epoch: Uuid,
     /// Replay or gap, then `ok`.
     texts: Vec<String>,
+    /// It replays events the client missed.
+    replays: bool,
     snapshots: Option<Snapshots>,
 }
 
@@ -140,6 +142,7 @@ impl Held {
             }
             Inbound::Text(Some(ClientFrame::Presence { .. })) => Class::Presence,
             Inbound::Text(Some(ClientFrame::WhiteboardCursor { .. })) => Class::Cursor,
+            Inbound::Text(Some(ClientFrame::Unsubscribe { .. })) => Class::Light,
             _ => Class::Frame,
         }
     }
@@ -225,7 +228,7 @@ fn take_arrived_subscribes(
                 if s == server_id
                     && c != Some(s)
                     && wanted.iter().all(|other| other.channel != c)
-                    && budget.admit(Class::Frame, Instant::now()) == Admit::Handle =>
+                    && budget.admit(Class::Light, Instant::now()) == Admit::Handle =>
             {
                 wanted.push(Wanted { channel: c, n, ep });
             }
@@ -445,6 +448,17 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     let _ = state.gateway.touch_presence(conn).await;
                     continue;
                 }
+                // Giving a topic up reads nothing and lets nobody see more. It
+                // leaves `checked` alone, as a heartbeat does. An idle
+                // client's goes on below, where it ends the idling.
+                if let Inbound::Text(Some(ClientFrame::Unsubscribe { s, c })) = &incoming
+                    && !idle
+                {
+                    last_client = Instant::now();
+                    last_activity = Instant::now();
+                    state.gateway.unsubscribe(conn, Topic::of(*s, *c)).await;
+                    continue;
+                }
                 let mut active = false;
                 let mut reply = Reply::default();
                 let mut pong = None;
@@ -466,6 +480,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                                     take_arrived_subscribes(&mut stream, &mut held, &mut budget, s, &mut wanted);
                                 }
                                 reply.subscribes = subscribe(&state, &mut session_guard, viewer, conn, s, &wanted).await;
+                                // The first has paid for a frame already.
+                                let replays = |answer: &&Answer| matches!(answer, Ok(sub) if sub.replays);
+                                budget.charge_replays(reply.subscribes.iter().skip(1).filter(replays).count());
                                 Ok(FrameEffect::Activity)
                             }
                             frame => handle_text(&state, &mut session_guard, viewer, conn, frame, &mut reply).await,
@@ -902,10 +919,10 @@ async fn renew(
 /// `false` ends the socket. A socket with a seat checks on every tick, since
 /// a renewal follows only a passed check; one without a seat only when
 /// `forced` (a [`super::hub::Recheck`] notice) or after `SECURITY_BACKSTOP`
-/// without this check, which every frame in but heartbeats and whiteboard
-/// cursors runs too. The transaction is read-only and ends before the
-/// renewal, which does Redis I/O and waits on the process-wide `voice_ops`
-/// mutex.
+/// without this check, which every frame in but heartbeats, whiteboard
+/// cursors and unsubscribes runs too. The transaction is read-only and ends
+/// before the renewal, which does Redis I/O and waits on the process-wide
+/// `voice_ops` mutex.
 async fn security_tick(
     state: &AppState,
     session: &CurrentSession,
@@ -1187,6 +1204,7 @@ async fn catch_up(
             }
         };
         let mut texts = Vec::new();
+        let replays = matches!(plan, CatchUp::Replay(_));
         match plan {
             CatchUp::None => {}
             CatchUp::Replay(events) => {
@@ -1202,6 +1220,7 @@ async fn catch_up(
             current,
             epoch,
             texts,
+            replays,
             snapshots: None,
         }));
     }
