@@ -1308,7 +1308,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         // The rows read there went, for a hole after missed messages: on
         // with the nearest ones, not somewhere among or past the new.
         pane.offset = 0.0;
+    } else if let (Some((_, delta, _)), Some(top)) = (pane.anchor, pane.top_written) {
+        // It was deleted: the next one takes its place.
+        let next = items.iter().position(|it| it.msg.created_at >= top);
+        pane.offset = next.map_or(max_offset, |i| starts[i] - delta);
     }
+    // Rows deleted while it was empty or further down.
+    pane.offset = pane.offset.clamp(0.0, max_offset);
     // Wheel and keys scroll; the reader takes the position over.
     let pointer_in = ui.rect_contains_pointer(rect);
     if pointer_in {

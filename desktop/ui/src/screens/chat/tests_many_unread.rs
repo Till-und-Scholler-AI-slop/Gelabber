@@ -425,6 +425,30 @@ fn an_own_message_leads_to_the_end() {
     assert_eq!(held, (held[0]..=3001).collect::<Vec<_>>());
 }
 
+/// Most of the messages are deleted while the reader stands far down among
+/// them: the last ones left are on the screen.
+#[test]
+fn the_screen_is_not_empty_after_many_messages_were_deleted() {
+    let _config = TempConfig::new("many-unread-blank");
+    let room = room(400, Some(400));
+    let api = api(&room);
+    let mut harness = open(&api);
+    scroll_until(&mut harness, 600.0, "message 210", |h| {
+        h.query_by_label("Nachricht 210").is_some()
+    });
+    scroll_until(&mut harness, -400.0, "message 380", |h| {
+        h.query_by_label("Nachricht 380").is_some()
+    });
+    room.lock().deleted.extend(211..=400);
+    for n in 211..=400 {
+        api.gateway.push(json!({
+            "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": n - 210, "ep": EPOCH, "i": id(n)
+        }));
+    }
+    wait_for_label(&mut harness, "Nachricht 210");
+    harness.get_by_label("Nachricht 205");
+}
+
 /// Without an answer around the read position the pages lead back to it.
 #[test]
 fn a_failed_request_falls_back_to_the_pages() {
