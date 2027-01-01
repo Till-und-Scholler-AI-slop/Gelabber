@@ -1187,6 +1187,10 @@ function makeMediaConnection(
         });
       else voice.deps?.onError?.(error);
     },
+    onFullLayer: () => {
+      if (current() && peer.connection)
+        void voice.videoBudget.enqueue(peer.connection).catch(() => {});
+    },
     onRepublished: () => {
       // New senders: the upload budget and priorities go on them again.
       if (!current() || !peer.connection) return;

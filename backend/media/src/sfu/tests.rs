@@ -214,6 +214,7 @@ fn publication(
         grant: Grant::new(),
         gate: Mutex::new(()),
         packet_samples: StdMutex::new(HashMap::new()),
+        full_layer: Default::default(),
         sharp: AtomicBool::new(false),
     })
 }
@@ -1234,9 +1235,10 @@ struct LayerFixture {
     channel: Uuid,
     video: Arc<Subscription>,
     audio: Arc<Subscription>,
+    owner_events: mpsc::Receiver<ServerFrame>,
 }
 async fn layer_fixture() -> LayerFixture {
-    let (sfu, owner, mic, _owner_events) = stopping_fixture().await;
+    let (sfu, owner, mic, owner_events) = stopping_fixture().await;
     let channel = owner.authority.claim.c;
     let room = sfu.room(channel).await.unwrap();
     let camera = publish_camera(&owner, &room).await;
@@ -1266,6 +1268,7 @@ async fn layer_fixture() -> LayerFixture {
         channel,
         video,
         audio,
+        owner_events,
     }
 }
 impl LayerFixture {
@@ -1508,6 +1511,68 @@ async fn a_camera_gets_its_full_layer_back_when_it_is_its_turn() {
         .unwrap();
     assert_eq!(preferred(), Some(2));
     f.leave().await;
+}
+
+/// GEL-1078: the full layer costs its sender most of the upload.
+#[tokio::test]
+async fn a_sender_hears_when_no_viewer_takes_its_full_layer_and_when_one_does() {
+    let mut f = layer_fixture().await;
+    let camera = f.video.publication.id();
+    let start = Instant::now();
+    let told = |f: &mut LayerFixture| {
+        let mut heard = None;
+        while let Ok(frame) = f.owner_events.try_recv() {
+            if let ServerFrame::FullLayer {
+                producer_id,
+                wanted,
+            } = frame
+            {
+                assert_eq!(producer_id, camera);
+                assert_eq!(heard.replace(wanted), None);
+            }
+        }
+        heard
+    };
+    let swept = async |f: &mut LayerFixture, after: u64| {
+        let now = start + Duration::from_secs(after);
+        f.sfu.sweep_full_layers(&f.room, now).await;
+        told(f)
+    };
+    let pause = |f: &LayerFixture| ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: f.video.consumer.id().to_string(),
+        generation: f.video.generation,
+    };
+    // A viewer that never says what it needs gets everything.
+    f.ready(&f.video).await;
+    assert_eq!(swept(&mut f, 0).await, None);
+    assert_eq!(swept(&mut f, 100).await, None);
+
+    // Small tile, then large again.
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    assert_eq!(swept(&mut f, 200).await, None);
+    assert_eq!(swept(&mut f, 240).await, Some(false));
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(told(&mut f), Some(true));
+
+    // Its page hidden, then back.
+    f.send(pause(&f)).await.unwrap();
+    assert_eq!(swept(&mut f, 300).await, None);
+    assert_eq!(swept(&mut f, 340).await, Some(false));
+    f.ready(&f.video).await;
+    assert_eq!(told(&mut f), Some(true));
+
+    // Nobody else in the call, then somebody.
+    f.sfu.leave(f.viewer.id, f.channel).await;
+    assert_eq!(swept(&mut f, 400).await, None);
+    assert_eq!(swept(&mut f, 440).await, Some(false));
+    let owner = f.video.publication.peer.clone();
+    let next = Viewer::join(&f.sfu, &owner, &f.room, 64).await;
+    f.sfu.attach_existing(f.channel, next.id).await;
+    assert_eq!(told(&mut f), Some(true));
+    f.sfu.leave(next.id, f.channel).await;
+    next.revoke(&f.sfu).await;
+    f.viewer.revoke(&f.sfu).await;
 }
 
 /// GEL-489's layer probe on a real viewer transport of a real worker.

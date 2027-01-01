@@ -41,8 +41,13 @@ const VIDEO_START_BITRATE_KBPS = 5000;
  * refuses more than 64 of all kinds. */
 const CONSUMER_REQUESTS = 32;
 
+/** How long "no viewer takes the full layer" holds. The server repeats it
+ * every 20 s (sfu/spare.rs); without word from it the layer is sent again. */
+const SPARED_MS = 60_000;
+
 export type RtpSenderParameters = {
   encodings: Array<{
+    active?: boolean;
     maxBitrate?: number;
     maxFramerate?: number;
     priority?: MediaPriority;
@@ -59,6 +64,8 @@ export type MediaSender = {
   readonly producerId: string;
   readonly track: MediaStreamTrack | null;
   readonly rtpSender: RTCRtpSender | undefined;
+  /** No viewer takes its full layer: it need not be sent now. */
+  readonly sparesFullLayer?: boolean;
   replaceTrack(track: MediaStreamTrack | null): Promise<void>;
   getParameters(): RtpSenderParameters;
   setParameters(params: RtpSenderParameters): Promise<void>;
@@ -94,6 +101,8 @@ export type MediaConnectionOptions = {
   /** Video sources went out again in another codec: their senders are new
    * and have none of the old ones' parameters. */
   onRepublished?(): void;
+  /** A sender's `sparesFullLayer` changed. */
+  onFullLayer?(): void;
   deviceFactory?: () => Promise<Device>;
   /** Test injection; production asks the browser. */
   hardwareVideo?: () => Promise<HardwareVideo>;
@@ -184,7 +193,59 @@ type Publication = {
   paused: boolean;
   /** The mode the server last heard for this screen producer. */
   sharp: boolean;
+  /** Until when its full layer is left out, by `performance.now()`. */
+  sparedUntil: number;
+  /** What it had sent when no viewer took the full layer. */
+  sentUnwanted: LayersSent | null;
 };
+/** What was sent so far of the full layer, and the frames of the smallest. */
+type LayersSent = {
+  at: number;
+  frames: number;
+  bytes: number;
+  /** Bitrate cap of the full layer. */
+  cap: number;
+  leastFrames: number;
+};
+async function layersSent(
+  sender: RTCRtpSender | undefined,
+): Promise<LayersSent | null> {
+  const layers = [...(sender?.getParameters().encodings ?? [])].sort(
+    (a, b) => (a.scaleResolutionDownBy ?? 1) - (b.scaleResolutionDownBy ?? 1),
+  );
+  const [full, least] = [layers[0], layers.at(-1)];
+  if (!sender || !full?.maxBitrate || full === least) return null;
+  const sent = new Map<unknown, RTCOutboundRtpStreamStats>();
+  for (const entry of (await sender.getStats()).values())
+    if (entry.type === "outbound-rtp" && entry.rid) sent.set(entry.rid, entry);
+  const frames = sent.get(full.rid)?.framesEncoded;
+  const bytes = sent.get(full.rid)?.bytesSent;
+  const leastFrames = sent.get(least?.rid)?.framesEncoded;
+  return frames === undefined ||
+    bytes === undefined ||
+    leastFrames === undefined
+    ? null
+    : {
+        at: performance.now(),
+        frames,
+        bytes,
+        cap: full.maxBitrate,
+        leastFrames,
+      };
+}
+/** Whether the line carried the full layer between two looks and had room for
+ * it: every frame, at a third of its bitrate cap or more. Where it only just
+ * fits, or not at all, a layer that was left out does not come back cleanly:
+ * the browser tries it, gives up, and the picture stands still for 1.6 s. */
+function carried(before: LayersSent, now: LayersSent): boolean {
+  const smallest = now.leastFrames - before.leastFrames;
+  const rate = ((now.bytes - before.bytes) * 8_000) / (now.at - before.at);
+  return (
+    smallest > 0 &&
+    now.frames - before.frames >= 0.9 * smallest &&
+    rate >= now.cap / 3
+  );
+}
 const VIDEO_KINDS: readonly TrackKind[] = ["v", "s"];
 /** The sound sent with a video source; the server ends it with its parent. */
 const CHILD: Partial<Record<TrackKind, TrackKind>> = { s: "sa" };
@@ -752,6 +813,9 @@ export class MediasoupConnection implements MediaConnection {
       get rtpSender() {
         return held.producer.rtpSender;
       },
+      get sparesFullLayer() {
+        return performance.now() < held.sparedUntil;
+      },
       replaceTrack: async (track) => {
         this.live();
         if (this.publications.get(input.kind) !== held)
@@ -781,6 +845,8 @@ export class MediasoupConnection implements MediaConnection {
       mime,
       paused: input.paused ?? false,
       sharp: false,
+      sparedUntil: 0,
+      sentUnwanted: null,
     };
     this.publications.set(input.kind, held);
     emitMediaHook("gelabber:media-producer", {
@@ -828,6 +894,35 @@ export class MediasoupConnection implements MediaConnection {
       ),
       vp9Svc,
     };
+  }
+  private wantFullLayer(held: Publication): void {
+    const spared = held.sender.sparesFullLayer;
+    held.sparedUntil = 0;
+    held.sentUnwanted = null;
+    if (spared) this.options.onFullLayer?.();
+  }
+  /** No viewer takes the full layer. It is left out when the line carried it
+   * since the server said so before. Only where viewers were seen to have it
+   * again within about a second: from Safari it took up to 5 s and more, and
+   * H.264, which comes from a hardware encoder, was not measured. */
+  private async spareFullLayer(held: Publication): Promise<void> {
+    if (
+      held.mime !== "video/vp8" ||
+      !/^(Chrome|Firefox)/.test(this.device?.handlerName ?? "")
+    )
+      return;
+    if (held.sender.sparesFullLayer) {
+      held.sparedUntil = performance.now() + SPARED_MS;
+      return;
+    }
+    const before = held.sentUnwanted;
+    const now = await layersSent(held.producer.rtpSender);
+    // Wanted, or said again, while the browser counted.
+    if (held.sentUnwanted !== before) return;
+    held.sentUnwanted = now;
+    if (!before || !now || !carried(before, now)) return;
+    held.sparedUntil = performance.now() + SPARED_MS;
+    this.options.onFullLayer?.();
   }
   private noteVideoCodecs(next: VideoCodecs): void {
     // The event can overtake the `capabilities` result, and the other way.
@@ -1066,6 +1161,13 @@ export class MediasoupConnection implements MediaConnection {
           this.publications.delete(kind);
           held.producer.close();
         }
+      return;
+    }
+    if (event.op === "fullLayer") {
+      for (const held of this.publications.values())
+        if (held.producer.id === event.producerId)
+          if (event.wanted) this.wantFullLayer(held);
+          else void this.spareFullLayer(held).catch(() => {});
       return;
     }
     if (event.op === "codecs") {

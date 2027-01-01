@@ -2816,3 +2816,154 @@ describe("cameras of a page that nobody sees (GEL-1033)", () => {
     expect(f.asked()).toEqual([]);
   });
 });
+
+describe("the full layer of the own camera (GEL-1078)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function sending(codec = "video/vp8", handler = "Chrome111") {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const onFullLayer = vi.fn();
+    const f = fixture(undefined, {
+      onFullLayer,
+      hardwareVideo: async () => ({ av1: false, h264: true, vp9Svc: false }),
+    });
+    f.device.handlerName = handler;
+    f.device.sendRtpCapabilities = {
+      codecs: [
+        ...capabilities.codecs!,
+        {
+          kind: "video",
+          mimeType: "video/H264",
+          preferredPayloadType: 102,
+          clockRate: 90000,
+          parameters: {
+            "packetization-mode": 1,
+            "profile-level-id": "42e01f",
+          },
+        },
+      ],
+    };
+    f.intercept((method) =>
+      method === "capabilities"
+        ? Promise.resolve({ codecs: { video: [codec], revision: 1 } })
+        : undefined,
+    );
+    await f.start();
+    const camera = await f.connection.publish(
+      publication("v", new Capture("camera", "video")),
+    );
+    const native = f.device.transports
+      .flatMap((transport) => transport.producers)
+      .find((producer) => producer.id === camera.producerId)!;
+    const frames = { r0: 0, r1: 0, r2: 0 };
+    let bytes = 0;
+    Object.assign(native.rtpSender, {
+      getParameters: () => ({
+        encodings: [
+          { rid: "r0", scaleResolutionDownBy: 4 },
+          { rid: "r1", scaleResolutionDownBy: 2 },
+          { rid: "r2", scaleResolutionDownBy: 1, maxBitrate: 2_000_000 },
+        ],
+      }),
+      getStats: async () =>
+        new Map(
+          Object.entries(frames).map(([rid, framesEncoded]) => [
+            rid,
+            { type: "outbound-rtp", rid, framesEncoded, bytesSent: bytes },
+          ]),
+        ),
+    });
+    return {
+      camera,
+      onFullLayer,
+      say: async (wanted: boolean, producerId = camera.producerId) => {
+        f.connection.handleEvent({ op: "fullLayer", producerId, wanted });
+        await tick();
+      },
+      /** 20 s in which the full layer has `share` of the frames, at `rate`. */
+      run: (share: number, rate = 1_000_000) => {
+        bytes += (rate / 8) * 20;
+        vi.advanceTimersByTime(20_000);
+        frames.r0 += 600;
+        frames.r1 += 600;
+        frames.r2 += 600 * share;
+      },
+    };
+  }
+
+  it("is left out once it was not wanted for a while, until it is wanted", async () => {
+    const { camera, say, run, onFullLayer } = await sending();
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(false);
+    run(1);
+    await say(false, "an-older-camera");
+    expect(camera.sparesFullLayer).toBe(false);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(true);
+    // Said again and again, it holds.
+    for (let round = 0; round < 5; round += 1) {
+      run(0);
+      await say(false);
+      expect(camera.sparesFullLayer).toBe(true);
+    }
+    expect(onFullLayer).toHaveBeenCalledTimes(1);
+    await say(true);
+    expect(camera.sparesFullLayer).toBe(false);
+    expect(onFullLayer).toHaveBeenCalledTimes(2);
+    // The count starts over.
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(false);
+  });
+
+  it("is sent again when the server says no more", async () => {
+    const { camera, say, run } = await sending();
+    await say(false);
+    run(1);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(true);
+    vi.advanceTimersByTime(60_000);
+    expect(camera.sparesFullLayer).toBe(false);
+  });
+
+  it("is sent when it is wanted while the frames are being counted", async () => {
+    const { camera, say, run } = await sending();
+    await say(false);
+    run(1);
+    const counting = say(false);
+    await say(true);
+    await counting;
+    expect(camera.sparesFullLayer).toBe(false);
+  });
+
+  it.each([
+    ["in H.264", "video/h264", "Chrome111"],
+    ["from Safari", "video/vp8", "Safari12"],
+  ])("is always sent %s", async (_, codec, handler) => {
+    const { camera, say, run, onFullLayer } = await sending(codec, handler);
+    await say(false);
+    run(1);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(false);
+    expect(onFullLayer).not.toHaveBeenCalled();
+  });
+
+  it("is left alone on a line that does not carry it", async () => {
+    const { camera, say, run, onFullLayer } = await sending();
+    await say(false);
+    for (const [share, rate] of [
+      [0, 0],
+      [0.5, 1_000_000],
+      // It only just fits.
+      [1, 600_000],
+    ]) {
+      run(share!, rate);
+      await say(false);
+      expect(camera.sparesFullLayer).toBe(false);
+    }
+    expect(onFullLayer).not.toHaveBeenCalled();
+    // The line got better.
+    run(1);
+    await say(false);
+    expect(camera.sparesFullLayer).toBe(true);
+  });
+});

@@ -42,6 +42,7 @@ mod recover;
 mod rest;
 mod rpc;
 mod sharp;
+mod spare;
 mod stats;
 mod stop;
 #[cfg(test)]
@@ -134,6 +135,8 @@ struct Publication {
     packet_samples: StdMutex<HashMap<u32, u64>>,
     /// The sender keeps text sharp (GEL-32, `screenMode`); screens only.
     sharp: AtomicBool,
+    /// Whether a viewer takes its full layer (spare.rs); cameras only.
+    full_layer: spare::FullLayer,
 }
 impl Publication {
     fn id(&self) -> String {
@@ -467,6 +470,7 @@ impl Sfu {
         });
         Self::watch_stats(Arc::downgrade(&sfu));
         Self::keep_sharp(Arc::downgrade(&sfu));
+        Self::spare_full_layers(Arc::downgrade(&sfu));
         Self::recover_layers(
             Arc::downgrade(&sfu),
             config.layer_probe,

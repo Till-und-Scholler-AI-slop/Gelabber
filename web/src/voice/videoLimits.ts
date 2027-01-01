@@ -13,7 +13,11 @@
 
 import { prioritizeSender } from "./mediaPriority.ts";
 import type { MediaPeer } from "./mediaPeer.ts";
-import type { MediaConnection } from "./mediasoupConnection.ts";
+import type {
+  MediaConnection,
+  MediaSender,
+  RtpSenderParameters,
+} from "./mediasoupConnection.ts";
 import {
   allocateVideoBitrates,
   STREAM_PROFILES,
@@ -23,8 +27,9 @@ import {
   type StreamProfileId,
 } from "./settings.ts";
 
-/** How often a sent capture's size is compared with the one its caps were
- * computed for: a shared window or tab can change size at any time. */
+/** How often a sent capture is compared with what its senders were told: a
+ * shared window or tab can change size at any time, and a full layer has to
+ * come back even when the browser refused it once. */
 const RESIZE_CHECK_MS = 2_000;
 
 /** Bits per pixel and frame: generous for screen content, still a hard ceiling. */
@@ -106,6 +111,34 @@ export function degradationFor(
   return mode === "sharp" ? "maintain-resolution" : undefined;
 }
 
+/** The full layer of a sender with several. */
+function fullLayer({ encodings }: RtpSenderParameters) {
+  if (encodings.length < 2) return undefined;
+  return encodings.reduce((full, next) =>
+    (next.scaleResolutionDownBy ?? 1) < (full.scaleResolutionDownBy ?? 1)
+      ? next
+      : full,
+  );
+}
+
+/** The senders of a running video. */
+function sendingVideo(pc: MediaConnection) {
+  return pc
+    .senders()
+    .filter(
+      (sender): sender is MediaSender & { track: MediaStreamTrack } =>
+        sender.track?.kind === "video" && sender.track.readyState !== "ended",
+    );
+}
+
+/** The full layer in `params` when the sender sends it and can spare it, or
+ * leaves it out although it is wanted. */
+function layerToSwitch(sender: MediaSender, params: RtpSenderParameters) {
+  const full = fullLayer(params);
+  const spared = full?.active === false;
+  return spared === !!sender.sparesFullLayer ? undefined : full;
+}
+
 function sizeOf(track: MediaStreamTrack): string {
   const settings = track.getSettings?.();
   return `${settings?.width ?? 0}x${settings?.height ?? 0}`;
@@ -182,22 +215,22 @@ export class VideoLimits {
     if (this.resizeTimer !== null) return;
     this.resizeTimer = setInterval(() => {
       const seat = this.seat();
-      const tracks = pc
-        .senders()
-        .map((sender) => sender.track)
-        .filter(
-          (track): track is MediaStreamTrack =>
-            track?.kind === "video" && track.readyState !== "ended",
-        );
+      const senders = sendingVideo(pc);
       if (
         seat.generation !== generation ||
         seat.connection !== pc ||
-        tracks.length === 0
+        senders.length === 0
       ) {
         this.stopResizeCheck();
         return;
       }
-      if (tracks.some((track) => this.sizes.get(track) !== sizeOf(track)))
+      if (
+        senders.some(
+          (sender) =>
+            this.sizes.get(sender.track) !== sizeOf(sender.track) ||
+            layerToSwitch(sender, sender.getParameters()),
+        )
+      )
         void this.enqueue(pc).catch(() => {});
     }, RESIZE_CHECK_MS);
   }
@@ -208,11 +241,7 @@ export class VideoLimits {
     revision: number,
   ): Promise<void> {
     if (!this.current(pc, generation, revision)) return;
-    const senders = pc
-      .senders()
-      .filter(
-        (s) => s.track?.kind === "video" && s.track.readyState !== "ended",
-      );
+    const senders = sendingVideo(pc);
     const profiles = senders.map((sender) =>
       sender.track ? this.profileFor(sender.track) : "balanced",
     );
@@ -253,6 +282,8 @@ export class VideoLimits {
         encoding.maxBitrate = bitrates[layer]!;
         encoding.maxFramerate = rates[layer]!;
       }
+      const full = layerToSwitch(sender, params);
+      if (full) full.active = !sender.sparesFullLayer;
       const degradation = degradationFor(mode);
       // Unset again when a Live leaves sharp mode.
       if (degradation) params.degradationPreference = degradation;
