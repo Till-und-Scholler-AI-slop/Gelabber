@@ -4,12 +4,14 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::logic::MEDIA_REQUEST_DEADLINE;
@@ -51,6 +53,23 @@ const MAX_FRAME: usize = 1 << 20;
 /// At most this many requests wait for answers at once.
 const MAX_PENDING: usize = 64;
 
+/// How a connection in doubt is asked for a sign of life (GEL-1108).
+#[derive(Clone, Copy)]
+pub(crate) struct Probing {
+    /// How long it may bring nothing at all; twice the newest answer's round
+    /// trip where that is more, up to [`MEDIA_REQUEST_DEADLINE`].
+    pub silence: Duration,
+    /// How often it is looked at meanwhile.
+    pub look: Duration,
+}
+
+impl Probing {
+    pub(crate) const CALL: Self = Self {
+        silence: Duration::from_millis(2500),
+        look: Duration::from_millis(500),
+    };
+}
+
 type Answer = Result<Value, MediaError>;
 
 pub(crate) struct MediaSocket {
@@ -58,6 +77,12 @@ pub(crate) struct MediaSocket {
     pending: Mutex<HashMap<u32, oneshot::Sender<Answer>>>,
     next: AtomicU32,
     closed: AtomicBool,
+    /// Frames received so far.
+    frames: AtomicU64,
+    /// How long the newest answer took.
+    round_trip: Mutex<Duration>,
+    /// A probe runs; `true`: the path came in doubt again since its question.
+    doubt: Mutex<Option<bool>>,
 }
 
 impl MediaSocket {
@@ -93,6 +118,9 @@ impl MediaSocket {
             pending: Mutex::new(HashMap::new()),
             next: AtomicU32::new(0),
             closed: AtomicBool::new(false),
+            frames: AtomicU64::new(0),
+            round_trip: Mutex::default(),
+            doubt: Mutex::default(),
         });
         tokio::spawn(async move {
             while let Some(message) = outgoing.recv().await {
@@ -109,6 +137,7 @@ impl MediaSocket {
                 let Some(socket) = reader.upgrade() else {
                     return;
                 };
+                socket.frames.fetch_add(1, Ordering::AcqRel);
                 match message {
                     Ok(Message::Text(text)) => socket.on_text(&text, &events),
                     // Pings are answered by tungstenite while reading.
@@ -193,12 +222,78 @@ impl MediaSocket {
             }
             id
         };
+        let asked = Instant::now();
         match tokio::time::timeout(MEDIA_REQUEST_DEADLINE, rx).await {
-            Ok(Ok(answer)) => answer,
+            Ok(Ok(answer)) => {
+                *self.round_trip.lock() = asked.elapsed();
+                answer
+            }
             Ok(Err(_)) => Err(MediaError::new("connection_closed")),
             Err(_) => {
                 self.pending.lock().remove(&id);
                 Err(MediaError::new("request_timeout"))
+            }
+        }
+    }
+
+    /// The path to the server is in doubt: a socket whose network went away
+    /// still looks open. `false` once it brought nothing for too long, neither
+    /// a frame nor media (`received`, in bytes); `true` when it answered, was
+    /// closed, or another probe asks for this doubt too.
+    pub(crate) async fn survives<F: Future<Output = u64>>(
+        &self,
+        probing: Probing,
+        received: impl Fn() -> F,
+    ) -> bool {
+        {
+            let mut doubt = self.doubt.lock();
+            if doubt.is_some() {
+                *doubt = Some(true);
+                return true;
+            }
+            *doubt = Some(false);
+        }
+        let survived = self.answers(probing, received).await;
+        *self.doubt.lock() = None;
+        survived
+    }
+
+    async fn answers<F: Future<Output = u64>>(
+        &self,
+        probing: Probing,
+        received: impl Fn() -> F,
+    ) -> bool {
+        let ask = || Box::pin(self.request("?", json!({})));
+        let mut question = ask();
+        let mut silent = Duration::ZERO;
+        let mut looked = Instant::now();
+        let mut known = (self.frames.load(Ordering::Acquire), received().await);
+        loop {
+            tokio::select! {
+                answer = &mut question => {
+                    if answer == Err(MediaError::new("connection_closed")) {
+                        return true;
+                    }
+                    let again = self.doubt.lock().replace(false) == Some(true);
+                    // Late on a line that still brings media: asked anew.
+                    if !again && answer != Err(MediaError::new("request_timeout")) {
+                        return true;
+                    }
+                    question = ask();
+                }
+                () = tokio::time::sleep_until(looked + probing.look) => {
+                    let now = Instant::now();
+                    // A computer that stood still hears only now what came.
+                    let passed = (now - looked).min(2 * probing.look);
+                    looked = now;
+                    let brought = (self.frames.load(Ordering::Acquire), received().await);
+                    silent = if brought == known { silent + passed } else { Duration::ZERO };
+                    known = brought;
+                    let limit = (2 * *self.round_trip.lock()).min(MEDIA_REQUEST_DEADLINE);
+                    if silent >= limit.max(probing.silence) {
+                        return false;
+                    }
+                }
             }
         }
     }
@@ -301,5 +396,94 @@ mod tests {
             socket.request("j", json!({})).await,
             Err(MediaError::new("connection_closed"))
         );
+    }
+
+    const SHORT: Probing = Probing {
+        silence: Duration::from_millis(200),
+        look: Duration::from_millis(20),
+    };
+
+    /// A socket to a server that answers a question after `delay`, or never;
+    /// with how many questions came.
+    async fn asked(delay: Option<Duration>) -> (Arc<MediaSocket>, Arc<AtomicU32>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let questions = Arc::new(AtomicU32::new(0));
+        let count = questions.clone();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let frame: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(frame["op"], "?");
+                count.fetch_add(1, Ordering::AcqRel);
+                let Some(delay) = delay else { continue };
+                tokio::time::sleep(delay).await;
+                let refused = json!({"op": "err", "id": frame["id"], "e": "bad_request"});
+                let _ = ws.send(Message::Text(refused.to_string().into())).await;
+            }
+        });
+        let (tx, events) = mpsc::unbounded_channel();
+        std::mem::forget(events);
+        (MediaSocket::connect(&url, tx).await.unwrap(), questions)
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_brings_nothing_does_not_survive() {
+        let (socket, _) = asked(None).await;
+        let begun = Instant::now();
+        assert!(!socket.survives(SHORT, async || 7).await);
+        assert!(begun.elapsed() >= SHORT.silence, "not before its time");
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_answers_survives() {
+        let (socket, questions) = asked(Some(Duration::ZERO)).await;
+        assert!(socket.survives(SHORT, async || 7).await);
+        assert!(socket.is_open());
+        assert_eq!(questions.load(Ordering::Acquire), 1);
+    }
+
+    /// The socket lags behind a full line, or was lost alone: sound that
+    /// still arrives is not cut off.
+    #[tokio::test]
+    async fn a_connection_that_still_brings_sound_survives_until_that_stops() {
+        let (socket, _) = asked(None).await;
+        let (bytes, begun) = (AtomicU64::new(0), Instant::now());
+        let sound = SHORT.silence * 4;
+        let received = async || {
+            if begun.elapsed() < sound {
+                bytes.fetch_add(80, Ordering::AcqRel);
+            }
+            bytes.load(Ordering::Acquire)
+        };
+        assert!(!socket.survives(SHORT, received).await);
+        assert!(begun.elapsed() >= sound, "given up while sound came");
+    }
+
+    /// A slow line gets twice the round trip it last showed.
+    #[tokio::test]
+    async fn a_slow_line_gets_longer() {
+        let (socket, _) = asked(Some(SHORT.silence * 2)).await;
+        assert!(!socket.survives(SHORT, async || 7).await, "not known yet");
+        *socket.round_trip.lock() = SHORT.silence * 2;
+        assert!(socket.survives(SHORT, async || 7).await);
+    }
+
+    /// The network changed again before the answer: the answer may be from
+    /// before, so it is asked once more, however often it changed.
+    #[tokio::test]
+    async fn a_new_doubt_meanwhile_asks_once_more() {
+        let (socket, questions) = asked(Some(SHORT.silence / 2)).await;
+        let first = socket.survives(SHORT, async || 7);
+        let more = async {
+            tokio::time::sleep(SHORT.silence / 4).await;
+            for _ in 0..5 {
+                assert!(socket.survives(SHORT, async || 7).await);
+            }
+        };
+        let (survived, ()) = tokio::join!(first, more);
+        assert!(survived);
+        assert_eq!(questions.load(Ordering::Acquire), 2);
     }
 }

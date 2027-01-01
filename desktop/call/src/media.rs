@@ -34,7 +34,7 @@ use crate::left_call::{LeftCall, Place};
 use crate::live_causes::LIMIT_SEND;
 use crate::logic::{self, Kind};
 use crate::program_volumes::{self, Wanted};
-use crate::socket::{MediaError, MediaSocket, SocketEvent};
+use crate::socket::{MediaError, MediaSocket, Probing, SocketEvent};
 use crate::{
     CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveApp, LiveSeat,
     LiveSound, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
@@ -1150,6 +1150,7 @@ pub(crate) fn on_gateway(inner: &Arc<Inner>, event: &GatewayEvent) {
     }
     match event {
         GatewayEvent::Ready => session.on_ready(),
+        GatewayEvent::PathDoubt => session.probe_media(),
         GatewayEvent::Frame(ServerFrame::Sig(sig)) => session.on_sig(sig),
         GatewayEvent::Frame(ServerFrame::Err { e, r, s, c }) => {
             // The reason is a code of its own, with its own sentence.
@@ -2968,7 +2969,10 @@ impl Session {
         // The new seat's replay says them again.
         inner.write(|s| s.live_causes.forget_owner_limits());
         self.publish_participants();
-        if !keep_media {
+        if keep_media {
+            // What cost the gateway its socket may have taken this one too.
+            self.probe_media();
+        } else {
             // A rebuild that waits goes ahead now: the way back is open.
             let wake = self.st.lock().rebuild_wake.take();
             match wake {
@@ -3372,6 +3376,7 @@ impl Session {
             return;
         }
         inner.write(|s| s.status = CallStatus::Reconnecting);
+        self.probe_media();
         let token = {
             let mut st = self.st.lock();
             if st.recovery.contains_key(direction) {
@@ -3413,6 +3418,31 @@ impl Session {
                 tracing::debug!("restart ICE {direction}: {}", logic::for_log(&e));
                 deadline.abort();
                 session.schedule_rebuild(generation);
+            }
+        });
+    }
+
+    /// The path to the media server is in doubt: a seat whose connection
+    /// brings nothing any more is made anew at once (GEL-1108). The gateway's
+    /// socket may be dead as well.
+    fn probe_media(self: &Arc<Self>) {
+        let (Some(inner), Some(seat)) = (self.inner(), self.seat()) else {
+            return;
+        };
+        let session = self.clone();
+        inner.runtime().spawn(async move {
+            let received = || {
+                let seat = seat.clone();
+                async move { blocking(move || seat.received()).await.unwrap_or_default() }
+            };
+            if seat.sock.survives(Probing::CALL, received).await {
+                return;
+            }
+            if let Some(inner) = session.inner().filter(|_| session.live()) {
+                tracing::debug!("media connection silent, a new seat");
+                inner.client().http().forget_connections();
+                inner.client().check_gateway();
+                session.schedule_rebuild(seat.generation);
             }
         });
     }
@@ -4438,6 +4468,19 @@ impl Seat {
             .get(direction)
             .cloned()
             .unwrap_or_else(|| "new".into())
+    }
+
+    /// The media bytes that arrived so far.
+    fn received(&self) -> u64 {
+        let Some(recv) = self.recv.lock().clone() else {
+            return 0;
+        };
+        let stats = recv.native.stats().unwrap_or_default();
+        logic::stats_entries(&stats)
+            .iter()
+            .filter(|e| e["type"] == "inbound-rtp")
+            .filter_map(|e| e["bytesReceived"].as_u64())
+            .sum()
     }
 
     /// Ends the seat: every request refused, `l` to the server, and the

@@ -65,6 +65,14 @@ impl Client {
         }
     }
 
+    /// Another connection to the server turned out dead: the gateway's may be
+    /// too.
+    pub fn check_gateway(&self) {
+        if let Some(gateway) = self.gateway() {
+            gateway.check();
+        }
+    }
+
     pub(super) fn stop_gateway(&self) {
         let mut slot = self.inner.gateway.lock();
         self.inner.gateway_generation.fetch_add(1, Ordering::AcqRel);
@@ -113,6 +121,7 @@ impl Client {
                 // Connected again: what waited for it goes now.
                 self.flush_outbox();
             }
+            GatewayEvent::PathDoubt => self.voice_hook(&GatewayEvent::PathDoubt),
             GatewayEvent::Event(event) => {
                 let (removed, created, closed, reread_dms, quiet) = self.write(|s| {
                     // An open post the account does not follow: only a

@@ -113,6 +113,9 @@ pub enum GatewayEvent {
     Status(GatewayStatus),
     /// Opened and resubscribed: recover what may have been missed.
     Ready,
+    /// The network under the open socket changed, or the computer slept:
+    /// other connections may have died unnoticed too.
+    PathDoubt,
     /// A sequenced chat event, delivered once (duplicates are dropped).
     Event(EventFrame),
     /// Resume was impossible for this topic: refetch it over REST.
@@ -400,6 +403,7 @@ enum Command {
     SetTopics(Vec<Topic>),
     Forget(Topic),
     Send(ClientFrame),
+    Check,
     Focus(FocusClaim),
     Stop,
 }
@@ -487,6 +491,12 @@ impl Gateway {
     /// Sent only while open; the web drops frames on a closed socket too.
     pub fn send(&self, frame: ClientFrame) {
         let _ = self.tx.send(Command::Send(frame));
+    }
+
+    /// An open socket has to show that it still works: another connection to
+    /// the server turned out dead.
+    pub fn check(&self) {
+        let _ = self.tx.send(Command::Check);
     }
 
     /// The app is in front (focused and active): no Web Push meanwhile;
@@ -648,7 +658,7 @@ impl Task {
                         self.forget_topic(topic);
                     }
                     Some(Command::Focus(claim)) => self.focus = claim,
-                    Some(Command::Send(_)) => {}
+                    Some(Command::Send(_) | Command::Check) => {}
                 },
             }
         }
@@ -678,7 +688,7 @@ impl Task {
                             return true;
                         }
                     }
-                    Some(Command::Send(_)) => {}
+                    Some(Command::Send(_) | Command::Check) => {}
                 },
             }
         }
@@ -823,6 +833,7 @@ impl Task {
                         && let Some((_, server)) = ends
                         && path.changed((self.config.route)(server), SystemTime::now())
                     {
+                        (self.handler)(GatewayEvent::PathDoubt);
                         if send(&mut sink, &ClientFrame::Probe).await.is_err() {
                             return Closed::Dropped;
                         }
@@ -832,6 +843,7 @@ impl Task {
                 _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
                     if last_server.elapsed() >= self.config.probe {
                         tracing::debug!("gateway socket silent after a network change");
+                        self.http.forget_connections();
                         return Closed::Dropped;
                     }
                     // Other frames came: a busy line, or what had arrived
@@ -853,6 +865,12 @@ impl Task {
                         Some(Command::SetTopics(topics)) => self.diff_topics(topics),
                         Some(Command::Forget(topic)) => self.forget_topic(topic),
                         Some(Command::Send(frame)) => vec![frame],
+                        // Where a question is open already, its answer does.
+                        Some(Command::Check) if due.is_some() => Vec::new(),
+                        Some(Command::Check) => {
+                            due = Some(tokio::time::Instant::now() + self.config.probe);
+                            vec![ClientFrame::Probe]
+                        }
                         Some(Command::Focus(claim)) => {
                             let said = self.focus.frame();
                             self.focus = claim;
@@ -1994,6 +2012,26 @@ mod tests {
         assert_eq!(nr, 1);
         let (_, first) = asked.frame(|nr, _| nr == 2);
         assert!(first.contains(r#""op":"s""#), "subscribed again: {first}");
+        asked.gateway.stop();
+        drop(asked.runtime);
+        let told = |e: &GatewayEvent| matches!(e, GatewayEvent::PathDoubt);
+        assert!(asked.events.try_iter().any(|e| told(&e)), "a call hears");
+    }
+
+    /// Another connection found dead: the socket is asked without a change of
+    /// the network that the system tells of.
+    #[test]
+    fn a_silent_socket_is_replaced_after_a_check() {
+        let asked = Asked::start(route_to, false);
+        asked.frame(|nr, _| nr == 1);
+        asked.gateway.check();
+        asked.gateway.check();
+        asked.frame(|nr, text| nr == 1 && text == r#"{"op":"?"}"#);
+        let (_, next) = asked.frame(|nr, text| nr == 2 || text == r#"{"op":"?"}"#);
+        assert!(
+            next.contains(r#""op":"s""#),
+            "asked once, then again: {next}"
+        );
         asked.gateway.stop();
         drop(asked.runtime);
     }
