@@ -1300,6 +1300,14 @@ impl State {
         }
     }
 
+    /// A message of mine, with the server's answer.
+    pub fn apply_sent(&mut self, message: Message) {
+        if let Some(channel) = self.channels.get_mut(&message.channel_id) {
+            channel.note_answer(&message);
+        }
+        self.apply_message(message);
+    }
+
     /// A message from a REST answer or a create/edit event. Histories not
     /// loaded yet stay untouched: opening fetches them.
     pub fn apply_message(&mut self, message: Message) {
@@ -1308,26 +1316,19 @@ impl State {
         };
         // While the first page loads, live rows are kept: they may be newer
         // than the page, and `replace` merges them in.
-        if !channel.loaded && !channel.loading {
+        if !channel.loaded && !channel.loading && !channel.asked {
             if let Some(nonce) = message.nonce {
                 channel.pending.retain(|p| p.nonce != nonce);
             }
             return;
         }
-        // An edit or reaction of a message older than the loaded window
-        // would hide everything between it and the window: paging fetches
-        // it (the web drops it too).
-        let below = channel.loaded
-            && channel.has_more
-            && channel.get(message.id).is_none()
-            && channel
-                .messages
-                .first()
-                .is_some_and(|oldest| message.order_key() < oldest.order_key());
-        if below {
-            return;
+        // An edit or reaction of it: paging fetches it (the web drops it too).
+        // Or my own, sent before all that is held came.
+        if channel.is_below(&message) {
+            channel.confirm(&message);
+        } else {
+            channel.upsert(message);
         }
-        channel.upsert(message);
     }
 
     /// Whether "Rückgängig" still brings back the deleted message `id`.
@@ -1373,6 +1374,12 @@ impl State {
                     // Someone who just wrote stopped typing.
                     if let Some(typers) = self.typing.get_mut(&message.channel_id) {
                         typers.remove(&message.author.id);
+                    }
+                    if let Some(history) = self.channels.get_mut(&message.channel_id) {
+                        match event.t {
+                            EventKind::E => history.note_edit(&message),
+                            _ => history.note_event(&message),
+                        }
                     }
                     self.apply_message(message);
                 }

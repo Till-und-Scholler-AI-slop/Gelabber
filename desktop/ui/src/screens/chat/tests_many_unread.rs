@@ -35,6 +35,8 @@ struct Room {
     /// The requests for messages, oldest first: "newest", "around 250",
     /// "before 220", "after 280".
     asked: Vec<String>,
+    /// The messages the channel was marked read up to.
+    marked: Vec<Option<i64>>,
 }
 
 type Shared = Arc<Mutex<Room>>;
@@ -78,18 +80,32 @@ impl Room {
         let limit = q.split('&').find_map(|p| p.strip_prefix("limit="));
         let limit: i64 = limit.map_or(50, |n| n.parse().expect("a limit"));
         if let Some(before) = cursor(&q, "before=") {
-            let mut rows = self.rows(1..=before - 1);
-            let older = rows.len().saturating_sub(limit as usize);
-            json!({"messages": rows.split_off(older), "has_more": older > 0})
+            self.before(before, limit as usize)
         } else if let Some(after) = cursor(&q, "after=") {
             let mut rows = self.rows(after + 1..=self.newest);
             let has_more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
             json!({"messages": rows, "has_more": has_more})
         } else {
-            let rows = self.rows(self.newest - limit + 1..=self.newest);
-            json!({"messages": rows, "has_more": self.newest > limit})
+            self.before(self.newest + 1, limit as usize)
         }
+    }
+
+    /// The last `limit` messages before `n`.
+    fn before(&self, n: i64, limit: usize) -> Value {
+        let mut rows = self.rows(1..=n - 1);
+        let older = rows.len().saturating_sub(limit);
+        json!({"messages": rows.split_off(older), "has_more": older > 0})
+    }
+
+    /// Message `n` with 30 on each side.
+    fn around(&self, n: i64) -> Vec<Value> {
+        let mut rows = self.rows(n..=self.newest);
+        rows.truncate(31);
+        let mut all = self.before(n, 30)["messages"].take();
+        let all = all.as_array_mut().expect("messages");
+        all.append(&mut rows);
+        std::mem::take(all)
     }
 
     fn answer(&mut self, method: &str, path: &str, body: &str) -> Option<Reply> {
@@ -122,7 +138,7 @@ impl Room {
             return Some(match at {
                 Some(n) if self.deleted.contains(&n) => Reply::error(404, "not_found"),
                 Some(n) => Reply::json(json!({
-                    "target_id": id(n), "messages": self.rows(n - 30..=n + 30),
+                    "target_id": id(n), "messages": self.around(n),
                     "before": "", "after": "",
                 })),
                 None => Reply::json(self.page()),
@@ -137,6 +153,10 @@ impl Room {
             sent["nonce"] = body["nonce"].clone();
             self.sent.push((self.newest, sent.clone()));
             return Some(Reply::json(sent));
+        }
+        if (method, path) == ("PUT", &*format!("/channels/{ALLGEMEIN}/read")) {
+            let body: Value = serde_json::from_str(body).ok()?;
+            self.marked.push(body["message_id"].as_str().map(number));
         }
         let mut reply = workspace(method, path)?;
         let rights = reply.body.get_mut("permissions");
@@ -167,6 +187,7 @@ fn room(newest: i64, read: Option<i64>) -> Shared {
         sent: vec![],
         fails: "",
         asked: vec![],
+        marked: vec![],
     }))
 }
 
@@ -241,15 +262,7 @@ fn scroll_until(harness: &mut Harness, dy: f32, what: &str, done: impl Fn(&Harne
         if done(harness) {
             return;
         }
-        let at = harness.ctx.content_rect().center();
-        harness.event(egui::Event::PointerMoved(at));
-        harness.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, dy),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: egui::Modifiers::NONE,
-        });
+        wheel(harness, dy);
         wait_until_idle(harness);
     }
     panic!("scrolled and never saw {what}");
@@ -363,6 +376,20 @@ fn reading_back_from_there_loads_older_messages() {
     assert_eq!(read_marks(&api), 0);
 }
 
+/// A message the server has and the list does not know of yet stays unread.
+#[test]
+fn the_read_mark_names_the_newest_message_shown() {
+    let _config = TempConfig::new("many-unread-mark");
+    let room = room(400, Some(390));
+    let api = api(&room);
+    let mut harness = open(&api);
+    scroll_until(&mut harness, -400.0, "the newest message", |h| {
+        h.query_by_label("Nachricht 400").is_some()
+    });
+    wait_for(&mut harness, "the read mark", |_| read_marks(&api) > 0);
+    assert!(room.lock().marked.iter().all(|m| *m == Some(400)));
+}
+
 /// The button to the end asks once, and the keys lead back.
 #[test]
 fn the_button_goes_to_the_newest_message() {
@@ -423,6 +450,30 @@ fn an_own_message_leads_to_the_end() {
     // The page came before or after the message was there.
     assert!(held[0] == 2951 || held[0] == 2952, "{held:?}");
     assert_eq!(held, (held[0]..=3001).collect::<Vec<_>>());
+}
+
+/// Most of the messages are deleted while the reader stands far down among
+/// them: the last ones left are on the screen.
+#[test]
+fn the_screen_is_not_empty_after_many_messages_were_deleted() {
+    let _config = TempConfig::new("many-unread-blank");
+    let room = room(400, Some(400));
+    let api = api(&room);
+    let mut harness = open(&api);
+    scroll_until(&mut harness, 600.0, "message 210", |h| {
+        h.query_by_label("Nachricht 210").is_some()
+    });
+    scroll_until(&mut harness, -400.0, "message 380", |h| {
+        h.query_by_label("Nachricht 380").is_some()
+    });
+    room.lock().deleted.extend(211..=400);
+    for n in 211..=400 {
+        api.gateway.push(json!({
+            "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": n - 210, "ep": EPOCH, "i": id(n)
+        }));
+    }
+    wait_for_label(&mut harness, "Nachricht 210");
+    harness.get_by_label("Nachricht 205");
 }
 
 /// Without an answer around the read position the pages lead back to it.
@@ -531,4 +582,182 @@ fn the_list_goes_on_after_all_its_messages_were_deleted() {
     let held = held(&mut harness);
     let left = |n: &i64| !(220..=280).contains(n);
     assert_eq!(held, (held[0]..=400).filter(left).collect::<Vec<_>>());
+}
+
+/// Every message the list holds at its end is deleted: the ones before them
+/// load.
+#[test]
+fn the_list_goes_back_after_its_newest_messages_were_deleted() {
+    let _config = TempConfig::new("many-unread-newest-deleted");
+    let room = room(400, Some(400));
+    let api = api(&room);
+    let mut harness = open(&api);
+    let gone = held(&mut harness);
+    room.lock().deleted.extend(&gone);
+    for (n, message) in gone.iter().enumerate() {
+        api.gateway.push(json!({
+            "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": n + 1, "ep": EPOCH,
+            "i": id(*message)
+        }));
+    }
+    let newest = format!("Nachricht {}", gone[0] - 1);
+    wait_for_label(&mut harness, &newest);
+}
+
+/// A reader who wanders at random while messages come and go and events are
+/// missed. After every step the screen shows the messages in order, none
+/// twice, none deleted and none left out between two, the line stands over
+/// the first unread one, and nothing counts as read that was not shown.
+/// `GELABBER_READERS=10..60` takes these seeds instead of the fixed ones.
+#[test]
+fn a_reader_at_random_sees_every_message_once() {
+    let _config = TempConfig::new("many-unread-random");
+    let seeds = std::env::var("GELABBER_READERS").ok();
+    let range = seeds.as_ref().and_then(|s| s.split_once(".."));
+    match range.map(|(from, to)| (from.parse(), to.parse())) {
+        Some((Ok(from), Ok(to))) => (from..to).for_each(read_at_random),
+        _ => [1, 4].into_iter().for_each(read_at_random),
+    }
+}
+
+fn read_at_random(seed: u64) {
+    let mut state = seed;
+    let mut below = move |n: u64| {
+        // SplitMix64.
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n) as i64
+    };
+    let read = 100 + below(150);
+    let room = room(400, Some(read));
+    let api = api(&room);
+    let mut harness = open(&api);
+    let client = harness.state_mut().app().expect("the app").client().clone();
+    let holds = |what: &dyn Fn(&gelabber_client::ChannelMessages) -> bool| {
+        client.with_state(|s| s.messages(ALLGEMEIN.parse().expect("id")).is_some_and(what))
+    };
+    let (mut events, mut seen) = (0, 0);
+    let mut log = Vec::new();
+    for _ in 0..25 {
+        check_screen(
+            &harness,
+            &room,
+            read,
+            &mut seen,
+            &format!("{seed}: {log:?}"),
+        );
+        let here = held(&mut harness);
+        let step = match below(12) {
+            0..=2 => ("up", below(6000)),
+            3..=6 => ("down", below(6000)),
+            7 => ("arrives", 0),
+            8 => ("deleted", below(3)),
+            9 => ("to the newest", 0),
+            10 => ("away and back", 0),
+            _ => ("missed", below(80)),
+        };
+        log.push(step);
+        match step {
+            ("up", dy) => wheel(&mut harness, dy as f32),
+            ("down", dy) => wheel(&mut harness, -dy as f32),
+            ("arrives", _) => {
+                events += 1;
+                arrives(&api, &room, events);
+                let new = room.lock().newest;
+                wait_for(&mut harness, "the message", |_| {
+                    holds(&|h| h.latest().last().is_some_and(|m| m.created_order == new))
+                });
+            }
+            ("deleted", some) => {
+                let gone = here.iter().filter(|n| some == 0 || *n % (some + 1) == 0);
+                for n in gone {
+                    // The list gets shorter with each: the last one may be on
+                    // the screen for a moment before it goes as well.
+                    seen = seen.max(*n);
+                    events += 1;
+                    room.lock().deleted.push(*n);
+                    api.gateway.push(json!({
+                        "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": events,
+                        "ep": EPOCH, "i": id(*n)
+                    }));
+                }
+                let gone = room.lock().deleted.clone();
+                wait_for(&mut harness, "the deletes", |_| {
+                    holds(&|h| !h.messages.iter().any(|m| gone.contains(&m.created_order)))
+                });
+            }
+            ("to the newest", _) => {
+                if harness.query_by_label(TO_NEWEST).is_some() {
+                    click(&mut harness, TO_NEWEST);
+                }
+            }
+            ("away and back", _) => {
+                go(&mut harness, MUSIK);
+                go(&mut harness, ALLGEMEIN);
+            }
+            (_, more) => {
+                asked(&room);
+                room.lock().newest += more;
+                let gone = here.iter().filter(|n| *n % 5 == 0);
+                room.lock().deleted.extend(gone);
+                api.gateway
+                    .push(json!({"op": "gap", "s": HOME, "c": ALLGEMEIN, "ep": EPOCH}));
+                wait_for(&mut harness, "the rows read again", |_| {
+                    !room.lock().asked.is_empty()
+                });
+            }
+        }
+        wait_until_idle(&mut harness);
+    }
+}
+
+fn wheel(harness: &mut Harness, dy: f32) {
+    let at = harness.ctx.content_rect().center();
+    harness.event(egui::Event::PointerMoved(at));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+#[track_caller]
+fn check_screen(harness: &Harness, room: &Shared, read: i64, seen: &mut i64, walk: &str) {
+    let texts = painted_texts(harness);
+    let mut shown: Vec<(f32, i64)> = texts
+        .iter()
+        .filter_map(|(text, at)| Some((at.top(), text.strip_prefix("Nachricht ")?.parse().ok()?)))
+        .collect();
+    shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let room = room.lock();
+    let there = |n: &i64| !room.deleted.contains(n);
+    let rows: Vec<i64> = shown.iter().map(|(_, n)| *n).collect();
+    if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        let truth: Vec<i64> = (*first..=*last).filter(there).collect();
+        assert_eq!(rows, truth, "on screen in walk {walk}");
+        *seen = (*seen).max(*last);
+    } else {
+        assert!(
+            !(1..=room.newest).any(|n| there(&n)),
+            "empty in walk {walk}"
+        );
+    }
+    let marked = room.marked.iter().map(|m| m.expect("a message")).max();
+    assert!(
+        marked <= Some(*seen),
+        "{marked:?} read, {seen} seen in walk {walk}"
+    );
+    let line = texts.iter().find(|(text, _)| text == NEW);
+    if let (Some((_, line)), None) = (line, marked) {
+        let under = shown.iter().find(|(top, _)| *top > line.top());
+        let first = (read + 1..=room.newest).find(there);
+        assert!(
+            under.is_none_or(|(_, n)| Some(*n) == first),
+            "the line in walk {walk}"
+        );
+    }
 }

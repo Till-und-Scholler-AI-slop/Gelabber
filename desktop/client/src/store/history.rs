@@ -1,8 +1,11 @@
 use super::{PendingMessage, TOMBSTONES};
 use crate::http::ApiError;
-use crate::models::{Message, MessagePage, Reply, Timestamp};
+use crate::models::{Message, MessagePage, Reply, Timestamp, cursor};
 use gelabber_i18n::shell;
 use uuid::Uuid;
+
+/// How many edits are kept for pages on their way.
+const EDITS: usize = 64;
 
 /// One conversation's loaded history.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -11,6 +14,12 @@ pub struct ChannelMessages {
     pub messages: Vec<Message>,
     /// Older messages exist on the server.
     pub has_more: bool,
+    /// Where the oldest page began: older ones come before it, also once
+    /// its messages were deleted.
+    pub(super) start: Option<(Timestamp, Uuid)>,
+    /// A page was asked for: what comes live from then on is kept, also when
+    /// that fails, for another one may be on its way.
+    pub(crate) asked: bool,
     pub loaded: bool,
     pub loading: bool,
     pub loading_older: bool,
@@ -21,6 +30,15 @@ pub struct ChannelMessages {
     /// The newest row that joins the older ones, once events were missed:
     /// rows after it came live, with messages missing in between.
     pub(super) joined: Option<(Timestamp, Uuid)>,
+    /// Rows up to it were here when events were missed, and no page read
+    /// since says what became of them.
+    pub(super) unsure: Option<(Timestamp, Uuid)>,
+    /// The newest message held when events were last missed: one up to it
+    /// that a page read since then lacks was deleted.
+    pub(super) heard: Option<(Timestamp, Uuid)>,
+    /// The newest row before those the server answered me with, until their
+    /// own events come: what was missed in between is not known yet.
+    pub(super) answered: Option<(Timestamp, Uuid)>,
     /// How often events were missed, for a page asked for before that.
     pub(crate) gaps: u64,
     /// The last read mark was not saved ("Lesestatus nicht gespeichert.").
@@ -29,6 +47,9 @@ pub struct ChannelMessages {
     pub apart: Option<Apart>,
     /// The newest deleted ids, oldest first; never shown again.
     pub(super) deleted: std::collections::VecDeque<Uuid>,
+    /// Messages as their last edits made them, the newest edit last: a page
+    /// on its way may have been read before.
+    pub(super) edited: std::collections::VecDeque<Message>,
     /// Deleted here, out of sight until the server knows of it.
     pub(super) withheld: Vec<Withheld>,
 }
@@ -94,8 +115,22 @@ impl ChannelMessages {
             return false;
         };
         let message = self.withheld.remove(at).message;
-        self.upsert(message);
+        // The list went elsewhere meanwhile: paging brings it.
+        if !self.is_below(&message) {
+            self.upsert(message);
+        }
         true
+    }
+
+    /// Whether `message` is older than the rows while more messages lie
+    /// between: as a row it would hide them.
+    pub(super) fn is_below(&self, message: &Message) -> bool {
+        self.loaded
+            && self.has_more
+            && self.get(message.id).is_none()
+            && self
+                .start()
+                .is_some_and(|start| message.order_key() < start)
     }
 
     /// The withheld messages whose delete has not left yet.
@@ -110,12 +145,17 @@ impl ChannelMessages {
         held.is_some_and(|w| std::mem::take(&mut w.undoable))
     }
 
-    /// Inserts or updates by id; a stale copy never replaces a newer one.
-    /// Clears the pending row its nonce names.
-    pub fn upsert(&mut self, message: Message) {
+    /// Clears the pending row that `message` is.
+    pub(super) fn confirm(&mut self, message: &Message) {
         if let Some(nonce) = message.nonce {
             self.pending.retain(|p| p.nonce != nonce);
         }
+    }
+
+    /// Inserts or updates by id; a stale copy never replaces a newer one.
+    /// Clears the pending row its nonce names.
+    pub fn upsert(&mut self, message: Message) {
+        self.confirm(&message);
         if self.deleted.contains(&message.id) {
             return;
         }
@@ -133,9 +173,8 @@ impl ChannelMessages {
             self.refresh_replies(&updated);
             return;
         }
-        let last = self.messages.last().map(Message::order_key);
         if let Some(apart) = &mut self.apart
-            && last.is_none_or(|last| message.order_key() > last)
+            && message.order_key() > apart.end
         {
             if let Some(held) = apart.ahead.iter_mut().find(|m| m.id == message.id) {
                 held.update(message);
@@ -147,6 +186,15 @@ impl ChannelMessages {
             return;
         }
         insert(&mut self.messages, message);
+    }
+
+    /// An edit came live: a page read before it does not undo it.
+    pub(super) fn note_edit(&mut self, message: &Message) {
+        self.edited.retain(|m| m.id != message.id);
+        self.edited.push_back(message.clone());
+        if self.edited.len() > EDITS {
+            self.edited.pop_front();
+        }
     }
 
     /// Every message held, also what is not among the rows yet.
@@ -217,24 +265,13 @@ impl ChannelMessages {
     /// [`Self::replace`]; what is held up to `before` came before the page
     /// was read, so rows it lacks were deleted.
     fn replace_after(&mut self, mut page: MessagePage, before: Option<(Timestamp, Uuid)>) {
-        let first_load = !self.loaded;
-        self.without_deleted(&mut page.messages);
+        self.start = page.messages.first().map(Message::order_key);
         let newest = page.messages.last().map(Message::order_key);
-        // With more history on the server, a row older than the page (an
-        // edit of an old message) would hide everything between.
-        let oldest = page
-            .messages
-            .first()
-            .filter(|_| page.has_more)
-            .map(Message::order_key);
+        self.bring_up(&mut page.messages);
         let held = std::mem::replace(&mut self.messages, page.messages);
         for message in held {
-            let keep = if first_load {
-                oldest.is_none_or(|o| message.order_key() >= o)
-            } else {
-                Some(message.order_key()) > newest.max(before)
-            };
-            if keep {
+            let live = Some(message.order_key()) > newest.max(before);
+            if live || self.get(message.id).is_some() {
                 self.upsert(message);
             }
         }
@@ -245,8 +282,14 @@ impl ChannelMessages {
         self.error = None;
     }
 
-    /// Leaves out of a page what was deleted here.
-    fn without_deleted(&mut self, page: &mut Vec<Message>) {
+    /// Brings a page up to what came live: without what was deleted, and
+    /// with the newest edits.
+    fn bring_up(&mut self, page: &mut Vec<Message>) {
+        for message in page.iter_mut() {
+            if let Some(edited) = self.edited.iter().find(|m| m.id == message.id) {
+                message.update(edited.clone());
+            }
+        }
         page.retain(|m| {
             if let Some(held) = self.withheld.iter_mut().find(|w| w.message.id == m.id) {
                 held.message.update(m.clone());
@@ -260,7 +303,8 @@ impl ChannelMessages {
     /// held; `newest` as [`Apart::newest`] says.
     pub(crate) fn set_apart(&mut self, mut page: MessagePage, newest: i64) {
         let end = page.messages.last().map(Message::order_key);
-        self.without_deleted(&mut page.messages);
+        self.start = page.messages.first().map(Message::order_key);
+        self.bring_up(&mut page.messages);
         let held = std::mem::replace(&mut self.messages, page.messages);
         let held = self.apart.take().map_or(held, |apart| apart.ahead);
         self.apart = Some(Apart {
@@ -272,18 +316,24 @@ impl ChannelMessages {
                 .collect(),
             ..Apart::default()
         });
+        self.unsure = None;
         self.has_more = page.has_more;
         self.loaded = true;
         self.loading_older = false;
         self.stale = false;
-        self.joined = None;
         self.error = None;
     }
 
-    /// The page after `from`, asked for when [`Self::gaps`] was `gaps`:
-    /// rows in its range that it lacks were deleted meanwhile. The last one
-    /// joins the rows with what came live.
-    pub(crate) fn take_newer(&mut self, page: MessagePage, from: (Timestamp, Uuid), gaps: u64) {
+    /// Whether a page after `from` joins the rows [`Self::apart`].
+    pub(crate) fn reaches(&self, from: (Timestamp, Uuid)) -> bool {
+        let start = self.start().is_some_and(|start| start.0 <= from.0);
+        start && self.apart.as_ref().is_some_and(|a| from <= a.end)
+    }
+
+    /// The page after `from`, read since events were last missed: rows in
+    /// its range that it lacks were deleted meanwhile. The last one joins
+    /// the rows with what came live.
+    pub(crate) fn take_newer(&mut self, mut page: MessagePage, from: (Timestamp, Uuid)) {
         let Some(apart) = &mut self.apart else {
             return;
         };
@@ -294,7 +344,10 @@ impl ChannelMessages {
             return;
         }
         let end = page.messages.last().map(Message::order_key);
-        apart.end = apart.end.max(end.unwrap_or(from));
+        self.bring_up(&mut page.messages);
+        if let Some(apart) = &mut self.apart {
+            apart.end = apart.end.max(end.unwrap_or(from));
+        }
         self.messages.retain(|m| {
             let key = m.order_key();
             key <= from
@@ -303,9 +356,10 @@ impl ChannelMessages {
         });
         let ahead = (!page.has_more).then(|| self.apart.take().unwrap_or_default().ahead);
         let live = ahead.into_iter().flatten();
-        let live = live.filter(|m| Some(m.order_key()) > end);
+        let live = live.filter(|m| Some(m.order_key()) > end.max(self.heard));
+        let live: Vec<Message> = live.collect();
         if !page.has_more {
-            self.joined = (self.gaps != gaps).then(|| end.unwrap_or(from));
+            self.joined = None;
         }
         for message in page.messages.into_iter().chain(live) {
             // Past the rows, not among what waits.
@@ -316,21 +370,21 @@ impl ChannelMessages {
     }
 
     /// Lets go of rows that are [`Self::apart`]: the conversation loads as
-    /// if for the first time.
+    /// if for the first time. What came live stays: a page on its way may
+    /// have been read before it.
     pub(crate) fn forget_apart(&mut self) {
-        if self.apart.take().is_some() {
-            self.messages.clear();
+        if let Some(apart) = self.apart.take() {
+            self.messages = apart.ahead;
             self.has_more = false;
             self.loaded = false;
             self.loading_older = false;
             self.stale = false;
-            self.joined = None;
             self.error = None;
         }
     }
 
     /// An older page goes in front; duplicates are skipped.
-    pub fn prepend(&mut self, page: MessagePage) {
+    pub fn prepend(&mut self, mut page: MessagePage) {
         self.loading_older = false;
         // Nothing in it could be read: the cursor would not move and the
         // pane would ask for the same page again. The error row stops it.
@@ -339,6 +393,10 @@ impl ChannelMessages {
             return;
         }
         self.has_more = page.has_more;
+        if let Some(first) = page.messages.first() {
+            self.start = Some(first.order_key());
+        }
+        self.bring_up(&mut page.messages);
         for message in page.messages {
             if self.get(message.id).is_none() {
                 self.upsert(message);
@@ -350,61 +408,143 @@ impl ChannelMessages {
     /// rows held.
     pub(super) fn missed(&mut self) {
         self.gaps += 1;
+        self.heard = self.newest();
+        self.unsure = self.heard;
         if self.joined.is_none() {
             // No row: earlier than any message.
-            self.joined = Some(self.newest().unwrap_or_default());
+            self.joined = Some(self.answered.or(self.newest()).unwrap_or_default());
+        }
+        self.answered = None;
+    }
+
+    /// A message of mine comes with the answer, ahead of its event.
+    pub(super) fn note_answer(&mut self, message: &Message) {
+        let newest = self.newest();
+        if Some(message.order_key()) > newest {
+            self.answered.get_or_insert(newest.unwrap_or_default());
+        }
+    }
+
+    /// An event brings `message`; all before it came too.
+    pub(super) fn note_event(&mut self, message: &Message) {
+        if Some(message.order_key()) >= self.newest() {
+            self.answered = None;
         }
     }
 
     fn newest(&self) -> Option<(Timestamp, Uuid)> {
-        self.messages.last().map(Message::order_key)
+        let live = self.latest().last().map(Message::order_key);
+        live.max(self.messages.last().map(Message::order_key))
     }
 
-    /// The newest page, asked for when [`Self::gaps`] was `gaps`: rows in
-    /// its range that it lacks were deleted meanwhile. When it does not
-    /// reach the rows held before events were missed, it replaces them:
-    /// nobody would see the hole between.
-    pub fn merge_latest(&mut self, page: MessagePage, gaps: u64) {
+    /// The newest page, read since events were last missed: rows in its
+    /// range that it lacks were deleted meanwhile. When it does not reach
+    /// the rows held before events were missed, it replaces them: nobody
+    /// would see the hole between.
+    pub fn merge_latest(&mut self, mut page: MessagePage) {
         if let Some(apart) = self.apart.take() {
             // The rows go; what came live is newer than the page or in it.
             self.messages = apart.ahead;
-            self.joined = None;
             self.loaded = false;
         }
-        let joined = self.joined.or_else(|| self.newest());
         let first = page.messages.first().map(Message::order_key);
+        let last = page.messages.last().map(Message::order_key);
+        let held = self.messages.first().map(Message::order_key);
+        if self.loaded && self.joined.is_none() && last.is_some() && last.max(self.heard) < held {
+            // A later answer came first: with this one, nobody would see
+            // the hole between.
+            return;
+        }
+        let joined = self.joined.take().or_else(|| self.newest());
         let overlaps = self.loaded && first.is_some() && first <= joined;
-        // The page was read after the last missed event.
-        let before = self.joined.filter(|_| self.gaps == gaps);
-        // Events missed since the page was asked for may be missing in it.
-        self.joined = (self.gaps != gaps).then(|| {
-            let newest = page.messages.last().map(Message::order_key);
-            newest.unwrap_or_default()
-        });
         if !overlaps {
-            self.replace_after(page, before);
+            self.replace_after(page, self.heard);
+            self.unsure = None;
             return;
         }
         let start = page.messages[0].order_key();
-        let end = page.messages[page.messages.len() - 1].order_key();
+        self.bring_up(&mut page.messages);
+        if self.start().is_none_or(|held| start <= held) {
+            self.start = Some(start);
+            self.has_more = page.has_more;
+        }
         // Rows before the page are older ones, if there are any. Rows past
         // its end came live after it was read, except those from before the
         // missed events.
         self.messages.retain(|m| {
             let key = m.order_key();
             page.has_more && key < start
-                || Some(key) > before.max(Some(end))
+                || Some(key) > self.heard.max(last)
                 || page.messages.iter().any(|p| p.id == m.id)
         });
         for message in page.messages {
             self.upsert(message);
         }
+        self.unsure = self.unsure.map(|unsure| unsure.min(start));
         self.stale = false;
         self.error = None;
     }
 
+    /// The rows were all read again since events were missed `gaps` times.
+    pub(crate) fn rechecked(&mut self, gaps: u64) {
+        if self.gaps == gaps {
+            self.unsure = None;
+        }
+    }
+
+    pub(crate) fn unsure(&self) -> Option<(Timestamp, Uuid)> {
+        self.unsure
+    }
+
+    /// Where to read the rows up to [`Self::unsure`] again from.
+    pub(crate) fn recheck(&self) -> Option<(Timestamp, Uuid)> {
+        let first = self.messages.first()?.order_key();
+        let start = self.start()?;
+        (Some(first) < self.unsure).then_some((start.0, Uuid::nil()))
+    }
+
+    /// The page after `from`, for the rows up to `asked`: what those from
+    /// before missed events are now. Where the next page follows, while one
+    /// is needed.
+    pub(crate) fn take_recheck(
+        &mut self,
+        mut page: MessagePage,
+        from: (Timestamp, Uuid),
+        asked: (Timestamp, Uuid),
+    ) -> Option<(Timestamp, Uuid)> {
+        let unsure = self.unsure?;
+        if self.start().is_none_or(|start| from.0 < start.0) {
+            // Other rows took their place.
+            return self.recheck();
+        }
+        let end = page.messages.last().map(Message::order_key);
+        let end = end.filter(|end| page.has_more && *end < asked);
+        let upto = end.unwrap_or(asked);
+        self.bring_up(&mut page.messages);
+        self.messages.retain(|m| {
+            let key = m.order_key();
+            let covered = key > from && key <= upto;
+            !covered || page.messages.iter().any(|p| p.id == m.id)
+        });
+        for message in page.messages {
+            if message.order_key() <= upto {
+                self.upsert(message);
+            }
+        }
+        if upto >= unsure {
+            self.unsure = None;
+        }
+        self.unsure.map(|_| upto)
+    }
+
+    /// Where the next older page ends; another one once that was loaded.
+    pub fn start(&self) -> Option<(Timestamp, Uuid)> {
+        let first = self.messages.first().map(Message::order_key);
+        first.into_iter().chain(self.start).min()
+    }
+
     pub fn oldest_cursor(&self) -> Option<String> {
-        self.messages.first().map(Message::cursor)
+        self.start().map(cursor)
     }
 }
 

@@ -130,26 +130,24 @@ fn live_rows_survive_a_racing_page() {
     // A stale refetch read before 4 arrived: 2 was deleted meanwhile.
     s.apply_message(message(4, 40, 4));
     s.channel_mut(id(100))
-        .merge_latest(page(vec![message(1, 10, 1), message(3, 30, 3)]), 0);
+        .merge_latest(page(vec![message(1, 10, 1), message(3, 30, 3)]));
     assert_eq!(ids(&s), vec![id(1), id(3), id(4)]);
     // Without overlap the page replaces everything but newer live rows.
     s.channel_mut(id(100))
-        .merge_latest(page(vec![message(5, 50, 5)]), 0);
+        .merge_latest(page(vec![message(5, 50, 5)]));
     assert_eq!(ids(&s), vec![id(5)]);
 }
 
 /// Rows 1 and 2, then missed events, then 9 live: what the newest page
 /// makes of them.
-fn after_missed(asked_before: bool, newest: Vec<Message>) -> ChannelMessages {
+fn after_missed(newest: Vec<Message>) -> ChannelMessages {
     let mut c = ChannelMessages::default();
     c.replace(page(vec![message(1, 10, 1), message(2, 20, 2)]));
-    let before = c.gaps;
     c.missed();
     c.upsert(message(9, 90, 9));
-    let gaps = if asked_before { before } else { c.gaps };
     let mut newest = page(newest);
     newest.has_more = true;
-    c.merge_latest(newest, gaps);
+    c.merge_latest(newest);
     c
 }
 
@@ -161,27 +159,17 @@ fn shown(c: &ChannelMessages) -> Vec<Uuid> {
 /// reaches the rows from before: with a hole between, those go.
 #[test]
 fn a_live_row_hides_no_hole_behind_missed_events() {
-    let mut c = after_missed(false, vec![message(7, 70, 7), message(8, 80, 8)]);
+    let mut c = after_missed(vec![message(7, 70, 7), message(8, 80, 8)]);
     assert_eq!(shown(&c), [id(7), id(8), id(9)]);
     assert!(c.has_more, "3 to 6 load by scrolling up");
     // It all joins now: the next page keeps what is held.
     c.upsert(message(10, 100, 10));
-    c.merge_latest(more(vec![message(9, 90, 9), message(10, 100, 10)]), c.gaps);
+    c.merge_latest(more(vec![message(9, 90, 9), message(10, 100, 10)]));
     assert_eq!(shown(&c), [id(7), id(8), id(9), id(10)]);
 
-    let c = after_missed(false, vec![message(2, 20, 2), message(8, 80, 8)]);
+    let c = after_missed(vec![message(2, 20, 2), message(8, 80, 8)]);
     assert_eq!(shown(&c), [id(1), id(2), id(8), id(9)], "it reaches them");
     assert!(!c.has_more);
-}
-
-/// Events missed while the page was on its way may be missing in it: the
-/// rows after it do not join yet.
-#[test]
-fn a_page_asked_for_before_the_gap_joins_only_its_own_rows() {
-    let mut c = after_missed(true, vec![message(2, 20, 2), message(3, 30, 3)]);
-    assert_eq!(shown(&c), [id(1), id(2), id(3), id(9)]);
-    c.merge_latest(page(vec![message(8, 80, 8), message(9, 90, 9)]), c.gaps);
-    assert_eq!(shown(&c), [id(8), id(9)]);
 }
 
 /// In a conversation without rows the page brings the older ones, and a
@@ -196,7 +184,7 @@ fn missed_events_in_an_empty_conversation_leave_older_rows_to_load() {
     c.pending.push(sending);
     let mut newest = page(vec![message(8, 80, 8), message(9, 90, 9)]);
     newest.has_more = true;
-    c.merge_latest(newest, c.gaps);
+    c.merge_latest(newest);
     assert_eq!(shown(&c), [id(8), id(9)]);
     assert!(c.has_more);
     assert_eq!(c.pending.len(), 1);
@@ -2872,10 +2860,10 @@ fn live_messages_wait_behind_the_hole() {
     assert_eq!(orders(c.latest()), [31]);
 
     let from = c.messages.last().unwrap().order_key();
-    c.take_newer(more(rows(16..=25)), from, c.gaps);
+    c.take_newer(more(rows(16..=25)), from);
     assert_eq!(orders(c.latest()), [31]);
     let from = c.messages.last().unwrap().order_key();
-    c.take_newer(page(rows(26..=30)), from, c.gaps);
+    c.take_newer(page(rows(26..=30)), from);
     assert!(c.apart.is_none());
     assert_eq!(
         orders(&c.messages),
@@ -2891,7 +2879,7 @@ fn deleted_messages_do_not_come_with_a_newer_page() {
     c.remove(id(31));
     c.remove(id(17));
     let from = c.messages.last().unwrap().order_key();
-    c.take_newer(page(rows(16..=18)), from, c.gaps);
+    c.take_newer(page(rows(16..=18)), from);
     assert_eq!(orders(&c.messages), [10, 11, 12, 13, 14, 15, 16, 18]);
 }
 
@@ -2901,7 +2889,7 @@ fn deleted_messages_do_not_come_with_a_newer_page() {
 fn the_newest_page_replaces_rows_apart_from_it() {
     let mut c = apart();
     c.upsert(message(31, 310, 0));
-    c.merge_latest(more(rows(25..=30)), c.gaps);
+    c.merge_latest(more(rows(25..=30)));
     assert!(c.apart.is_none() && c.has_more);
     assert_eq!(orders(&c.messages), [25, 26, 27, 28, 29, 30, 31]);
 }
@@ -2913,7 +2901,7 @@ fn an_empty_page_keeps_a_message_that_came_live_meanwhile() {
     let mut c = ChannelMessages::default();
     c.replace(page(vec![]));
     c.upsert(message(1, 10, 1));
-    c.merge_latest(page(vec![]), c.gaps);
+    c.merge_latest(page(vec![]));
     assert_eq!(shown(&c), [id(1)]);
 
     // The same behind missed events.
@@ -2921,7 +2909,7 @@ fn an_empty_page_keeps_a_message_that_came_live_meanwhile() {
     c.replace(page(vec![]));
     c.missed();
     c.upsert(message(1, 10, 1));
-    c.merge_latest(page(vec![]), c.gaps);
+    c.merge_latest(page(vec![]));
     assert_eq!(shown(&c), [id(1)]);
 }
 
@@ -2933,9 +2921,202 @@ fn rows_deleted_during_missed_events_go_with_the_newest_page() {
     c.replace(page(rows(1..=4)));
     c.missed();
     c.upsert(message(9, 90, 9));
-    c.merge_latest(page(rows(2..=3)), c.gaps);
+    c.merge_latest(page(rows(2..=3)));
     assert_eq!(shown(&c), [id(2), id(3), id(9)]);
     c.missed();
-    c.merge_latest(page(vec![]), c.gaps);
+    c.merge_latest(page(vec![]));
     assert!(shown(&c).is_empty());
+}
+
+/// A page read before an edit came does not bring the old text back.
+#[test]
+fn an_edit_outlives_a_page_read_before_it() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(more(rows(10..=12)));
+    let mut edited = message(5, 50, 1);
+    edited.content = "neu".into();
+    let edit = server_event(EventKind::E, Some(id(5)), serde_json::json!(edited));
+    s.apply_event(&EventFrame {
+        c: Some(id(100)),
+        ..edit
+    });
+    let c = s.channel_mut(id(100));
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(c.get(id(5)).unwrap().content, "neu");
+    assert_eq!(orders(&c.messages), (1..=12).collect::<Vec<_>>());
+}
+
+/// Older messages come before a page whose own were all deleted.
+#[test]
+fn a_page_deleted_whole_still_has_older_ones_before_it() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=12)));
+    for n in 10..=12 {
+        c.remove(id(n));
+    }
+    assert_eq!(c.oldest_cursor(), Some(message(10, 100, 0).cursor()));
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(orders(&c.messages), (1..=9).collect::<Vec<_>>());
+}
+
+/// The same for rows apart from the newest.
+#[test]
+fn older_messages_join_rows_apart_that_were_all_deleted() {
+    let mut c = apart();
+    for n in 10..=15 {
+        c.remove(id(n));
+    }
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(orders(&c.messages), (1..=9).collect::<Vec<_>>());
+}
+
+/// The newest page was read before all its messages were deleted: older
+/// rows that came meanwhile are not newer than it, with a hole between.
+#[test]
+fn a_page_deleted_whole_on_its_way_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=12)));
+    for n in (10..=12).chain(20..=22) {
+        c.remove(id(n));
+    }
+    c.prepend(more(rows(7..=9)));
+    c.merge_latest(more(rows(20..=22)));
+    c.upsert(message(23, 230, 0));
+    assert_eq!(orders(&c.messages), [23]);
+}
+
+/// Taken back after the list went elsewhere: as a row it would hide the
+/// messages between.
+#[test]
+fn a_delete_taken_back_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=15)));
+    c.withhold(id(12));
+    c.merge_latest(more(rows(30..=35)));
+    assert!(c.give_back(id(12)));
+    assert_eq!(orders(&c.messages), (30..=35).collect::<Vec<_>>());
+
+    // The last of rows apart from the newest is one of them again.
+    let mut c = apart();
+    c.withhold(id(15));
+    assert!(c.give_back(id(15)));
+    assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
+}
+
+/// The answer to my message comes when the list begins after it: it is
+/// sent, and no row.
+#[test]
+fn a_message_sent_before_all_the_rows_is_not_still_sending() {
+    let mut s = State::default();
+    let c = s.channel_mut(id(100));
+    c.replace(more(rows(10..=15)));
+    let sending = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
+    let mut sent = message(5, 50, 0);
+    sent.nonce = Some(sending.nonce);
+    c.pending.push(sending);
+    s.apply_message(sent);
+    let c = s.channel_mut(id(100));
+    assert!(c.pending.is_empty());
+    assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
+}
+
+/// The newest page was read before a message came live: letting go of the
+/// rows apart from it keeps that one.
+#[test]
+fn a_live_message_outlives_the_rows_apart_from_it() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.forget_apart();
+    c.merge_latest(more(rows(25..=30)));
+    assert_eq!(orders(&c.messages), (25..=31).collect::<Vec<_>>());
+}
+
+/// It came live behind rows apart from it and was deleted during missed
+/// events: the last page, read after them, does not have it.
+#[test]
+fn a_waiting_message_deleted_during_missed_events_goes() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.missed();
+    c.upsert(message(32, 320, 0));
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(page(rows(16..=30)), from);
+    let left = (10..=32).filter(|n| *n != 31);
+    assert_eq!(orders(&c.messages), left.collect::<Vec<_>>());
+}
+
+/// An edit brought a row from before the page, the first there was. Its
+/// deletion was missed: the rows read again take it away.
+#[test]
+fn a_row_before_the_first_page_goes_when_it_was_deleted() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(rows(10..=12)));
+    c.upsert(message(5, 50, 1));
+    c.missed();
+    c.merge_latest(more(rows(12..=20)));
+    let (from, asked) = (c.recheck().unwrap(), c.unsure().unwrap());
+    assert_eq!(c.take_recheck(page(rows(10..=20)), from, asked), None);
+    assert_eq!(orders(&c.messages), (10..=20).collect::<Vec<_>>());
+}
+
+/// The rows apart from the newest went on past what came live behind them:
+/// all of them are read again after missed events.
+#[test]
+fn rows_past_a_waiting_message_are_read_again_too() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.take_newer(more(rows(16..=35)), message(15, 150, 0).order_key());
+    c.missed();
+    c.take_newer(page(rows(36..=40)), message(35, 350, 0).order_key());
+    let (from, asked) = (c.recheck().unwrap(), c.unsure().unwrap());
+    let left = (10..=40).filter(|n| *n != 33);
+    let page = page(left.clone().flat_map(|n| rows(n..=n)).collect());
+    assert_eq!(c.take_recheck(page, from, asked), None);
+    assert_eq!(
+        orders(&c.messages),
+        left.map(|n| n as i64).collect::<Vec<_>>()
+    );
+}
+
+/// Two newest pages after missed events: when the one read first comes
+/// last, it does not go below the other with a hole between.
+#[test]
+fn a_late_newest_page_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(20..=25)));
+    c.missed();
+    c.merge_latest(more(rows(40..=45)));
+    c.merge_latest(more(rows(20..=25)));
+    assert_eq!(orders(&c.messages), (40..=45).collect::<Vec<_>>());
+}
+
+/// Messages were missed, then I wrote one, and only then the client hears
+/// that some are missing: mine does not hide the hole above it.
+#[test]
+fn a_message_of_mine_hides_no_hole_of_missed_events() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(page(rows(1..=3)));
+    s.apply_sent(message(9, 90, 0));
+    s.events_missed(None);
+    let c = s.channel_mut(id(100));
+    c.merge_latest(more(rows(6..=9)));
+    assert_eq!(orders(&c.messages), [6, 7, 8, 9]);
+    assert!(c.has_more);
+}
+
+/// Its own event says that nothing was missed before it.
+#[test]
+fn a_message_of_mine_joins_the_rows_with_its_event() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(page(rows(1..=3)));
+    s.apply_sent(message(9, 90, 0));
+    let mine = serde_json::json!(message(9, 90, 0));
+    s.apply_event(&EventFrame {
+        c: Some(id(100)),
+        ..server_event(EventKind::C, Some(id(9)), mine)
+    });
+    s.events_missed(None);
+    let c = s.channel_mut(id(100));
+    c.merge_latest(more(rows(9..=12)));
+    assert_eq!(orders(&c.messages), [1, 2, 3, 9, 10, 11, 12]);
 }

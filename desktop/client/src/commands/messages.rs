@@ -258,7 +258,7 @@ impl Client {
                 self.say_dropped(&sent.dropped_mentions);
                 let request = self
                     .write_in(epoch, |s| {
-                        s.apply_message(sent.message);
+                        s.apply_sent(sent.message);
                         s.count_request_send(channel)
                     })
                     .unwrap_or(false);
@@ -544,7 +544,7 @@ impl Client {
             };
             let create = async {
                 let sent = http.create_message(channel, &body).await?;
-                this.write_in(epoch, |s| s.apply_message(sent.message));
+                this.write_in(epoch, |s| s.apply_sent(sent.message));
                 Ok(())
             };
             this.op_in(epoch, op, create).await;
@@ -628,7 +628,7 @@ impl Client {
         match &sent {
             Ok(sent) => {
                 let request = self.write_in(epoch, |s| {
-                    s.apply_message(sent.message.clone());
+                    s.apply_sent(sent.message.clone());
                     s.count_request_send(channel)
                 });
                 self.say_dropped(&sent.dropped_mentions);

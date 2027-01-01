@@ -307,6 +307,8 @@ mod tests_forwards;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_history;
+#[cfg(test)]
 mod tests_list_moves;
 #[cfg(test)]
 mod tests_live_previews;
@@ -316,6 +318,8 @@ mod tests_pins;
 mod tests_polls;
 #[cfg(test)]
 mod tests_rail;
+#[cfg(test)]
+mod tests_random_history;
 #[cfg(test)]
 mod tests_shared;
 #[cfg(test)]

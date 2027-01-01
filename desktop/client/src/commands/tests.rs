@@ -2912,7 +2912,7 @@ fn an_older_page_goes_when_its_place_is_gone() {
     )));
     client.write(|s| {
         let h = s.channel_mut(dm);
-        h.merge_latest(page(90), h.gaps);
+        h.merge_latest(page(90));
     });
     answer.send(()).unwrap();
     wait("the older page", || {

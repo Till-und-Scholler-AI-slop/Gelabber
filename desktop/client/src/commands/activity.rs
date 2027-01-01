@@ -1,5 +1,6 @@
 use crate::api::READ_RESTORE_MAX;
 use crate::gateway::FocusClaim;
+use crate::http::ApiError;
 use crate::models::{ClientFrame, PresenceMode, ReadPosition, ReadState, ReadTarget};
 use crate::store::{Notice, OpState, State, Undo, profile_op};
 use crate::{Client, presence};
@@ -14,19 +15,34 @@ impl Client {
     /// Marks a conversation read up to its newest message.
     pub fn mark_read(&self, channel: Uuid) {
         let this = self.clone();
-        self.spawn(async move { this.mark_read_now(channel).await });
+        self.spawn(async move { this.mark_read_to(channel, None).await });
     }
 
-    async fn mark_read_now(&self, channel: Uuid) {
+    /// Marks a conversation read up to the newest message held of it, which
+    /// its list shows: one that the server has and this client does not
+    /// know of yet stays unread.
+    pub fn mark_seen(&self, channel: Uuid) {
+        let newest = self.with_state(|s| {
+            let rows = s.messages(channel)?.latest();
+            rows.last().map(|m| m.id)
+        });
+        let Some(newest) = newest else { return };
+        let this = self.clone();
+        self.spawn(async move { this.mark_read_to(channel, Some(newest)).await });
+    }
+
+    async fn mark_read_to(&self, channel: Uuid, message: Option<Uuid>) {
         // A voice channel has a chat to read too (GEL-211).
         let known = self.with_state(|s| s.is_conversation(channel) || s.channel(channel).is_some());
         if !known {
             return;
         }
         let epoch = self.epoch();
-        let result = self.http().mark_read(channel, None).await;
+        let result = self.http().mark_read(channel, message).await;
         self.write_in(epoch, |s| {
-            let failed = result.is_err();
+            // Deleted meanwhile: the list marks the one before it.
+            let gone = |e: &ApiError| message.is_some() && e.is_gone();
+            let failed = result.as_ref().is_err_and(|e| !gone(e));
             if let Ok(row) = result {
                 s.apply_read_states(vec![row]);
             }

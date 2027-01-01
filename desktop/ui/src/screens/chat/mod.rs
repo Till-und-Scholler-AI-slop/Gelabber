@@ -1679,7 +1679,7 @@ fn run_actions(
             ListAction::LoadNewest => client.load_newest(channel),
             ListAction::MarkRead => {
                 if ui.ctx().input(|i| i.focused) {
-                    client.mark_read(channel);
+                    client.mark_seen(channel);
                 }
             }
             ListAction::MarkReadNow => {
