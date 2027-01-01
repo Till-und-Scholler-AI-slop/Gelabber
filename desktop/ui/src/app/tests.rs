@@ -1192,6 +1192,47 @@ fn the_session_keeps_the_operator_flag() {
     assert!(!session.operator());
 }
 
+/// GEL-1114: a picture nobody answered for before the app was connected is
+/// asked for again once it is.
+#[test]
+fn the_connection_brings_back_pictures_that_failed_without_it() {
+    use crate::app::testkit::{FakeApi, Reply, account, eventually, launcher, lena};
+    use crate::images::ImageState;
+    use gelabber_client::GatewayStatus;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const URL: &str = "/api/avatars/late.png";
+    let _config = crate::platform::paths::testing::TempConfig::new("late-picture");
+    let (me, away) = (lena(), std::sync::Arc::new(AtomicBool::new(true)));
+    let gone = away.clone();
+    let api = FakeApi::with_gateway(true, move |method: &str, path: &str, _: &str| {
+        if gone.load(Ordering::SeqCst) {
+            return Some(Reply::error(503, "internal"));
+        }
+        if URL.strip_prefix("/api") == Some(path) {
+            return Some(Reply::file(crate::images::tests::png(4, 4)));
+        }
+        account(&me, method, path)
+    });
+    let mut h = launcher(&api, "/");
+    let ctx = h.ctx.clone();
+    let images = h.state_mut().app().expect("the app").images.clone();
+    eventually("the picture to fail", || {
+        matches!(images.get(&ctx, URL), ImageState::Failed)
+    });
+    away.store(false, Ordering::SeqCst);
+    eventually("the gateway to open", || {
+        h.step();
+        let app = h.state_mut().app().expect("the app");
+        app.client()
+            .with_state(|s| s.gateway == GatewayStatus::Open)
+    });
+    h.step();
+    assert!(!matches!(images.get(&ctx, URL), ImageState::Failed));
+    eventually("the picture to show", || {
+        matches!(images.get(&ctx, URL), ImageState::Ready(_))
+    });
+}
+
 /// GEL-1056: a hidden window draws no frames, and egui frees textures only
 /// with one: a picture unseen for long leaves the graphics memory at once
 /// all the same, also where the system does not say that the window is hidden
