@@ -833,7 +833,9 @@ Clients send a change at most every 5 s.
 Server: socket status is `o` from the socket's start, `i` after 300 s without
 activity (not while the socket sits in a voice channel undeafened) or on
 `{"op":"p","st":"i"}`; aggregated per user across sockets;
-`x` when the last socket goes (`live.rs:28-91,519-536,1084-1104`). When it
+`x` 5 s after the last socket went (`live.rs`, `Gateway::leave`), so that a
+reload or a short reconnect tells nobody (GEL-1080); at once when the session
+ended or was revoked, after a kick or ban, and when the server shuts down. When it
 starts, a socket is announced on every server its account is a member of,
 whatever the client subscribes to, and on a DM when it subscribes to it
 (GEL-164, `conn.rs:447-479`, `live.rs:707-771`). A join announces an account
@@ -917,7 +919,9 @@ Send rules: on input change with non-empty text and not yet typing → send
 `{"op":"y","s","c","on":true}` and start the 3 s refresh; empty text, message
 sent, or channel change → `{"op":"y",…,"on":false}` once (to the channel it
 was started in). Receive: `on:true` → `byChannel[c][u] = now+6000`; `on:false`
-→ delete. Display excludes the own user and people the user blocks.
+→ delete. Display excludes the own user and people the user blocks. An
+`on:false` may arrive up to 150 ms late: the server holds it for the message
+that usually follows and sends both together, the stop first (GEL-1079).
 
 Style (v0.23, GEL-81): the server adds the account's own style
 (`users.typing_style`, `GET`/`PUT /api/me/typing-style`) to each `on:true` as

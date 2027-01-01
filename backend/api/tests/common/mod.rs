@@ -234,7 +234,11 @@ pub fn ws_state_with(pool: PgPool, settings: &[(&str, String)]) -> AppState {
         }
     })
     .expect("ws test config");
-    AppState::with_pool(&config, pool).expect("state")
+    let mut state = AppState::with_pool(&config, pool).expect("state");
+    // Short, so that no test waits seconds for "offline"; tests/leaving.rs
+    // is about the wait itself.
+    state.ws_offline_wait = std::time::Duration::from_millis(50);
+    state
 }
 
 pub async fn serve_ws(pool: PgPool) -> (std::net::SocketAddr, AppState) {
