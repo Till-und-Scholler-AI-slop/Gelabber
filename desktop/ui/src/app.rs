@@ -125,6 +125,14 @@ impl GelabberApp {
             client.media().set_folder(folder);
             client.media().clear();
         }
+        let call = gelabber_call::Call::new(client.clone());
+        let picture_ctx = ctx.clone();
+        call.set_picture_repaint(std::sync::Arc::new(move || {
+            // `request_repaint` draws twice, for a layout that settles in
+            // two passes; the next picture in the same place needs one.
+            picture_ctx.request_repaint_after(Duration::from_nanos(1));
+            screens::voice::window::wake(&picture_ctx);
+        }));
         let images = Images::new(client.clone());
         let mut session = Session::new();
         session.check(&client);
@@ -133,7 +141,7 @@ impl GelabberApp {
         client.load_public_pages();
         Self {
             nav: Nav::new(route.as_deref().unwrap_or("/")),
-            call: gelabber_call::Call::new(client.clone()),
+            call,
             client,
             images,
             session,
