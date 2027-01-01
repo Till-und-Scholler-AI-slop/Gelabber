@@ -835,8 +835,8 @@ activity (not while the socket sits in a voice channel undeafened) or on
 `{"op":"p","st":"i"}`; aggregated per user across sockets;
 `x` 5 s after the last socket went (`live.rs`, `Gateway::leave`), so that a
 reload or a short reconnect tells nobody (GEL-1080); at once when the session
-ended or was revoked, after a kick or ban, and when the server shuts down. When it
-starts, a socket is announced on every server its account is a member of,
+ended or was revoked, after a kick or ban, and when the server shuts down.
+`@here` passes over whoever only waits like that (GEL-1082). When it starts, a socket is announced on every server its account is a member of,
 whatever the client subscribes to, and on a DM when it subscribes to it
 (GEL-164, `conn.rs:447-479`, `live.rs:707-771`). A join announces an account
 that is connected anywhere on the new server at once (`live.rs:776-799`);
