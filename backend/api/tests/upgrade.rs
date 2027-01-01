@@ -465,6 +465,9 @@ VALUES ('werkbankwerk', '00000000-0000-4000-8000-000000000101',
 INSERT INTO server_bans (server_id, user_id, banned_by, reason)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
         '00000000-0000-4000-8000-00000000000a', 'Werbung');
+INSERT INTO ban_deletions (server_id, user_id, written_from, written_to)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
+        now() - interval '1 day', now());
 INSERT INTO server_listings (server_id, listed, language, join_mode, tag, tag_emoji, topic)
 VALUES ('00000000-0000-4000-8000-000000000101', true, 'de', 'request', 'Holz', '🪵', 'art');
 -- Its trigger queues Ada in server_tag_changes.
@@ -818,6 +821,7 @@ VALUES ('00000000-0000-4000-8000-000000000901', '00000000-0000-4000-8000-0000000
 /// Tables whose rows [`ROWS`] writes but the test does not read back.
 const ONLY_WRITTEN: &[&str] = &[
     "account_exports",
+    "ban_deletions",
     "beta_invitations",
     "device_sign_ins",
     "gateway_outbox",
