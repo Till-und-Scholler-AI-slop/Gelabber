@@ -483,6 +483,8 @@ function install(opts?: {
   /** Per media socket (0-based): the SFU refuses it (a 429 upgrade), so it
    * closes without answering its join. */
   refuseMedia?: (socketIndex: number) => boolean;
+  /** The network went: the newest media socket looks open and says nothing. */
+  deadLine?: () => boolean;
   /** Per media socket (0-based): the SFU answers its join with this error
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
@@ -492,6 +494,9 @@ function install(opts?: {
   let onSig: ((event: SigEvent) => void) | undefined;
   let onErr: ((err: ErrFrame) => void) | undefined;
   let onReady: (() => void) | undefined;
+  let onResync: (() => void) | undefined;
+  let onPathDoubt: (() => void) | undefined;
+  let gatewayChecks = 0;
   let onAccount: ((frame: AccountFrame) => void) | undefined;
   let onMedia: ((frame: MediaServerFrame) => void) | undefined;
   let lingering: ((frame: MediaServerFrame) => void) | undefined;
@@ -531,6 +536,21 @@ function install(opts?: {
         return () => {
           onReady = undefined;
         };
+      },
+      onResync: (listener) => {
+        onResync = listener;
+        return () => {
+          onResync = undefined;
+        };
+      },
+      onPathDoubt: (listener) => {
+        onPathDoubt = listener;
+        return () => {
+          onPathDoubt = undefined;
+        };
+      },
+      check: () => {
+        gatewayChecks += 1;
       },
       onAccount: (listener) => {
         onAccount = listener;
@@ -614,6 +634,7 @@ function install(opts?: {
         send: (frame) => {
           mediaSent.push(frame);
           if (frame.op === "j" && opts?.holdJoin) return;
+          if (opts?.deadLine?.()) return;
           if (refused) {
             queueMicrotask(() => socket.close());
             return;
@@ -624,11 +645,13 @@ function install(opts?: {
             ((frame.k === "a" && !grant.a) || (frame.k === "v" && !grant.v));
           const error = refusedByTicket
             ? "forbidden"
-            : frame.op === "produce"
-              ? opts?.produceError?.(frame.k)?.message
-              : frame.op === "j"
-                ? joinError
-                : undefined;
+            : frame.op === "?"
+              ? "bad_request"
+              : frame.op === "produce"
+                ? opts?.produceError?.(frame.k)?.message
+                : frame.op === "j"
+                  ? joinError
+                  : undefined;
           if (error) {
             queueMicrotask(() =>
               (onMedia ?? lingering)?.({
@@ -709,6 +732,9 @@ function install(opts?: {
     emitSig: (event: SigEvent) => onSig?.(event),
     emitErr: (err: ErrFrame) => onErr?.(err),
     emitReady: () => onReady?.(),
+    emitResync: () => onResync?.(),
+    emitPathDoubt: () => onPathDoubt?.(),
+    gatewayChecks: () => gatewayChecks,
     emitAccount: (frame: AccountFrame) => onAccount?.(frame),
     emitMedia: (frame: MediaServerFrame) => (onMedia ?? lingering)?.(frame),
     closeMedia: () => mediaSockets.at(-1)?.close(),
@@ -6251,6 +6277,39 @@ describe("GEL-290: a call is an intention that outlives interruptions", () => {
   });
 });
 
+describe("GEL-1106: the media server restarts", () => {
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("looks for it every second, one try at a time, and is back with the first that answers", async () => {
+    let down = false;
+    const f = install({ refuseMedia: () => down });
+    joinVoice(LOUNGE);
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    f.peers[0]!.setTransportState("send", "connected");
+    f.peers[0]!.setTransportState("recv", "connected");
+    const before = f.ticketCalls();
+    down = true;
+    f.closeMedia();
+    // At 0.25, 0.75, 1.75 and 2.75 s.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(f.ticketCalls() - before).toBe(4);
+    down = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.ticketCalls() - before).toBe(5);
+    expect(f.peers[1]?.audio).toBeTruthy();
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      connection: "connected",
+    });
+  });
+});
+
 describe("GEL-304: a call moved to another device of the account", () => {
   const MOVED: AccountFrame = { op: "vm", s: "srv", c: "elsewhere" };
 
@@ -7973,5 +8032,229 @@ describe("the Lives of a call (GEL-222)", () => {
       await vi.advanceTimersByTimeAsync(130_000);
       expect(order).toHaveLength(before);
     });
+  });
+});
+
+describe("GEL-1105: the server lost its Redis, and every seat with it", () => {
+  /** The server failed on a frame: it does not say on which. */
+  const LOST: ErrFrame = { op: "err", e: "internal" };
+  const SELF: SigEvent = {
+    op: "sig",
+    t: "j",
+    s: "srv",
+    c: "voice",
+    u: "u-self",
+  };
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** In a call whose join after the reconnect got lost. `sentSince` holds
+   * what the call sent the gateway after that. */
+  async function joinLost() {
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(SELF);
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    f.emitReady();
+    f.emitErr(LOST);
+    const from = f.sent.length;
+    return { ...f, sentSince: () => f.sent.slice(from) };
+  }
+
+  it("joins again within a second once the server has it back, and says what it sends", async () => {
+    const f = await joinLost();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.sentSince()).toEqual([]);
+    f.emitResync();
+    // Spread: not at the same moment as everyone else (half of it here).
+    expect(f.sentSince()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(joins(f.sentSince())).toHaveLength(1);
+    f.emitSig(SELF);
+    expect(f.sentSince()).toContainEqual({
+      op: "sig",
+      t: "p",
+      s: "srv",
+      c: "voice",
+      k: "a",
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(joins(f.sentSince())).toHaveLength(1);
+    expect(useVoice.getState().status).toBe("joined");
+  });
+
+  it("joins once more when the server lost that join too", async () => {
+    const f = await joinLost();
+    f.emitResync();
+    await vi.advanceTimersByTimeAsync(500);
+    f.emitErr(LOST);
+    f.emitResync();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(joins(f.sentSince())).toHaveLength(2);
+  });
+
+  it("leaves a call alone whose join was answered", async () => {
+    const f = await joinLost();
+    f.emitSig(SELF);
+    f.emitResync();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(joins(f.sentSince())).toEqual([]);
+  });
+
+  it("sends the join ahead of the first frame that needs the seat", async () => {
+    const f = await joinLost();
+    f.emitResync();
+    toggleMute();
+    expect(
+      f.sentSince().map((frame) => (frame.op === "sig" ? frame.t : frame.op)),
+    ).toEqual(["j", "m", "m"]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(joins(f.sentSince())).toHaveLength(1);
+  });
+
+  it.each<
+    [
+      string,
+      (f: {
+        emitAccount: (f: AccountFrame) => void;
+        emitErr: (e: ErrFrame) => void;
+      }) => void,
+    ]
+  >([
+    ["left", () => leaveVoice()],
+    [
+      "was disconnected by a moderator",
+      (f) => f.emitAccount({ op: "vr", s: "srv", c: "voice" }),
+    ],
+    [
+      "took the call over on another device",
+      (f) => f.emitAccount({ op: "vm", s: "srv", c: "elsewhere" }),
+    ],
+    [
+      "may not join any more",
+      (f) => f.emitErr({ op: "err", e: "forbidden", s: "srv", c: "voice" }),
+    ],
+    ["closed the page", () => resetVoiceForTests()],
+  ])("does not bring back someone who %s meanwhile", async (_, act) => {
+    const f = await joinLost();
+    f.emitResync();
+    act(f);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(joins(f.sentSince())).toEqual([]);
+    expect(useVoice.getState().status).toBe("idle");
+  });
+
+  it.each<[string, (f: { emitAccount: (f: AccountFrame) => void }) => void]>([
+    ["changed the channel", () => joinVoice({ ...LOUNGE, channelId: "other" })],
+    [
+      "was moved",
+      (f) => f.emitAccount({ op: "vr", s: "srv", c: "voice", to: "other" }),
+    ],
+  ])("does not pull back someone who %s meanwhile", async (_, act) => {
+    const f = await joinLost();
+    f.emitResync();
+    act(f);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(joins(f.sentSince())).toEqual([
+      { op: "sig", t: "j", s: "srv", c: "other" },
+    ]);
+  });
+
+  it("ends here when the account sits in a call on another device by then", async () => {
+    const f = await joinLost();
+    f.emitResync();
+    applyVoiceSig({
+      op: "sig",
+      t: "r",
+      s: "srv",
+      snap: [{ u: "u-self", c: "elsewhere" }],
+    } as SigEvent);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.sentSince()).toEqual([]);
+    expect(useVoice.getState().status).toBe("idle");
+    expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
+      "Der Anruf läuft jetzt auf einem anderen Gerät.",
+    ]);
+  });
+});
+
+describe("GEL-1107: the network changes during a call", () => {
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function running(opts?: Parameters<typeof install>[0]) {
+    const f = install(opts);
+    joinVoice(LOUNGE);
+    f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    f.peers[0]!.setTransportState("send", "connected");
+    f.peers[0]!.setTransportState("recv", "connected");
+    return f;
+  }
+
+  it("builds the connection again within three and a half seconds when the old one is dead", async () => {
+    let dead = false;
+    const f = await running({ deadLine: () => dead });
+    dead = true;
+    f.emitPathDoubt();
+    // ICE notices the loss by itself, later.
+    await vi.advanceTimersByTimeAsync(2_000);
+    f.peers[0]!.setTransportState("recv", "disconnected");
+    expect(f.peers).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    dead = false;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(f.peers).toHaveLength(2);
+    expect(f.peers[1]!.audio).toBeTruthy();
+    expect(f.gatewayChecks()).toBe(1);
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      connection: "connected",
+    });
+    expect(f.errors).toEqual([]);
+  });
+
+  it("does the same when only ICE tells of the loss", async () => {
+    let dead = false;
+    const f = await running({ deadLine: () => dead });
+    dead = true;
+    f.peers[0]!.setTransportState("recv", "disconnected");
+    await vi.advanceTimersByTimeAsync(3_100);
+    dead = false;
+    await vi.advanceTimersByTimeAsync(400);
+    expect(f.peers).toHaveLength(2);
+  });
+
+  it("keeps a connection that answers, and tells the user nothing", async () => {
+    const f = await running();
+    for (let i = 0; i < 20; i++) {
+      f.emitPathDoubt();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(f.peers).toHaveLength(1);
+    expect(f.gatewayChecks()).toBe(0);
+    expect(useVoice.getState().connection).toBe("connected");
+    expect(f.errors).toEqual([]);
+  });
+
+  it("asks nothing outside a call", async () => {
+    const f = await running();
+    leaveVoice();
+    f.emitPathDoubt();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.mediaSent.filter((frame) => frame.op === "?")).toEqual([]);
   });
 });

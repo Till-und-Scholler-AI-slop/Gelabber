@@ -710,6 +710,33 @@ describe("gateway client", () => {
     }
   });
 
+  it("says when other connections of the page may be dead too, and not for a new speed estimate", () => {
+    vi.useFakeTimers();
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    const connection = Object.assign(new EventTarget(), { type: "wifi" });
+    vi.stubGlobal("navigator", { connection });
+    const { gateway } = connect({ probeMs: 2_500 });
+    const doubt = vi.fn();
+    const off = gateway.onPathDoubt(doubt);
+    try {
+      gateway.start();
+      connection.dispatchEvent(new Event("change"));
+      expect(doubt).toHaveBeenCalledTimes(0);
+      connection.type = "cellular";
+      connection.dispatchEvent(new Event("change"));
+      expect(doubt).toHaveBeenCalledTimes(1);
+      target.dispatchEvent(new Event("online"));
+      expect(doubt).toHaveBeenCalledTimes(2);
+      off();
+      target.dispatchEvent(new Event("online"));
+      expect(doubt).toHaveBeenCalledTimes(2);
+    } finally {
+      gateway.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("asks once per failed streak whether a refused handshake means the session ended", async () => {
     vi.useFakeTimers();
     const { gateway, sockets } = connect({ retryMs: 5, maxRetryMs: 5 });

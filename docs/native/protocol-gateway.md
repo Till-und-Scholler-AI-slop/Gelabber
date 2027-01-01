@@ -323,7 +323,7 @@ Client cursor rules (`web/src/ws/client.ts:467-597`, `protocol.ts:169-196`):
 | `ok` | if `ep` differs from known cursor epoch → mark gap (new epoch). If a gap is pending: gap.ep = ep, gap.cursor = max(gap.cursor, n), headKnown = true, try finish gap. Else set cursor `{ep, n}` if no cursor, or `n` larger, or cursor had no `ep`. |
 | `e` | if `ep` differs → mark gap (headKnown=true). Accept iff `n > cursor` (`nextCursor`); after an epoch change with unknown gap cursor, accept and take `n`. Update cursor (or gap cursor). Dispatch to event listeners **only if accepted** (dedupe). |
 | `gap` | mark gap for topic (ep = frame.ep or old), and set gap.cursor = undefined (head may be below cursor). Triggers REST recovery (§6.4). |
-| `resync` | `resyncVersion++`; for every desired topic: mark gap and **re-send subscribe** with current cursor; fire resync listeners (forces DM/server list rediscovery). |
+| `resync` | `resyncVersion++`; for every desired topic: mark gap and **re-send subscribe** with current cursor; fire resync listeners (forces DM/server list rediscovery). A voice join still unanswered went to a server without its Redis, which answers `internal` without a channel: it is sent again 0 to 1 s later at random, or right before the next frame that needs the seat (v0.34, GEL-1105). |
 
 A gap is "finished" (cursor replaced by gap cursor+epoch) only after REST
 recovery succeeded **and** the head is known (`completeGap` + `finishGap`,
@@ -1250,6 +1250,7 @@ deadline `MEDIA_REQUEST_DEADLINE_MS = 10 000` → local `request_timeout`
 | `w` | `{"op":"w","id":13,"u":"<ownerUserId>","k":"s","on":true}` | `{}` | watch someone's Live: screen + screen audio consumers are only created for watched owners; ≤64 watches; own id → `forbidden` | `rpc.rs:268-271`, `sfu/attach.rs:336-398`, `sfu/mod.rs:50` |
 | `w` with `k:"v"` | `{"op":"w","id":14,"u":"<ownerUserId>","k":"v","on":false}` | `{}` | GEL-180: `on:false` hides that owner's camera from this seat, `on:true` shows it again (the default). Hiding closes a running consumer (`consumerClosed`) and holds for cameras that start later and for owners not in the room yet; showing attaches a new consumer. Nobody else is told, and the gateway's `sig` `w` does not take it. ≤256 hidden owners, apart from the 64 watches, the 257th → `bad_request`; own id → `forbidden`. A new seat hides nobody: clients send it right after every `j`, before `capabilities`, so no hidden camera arrives | `sfu/attach.rs` `show_camera` |
 | `l` | `{"op":"l","id":15}` | `{}` | leave room; socket stays, new 10 s join deadline | `rpc.rs:275-278`, `ws.rs:318-321` |
+| `?` | `{"op":"?","id":16}` | `err` `bad_request` with its `id` | v0.34 (GEL-1107): a sign of life, asked while the path is in doubt (§8.7). Unknown to every server and refused with no other effect: `id` is not taken as the last one seen, the room is not touched. **A server must keep answering unknown ops this way and never give `?` a meaning**; servers since v0.4 do | `ws.rs` (`parse_frame`), `mediaPeer.ts` (`probe`) |
 
 Mic (`a`) and camera (`v`) are consumed automatically by every other peer; no watch needed. A camera this seat hid (`w` with `k:"v"`) is not.
 
@@ -1311,8 +1312,9 @@ Web reactions to unsolicited errors (`web/src/voice/session.ts:1149-1199`):
 
 | Constant | Value | Ref |
 |---|---|---|
-| Seat rebuild backoff (`MediaRetry`) | attempt n (0-based): `min(250·2^n, 4000) × (0.8..1.2)` ms → 250, 500, 1000, 2000, 4000, 4000, 4000; after 7 attempts give up | `web/src/voice/mediaPeer.ts:16-43` |
+| Seat rebuild backoff (`MediaRetry`) | attempt n (0-based): `min(250·2^n, 4000) × (0.8..1.2)` ms → 250, 500, 1000, 2000, 4000, 4000, 4000; after 7 attempts give up. A try that is replaced before it ran does not count. A seat that connected in this call is tried for 180 s instead, at most 1000 ms apart in the first 15 s (v0.34, GEL-1106; web only) | `web/src/voice/mediaPeer.ts:16-43` |
 | Give-up message | `Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten.`; state `connection:"failed"`, `lostCall {serverId, channelId, channelName ?? "Sprachkanal"}` | `session.ts:886-908,1489-1513` |
+| Path in doubt (v0.34, GEL-1107; web only) | the browser reports `online` or another `navigator.connection.type`, the page becomes visible after 2.5 s without a gateway frame, or ICE gets `disconnected` or `failed` → `?` on the media socket. Neither a frame nor media bytes for `MEDIA_PROBE_MS = 3000`, or for twice the newest answer's round trip (at most 10 000) → close the socket, which rebuilds the seat. Received sound or video keeps it. Another event meanwhile asks once more | `mediaPeer.ts` (`probe`) |
 | ICE `disconnected` | wait `ICE_DISCONNECTED_RESTART_DELAY_MS = 2000`, then `restartIce` | `session.ts:144,1099-1147` |
 | ICE `failed` | `restartIce` immediately | same |
 | ICE recovery deadline | `ICE_RECOVERY_DEADLINE_MS = 10 000` after restart → full seat rebuild | `session.ts:146` |

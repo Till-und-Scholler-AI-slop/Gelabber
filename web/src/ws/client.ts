@@ -161,6 +161,7 @@ export class Gateway {
   private sigListeners = new Set<(event: SigEvent) => void>();
   private errListeners = new Set<(err: ErrFrame) => void>();
   private readyListeners = new Set<() => void>();
+  private pathDoubtListeners = new Set<() => void>();
   /** After a reconnect: the topics the server has not answered yet. */
   private unanswered: Set<string> | null = null;
   private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
@@ -290,6 +291,15 @@ export class Gateway {
   }
   completeResync(version: number | undefined): void {
     if (version === this.resyncVersion) this.completedResync = version;
+  }
+
+  /** The network changed, or the page is back after a silence: other
+   * connections of this page may have died unnoticed too. */
+  onPathDoubt(listener: () => void): () => void {
+    this.pathDoubtListeners.add(listener);
+    return () => {
+      this.pathDoubtListeners.delete(listener);
+    };
   }
 
   onResync(listener: () => void): () => void {
@@ -1025,9 +1035,19 @@ export class Gateway {
   /** Back online: a socket still waiting to (re)connect tries now, an open
    * one has to show that it survived. */
   private readonly onOnline = (): void => {
-    if (this.currentStatus === "open") this.probe();
-    else this.reconnect();
+    this.doubtPath();
+    if (this.currentStatus !== "open") this.reconnect();
   };
+
+  private doubtPath(): void {
+    for (const listener of this.pathDoubtListeners) listener();
+    this.check();
+  }
+
+  /** An open socket has to show that it still works. */
+  check(): void {
+    if (this.currentStatus === "open") this.probe();
+  }
 
   /** Back in the app: the connection may have died unnoticed. One that spoke,
    * or an attempt that began, within `probeMs` is left alone: neither quick
@@ -1044,7 +1064,7 @@ export class Gateway {
     const type = network()?.type;
     if (type === this.networkType) return;
     this.networkType = type;
-    if (this.currentStatus === "open") this.probe();
+    this.doubtPath();
   };
 
   /**
