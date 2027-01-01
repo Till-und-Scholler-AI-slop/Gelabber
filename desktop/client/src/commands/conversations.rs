@@ -3,12 +3,15 @@ use crate::api::HistoryQuery;
 use crate::forums::{Holds, post_op};
 use crate::http::ApiError;
 use crate::models::{Conversation, MessagePage, cursor};
-use crate::store::{OpState, PAGE_SIZE, State, View};
+use crate::store::{ChannelMessages, OpState, PAGE_SIZE, State, View};
 use uuid::Uuid;
 
 /// The server gives at most this many messages before the one asked for,
 /// and as many after it (`/context`).
 const CONTEXT_SIDE: u32 = 30;
+
+/// The most messages the server gives in one page (`LIMIT_MAX`).
+const LIMIT_MAX: u32 = 100;
 
 impl Client {
     /// Fetches the newest page of a conversation again (retry after an
@@ -276,21 +279,18 @@ impl Client {
             let h = s.channel_mut(channel);
             h.loading = true;
             h.error = None;
-            h.gaps
         });
-        let Some(gaps) = started else {
+        if started.is_none() {
             return;
-        };
-        let result = self
-            .http()
-            .messages(channel, &HistoryQuery::latest(PAGE_SIZE))
-            .await;
+        }
+        let query = HistoryQuery::latest(PAGE_SIZE);
+        let result = self.page(channel, &query, epoch, |_| true).await;
         self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
             match result {
                 // A stale history keeps its older pages and live rows.
                 Ok(page) => {
-                    h.merge_latest(page, gaps);
+                    h.merge_latest(page);
                     h.loading = false;
                 }
                 Err(error) => {
@@ -333,49 +333,72 @@ impl Client {
     /// newest page, or the rows apart from it. These also when they came
     /// while the newest page was on its way: it would take their place.
     pub(super) async fn read_again(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
-        let gaps = self.with_state(|s| {
-            let h = s.messages(channel);
-            h.is_none_or(|h| h.apart.is_none())
-                .then(|| h.map_or(0, |h| h.gaps))
-        });
-        if let Some(gaps) = gaps {
+        let apart = |h: &ChannelMessages| h.apart.is_some();
+        if !self.with_state(|s| s.messages(channel).is_some_and(apart)) {
             let query = HistoryQuery::latest(PAGE_SIZE);
-            let page = self.http().messages(channel, &query).await?;
+            let page = self.page(channel, &query, epoch, |h| !apart(h)).await?;
             let apart = self.write_in(epoch, |s| {
                 let h = s.channel_mut(channel);
                 if h.apart.is_none() {
-                    h.merge_latest(page, gaps);
+                    h.merge_latest(page);
+                    h.loading = false;
                 }
                 h.apart.is_some()
             });
             if apart != Some(true) {
-                return Ok(());
+                return self.recheck(channel, epoch).await;
             }
         }
         self.reread_apart(channel, epoch).await
     }
 
+    /// Reads the rows before the newest page again, page by page, when
+    /// events were missed since they came: some may be deleted or edited.
+    async fn recheck(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
+        let place = |h: &ChannelMessages| Some((h.unsure()?, h.gaps));
+        let now = || self.with_state(|s| s.messages(channel).and_then(place));
+        let mut next = self.with_state(|s| s.messages(channel)?.recheck());
+        while let (Some(from), Some((unsure, gaps))) = (next, now()) {
+            let query = HistoryQuery::after(cursor(from), LIMIT_MAX);
+            let page = self.http().messages(channel, &query).await?;
+            let taken = self.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                // Missed again: the rows are read again after that.
+                if h.gaps != gaps {
+                    return None;
+                }
+                h.take_recheck(page, from, unsure)
+            });
+            next = taken.flatten();
+        }
+        Ok(())
+    }
+
     /// Reads the rows apart from the newest again, page by page.
     async fn reread_apart(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
         let range = self.with_state(|s| {
-            let rows = &s.messages(channel)?.messages;
-            Some((rows.first()?.created_at, rows.last()?.order_key()))
+            let h = s.messages(channel)?;
+            let (first, last) = (h.messages.first()?, h.messages.last()?);
+            Some((first.created_at, last.order_key(), h.gaps))
         });
-        if let Some((first, last)) = range {
+        if let Some((first, last, gaps)) = range {
             let mut from = (first, Uuid::nil());
             while from < last {
-                let Some(gaps) = self.write_in(epoch, |s| s.channel_mut(channel).gaps) else {
-                    return Ok(());
-                };
                 let query = HistoryQuery::after(cursor(from), PAGE_SIZE);
-                let page = self.http().messages(channel, &query).await?;
+                let page = self.page(channel, &query, epoch, |_| true).await?;
                 let end = page.messages.last().map(|m| m.order_key());
                 self.write_in(epoch, |s| {
-                    s.channel_mut(channel).take_newer(page, from, gaps);
+                    s.channel_mut(channel).take_newer(page, from);
                 });
                 let Some(end) = end else { break };
                 from = end;
             }
+            self.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                if h.apart.is_some() {
+                    h.rechecked(gaps);
+                }
+            });
         }
         let joined = self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
@@ -385,6 +408,7 @@ impl Client {
         if joined == Some(true) {
             // The reader reached the newest meanwhile.
             self.load_latest(channel, epoch).await;
+            self.recheck(channel, epoch).await?;
         }
         Ok(())
     }
@@ -412,20 +436,18 @@ impl Client {
             self.write_in(epoch, |s| s.channel_mut(channel).loading = false);
             return false;
         };
-        let around = match read.last_read() {
-            Some(id) => match self.around(channel, id).await {
-                // Deleted since: its place is still known.
-                Err(e) if e.is_gone() => match read.read_at {
-                    Some(at) => self.sides(channel, cursor((at, id))).await,
-                    None => Err(e),
-                },
-                answer => answer,
-            },
-            None => {
+        let read = || async {
+            let Some(id) = read.last_read() else {
                 let joined = cursor((read.membership_at, Uuid::nil()));
-                self.sides(channel, joined).await
+                return self.sides(channel, joined).await;
+            };
+            match (self.around(channel, id).await, read.read_at) {
+                // Deleted since: its place is still known.
+                (Err(e), Some(at)) if e.is_gone() => self.sides(channel, cursor((at, id))).await,
+                (answer, _) => answer,
             }
         };
+        let around = self.unmissed(channel, epoch, |_| true, read).await;
         let done = self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
             h.loading = false;
@@ -438,6 +460,39 @@ impl Client {
             }
         });
         done == Some(true)
+    }
+
+    /// What `read` brings of `channel`, read again when events were missed
+    /// meanwhile: what they said of its messages may not be in it. Not once
+    /// its place among the rows is gone.
+    async fn unmissed<F: Future<Output = Result<MessagePage, ApiError>>>(
+        &self,
+        channel: Uuid,
+        epoch: u64,
+        fits: impl Fn(&ChannelMessages) -> bool,
+        read: impl Fn() -> F,
+    ) -> Result<MessagePage, ApiError> {
+        loop {
+            let gaps = self.with_state(|s| s.messages(channel).map_or(0, |h| h.gaps));
+            let page = read().await;
+            let missed = |h: &ChannelMessages| h.gaps != gaps && fits(h);
+            let missed = self.with_state(|s| s.messages(channel).is_some_and(missed));
+            if page.is_err() || !missed || self.epoch() != epoch {
+                return page;
+            }
+        }
+    }
+
+    /// [`Self::unmissed`] for one page.
+    async fn page(
+        &self,
+        channel: Uuid,
+        query: &HistoryQuery,
+        epoch: u64,
+        fits: impl Fn(&ChannelMessages) -> bool,
+    ) -> Result<MessagePage, ApiError> {
+        let read = || self.http().messages(channel, query);
+        self.unmissed(channel, epoch, fits, read).await
     }
 
     /// The messages around `id`.
@@ -471,24 +526,23 @@ impl Client {
         let epoch = self.epoch();
         let started = self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
-            let gaps = h.gaps;
             let apart = h.apart.as_mut().filter(|apart| !apart.loading)?;
             apart.loading = true;
             apart.failed = false;
-            Some((apart.end, gaps))
+            Some(apart.end)
         });
-        let Some(Some((from, gaps))) = started else {
+        let Some(Some(from)) = started else {
             return;
         };
         let this = self.clone();
         self.spawn(async move {
             let query = HistoryQuery::after(cursor(from), PAGE_SIZE);
-            let result = this.http().messages(channel, &query).await;
+            let follows = |h: &ChannelMessages| h.apart.as_ref().is_some_and(|a| a.end == from);
+            let result = this.page(channel, &query, epoch, follows).await;
             this.write_in(epoch, |s| {
                 let h = s.channel_mut(channel);
-                let follows = h.apart.as_ref().is_some_and(|apart| apart.end == from);
                 match result {
-                    Ok(page) if follows => h.take_newer(page, from, gaps),
+                    Ok(page) if follows(h) => h.take_newer(page, from),
                     result => {
                         if let Some(apart) = &mut h.apart {
                             apart.loading = false;
@@ -515,14 +569,13 @@ impl Client {
         self.spawn(async move {
             let epoch = this.epoch();
             this.write(|s| s.channel_mut(channel).loading_older = true);
-            let result = this
-                .http()
-                .messages(channel, &HistoryQuery::before(cursor.clone(), PAGE_SIZE))
-                .await;
+            let query = HistoryQuery::before(cursor.clone(), PAGE_SIZE);
+            let fits = |h: &ChannelMessages| h.oldest_cursor().as_ref() == Some(&cursor);
+            let result = this.page(channel, &query, epoch, fits).await;
             this.write_in(epoch, |s| {
                 let h = s.channel_mut(channel);
                 match result {
-                    Ok(page) if h.oldest_cursor() == Some(cursor) => h.prepend(page),
+                    Ok(page) if fits(h) => h.prepend(page),
                     // The rows it belongs in front of are gone.
                     Ok(_) => h.loading_older = false,
                     Err(error) => {

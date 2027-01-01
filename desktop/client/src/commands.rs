@@ -307,6 +307,8 @@ mod tests_forwards;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_history;
+#[cfg(test)]
 mod tests_list_moves;
 #[cfg(test)]
 mod tests_live_previews;
