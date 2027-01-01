@@ -1206,6 +1206,15 @@ pub fn transport_rtt_ms(stats: &Value) -> Option<f64> {
     pair["currentRoundTripTime"].as_f64().map(|s| s * 1000.0)
 }
 
+/// The bytes of sound and pictures received so far.
+pub fn received_bytes(stats: &Value) -> u64 {
+    stats_entries(stats)
+        .iter()
+        .filter(|e| e["type"] == "inbound-rtp")
+        .filter_map(|e| e["bytesReceived"].as_u64())
+        .sum()
+}
+
 /// Packets lost and received of the audio streams in `stats`, both
 /// directions, for a loss ratio between two samples.
 pub fn audio_packets(stats: &Value) -> (u64, u64) {

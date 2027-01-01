@@ -34,7 +34,7 @@ use crate::left_call::{LeftCall, Place};
 use crate::live_causes::LIMIT_SEND;
 use crate::logic::{self, Kind};
 use crate::program_volumes::{self, Wanted};
-use crate::socket::{MediaError, MediaSocket, SocketEvent};
+use crate::socket::{Heard, MediaError, MediaSocket, SocketEvent};
 use crate::{
     CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveApp, LiveSeat,
     LiveSound, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
@@ -1150,6 +1150,7 @@ pub(crate) fn on_gateway(inner: &Arc<Inner>, event: &GatewayEvent) {
     }
     match event {
         GatewayEvent::Ready => session.on_ready(),
+        GatewayEvent::PathDoubt => session.probe_media(),
         GatewayEvent::Frame(ServerFrame::Sig(sig)) => session.on_sig(sig),
         GatewayEvent::Frame(ServerFrame::Err { e, r, s, c }) => {
             // The reason is a code of its own, with its own sentence.
@@ -1485,6 +1486,9 @@ impl Session {
             Err(error) => {
                 let code = error.code();
                 let transient = matches!(code, "network" | "timeout" | "internal" | "rate_limited");
+                if code == "timeout" {
+                    client.check_gateway();
+                }
                 if transient {
                     self.live_renewal_failed();
                     self.schedule_rebuild(generation);
@@ -1578,6 +1582,7 @@ impl Session {
             codecs: Mutex::new(None),
             states: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            heard: Mutex::default(),
             runtime: tokio::runtime::Handle::current(),
         });
         {
@@ -2968,7 +2973,10 @@ impl Session {
         // The new seat's replay says them again.
         inner.write(|s| s.live_causes.forget_owner_limits());
         self.publish_participants();
-        if !keep_media {
+        if keep_media {
+            // What cost the gateway its socket may have taken this one too.
+            self.probe_media();
+        } else {
             // A rebuild that waits goes ahead now: the way back is open.
             let wake = self.st.lock().rebuild_wake.take();
             match wake {
@@ -3372,6 +3380,7 @@ impl Session {
             return;
         }
         inner.write(|s| s.status = CallStatus::Reconnecting);
+        self.probe_media();
         let token = {
             let mut st = self.st.lock();
             if st.recovery.contains_key(direction) {
@@ -3413,6 +3422,32 @@ impl Session {
                 tracing::debug!("restart ICE {direction}: {}", logic::for_log(&e));
                 deadline.abort();
                 session.schedule_rebuild(generation);
+            }
+        });
+    }
+
+    /// The path to the media server is in doubt: a seat whose connection
+    /// brings nothing any more is made anew at once (GEL-1108). The gateway's
+    /// socket may be dead as well.
+    fn probe_media(self: &Arc<Self>) {
+        let (Some(inner), Some(seat)) = (self.inner(), self.seat()) else {
+            return;
+        };
+        let session = self.clone();
+        inner.runtime().spawn(async move {
+            let received = || {
+                let seat = seat.clone();
+                async move { blocking(move || seat.received()).await.unwrap_or_default() }
+            };
+            let probing = seat.heard.lock().probing();
+            if seat.sock.survives(probing, received).await {
+                return;
+            }
+            if let Some(inner) = session.inner().filter(|_| session.live()) {
+                tracing::debug!("media connection silent, a new seat");
+                inner.client().http().line_lost();
+                inner.client().check_gateway();
+                session.schedule_rebuild(seat.generation);
             }
         });
     }
@@ -3791,6 +3826,7 @@ impl Session {
                 return;
             }
             let stats = logic::merge_stats(&answers);
+            seat.heard.lock().round(logic::received_bytes(&stats));
             let rtt = logic::transport_rtt_ms(&stats);
             let (lost, received) = logic::audio_packets(&stats);
             let loss = {
@@ -4371,6 +4407,8 @@ pub(crate) struct Seat {
     codecs: Mutex<Option<(Vec<String>, u64)>>,
     states: Mutex<HashMap<&'static str, String>>,
     closed: AtomicBool,
+    /// Whether sound or pictures came lately.
+    heard: Mutex<Heard>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -4438,6 +4476,14 @@ impl Seat {
             .get(direction)
             .cloned()
             .unwrap_or_else(|| "new".into())
+    }
+
+    /// The media bytes that arrived so far.
+    fn received(&self) -> u64 {
+        let Some(recv) = self.recv.lock().clone() else {
+            return 0;
+        };
+        logic::received_bytes(&recv.native.stats().unwrap_or_default())
     }
 
     /// Ends the seat: every request refused, `l` to the server, and the
