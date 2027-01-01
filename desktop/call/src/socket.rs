@@ -64,11 +64,49 @@ pub(crate) struct Probing {
 }
 
 impl Probing {
-    pub(crate) const CALL: Self = Self {
+    const CALL: Self = Self {
         // A round trip that grows to 5 s at once is silent for 2.5 s.
         silence: Duration::from_millis(3000),
         look: Duration::from_millis(500),
     };
+    /// Nothing came before either: the silence tells nothing, and the answer
+    /// may take a round trip of 5 s. Nobody misses sound meanwhile.
+    const QUIET: Self = Self {
+        silence: Duration::from_millis(6000),
+        ..Self::CALL
+    };
+}
+
+/// Whether a seat received sound or pictures lately, noted in every quality
+/// round. Rounds, not time: a clock may run on while the computer sleeps.
+#[derive(Default)]
+pub(crate) struct Heard {
+    bytes: u64,
+    /// For how many more rounds something counts as heard lately.
+    lately: u32,
+}
+
+impl Heard {
+    /// Ten seconds: ICE takes about six to call a dead path `disconnected`.
+    const ROUNDS: u32 = 5;
+
+    /// `bytes`: the media received so far.
+    pub(crate) fn round(&mut self, bytes: u64) {
+        let came = bytes > std::mem::replace(&mut self.bytes, bytes);
+        self.lately = if came {
+            Self::ROUNDS
+        } else {
+            self.lately.saturating_sub(1)
+        };
+    }
+
+    pub(crate) fn probing(&self) -> Probing {
+        if self.lately == 0 {
+            Probing::QUIET
+        } else {
+            Probing::CALL
+        }
+    }
 }
 
 type Answer = Result<Value, MediaError>;
@@ -469,6 +507,23 @@ mod tests {
         assert!(!socket.survives(SHORT, async || 7).await, "not known yet");
         *socket.round_trip.lock() = SHORT.silence * 2;
         assert!(socket.survives(SHORT, async || 7).await);
+    }
+
+    /// Everybody else muted sends nothing at all: a round trip that grows to
+    /// 5 s at once must not cost the seat.
+    #[test]
+    fn a_quiet_call_waits_for_the_answer_of_a_slow_line() {
+        let (mut heard, slow) = (Heard::default(), Duration::from_secs(5));
+        assert!(heard.probing().silence > slow, "nobody spoke yet");
+        heard.round(80);
+        for _ in 1..Heard::ROUNDS {
+            heard.round(80);
+            assert!(heard.probing().silence < slow, "sound came just before");
+        }
+        heard.round(80);
+        assert!(heard.probing().silence > slow, "quiet again");
+        heard.round(81);
+        assert!(heard.probing().silence < slow);
     }
 
     /// The network changed again before the answer: the answer may be from

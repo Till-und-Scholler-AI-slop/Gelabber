@@ -34,7 +34,7 @@ use crate::left_call::{LeftCall, Place};
 use crate::live_causes::LIMIT_SEND;
 use crate::logic::{self, Kind};
 use crate::program_volumes::{self, Wanted};
-use crate::socket::{MediaError, MediaSocket, Probing, SocketEvent};
+use crate::socket::{Heard, MediaError, MediaSocket, SocketEvent};
 use crate::{
     CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveApp, LiveSeat,
     LiveSound, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
@@ -1579,6 +1579,7 @@ impl Session {
             codecs: Mutex::new(None),
             states: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            heard: Mutex::default(),
             runtime: tokio::runtime::Handle::current(),
         });
         {
@@ -3435,7 +3436,8 @@ impl Session {
                 let seat = seat.clone();
                 async move { blocking(move || seat.received()).await.unwrap_or_default() }
             };
-            if seat.sock.survives(Probing::CALL, received).await {
+            let probing = seat.heard.lock().probing();
+            if seat.sock.survives(probing, received).await {
                 return;
             }
             if let Some(inner) = session.inner().filter(|_| session.live()) {
@@ -3821,6 +3823,7 @@ impl Session {
                 return;
             }
             let stats = logic::merge_stats(&answers);
+            seat.heard.lock().round(logic::received_bytes(&stats));
             let rtt = logic::transport_rtt_ms(&stats);
             let (lost, received) = logic::audio_packets(&stats);
             let loss = {
@@ -4401,6 +4404,8 @@ pub(crate) struct Seat {
     codecs: Mutex<Option<(Vec<String>, u64)>>,
     states: Mutex<HashMap<&'static str, String>>,
     closed: AtomicBool,
+    /// Whether sound or pictures came lately.
+    heard: Mutex<Heard>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -4475,12 +4480,7 @@ impl Seat {
         let Some(recv) = self.recv.lock().clone() else {
             return 0;
         };
-        let stats = recv.native.stats().unwrap_or_default();
-        logic::stats_entries(&stats)
-            .iter()
-            .filter(|e| e["type"] == "inbound-rtp")
-            .filter_map(|e| e["bytesReceived"].as_u64())
-            .sum()
+        logic::received_bytes(&recv.native.stats().unwrap_or_default())
     }
 
     /// Ends the seat: every request refused, `l` to the server, and the
