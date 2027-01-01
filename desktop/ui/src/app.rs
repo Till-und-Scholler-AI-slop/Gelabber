@@ -222,14 +222,8 @@ impl GelabberApp {
             return;
         }
         let textures = self.images.drop_unseen(ctx, away, now);
-        // egui frees textures with the next frame, and a window that is not
-        // visible draws none.
-        let drawn = ctx.input(|i| i.viewport().visible()) != Some(false);
-        if let Some(renderer) = renderer.filter(|_| !drawn && !textures.is_empty()) {
-            let mut renderer = renderer.renderer.write();
-            for id in &textures {
-                renderer.free_texture(id);
-            }
+        if let Some(renderer) = renderer {
+            crate::platform::graphics::free(renderer, &textures);
         }
     }
 
