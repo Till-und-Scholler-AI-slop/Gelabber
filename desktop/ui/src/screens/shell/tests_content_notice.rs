@@ -346,16 +346,20 @@ fn a_notice_that_changed_meanwhile_is_shown_anew() {
 #[test]
 fn a_confirmation_elsewhere_lifts_the_notice() {
     let _config = TempConfig::new("notice-frame");
-    let (mut h, api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(ALLGEMEIN));
+    let (mut h, api, held) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(ALLGEMEIN));
     wait_for_label(&mut h, SPOILER);
     wait_for(&mut h, "the socket", |_| api.gateway.subscribed(HOME, None));
+    // The server holds it before it tells the devices: a list read again
+    // afterwards must not bring the notice back.
+    held.lock().notices.clear();
     api.gateway
         .push(json!({"op": "ca", "s": HOME, "c": ALLGEMEIN}));
     wait_for_painted(&mut h, SECRET);
 
-    let (mut h, api, _) = open(Held::adult(), &format!("/s/{HOME}"));
+    let (mut h, api, held) = open(Held::adult(), &format!("/s/{HOME}"));
     wait_for_label(&mut h, ADULT);
     wait_for(&mut h, "the socket", |_| api.gateway.subscribed(HOME, None));
+    held.lock().adult_notice = false;
     api.gateway.push(json!({"op": "ca", "s": HOME}));
     gone(&mut h, ADULT);
 }

@@ -15,6 +15,7 @@
 
 pub mod favourites;
 pub mod klipy;
+mod slots;
 
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -33,7 +34,7 @@ use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tracing::{debug, warn};
 use url::Url;
 use uuid::Uuid;
@@ -47,6 +48,7 @@ use crate::state::AppState;
 use crate::upstream::read_capped;
 
 use self::klipy::Size;
+use self::slots::{Slot, Slots};
 
 pub const PROVIDER: &str = "klipy";
 pub const QUERY_MAX: usize = 100;
@@ -60,10 +62,6 @@ const MEDIA_TYPES: &[&str] = &["image/webp", "image/gif", "image/jpeg"];
 /// Klipy's search and item answers are tens of KiB; anything near this cap
 /// is a broken or hostile upstream, not a page of GIFs.
 const JSON_MAX_BYTES: u64 = 2 * 1024 * 1024;
-/// Media streams open at once across all users. Each holds an upstream
-/// connection for up to [`MEDIA_TIMEOUT`]; past this the relay answers 502
-/// instead of opening more.
-const MEDIA_STREAMS_MAX: usize = 128;
 /// Share triggers in flight. They are best effort: past this one is dropped.
 const SHARES_MAX: usize = 8;
 const FORMATS: &str = "webp,gif,jpg";
@@ -131,7 +129,7 @@ struct Inner {
     config: GifConfig,
     http: reqwest::Client,
     metrics: Arc<HttpMetrics>,
-    media_streams: Arc<Semaphore>,
+    media_slots: Slots,
     shares: Arc<Semaphore>,
     /// Set by Klipy's 429: until then no API call leaves the server.
     quota_until: Mutex<Option<Instant>>,
@@ -155,7 +153,7 @@ impl Gifs {
                 config: config.clone(),
                 http,
                 metrics,
-                media_streams: Arc::new(Semaphore::new(MEDIA_STREAMS_MAX)),
+                media_slots: Slots::new(),
                 shares: Arc::new(Semaphore::new(SHARES_MAX)),
                 quota_until: Mutex::new(None),
             }),
@@ -429,15 +427,11 @@ impl Gifs {
         klipy::media_allowed(url, &self.inner.config.media_origins)
     }
 
-    fn media_slot(&self) -> Result<OwnedSemaphorePermit, ApiError> {
-        self.inner
-            .media_streams
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                self.inner.metrics.rate_limited("gif_media_streams");
-                ApiError::Upstream("gif media: all relay streams busy".to_owned())
-            })
+    async fn media_slot(&self, user_id: Uuid) -> Result<Slot, ApiError> {
+        self.inner.media_slots.take(user_id).await.ok_or_else(|| {
+            self.inner.metrics.rate_limited("gif_media_streams");
+            ApiError::Upstream("gif media: all relay streams busy".to_owned())
+        })
     }
 }
 
@@ -658,9 +652,9 @@ struct MediaParams {
 /// Streams one GIF rendition from Klipy's media hosts. Signed-in users
 /// only, allowlisted origins only, no redirects, bounded size; nothing is
 /// stored here. The browser keeps it in its private cache. Loads are
-/// counted per user (`gif_media`, GETs pass the global gate) and at most
-/// [`MEDIA_STREAMS_MAX`] run at once, so the relay cannot be turned into a
-/// bandwidth amplifier against Klipy or our own egress.
+/// counted per user (`gif_media`, GETs pass the global gate) and only so many
+/// run at once ([`slots`]), so the relay cannot be turned into a bandwidth
+/// amplifier against Klipy or our own egress.
 async fn media(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -672,7 +666,7 @@ async fn media(
         return Err(ApiError::NotFound);
     }
     rate_limit_media(&state, user.id)?;
-    let permit = gifs.media_slot()?;
+    let slot = gifs.media_slot(user.id).await?;
     let mut request = gifs
         .inner
         .http
@@ -740,15 +734,15 @@ async fn media(
     }
     // The slot stays taken until the stream ends or the client goes away.
     let stream = futures_util::stream::try_unfold(
-        (upstream, 0u64, permit),
-        |(mut upstream, seen, permit)| async move {
+        (upstream, 0u64, slot),
+        |(mut upstream, seen, slot)| async move {
             match upstream.chunk().await {
                 Ok(Some(chunk)) => {
                     let seen = seen + chunk.len() as u64;
                     if seen > MEDIA_MAX_BYTES {
                         return Err(io::Error::other("gif media too large"));
                     }
-                    Ok(Some((chunk, (upstream, seen, permit))))
+                    Ok(Some((chunk, (upstream, seen, slot))))
                 }
                 Ok(None) => Ok(None),
                 Err(err) => Err(io::Error::other(err.without_url().to_string())),

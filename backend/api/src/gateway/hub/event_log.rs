@@ -62,11 +62,24 @@ redis.call('PUBLISH', KEYS[3], raw)
 if tonumber(ARGV[4]) > 0 then redis.call('HSET', KEYS[5], 'r', ARGV[4], 'raw', raw) end
 return {n, raw}
 "#;
+/// Seq, epoch and the rows a client at `ARGV[2]` of epoch `ARGV[3]` misses,
+/// newest first. None for a client without a position, of another epoch or
+/// behind what the log still holds: [`plan_catch_up`] needs no rows to tell.
 const SNAPSHOT_LUA: &str = r#"
 local epoch = redis.call('GET', KEYS[3])
 if not epoch then epoch = ARGV[1]; redis.call('SET', KEYS[3], epoch) end
 redis.call('SET', KEYS[1], '0', 'NX')
-return {redis.call('GET', KEYS[1]), epoch, redis.call('LRANGE', KEYS[2], 0, -1)}
+local current = redis.call('GET', KEYS[1])
+local held = redis.call('LLEN', KEYS[2])
+local missed = 0
+if ARGV[2] ~= '' and (ARGV[3] == '' or ARGV[3] == epoch) then
+  missed = tonumber(current) - tonumber(ARGV[2])
+end
+local rows = {}
+if missed > 0 and missed <= held then
+  rows = redis.call('LRANGE', KEYS[2], 0, missed - 1)
+end
+return {current, epoch, rows}
 "#;
 
 /// The keys and arguments of one [`PUBLISH_LUA`] call, and the event it
@@ -251,6 +264,8 @@ impl EventLog {
                     .key(topic.log_key())
                     .key(topic.epoch_key())
                     .arg(Uuid::new_v4().to_string())
+                    .arg(client_n.map(|n| n.to_string()).unwrap_or_default())
+                    .arg(client_epoch.map(|ep| ep.to_string()).unwrap_or_default())
                     .invoke_async(&mut conn)
                     .await
             })
