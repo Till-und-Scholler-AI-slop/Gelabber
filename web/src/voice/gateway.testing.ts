@@ -9,6 +9,8 @@ export const silentGateway = (
   onSig: () => () => {},
   onErr: () => () => {},
   onReady: () => () => {},
+  onPathDoubt: () => () => {},
+  check: () => {},
   onAccount: () => () => {},
   silent: () => false,
   reconnect: () => {},

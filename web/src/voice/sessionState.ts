@@ -38,7 +38,15 @@ import { LiveViewers } from "./watchers.ts";
 
 export type VoiceGateway = Pick<
   Gateway,
-  "send" | "onSig" | "onErr" | "onReady" | "onAccount" | "silent" | "reconnect"
+  | "send"
+  | "onSig"
+  | "onErr"
+  | "onReady"
+  | "onPathDoubt"
+  | "check"
+  | "onAccount"
+  | "silent"
+  | "reconnect"
 >;
 
 export type VoiceDeps = {

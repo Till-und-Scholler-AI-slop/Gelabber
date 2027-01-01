@@ -274,6 +274,7 @@ function ensureBound(): void {
   gateway.onSig(onSig);
   gateway.onErr(onErr);
   gateway.onReady(onReady);
+  gateway.onPathDoubt(probeMedia);
   gateway.onAccount(onAccount);
   onMediaSettingsChange(handleSettingsChange);
   voice.unsubscribeFilterRetry?.();
@@ -1673,6 +1674,12 @@ function announceWatches(): void {
   }
 }
 
+/** The path to the media server is in doubt. Where its socket is dead, the
+ * gateway's may be too. */
+function probeMedia(): void {
+  voice.seat.probe(() => voice.deps?.gateway.check());
+}
+
 function onTransportState(
   direction: Direction,
   state: string,
@@ -1705,6 +1712,7 @@ function onTransportState(
     detail: `${direction}:${state}`,
   });
   setConnection("reconnecting");
+  probeMedia();
   if (slot.has(direction)) return;
   const rebuild = () => {
     if (peer.generation === mine) scheduleSeatRebuild();

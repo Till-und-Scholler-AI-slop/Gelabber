@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MediaServerFrame } from "./media.ts";
+import type { MediaClientFrame, MediaServerFrame } from "./media.ts";
+import type { MediaConnection } from "./mediasoupConnection.ts";
 import { LOST_SEAT_BUDGET_MS, MediaPeer, MediaRetry } from "./mediaPeer.ts";
 import { QUIET_MS } from "./testTiming.ts";
 
@@ -55,6 +56,146 @@ describe("the answer to a join", () => {
       expect(peer.accepted).toBe(false);
     },
   );
+});
+
+describe("a connection whose path is in doubt (GEL-1107)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A joined peer on a line that answers after `delay` ms, or never. */
+  async function line(delay: number | null) {
+    const peer = new MediaPeer();
+    const state = { delay, mediaBytes: 0, sent: [] as MediaClientFrame[] };
+    let hear: (frame: MediaServerFrame) => void = () => {};
+    let closed: () => void = () => {};
+    const onClosed = vi.fn();
+    peer.bind(
+      {
+        send: (frame) => {
+          state.sent.push(frame);
+          if (state.delay === null) return;
+          setTimeout(
+            () =>
+              hear(
+                frame.op === "j"
+                  ? {
+                      op: "result",
+                      id: frame.id,
+                      data: {
+                        v: 4,
+                        generation: "0b8a1f8e-1111-4222-8333-444455556666",
+                        routerRtpCapabilities: {},
+                        c: "voice",
+                        u: "ada",
+                      },
+                    }
+                  : { op: "err", id: frame.id, e: "bad_request" },
+              ),
+            state.delay,
+          );
+        },
+        close: () => closed(),
+        onFrame: (handler) => {
+          hear = handler;
+          return () => {};
+        },
+        onClose: (handler) => {
+          closed = handler;
+          return () => {};
+        },
+      },
+      () => {},
+      onClosed,
+    );
+    const joining = peer.request("j", { tk: "ticket", v: 4 });
+    await vi.advanceTimersByTimeAsync(delay ?? 0);
+    await joining;
+    peer.connection = {
+      close: () => {},
+      getStats: async () => [
+        { id: "in", type: "inbound-rtp", bytesReceived: state.mediaBytes },
+      ],
+    } as unknown as MediaConnection;
+    const questions = () => state.sent.filter((f) => f.op === "?").length;
+    return { peer, state, onClosed, questions, hear: () => hear };
+  }
+
+  it("is closed after 2.5 s of silence", async () => {
+    const { peer, state, onClosed } = await line(0);
+    state.delay = null;
+    const onDead = vi.fn();
+    peer.probe(onDead);
+    await vi.advanceTimersByTimeAsync(2_499);
+    expect(onClosed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(onDead).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1_000, 2_000, 3_000, 4_900])(
+    "is kept on a line whose round trip takes %i ms",
+    async (delay) => {
+      const { peer, onClosed } = await line(delay);
+      peer.probe();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(onClosed).not.toHaveBeenCalled();
+    },
+  );
+
+  it("is kept while sound arrives although the socket lags, and closed once that stops", async () => {
+    const { peer, state, onClosed } = await line(0);
+    state.delay = null;
+    peer.probe();
+    for (let i = 0; i < 80; i++) {
+      state.mediaBytes += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(onClosed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("is asked once more when the network changed again, and not for each change", async () => {
+    const { peer, state, onClosed, questions } = await line(100);
+    for (let i = 0; i < 10; i++) {
+      peer.probe();
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(questions()).toBe(2);
+    expect(onClosed).not.toHaveBeenCalled();
+    // The answer to an earlier question says nothing about the new network.
+    peer.probe();
+    state.delay = null;
+    peer.probe();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not given up for the time the page was frozen", async () => {
+    const { peer, state, onClosed, hear } = await line(0);
+    state.delay = null;
+    peer.probe();
+    await vi.advanceTimersByTimeAsync(600);
+    // No timer runs in a frozen page; the clock does.
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(onClosed).not.toHaveBeenCalled();
+    hear()({ op: "err", id: 2, e: "bad_request" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing of a socket that is closed already", async () => {
+    const { peer, questions } = await line(0);
+    peer.close();
+    peer.probe();
+    expect(questions()).toBe(0);
+  });
 });
 
 describe("the reconnect backoff", () => {

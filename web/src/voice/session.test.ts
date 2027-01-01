@@ -483,6 +483,8 @@ function install(opts?: {
   /** Per media socket (0-based): the SFU refuses it (a 429 upgrade), so it
    * closes without answering its join. */
   refuseMedia?: (socketIndex: number) => boolean;
+  /** The network went: the newest media socket looks open and says nothing. */
+  deadLine?: () => boolean;
   /** Per media socket (0-based): the SFU answers its join with this error
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
@@ -492,6 +494,8 @@ function install(opts?: {
   let onSig: ((event: SigEvent) => void) | undefined;
   let onErr: ((err: ErrFrame) => void) | undefined;
   let onReady: (() => void) | undefined;
+  let onPathDoubt: (() => void) | undefined;
+  let gatewayChecks = 0;
   let onAccount: ((frame: AccountFrame) => void) | undefined;
   let onMedia: ((frame: MediaServerFrame) => void) | undefined;
   let lingering: ((frame: MediaServerFrame) => void) | undefined;
@@ -531,6 +535,15 @@ function install(opts?: {
         return () => {
           onReady = undefined;
         };
+      },
+      onPathDoubt: (listener) => {
+        onPathDoubt = listener;
+        return () => {
+          onPathDoubt = undefined;
+        };
+      },
+      check: () => {
+        gatewayChecks += 1;
       },
       onAccount: (listener) => {
         onAccount = listener;
@@ -614,6 +627,7 @@ function install(opts?: {
         send: (frame) => {
           mediaSent.push(frame);
           if (frame.op === "j" && opts?.holdJoin) return;
+          if (opts?.deadLine?.()) return;
           if (refused) {
             queueMicrotask(() => socket.close());
             return;
@@ -624,11 +638,13 @@ function install(opts?: {
             ((frame.k === "a" && !grant.a) || (frame.k === "v" && !grant.v));
           const error = refusedByTicket
             ? "forbidden"
-            : frame.op === "produce"
-              ? opts?.produceError?.(frame.k)?.message
-              : frame.op === "j"
-                ? joinError
-                : undefined;
+            : frame.op === "?"
+              ? "bad_request"
+              : frame.op === "produce"
+                ? opts?.produceError?.(frame.k)?.message
+                : frame.op === "j"
+                  ? joinError
+                  : undefined;
           if (error) {
             queueMicrotask(() =>
               (onMedia ?? lingering)?.({
@@ -709,6 +725,8 @@ function install(opts?: {
     emitSig: (event: SigEvent) => onSig?.(event),
     emitErr: (err: ErrFrame) => onErr?.(err),
     emitReady: () => onReady?.(),
+    emitPathDoubt: () => onPathDoubt?.(),
+    gatewayChecks: () => gatewayChecks,
     emitAccount: (frame: AccountFrame) => onAccount?.(frame),
     emitMedia: (frame: MediaServerFrame) => (onMedia ?? lingering)?.(frame),
     closeMedia: () => mediaSockets.at(-1)?.close(),
@@ -6248,6 +6266,79 @@ describe("GEL-290: a call is an intention that outlives interruptions", () => {
     expect(f.ticketCalls()).toBe(tries + 1);
     await until(() => expect(f.peers[1]?.audio).toBeTruthy());
     expect(useVoice.getState().status).toBe("joined");
+  });
+});
+
+describe("GEL-1107: the network changes during a call", () => {
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function running(opts?: Parameters<typeof install>[0]) {
+    const f = install(opts);
+    joinVoice(LOUNGE);
+    f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    f.peers[0]!.setTransportState("send", "connected");
+    f.peers[0]!.setTransportState("recv", "connected");
+    return f;
+  }
+
+  it("builds the connection again within three seconds when the old one is dead", async () => {
+    let dead = false;
+    const f = await running({ deadLine: () => dead });
+    dead = true;
+    f.emitPathDoubt();
+    // ICE notices the loss by itself, later.
+    await vi.advanceTimersByTimeAsync(2_000);
+    f.peers[0]!.setTransportState("recv", "disconnected");
+    expect(f.peers).toHaveLength(1);
+    dead = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.peers).toHaveLength(2);
+    expect(f.peers[1]!.audio).toBeTruthy();
+    expect(f.gatewayChecks()).toBe(1);
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      connection: "connected",
+    });
+    expect(f.errors).toEqual([]);
+  });
+
+  it("does the same when only ICE tells of the loss", async () => {
+    let dead = false;
+    const f = await running({ deadLine: () => dead });
+    dead = true;
+    f.peers[0]!.setTransportState("recv", "disconnected");
+    await vi.advanceTimersByTimeAsync(2_600);
+    dead = false;
+    await vi.advanceTimersByTimeAsync(400);
+    expect(f.peers).toHaveLength(2);
+  });
+
+  it("keeps a connection that answers, and tells the user nothing", async () => {
+    const f = await running();
+    for (let i = 0; i < 20; i++) {
+      f.emitPathDoubt();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(f.peers).toHaveLength(1);
+    expect(f.gatewayChecks()).toBe(0);
+    expect(useVoice.getState().connection).toBe("connected");
+    expect(f.errors).toEqual([]);
+  });
+
+  it("asks nothing outside a call", async () => {
+    const f = await running();
+    leaveVoice();
+    f.emitPathDoubt();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.mediaSent.filter((frame) => frame.op === "?")).toEqual([]);
   });
 });
 
