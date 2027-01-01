@@ -950,6 +950,23 @@ impl Http {
         self.request::<(), T>(method, path, None).await
     }
 
+    /// [`Self::send_empty`] of a POST that a call waits for. Without an answer
+    /// within `timeout` the line counts as lost: of the connections opened
+    /// while the network was away, each would swallow one more try (GEL-1108).
+    pub(crate) async fn post_or_line_lost<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<T, ApiError> {
+        let answer = self
+            .execute_keeping(Method::POST, path, None, None, Some(timeout), &mut None)
+            .await;
+        if answer.as_ref().is_err_and(|e| e.code() == "timeout") {
+            self.line_lost();
+        }
+        decode(path, &answer?)
+    }
+
     /// Raw bytes as the body (avatar, banner, server icon).
     pub async fn send_bytes<T: DeserializeOwned>(
         &self,

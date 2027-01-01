@@ -1486,6 +1486,9 @@ impl Session {
             Err(error) => {
                 let code = error.code();
                 let transient = matches!(code, "network" | "timeout" | "internal" | "rate_limited");
+                if code == "timeout" {
+                    client.check_gateway();
+                }
                 if transient {
                     self.live_renewal_failed();
                     self.schedule_rebuild(generation);

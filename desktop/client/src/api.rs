@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::forums::{
     CreatedPost, ForumTag, ForumTagPatch, PostBody, PostCard, PostPage, PostPatch, PostQuery,
 };
-use crate::http::{ApiError, Download, Http, encode_component, query};
+use crate::http::{ApiError, Download, Http, REQUEST_TIMEOUT, encode_component, query};
 use crate::models::*;
 
 /// The positions one `PUT /messages/read-restore` takes.
@@ -2283,8 +2283,8 @@ impl Http {
 
     /// Single-use ticket for `/media/ws` of a voice channel.
     pub async fn media_ticket(&self, channel: Uuid) -> Result<MediaTicket> {
-        self.send_empty(Method::POST, &format!("/channels/{channel}/media-ticket"))
-            .await
+        let path = format!("/channels/{channel}/media-ticket");
+        self.post_or_line_lost(&path, REQUEST_TIMEOUT).await
     }
 
     // ------------------------------------------------------------- roles
