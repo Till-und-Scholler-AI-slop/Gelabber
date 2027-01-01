@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   applyAnswer,
@@ -179,6 +179,17 @@ it("asks for page after page until the last", () => {
   expect(second.next).toBeNull();
   expect(shows(second.copy)).toEqual(["b 700"]);
   expect(second.copy.have).toBe(720);
+});
+
+it("copies the board once for a page, not once for each element", () => {
+  const elements = Array.from({ length: 500 }, (_, i) => el(`e${i}`, i + 1));
+  const removed = [{ id: "e3", revision: 501 }];
+  const set = vi.spyOn(Map.prototype, "set");
+  const copy = read({ revision: 501, elements, removed });
+  const work = set.mock.calls.length;
+  set.mockRestore();
+  expect(copy.elements.size).toBe(499);
+  expect(work).toBeLessThan(2 * elements.length);
 });
 
 describe("answers to own changes", () => {

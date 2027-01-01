@@ -42,24 +42,38 @@ export const hasHole = (copy: BoardCopy): boolean => copy.ahead.size > 0;
 const isIn = (copy: BoardCopy, revision: number) =>
   revision <= Math.max(copy.have, copy.floor);
 
-function put(copy: BoardCopy, element: BoardElement): BoardCopy {
-  const { id, revision } = element;
-  if (
-    (copy.elements.get(id)?.revision ?? 0) >= revision ||
-    (copy.removed.get(id) ?? 0) >= revision
-  )
-    return copy;
-  return { ...copy, elements: new Map(copy.elements).set(id, element) };
+type Held = {
+  elements: Map<string, BoardElement>;
+  removed: Map<string, number>;
+};
+
+/** The copy with `edit` done to it, copied once however much that is. */
+function edited(copy: BoardCopy, edit: (held: Held) => void): BoardCopy {
+  const held = {
+    elements: new Map(copy.elements),
+    removed: new Map(copy.removed),
+  };
+  edit(held);
+  return { ...copy, ...held };
 }
 
-function remove(copy: BoardCopy, id: string, revision: number): BoardCopy {
-  if ((copy.removed.get(id) ?? 0) >= revision) return copy;
-  const removed = new Map(copy.removed).set(id, revision);
-  if ((copy.elements.get(id)?.revision ?? Infinity) > revision)
-    return { ...copy, removed };
-  const elements = new Map(copy.elements);
-  elements.delete(id);
-  return { ...copy, elements, removed };
+function put({ elements, removed }: Held, element: BoardElement): void {
+  const { id, revision } = element;
+  if (
+    (elements.get(id)?.revision ?? 0) < revision &&
+    (removed.get(id) ?? 0) < revision
+  )
+    elements.set(id, element);
+}
+
+function remove(
+  { elements, removed }: Held,
+  id: string,
+  revision: number,
+): void {
+  if ((removed.get(id) ?? 0) >= revision) return;
+  removed.set(id, revision);
+  if ((elements.get(id)?.revision ?? Infinity) <= revision) elements.delete(id);
 }
 
 function counted(copy: BoardCopy, revisions: Iterable<number>): BoardCopy {
@@ -99,21 +113,27 @@ export function applyChange(
   if ("reset" in change)
     return { ...forgetUpTo(copy, change.n), resets: copy.resets + 1 };
   return counted(
-    "set" in change
-      ? put(copy, change.set)
-      : remove(copy, change.del, change.n),
+    edited(copy, (held) =>
+      "set" in change
+        ? put(held, change.set)
+        : remove(held, change.del, change.n),
+    ),
     [change.n],
   );
 }
 
 /** The answer to an own write. It says nothing of the changes before it. */
 export const applyAnswer = (copy: BoardCopy, element: BoardElement) =>
-  isIn(copy, element.revision) ? copy : put(copy, element);
+  isIn(copy, element.revision)
+    ? copy
+    : edited(copy, (held) => put(held, element));
 
 /** An own element's removal, answered without its revision. */
 export function applyRemoval(copy: BoardCopy, id: string): BoardCopy {
   const element = copy.elements.get(id);
-  return element ? remove(copy, id, element.revision) : copy;
+  return element
+    ? edited(copy, (held) => remove(held, id, element.revision))
+    : copy;
 }
 
 /** An answer to a read, and from where to ask next; `null`: nothing. */
@@ -130,9 +150,10 @@ export function applyPage(
       if (asked.since !== 0) return { copy: next, next: 0 };
     } else next = { ...copy, floor: page.floor };
   }
-  for (const element of page.elements) next = put(next, element);
-  for (const { id, revision } of page.removed)
-    next = remove(next, id, revision);
+  next = edited(next, (held) => {
+    for (const element of page.elements) put(held, element);
+    for (const { id, revision } of page.removed) remove(held, id, revision);
+  });
   next = counted({ ...next, have: Math.max(next.have, page.revision) }, []);
   return {
     copy: next,

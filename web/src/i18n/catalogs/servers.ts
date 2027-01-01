@@ -213,6 +213,7 @@ export const servers = defineCatalog(
       one: "Whiteboard, {count} Element",
       other: "Whiteboard, {count} Elemente",
     },
+    "whiteboard.more": "Der Rest des Whiteboards wird geladen …",
     "whiteboard.clear": "Leeren",
     "whiteboard.clearTitle": "Whiteboard leeren?",
     "whiteboard.clearMessage":
@@ -574,6 +575,7 @@ export const servers = defineCatalog(
       one: "Whiteboard, {count} element",
       other: "Whiteboard, {count} elements",
     },
+    "whiteboard.more": "Loading the rest of the whiteboard…",
     "whiteboard.clear": "Clear",
     "whiteboard.clearTitle": "Clear the whiteboard?",
     "whiteboard.clearMessage":
